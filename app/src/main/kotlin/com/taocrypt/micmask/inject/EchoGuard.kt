@@ -1,30 +1,30 @@
 /*
  * MicMask — GPL-3.0-or-later
  *
- * 外放回音（「回音互传」：两台都外放、两人同时开麦 → 对方的声音被本机麦克风收进去，再变声送回，
- * 每绕一圈多变一次调、越来越尖）的判定逻辑。只放纯逻辑（不依赖 android.*），便于单测；
- * 读设备 / 播放配置、改增益、写日志都在 InjectorService 里。
+ * Speaker echo ("echo relay": both devices on speaker, both people with the mic open → the other side's voice is picked up by the local mic, voice-changed and sent back,
+ * with the pitch shifted once more on each round trip and getting ever shriller) decision logic. Only pure logic (no android.* dependency), for easy unit testing;
+ * reading device / playback configs, changing gain and logging all live in InjectorService.
  *
- *  - [EchoPolicy.outKind]：AudioDeviceInfo 类型 → 扬声器 / 听筒 / 有线 / 蓝牙 / USB（日志与判定用）
- *  - [EchoPolicy.sysAecBypass]：录音源 7 只有系统 AcousticEchoCanceler 真正建成并 enabled 时才旁路软件 AEC3
- *    （vivo Android 16 实测系统 AEC 创建失败 status −1、已开=null，以前仍按「源 7 已有系统回声消除」旁路）
- *  - [EchoPolicy.agcMaxDb]：外放时自动增益上限 +6 dB（回声会和人声一起被放大），其他输出仍 +30 dB
- *  - [EchoHint]：外放 + 目标持续录音 + 有其他应用在播放 → 每次变声会话最多提示一次
- *  - [FocusGateFallback]：外放时声纹聚焦多次因算力不足降级 → 已录声纹门限的声纹时改用声纹门限
+ *  - [EchoPolicy.outKind]: AudioDeviceInfo type → speaker / earpiece / wired / Bluetooth / USB (for logs and decisions)
+ *  - [EchoPolicy.sysAecBypass]: with recording source 7, software AEC3 is bypassed only when the system AcousticEchoCanceler is actually created and enabled
+ *    (measured on vivo Android 16: system AEC creation failed with status −1, enabled=null, yet it used to be bypassed on the assumption that "source 7 already has system echo cancellation")
+ *  - [EchoPolicy.agcMaxDb]: automatic gain cap of +6 dB on speaker (echo gets amplified together with the voice), other outputs stay at +30 dB
+ *  - [EchoHint]: speaker + target keeps recording + another app is playing → prompt at most once per voice-changing session
+ *  - [FocusGateFallback]: voiceprint focus degraded several times on speaker due to insufficient compute → if a voiceprint is enrolled, switch to the voiceprint gate
  */
 package com.taocrypt.micmask.inject
 
 object EchoPolicy {
-    /** 外放时自动增益上限（dB） */
+    /** Automatic gain cap on speaker (dB) */
     const val AGC_MAX_SPEAKER_DB = 6f
-    /** 其他输出（耳机等）自动增益上限（dB），与 SoftAgc 原默认一致 */
+    /** Automatic gain cap for other outputs (headphones etc.) (dB), same as the original SoftAgc default */
     const val AGC_MAX_DEFAULT_DB = 30f
-    /** 提示条件（外放 + 目标在录 + 其他应用在播放）要连续成立这么多秒 */
+    /** The prompt condition (speaker + target recording + another app playing) must hold continuously for this many seconds */
     const val HINT_SUSTAIN_S = 8
-    /** 外放时聚焦因算力不足降级这么多次（本次变声内）→ 改用声纹门限 */
+    /** Focus degraded this many times due to insufficient compute on speaker (within this voice-changing run) → switch to the voiceprint gate */
     const val FOCUS_DROPS_FOR_GATE = 2
 
-    // AudioDeviceInfo.TYPE_*（数值，单测不依赖 android.jar）
+    // AudioDeviceInfo.TYPE_* (numeric values, so unit tests do not depend on android.jar)
     const val T_EARPIECE = 1
     const val T_SPEAKER = 2
     const val T_WIRED_HEADSET = 3
@@ -54,8 +54,8 @@ object EchoPolicy {
     }
 
     /**
-     * 没有实际路由可读时（没开耳返、不在通话模式）按已连接的输出设备推断：蓝牙 > USB > 有线 > 扬声器
-     * （与系统默认媒体路由的优先级一致；读不到设备列表 → 未知）
+     * When no actual route can be read (no ear monitoring, not in call mode), infer from the connected output devices: Bluetooth > USB > wired > speaker
+     * (same priority as the system default media route; device list unreadable → unknown)
      */
     fun guessFromConnected(types: Collection<Int>): Out {
         if (types.isEmpty()) return Out.UNKNOWN
@@ -70,16 +70,16 @@ object EchoPolicy {
         }
     }
 
-    /** 录音源 7（VOICE_COMMUNICATION）且系统 AEC 已建成并 enabled → 旁路软件 AEC3；否则软件 AEC3 照常 */
+    /** Recording source 7 (VOICE_COMMUNICATION) with system AEC created and enabled → bypass software AEC3; otherwise software AEC3 runs as usual */
     fun sysAecBypass(source: Int, sysAecOn: Boolean): Boolean = source == 7 && sysAecOn
 
     fun agcMaxDb(out: Out): Float = if (out == Out.SPEAKER) AGC_MAX_SPEAKER_DB else AGC_MAX_DEFAULT_DB
 
-    /** 一条播放配置算不算「其他应用在播放」：已开始播放、普通应用 uid（≥ 10000）、不是我们自己 */
+    /** Whether a playback config counts as "another app is playing": playback started, regular app uid (>= 10000), not ourselves */
     fun isOtherPlayer(uid: Int, state: Int, mine: Set<Int>): Boolean = state == PLAYER_STARTED && uid >= 10000 && uid !in mine
 }
 
-/** 外放回音提示：每秒 [step] 一次，条件连续成立 [EchoPolicy.HINT_SUSTAIN_S] 秒返回 true（每次变声最多一次） */
+/** Speaker echo prompt: stepped once per second via [step]; returns true once the condition has held for [EchoPolicy.HINT_SUSTAIN_S] seconds (at most once per voice-changing run) */
 class EchoHint(private val sustainS: Int = EchoPolicy.HINT_SUSTAIN_S) {
     var fired = false; private set
     private var sec = 0
@@ -93,9 +93,9 @@ class EchoHint(private val sustainS: Int = EchoPolicy.HINT_SUSTAIN_S) {
 }
 
 /**
- * 外放时声纹聚焦算力不足的退路：聚焦在本次变声里因跟不上实时降级（已注册 → 就近人声 / 旁路）达到
- * [EchoPolicy.FOCUS_DROPS_FOR_GATE] 次，且仍在外放 → 已录声纹门限的声纹则改用声纹门限（[Act.TO_GATE]），
- * 没录则只记一次（[Act.NO_PRINT]），不改；不再外放或聚焦被关 → 还原（[Act.RESTORE]）。耳机用户不受影响。
+ * Fallback for insufficient voiceprint focus compute on speaker: focus was degraded in this voice-changing run for failing to keep up with real time (enrolled → nearest voice / bypass) at least
+ * [EchoPolicy.FOCUS_DROPS_FOR_GATE] times, and still on speaker → if a voiceprint is enrolled, switch to the voiceprint gate ([Act.TO_GATE]),
+ * if not, record it once ([Act.NO_PRINT]) and change nothing; no longer on speaker or focus turned off → restore ([Act.RESTORE]). Headphone users are unaffected.
  */
 class FocusGateFallback(private val drops: Int = EchoPolicy.FOCUS_DROPS_FOR_GATE) {
     enum class Act { NONE, TO_GATE, NO_PRINT, RESTORE }

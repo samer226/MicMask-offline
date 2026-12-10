@@ -9,7 +9,7 @@ class WriteAtomicTest {
     fun fixedPartNameAndLegacySweep() {
         val dir = Files.createTempDirectory("wa").toFile()
         try {
-            // alpha.28 随机名残留：旧的删，新的（可能别的进程正在写）留
+            // alpha.28 random-name leftovers: delete the old ones, keep the new ones (another process may be writing)
             val cache = File(dir, ".ortcache").apply { mkdirs() }
             val stale = File(dir, "profile-123.tmp").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000L) }
             val staleCache = File(cache, "profile-9.tmp").apply { writeText("x"); setLastModified(System.currentTimeMillis() - 3_600_000L) }
@@ -22,10 +22,10 @@ class WriteAtomicTest {
             check(target.readText() == "one" && !File(dir, "a.onnx.part").exists())
             check(!stale.exists() && !staleCache.exists() && fresh.exists() && other.exists())
             check(sweepAtomicLeftovers(dir) == 0) { "每个目录每进程只扫一次" }
-            // 写到一半失败：目标不变，.part 不留
+            // failure halfway through writing: target unchanged, no .part left
             val r = runCatching { writeAtomic(target) { tmp -> tmp.writeText("half"); error("boom") } }
             check(r.isFailure && target.readText() == "one" && !File(dir, "a.onnx.part").exists())
-            // 上次被杀留下的 .part：下次写同一目标直接覆盖
+            // .part left by the previous kill: the next write to the same target simply overwrites it
             File(dir, "a.onnx.part").writeText("killed-midway-garbage")
             writeAtomic(target) { tmp -> check(tmp.length() == 0L); tmp.writeText("two") }
             check(target.readText() == "two" && dir.listFiles()!!.none { it.name.endsWith(".part") })

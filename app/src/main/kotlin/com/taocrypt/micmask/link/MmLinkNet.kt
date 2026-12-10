@@ -13,28 +13,28 @@ import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
 
 /*
- * MicMask Link v1 网络层（只用 java.net，不依赖 Android；手机端与电脑端共用）。
- * 一条会话 = 一条 TCP（握手、控制、必要时音频）+ 一条 UDP 路径（音频），双向：任一端都可以发也可以收，由 CAPS 声明。
- * 监听方 = 服务端（显示配对码），发起方 = 客户端（输入配对码）。规范见 docs/link-protocol.md。
+ * MicMask Link v1 network layer (java.net only, no Android dependency; shared by phone and desktop).
+ * One session = one TCP (handshake, control, audio when necessary) + one UDP path (audio), bidirectional: either end can send and receive, as declared by CAPS.
+ * Listener = server (shows the pairing code), initiator = client (enters the pairing code). See docs/link-protocol.md for the spec.
  */
 
 private fun nowMs() = System.currentTimeMillis()
 
-/** 本端身份与偏好 */
+/** This end's identity and preferences */
 class MmLinkConfig(
     val deviceId: ByteArray,
     val name: String,
     val platform: String,
-    /** MmLink.CAP_SEND / CAP_RECV 组合；CAP_OPUS、CAP_PCM 自动加上 */
+    /** Combination of MmLink.CAP_SEND / CAP_RECV; CAP_OPUS and CAP_PCM are added automatically */
     val intent: Int,
-    /** 本端偏好编码：作接收方时是「接收偏好」（新版发送方照它发），作发送方时在 [followPeerCodec] = false 或对方是旧版时用 */
+    /** This end's preferred codec: as receiver it is the "receive preference" (new-version senders send by it); as sender it is used when [followPeerCodec] = false or the peer is an old version */
     val preferCodec: Int = MmLink.CODEC_OPUS,
     val opusBitrate: Int = MmOpusEncoder.DEFAULT_BITRATE,
-    /** 发送编码跟随接收方偏好（默认，「接收方偏好优先」）；false = 固定用本端 [preferCodec] */
+    /** Send codec follows the receiver's preference (default, "receiver preference first"); false = always use this end's [preferCodec] */
     val followPeerCodec: Boolean = true,
-    /** 「隧道内不加密」（第 6 轮）：只有这条连接确实在 VPN / tailnet 隧道里（[MmNet.tunnelOf]）才声明 CAP_PLAIN；双方都声明才走明文 */
+    /** "Unencrypted in tunnel" (round 6): CAP_PLAIN is declared only if this connection really is inside a VPN / tailnet tunnel ([MmNet.tunnelOf]); plaintext is used only when both sides declare it */
     val plainInTunnel: Boolean = false,
-    /** 额外能力位（第 6 轮：CAP_MON = 支持回传监听流） */
+    /** Extra capability bits (round 6: CAP_MON = supports returning a monitor stream) */
     val extraCaps: Int = 0,
 ) {
     val caps get() = capsFor(intent)
@@ -42,15 +42,15 @@ class MmLinkConfig(
 }
 
 /**
- * Tailscale 在线插件预留接口（2.1.1-alpha.13 只定义接口，默认空实现 [None]；插件下载、库加载与实现由插件子任务提供，最后集成）。
- * 纯 Kotlin，两端共用。启用后：
- *  - [tailnetAddrs]：本机在 tailnet 里的地址（100.64.0.0/10、fd7a:115c:a1e0::/48），并入「本机地址」与二维码；
- *  - [expose]：把本机监听端口（TCP + UDP 同号）暴露到 tailnet（userspace / tsnet 模式需要；内核 TUN 模式直接监听 0.0.0.0 就够，返回 true）；
- *  - [route]：要连 tailnet 地址时给出本地代理端口（userspace 模式没有系统路由）；返回 null = 直接连（系统路由可达或不是 tailnet 地址）。
- * 所有方法要快速返回、不抛异常（实现内部自己兜底），可在任意线程调用。
+ * Reserved interface for the Tailscale online plugin (2.1.1-alpha.13 defines only the interface, default empty implementation [None]; plugin download, library loading and implementation are provided by the plugin subtask, integrated last).
+ * Pure Kotlin, shared by both ends. When enabled:
+ *  - [tailnetAddrs]: this device's addresses in the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48), merged into "this device's addresses" and the QR code;
+ *  - [expose]: expose this device's listening port (TCP + UDP, same number) to the tailnet (needed in userspace / tsnet mode; in kernel TUN mode listening on 0.0.0.0 is enough, return true);
+ *  - [route]: when connecting to a tailnet address, give a local proxy port (userspace mode has no system route); returning null = connect directly (reachable via the system route, or not a tailnet address).
+ * All methods must return quickly and not throw (the implementation handles that itself), and may be called on any thread.
  */
 interface TsBridge {
-    /** 本地代理路由：TCP 连 [tcpHost]:[tcpPort]；UDP 发往 [udpHost]:[udpPort]（null = 代理不转 UDP，音频走 TCP） */
+    /** Local proxy route: TCP connects to [tcpHost]:[tcpPort]; UDP goes to [udpHost]:[udpPort] (null = the proxy doesn't forward UDP, audio goes over TCP) */
     data class Route(val tcpHost: String, val tcpPort: Int, val udpHost: String?, val udpPort: Int)
     val enabled: Boolean
     fun tailnetAddrs(): List<String>
@@ -66,23 +66,23 @@ interface TsBridge {
         override fun route(host: String, port: Int): Route? = null
     }
     companion object {
-        /** 当前实现；插件加载成功后替换，停用时设回 [None] */
+        /** Current implementation; replaced after the plugin loads successfully, set back to [None] when disabled */
         @Volatile var current: TsBridge = None
     }
 }
 
-/** 会话回调 */
+/** Session callbacks */
 interface MmSessionListener {
-    /** 按序、已解码（含 FEC/PLC 补帧）的 48 kHz 单声道 10 ms PCM；在网络线程回调，不要阻塞 */
+    /** In-order, decoded (including FEC/PLC filled frames) 48 kHz mono 10 ms PCM; called back on the network thread, don't block */
     fun onPcm(s: MmSession, pcm: ShortArray) {}
     fun onCaps(s: MmSession, peer: MmCaps) {}
-    /** 对方（推理节点）发来的状态（第 5 轮 M_VC） */
+    /** Status sent by the peer (inference node) (round 5 M_VC) */
     fun onVc(s: MmSession, st: MmVcStat) {}
-    /** 推理节点延迟打点（第 6 轮 M_VC_MARK；请求方收到回应 / 节点收到请求） */
+    /** Inference node latency timestamps (round 6 M_VC_MARK; requester receives a reply / node receives a request) */
     fun onVcMark(s: MmSession, m: MmVcMark) {}
-    /** 请求方发来的声纹门限参数（第 6 轮 M_VC_VP，节点收） */
+    /** Voiceprint gate parameters sent by the requester (round 6 M_VC_VP, received by the node) */
     fun onVcVp(s: MmSession, vp: MmVcVp) {}
-    /** 对方回传的监听流（第 6 轮，AF_MON 帧，已解码 10 ms）：只当耳返，不注入 / 不外放。[originTs] = 本端当初发出时的样本位置 */
+    /** Monitor stream returned by the peer (round 6, AF_MON frames, already decoded 10 ms): used only as monitor, not injected / not played out loud. [originTs] = sample position when this end originally sent it */
     fun onMonitor(s: MmSession, pcm: ShortArray, originTs: Int) {}
     fun onClosed(s: MmSession, reason: String) {}
 }
@@ -101,7 +101,7 @@ class MmSession internal constructor(
     private val log: (String) -> Unit,
 ) {
     val peerName get() = peerHello.name
-    /** 对端设备 ID（HELLO 里的 16 字节，十六进制 32 位）：地址变了也能认出是同一台设备 */
+    /** Peer device ID (the 16 bytes in HELLO, 32 hex digits): the same device is recognized even if its address changed */
     val peerId: String get() = MmNet.hex(peerHello.deviceId)
     val peerPlatform get() = peerHello.platform
     val peerIp: InetAddress = sock.inetAddress
@@ -110,43 +110,43 @@ class MmSession internal constructor(
     @Volatile var closeReason = ""; private set
     @Volatile var rttMs = -1; private set
     @Volatile var peerStats: MmStats? = null; private set
-    /** 对方（推理节点）最近一次发来的状态；没有 = 对方不是节点或旧版 */
+    /** Latest status sent by the peer (inference node); none = the peer is not a node or is an old version */
     @Volatile var peerVc: MmVcStat? = null; private set
     @Volatile var peerVcMs = 0L; private set
     @Volatile var lastRxMs = nowMs(); private set
-    /** 本端发音频走 UDP（true）还是 TCP */
+    /** Whether this end sends audio over UDP (true) or TCP */
     @Volatile var udpTx = false; private set
     @Volatile var txCodec = -1; private set
     @Volatile var rxCodec = -1; private set
-    /** 本端当前声明的意图（CAP_SEND / CAP_RECV）；可在会话中用 [updateIntent] 改（同一条会话双向） */
+    /** Intent this end currently declares (CAP_SEND / CAP_RECV); can be changed within a session via [updateIntent] (bidirectional on one session) */
     @Volatile var intent = cfg.intent; private set
-    /** 最近一帧收到的音频走的是 UDP（true）还是 TCP 内层 AUDIO（false） */
+    /** Whether the most recently received audio frame came over UDP (true) or the inner TCP AUDIO (false) */
     @Volatile var rxViaUdp = false; private set
-    /** TCP 发送队列积压时丢掉的旧音频帧数（链路卡住时不让延迟越积越大） */
+    /** Number of old audio frames dropped when the TCP send queue backs up (so latency doesn't keep growing when the link stalls) */
     @Volatile var tcpAudioDropped = 0L; private set
-    /** 当前心跳超时（毫秒）：max(5 s, 8 × 最近 30 s 最大 RTT)，音频走 TCP 时至少 10 s，最多 20 s */
+    /** Current heartbeat timeout (milliseconds): max(5 s, 8 × max RTT in the last 30 s), at least 10 s when audio goes over TCP, at most 20 s */
     @Volatile var heartbeatMs = HEARTBEAT_MS; private set
     @Volatile var udpProbesTx = 0L; private set
     @Volatile var udpProbesRx = 0L; private set
-    /** 这条连接所在的隧道（Tailscale / ZeroTier / EasyTier / VPN），空 = 局域网 / 公网直连（第 6 轮） */
+    /** The tunnel this connection is in (Tailscale / ZeroTier / EasyTier / VPN); empty = LAN / direct public connection (round 6) */
     val tunnel: String = testTunnel ?: runCatching { MmNet.tunnelOf(sock.inetAddress, sock.localAddress) }.getOrDefault("")
-    /** 本端声明了 CAP_PLAIN（用户允许 + 确实在隧道里） */
+    /** This end declared CAP_PLAIN (user allowed + really inside a tunnel) */
     val plainAllowed get() = cfg.plainInTunnel && tunnel.isNotEmpty()
-    /** 音频实际走明文：双方都声明 CAP_PLAIN */
+    /** Audio actually goes in plaintext: both sides declared CAP_PLAIN */
     val plain get() = plainAllowed && peerCaps?.let { it.flags and MmLink.CAP_PLAIN != 0 } == true
     val encrypted get() = !plain
-    /** 本端最近发出的一帧之后的样本位置（发送端 ts） */
+    /** Sample position after the most recent frame this end sent (sender ts) */
     val txPos get() = tsSamples
-    /** 最近交给 [MmSessionListener.onPcm] 那一帧的结束位置（对方发送端 ts；PLC 补的帧按 +10 ms 推算） */
+    /** End position of the frame most recently handed to [MmSessionListener.onPcm] (peer sender ts; PLC-filled frames are estimated at +10 ms) */
     @Volatile var rxPos = 0; private set
-    /** 每发出一帧回调（发送线程，[pos] = 这帧起始位置）：推理节点打点用，不要阻塞 */
+    /** Callback for each frame sent (sender thread, [pos] = start position of this frame): used by the inference node for timestamps, don't block */
     @Volatile var txHook: ((pos: Int, tMs: Long) -> Unit)? = null
-    /** 监听流（耳返）往返：本端发出 → 对方回传到达（毫秒，最近值）；没有 −1 */
+    /** Monitor stream (monitor) round trip: sent from this end → returned by the peer and arrived (milliseconds, latest value); -1 if none */
     @Volatile var monLatencyMs = -1; private set
     @Volatile var monFrames = 0L; private set
     @Volatile var monTxFrames = 0L; private set
 
-    // 统计
+    // Statistics
     @Volatile var txPackets = 0L; private set
     @Volatile var txBytes = 0L; private set
     @Volatile var rxPackets = 0L; private set
@@ -159,12 +159,12 @@ class MmSession internal constructor(
     val jitterMs get() = jitter.jitterMs
     val plcFrames get() = opusDec?.plcFrames ?: 0L
     val fecFrames get() = opusDec?.fecFrames ?: 0L
-    /** 由上层设置：本端接收缓冲（毫秒），随 STATS 回给发送端 */
+    /** Set by the upper layer: this end's receive buffer (milliseconds), sent back to the sender with STATS */
     @Volatile var localBufMs: () -> Int = { 0 }
 
     private val out: OutputStream = sock.getOutputStream()
     private val wLock = Any()
-    // TCP 发送队列：调用方（音频线程）只入队不阻塞，写线程负责写 socket；音频积压超过 TCP_AUDIO_Q 帧就丢最旧的音频
+    // TCP send queue: the caller (audio thread) only enqueues and never blocks, the writer thread writes the socket; if the audio backlog exceeds TCP_AUDIO_Q frames the oldest audio is dropped
     private class OutFrame(val b: ByteArray, val audio: Boolean)
     private val outQ = java.util.ArrayDeque<OutFrame>()
     private val qLock = Object()
@@ -186,14 +186,14 @@ class MmSession internal constructor(
     private val jitter = JitterMeter()
     private val rxLock = Any()
 
-    // UDP：客户端自己的 socket；服务端共用监听 socket（udpShared）
+    // UDP: the client has its own socket; the server shares the listening socket (udpShared)
     internal var udp: DatagramSocket? = null
     @Volatile internal var udpPeer: SocketAddress? = null
     @Volatile private var probeAcked = false
     private val startMs = nowMs()
-    /** 客户端：最近一次收到探测回应；服务端：最近一次收到探测 */
+    /** Client: last time a probe reply was received; server: last time a probe was received */
     @Volatile private var lastProbeRxMs = 0L
-    /** 服务端：UDP_OK 之后又收到的探测数（新版客户端会持续保活探测；老版本打通后就不再探测，不能据此判断 UDP 断了） */
+    /** Server: number of probes received after UDP_OK (new-version clients keep sending keep-alive probes; old versions stop probing once through, so UDP being down can't be inferred from that) */
     @Volatile private var probesAfterOk = 0
     @Volatile private var udpFallbackLogged = false
     @Volatile private var oversizeLogged = false
@@ -204,12 +204,12 @@ class MmSession internal constructor(
         if (isClient && !tcpOnly && clientUdp != null) { udp = clientUdp; udpPeer = serverUdpAddr; Thread({ clientUdpLoop(clientUdp) }, "mml-udp").apply { isDaemon = true }.start() }
         writer = Thread({ writeLoop() }, "mml-wr").apply { isDaemon = true; start() }
         sendCtrl(myCaps(intent).encode())
-        if (cfg.plainInTunnel) log(if (tunnel.isNotEmpty()) "连接在隧道里（$tunnel），本端允许音频不加密（等对方也允许）" else "连接不在 VPN 隧道里：不允许不加密，音频照常加密")
+        if (cfg.plainInTunnel) log(if (tunnel.isNotEmpty()) "Connection is inside a tunnel ($tunnel); this end allows unencrypted audio (waiting for the peer to allow it too)" else "Connection is not inside a VPN tunnel: unencrypted is not allowed, audio stays encrypted as usual")
         Thread({ readLoop() }, "mml-rd").apply { isDaemon = true }.start()
         Thread({ tick() }, "mml-tick").apply { isDaemon = true }.start()
     }
 
-    // ------------------------------------------------------------------ 控制
+    // ------------------------------------------------------------------ Control
 
     private fun sendCtrl(inner: ByteArray, audio: Boolean = false) {
         synchronized(wLock) {
@@ -226,7 +226,7 @@ class MmSession internal constructor(
         }
     }
 
-    /** 写线程：按入队顺序写 socket（SEALED 计数因此保持递增；被丢掉的音频帧只造成计数空洞，接收端滑动窗口接受） */
+    /** Writer thread: writes the socket in enqueue order (so the SEALED counter keeps increasing; dropped audio frames only leave gaps in the counter, which the receiver's sliding window accepts) */
     private fun writeLoop() {
         try {
             while (true) {
@@ -242,28 +242,28 @@ class MmSession internal constructor(
         }
     }
 
-    /** 会话中改本端意图（例：发送中打开了「接收」→ 同一条会话也收）；重发 CAPS。旧版对端收到第二个 CAPS 也只是更新能力 */
+    /** Change this end's intent within a session (e.g. "Receive" turned on while sending → the same session receives too); resends CAPS. An old-version peer receiving a second CAPS just updates its capabilities */
     fun updateIntent(newIntent: Int) {
         if (closed || newIntent == intent) return
         intent = newIntent
         runCatching { sendCtrl(myCaps(newIntent).encode()) }
-        log("本端意图改为：${intentText(newIntent)}")
+        log("This end's intent changed to: ${intentText(newIntent)}")
     }
 
-    /** 推理节点（第 5 轮）：给请求方发状态。对方是旧版时它会忽略这条消息 */
+    /** Inference node (round 5): send status to the requester. An old-version peer ignores this message */
     fun sendVc(st: MmVcStat) { if (!closed) runCatching { sendCtrl(st.encode()) } }
-    /** 推理节点延迟打点 / 回应（第 6 轮） */
+    /** Inference node latency timestamps / reply (round 6) */
     fun sendVcMark(m: MmVcMark) { if (!closed) runCatching { sendCtrl(m.encode()) } }
-    /** 请求方声纹门限参数（第 6 轮） */
+    /** Requester's voiceprint gate parameters (round 6) */
     fun sendVcVp(v: MmVcVp) { if (!closed) runCatching { sendCtrl(v.encode()) } }
 
-    /** 本端 CAPS：意图 + 编码能力 + 额外能力 + 允许不加密时 CAP_PLAIN */
+    /** This end's CAPS: intent + codec capabilities + extra capabilities + CAP_PLAIN when unencrypted is allowed */
     private fun myCaps(i: Int): MmCaps = cfg.capsFor(i).let { if (plainAllowed) it.copy(flags = it.flags or MmLink.CAP_PLAIN) else it }
 
-    /** 改发送编码（例：上层要固定 PCM / Opus）；对方不支持 Opus 时只能 PCM。返回实际生效的编码 */
+    /** Change the send codec (e.g. the upper layer wants to fix PCM / Opus); if the peer doesn't support Opus only PCM is possible. Returns the codec actually in effect */
     fun setTxCodec(codec: Int): Int {
         val c = if (codec == MmLink.CODEC_OPUS && peerCaps?.opus != false) MmLink.CODEC_OPUS else MmLink.CODEC_PCM16
-        if (c != txCodec) { txCodec = c; log("发送编码改为 ${if (c == MmLink.CODEC_OPUS) "Opus" else "PCM"}") }
+        if (c != txCodec) { txCodec = c; log("Send codec changed to ${if (c == MmLink.CODEC_OPUS) "Opus" else "PCM"}") }
         return c
     }
 
@@ -289,9 +289,9 @@ class MmSession internal constructor(
                 val c = MmCaps.decode(i); val wasPlain = plain; peerCaps = c
                 txCodec = MmCaps.pickCodec(myCaps(intent), c, cfg.followPeerCodec)
                 if (plain != wasPlain || (plainAllowed && peerCaps != null && !plain && !plainLogged)) { plainLogged = true
-                    log(if (plain) "双方都允许不加密：音频改走明文（隧道 $tunnel；握手与控制消息仍加密）" else "对方不允许不加密（或旧版），音频照常加密") }
-                log("对端能力：${intentText(c.flags)} 偏好=${if (c.preferCodec == MmLink.CODEC_OPUS) "Opus" else "PCM"}${if (c.prefRx) "（接收偏好）" else "（旧版）"}；" +
-                    "本端发送编码=${if (txCodec == MmLink.CODEC_OPUS) "Opus" else "PCM"}${if (cfg.followPeerCodec && c.prefRx) "（跟随接收方）" else ""}")
+                    log(if (plain) "Both sides allow unencrypted: audio now goes in plaintext (tunnel $tunnel; handshake and control messages are still encrypted)" else "Peer doesn't allow unencrypted (or is an old version), audio stays encrypted as usual") }
+                log("Peer capabilities: ${intentText(c.flags)} preference=${if (c.preferCodec == MmLink.CODEC_OPUS) "Opus" else "PCM"}${if (c.prefRx) " (receive preference)" else " (old version)"}; " +
+                    "this end's send codec=${if (txCodec == MmLink.CODEC_OPUS) "Opus" else "PCM"}${if (cfg.followPeerCodec && c.prefRx) " (follows receiver)" else ""}")
                 listener.onCaps(this, c)
             }
             MmLink.M_PING -> sendCtrl(BOut().u8(MmLink.M_PONG).u64(i.u64()).toBytes())
@@ -302,12 +302,12 @@ class MmSession internal constructor(
             MmLink.M_VC -> { val v = MmVcStat.decode(i); peerVc = v; peerVcMs = nowMs(); listener.onVc(this, v) }
             MmLink.M_VC_MARK -> listener.onVcMark(this, MmVcMark.decode(i))
             MmLink.M_VC_VP -> listener.onVcVp(this, MmVcVp.decode(i))
-            MmLink.M_UDP_OK -> { if (!isClient && udpPeer != null && !udpTx) { udpTx = true; probesAfterOk = 0; lastProbeRxMs = nowMs(); log("UDP 双向已通，音频改走 UDP") } }
-            else -> {}  // 未知消息忽略（向前兼容）
+            MmLink.M_UDP_OK -> { if (!isClient && udpPeer != null && !udpTx) { udpTx = true; probesAfterOk = 0; lastProbeRxMs = nowMs(); log("UDP is up in both directions, audio switches to UDP") } }
+            else -> {}  // unknown messages are ignored (forward compatible)
         }
     }
 
-    /** 每秒：ping、给发送方回 STATS、心跳检查、客户端 UDP 探测 */
+    /** Every second: ping, send STATS back to the sender, heartbeat check, client UDP probe */
     private fun tick() {
         var n = 0
         while (!closed) {
@@ -316,7 +316,7 @@ class MmSession internal constructor(
             if (isClient && !tcpOnly) clientProbeTick(n)
             if (!isClient && udpTx && probesAfterOk >= 2 && nowMs() - lastProbeRxMs > MmLink.UDP_DEAD_MS) {
                 udpTx = false; probesAfterOk = 0
-                log("UDP 路径 ${MmLink.UDP_DEAD_MS / 1000.0} 秒没有探测，音频改走 TCP（UDP 恢复后自动切回）")
+                log("UDP path had no probe for ${MmLink.UDP_DEAD_MS / 1000.0} s, audio switches to TCP (switches back automatically when UDP recovers)")
             }
             if (n % 4 != 0) continue
             runCatching {
@@ -334,7 +334,7 @@ class MmSession internal constructor(
 
     // ------------------------------------------------------------------ UDP
 
-    /** 心跳超时随链路自适应：偶发 RTT 尖峰（隧道重传）不断线，真断了最多 20 s 发现 */
+    /** Heartbeat timeout adapts to the link: an occasional RTT spike (tunnel retransmission) doesn't drop the connection; a real break is detected in at most 20 s */
     private fun adaptiveHeartbeat(): Long {
         val now = nowMs()
         val maxRtt = synchronized(rttHist) { while (rttHist.isNotEmpty() && now - rttHist.first().first > 30_000) rttHist.removeFirst(); rttHist.maxOfOrNull { it.second } ?: 0 }
@@ -343,8 +343,8 @@ class MmSession internal constructor(
     }
 
     /**
-     * 客户端探测节奏（每 250 ms 调一次）：未通时前 1.5 s 每 0.5 s 一次，之后每 2 s 一次（音频一直走 TCP，不中断）；
-     * 已通后每 1 s 保活一次，连续 UDP_DEAD_MS 收不到回应就切回 TCP，回应恢复后再切回 UDP（重发 UDP_OK）。
+     * Client probe cadence (called every 250 ms): while not up, once per 0.5 s for the first 1.5 s, then once per 2 s (audio keeps going over TCP, uninterrupted);
+     * once up, a keep-alive once per 1 s; if no reply arrives for UDP_DEAD_MS consecutively, switch back to TCP, and switch to UDP again once replies resume (resend UDP_OK).
      */
     private fun clientProbeTick(n: Int) {
         val now = nowMs()
@@ -356,7 +356,7 @@ class MmSession internal constructor(
             if (n % 4 == 0) sendProbe(false)
             if (udpTx && now - lastProbeRxMs > MmLink.UDP_DEAD_MS) {
                 udpTx = false
-                log("UDP 路径 ${MmLink.UDP_DEAD_MS / 1000.0} 秒没有回应（隧道切换 / NAT 映射过期？），音频改走 TCP")
+                log("UDP path had no reply for ${MmLink.UDP_DEAD_MS / 1000.0} s (tunnel switch / NAT mapping expired?), audio switches to TCP")
             }
         }
     }
@@ -364,19 +364,19 @@ class MmSession internal constructor(
     private fun sendProbe(ack: Boolean) {
         val u = udp ?: return; val a = udpPeer ?: return
         val d = synchronized(wLock) { MmWire.udpProbe(keys.txAudio, connId, udpPn++, ack, nowMs()) }
-        runCatching { u.send(DatagramPacket(d, d.size, a)); udpProbesTx++ }.onFailure { if (udpProbesTx == 0L) log("UDP 探测发送失败（$a）：${it.message}") }
+        runCatching { u.send(DatagramPacket(d, d.size, a)); udpProbesTx++ }.onFailure { if (udpProbesTx == 0L) log("UDP probe send failed ($a): ${it.message}") }
     }
 
     private fun clientUdpLoop(u: DatagramSocket) {
         val buf = ByteArray(2048); val dp = DatagramPacket(buf, buf.size)
         u.soTimeout = 1000
         while (!closed) {
-            try { dp.setData(buf); u.receive(dp) } catch (_: SocketTimeoutException) { continue } catch (t: Throwable) { if (!closed) log("UDP 接收出错：${t.message}"); break }
+            try { dp.setData(buf); u.receive(dp) } catch (_: SocketTimeoutException) { continue } catch (t: Throwable) { if (!closed) log("UDP receive error: ${t.message}"); break }
             onDatagram(buf, dp.length, dp.socketAddress)
         }
     }
 
-    /** 服务端分发器或客户端 UDP 线程调用 */
+    /** Called by the server dispatcher or the client UDP thread */
     internal fun onDatagram(d: ByteArray, len: Int, from: SocketAddress) {
         val h = MmWire.udpPeek(d, len) ?: return
         if (h.second != connId) { rxRejected++; return }
@@ -397,7 +397,7 @@ class MmSession internal constructor(
                 if (!isClient && h.first == MmLink.U_PROBE) {
                     val first = udpPeer == null; udpPeer = from; lastProbeRxMs = nowMs(); if (udpTx) probesAfterOk++
                     sendProbe(true)
-                    if (first) log("收到 UDP 探测 $from${if ((from as? InetSocketAddress)?.address != peerIp) "（来源与 TCP 对端 ${peerIp.hostAddress} 不同：隧道 / 代理把 TCP 换了源地址，按认证接受，回包发往 $from）" else ""}")
+                    if (first) log("Received UDP probe $from${if ((from as? InetSocketAddress)?.address != peerIp) " (source differs from the TCP peer ${peerIp.hostAddress}: a tunnel / proxy changed the TCP source address; accepted by authentication, reply goes to $from)" else ""}")
                 }
                 if (isClient && h.first == MmLink.U_PROBE_ACK) {
                     lastProbeRxMs = nowMs()
@@ -405,14 +405,14 @@ class MmSession internal constructor(
                         val again = probeAcked
                         probeAcked = true; udpTx = true
                         runCatching { sendCtrl(byteArrayOf(MmLink.M_UDP_OK.toByte())) }
-                        log(if (again) "UDP 恢复，音频切回 UDP" else "UDP 双向已通（${nowMs() - startMs} ms），音频走 UDP")
+                        log(if (again) "UDP recovered, audio switches back to UDP" else "UDP is up in both directions (${nowMs() - startMs} ms), audio goes over UDP")
                     }
                 }
             }
         }
     }
 
-    // ------------------------------------------------------------------ 收
+    // ------------------------------------------------------------------ Receive
 
     private fun onAudio(a: MmAudio) {
         synchronized(rxLock) {
@@ -435,14 +435,14 @@ class MmSession internal constructor(
         if (pcm.isNotEmpty()) listener.onPcm(this, pcm)
     }
 
-    // ------------------------------------------------------------------ 监听流（第 6 轮，耳返）
+    // ------------------------------------------------------------------ Monitor stream (round 6, monitor)
 
     private val monReorder = SeqReorder<MmAudio>()
     @Volatile private var monDec: MmOpusDecoder? = null
     private var monEnc: MmOpusEncoder? = null
     private var monSeq = 0
     private val monLock = Any()
-    /** 本端发出的帧：ts → 发出时刻（环形，约 5 s），算监听流往返 */
+    /** Frames sent by this end: ts → send time (ring, about 5 s), used to compute the monitor stream round trip */
     private val txTimes = LongArray(512)
     private val txTsAt = IntArray(512) { -1 }
 
@@ -458,12 +458,12 @@ class MmSession internal constructor(
         }) { _, _ -> }
     }
 
-    /** 对方请求了监听流（CAP_MON_REQ）：本端愿意且声明了 CAP_MON 时才回传 */
+    /** The peer requested the monitor stream (CAP_MON_REQ): returned only if this end is willing and declared CAP_MON */
     val peerWantsMonitor get() = peerCaps?.let { it.flags and MmLink.CAP_MON_REQ != 0 } == true && cfg.extraCaps and MmLink.CAP_MON != 0
 
     /**
-     * 回传一帧监听流（10 ms，48 kHz 单声道）：[originTs] = 这段声音在对方发送流里的位置（收到它时的 [rxPos] − 480）。
-     * 独立 seq、低码率 Opus（对方不支持 Opus 时 PCM），不受本端意图限制；对方没请求时什么都不做。
+     * Return one frame of the monitor stream (10 ms, 48 kHz mono): [originTs] = position of this sound in the peer's send stream ([rxPos] − 480 when it was received).
+     * Independent seq, low-bitrate Opus (PCM if the peer doesn't support Opus), not limited by this end's intent; does nothing when the peer hasn't requested it.
      */
     fun sendMonitor(pcm: ShortArray, originTs: Int) {
         if (closed || !peerWantsMonitor || pcm.size != MmLink.FRAME) return
@@ -476,20 +476,20 @@ class MmSession internal constructor(
         monTxFrames++
     }
 
-    /** 发一帧音频（UDP 已通走 UDP，否则 TCP；双方允许不加密时走明文） */
+    /** Send one audio frame (via UDP if UDP is up, otherwise TCP; plaintext when both sides allow unencrypted) */
     private fun sendAudio(a: MmAudio) {
         val u = udp; val dst = udpPeer
         val pl = plain
         if (udpTx && u != null && dst != null) {
             val d = synchronized(wLock) { if (pl) MmWire.udpAudioPlain(connId, udpPn++, a) else MmWire.udpAudio(keys.txAudio, connId, udpPn++, a) }
             if (d.size <= MmLink.MAX_UDP_DATAGRAM) { u.send(DatagramPacket(d, d.size, dst)); txBytes += d.size; return }
-            if (!oversizeLogged) { oversizeLogged = true; log("音频数据报 ${d.size} 字节超过 ${MmLink.MAX_UDP_DATAGRAM}（隧道 MTU 保护），这类帧改走 TCP") }
+            if (!oversizeLogged) { oversizeLogged = true; log("Audio datagram of ${d.size} bytes exceeds ${MmLink.MAX_UDP_DATAGRAM} (tunnel MTU protection), such frames go over TCP instead") }
         }
         if (pl) sendRaw(MmWire.tcpPlainAudio(a)) else sendCtrl(MmWire.tcpAudio(a), audio = true)
         txBytes += a.data.size + 40
     }
 
-    /** 明文 TCP 音频帧直接入发送队列（与 SEALED 帧同一队列、同一丢旧规则） */
+    /** Plaintext TCP audio frames go straight into the send queue (same queue as SEALED frames, same drop-oldest rule) */
     private fun sendRaw(f: ByteArray) {
         synchronized(qLock) {
             if (closed) return
@@ -499,14 +499,14 @@ class MmSession internal constructor(
         }
     }
 
-    // ------------------------------------------------------------------ 发
+    // ------------------------------------------------------------------ Send
 
-    /** 对端声明了想收（CAP_RECV）才真正发 */
+    /** Actually send only if the peer declared it wants to receive (CAP_RECV) */
     val peerWantsAudio get() = peerCaps?.wantsRecv == true
-    /** 对端声明会发（CAP_SEND）：同一条会话里会收到它的音频 */
+    /** The peer declared it will send (CAP_SEND): its audio will arrive within the same session */
     val peerSends get() = peerCaps?.sends == true
 
-    /** 追加 48 kHz 单声道 PCM（任意长度），凑满 10 ms 编码发出（本端意图里没有 CAP_SEND 时不发） */
+    /** Append 48 kHz mono PCM (any length), accumulated to 10 ms, encoded and sent (nothing is sent when this end's intent lacks CAP_SEND) */
     fun sendPcm(s: ShortArray, off: Int = 0, len: Int = s.size) {
         if (closed || !peerWantsAudio || intent and MmLink.CAP_SEND == 0) return
         var i = off; val end = off + len
@@ -545,31 +545,31 @@ class MmSession internal constructor(
         }
         closeReason = reason; closed = true
         synchronized(qLock) { qLock.notifyAll() }
-        // 等写线程把 BYE 写出去（最多 300 ms；写线程自己调用 close 时不等）
+        // Wait for the writer thread to write out the BYE (at most 300 ms; no waiting when the writer thread calls close itself)
         val w = writer
         if (sendBye && w != null && w !== Thread.currentThread()) runCatching { w.join(300) }
         runCatching { sock.close() }
         if (isClient) runCatching { udp?.close() }
-        log("会话结束：$reason")
+        log("Session ended: $reason")
         listener.onClosed(this, reason)
     }
 
     companion object {
-        /** 意图 / 能力位的中文说明（日志用）：发、收、为对方变声（节点）、请对方代为变声 */
+        /** Chinese description of intent / capability bits (for logs): send, receive, voice change for peer (node), ask peer to voice change on its behalf */
         fun intentText(f: Int): String = (if (f and MmLink.CAP_SEND != 0) "发" else "") + (if (f and MmLink.CAP_RECV != 0) "收" else "") +
             (if (f and MmLink.CAP_VC_NODE != 0) "+为对方变声" else "") + (if (f and MmLink.CAP_VC_REQ != 0) "+请对方代为变声" else "")
         const val HEARTBEAT_MS = 5000L
-        /** 单测钩子：强制把所有新会话当成在这个隧道里（null = 按地址判断） */
+        /** Test hook: force every new session to be treated as inside this tunnel (null = decide by address) */
         @Volatile var testTunnel: String? = null
-        /** TCP 发送队列里最多积压的音频帧（10 ms/帧）；更多时丢最旧的 */
+        /** Maximum audio frames backed up in the TCP send queue (10 ms/frame); the oldest are dropped beyond that */
         const val TCP_AUDIO_Q = 20
-        /** 心跳超时：max(5 s, 8 × 最近 30 s 最大 RTT)；音频走 TCP（隧道 / UDP 不通）时至少 10 s；上限 20 s */
+        /** Heartbeat timeout: max(5 s, 8 × max RTT in the last 30 s); at least 10 s when audio goes over TCP (tunnel / UDP unreachable); capped at 20 s */
         fun heartbeatFor(maxRttMs: Int, tcpAudio: Boolean): Long =
             maxOf(HEARTBEAT_MS, 8L * maxRttMs, if (tcpAudio) 10_000L else 0L).coerceAtMost(20_000L)
     }
 }
 
-/** 握手（双方共用）。成功返回会话；配对码错抛 MmLinkException(E_BAD_CODE) */
+/** Handshake (shared by both sides). Returns the session on success; throws MmLinkException(E_BAD_CODE) on a wrong pairing code */
 internal object MmHandshake {
     private val AAD = "MicMask Link v1".toByteArray()
 
@@ -595,7 +595,7 @@ internal object MmHandshake {
         val cb = expect(inp, MmLink.T_CONFIRM)
         if (!MmCrypto.ctEquals(cb, r.peerConfirm)) throw MmLinkException(MmLink.E_BAD_CODE, "对方确认值不对（配对码不一致或中间人）")
         val keys = MmKeys.derive(r.ke, my.nonce, peer.nonce, isClient = true)
-        log("握手成功 ${s.inetAddress.hostAddress}（本机 ${s.localAddress.hostAddress}）对方=${peer.name}（${peer.platform}，ID ${MmNet.hex(peer.deviceId).take(8)}）v$v")
+        log("Handshake succeeded ${s.inetAddress.hostAddress} (this device ${s.localAddress.hostAddress}) peer=${peer.name} (${peer.platform}, ID ${MmNet.hex(peer.deviceId).take(8)}) v$v")
         return MmSession(s, inp, true, keys, peer, peer.connId, v, cfg, tcpOnly, listener, log)
     }
 
@@ -614,17 +614,17 @@ internal object MmHandshake {
         if (!MmCrypto.ctEquals(ca, r.peerConfirm)) { runCatching { send(o, MmWire.error(MmLink.E_BAD_CODE, "配对码不对")) }; throw MmLinkException(MmLink.E_BAD_CODE, "配对码不对") }
         send(o, MmWire.frame(MmLink.T_CONFIRM, r.myConfirm))
         val keys = MmKeys.derive(r.ke, peer.nonce, my.nonce, isClient = false)
-        log("握手成功 ${s.inetAddress.hostAddress} → 本机 ${s.localAddress.hostAddress} 对方=${peer.name}（${peer.platform}，ID ${MmNet.hex(peer.deviceId).take(8)}）v$v")
+        log("Handshake succeeded ${s.inetAddress.hostAddress} → this device ${s.localAddress.hostAddress} peer=${peer.name} (${peer.platform}, ID ${MmNet.hex(peer.deviceId).take(8)}) v$v")
         return MmSession(s, inp, false, keys, peer, connId, v, cfg, false, listener, log)
     }
 }
 
-/** 客户端：连接监听方 */
+/** Client: connect to the listener */
 object MmLinkClient {
     /**
-     * 连接 + 握手。[tcpOnly] = USB（adb reverse 只转 TCP）时音频也走 TCP。
-     * 失败抛异常：协议层错误是 MmLinkException（code 区分版本/配对码/忙/协议），网络层错误是 MmConnectFail（kind 见 MmNet.F_*，message 是人话）。
-     * [timeoutMs] TCP 连接超时；[handshakeTimeoutMs] 连上后等对方握手回应的超时（隧道 / 中继首包可能要几秒）。
+     * Connect + handshake. [tcpOnly] = audio also goes over TCP when on USB (adb reverse forwards only TCP).
+     * Failure throws: protocol-layer errors are MmLinkException (code distinguishes version / pairing code / busy / protocol), network-layer errors are MmConnectFail (kind see MmNet.F_*, message is human-readable).
+     * [timeoutMs] TCP connect timeout; [handshakeTimeoutMs] timeout waiting for the peer's handshake reply after connecting (a tunnel / relay first packet may take several seconds).
      */
     fun connect(host: String, port: Int, cfg: MmLinkConfig, code: String, tcpOnly: Boolean, listener: MmSessionListener, log: (String) -> Unit = {}, timeoutMs: Int = 3000,
                 handshakeTimeoutMs: Int = 8000): MmSession {
@@ -638,7 +638,7 @@ object MmLinkClient {
             if (addr.isUnresolved) throw java.net.UnknownHostException(host)
             s.connect(addr, timeoutMs)
             stage = 1
-            log("TCP 已连上 ${addr.address.hostAddress}:$port（本机 ${s.localAddress.hostAddress}），开始握手")
+            log("TCP connected ${addr.address.hostAddress}:$port (this device ${s.localAddress.hostAddress}), starting handshake")
             s.soTimeout = handshakeTimeoutMs
             val noUdp = tcpOnly || (route != null && route.udpHost == null)
             val ses = MmHandshake.client(s, cfg, code, noUdp, listener, log)
@@ -647,15 +647,15 @@ object MmLinkClient {
             return ses
         } catch (t: Throwable) {
             runCatching { s.close() }
-            if (t is MmLinkException) { log("连接 $host:$port 失败（协议，错误码 ${t.code}）：${t.message}"); throw t }
+            if (t is MmLinkException) { log("Connection to $host:$port failed (protocol, error code ${t.code}): ${t.message}"); throw t }
             val kind = classify(t, stage)
             val msg = MmNet.failText(kind, host, port).let { if (kind == MmNet.F_OTHER) "$it：${t.message ?: t.javaClass.simpleName}" else it }
-            log("连接 $host:$port 失败（${if (stage == 0) "TCP 连接" else "握手"}阶段，${t.javaClass.simpleName}: ${t.message}）→ $msg")
+            log("Connection to $host:$port failed (${if (stage == 0) "TCP connect" else "handshake"} stage, ${t.javaClass.simpleName}: ${t.message}) → $msg")
             throw MmConnectFail(kind, stage, msg, t)
         }
     }
 
-    /** 把 java.net 异常归类成 MmNet.F_*（[stage] 0 = TCP 连接，1 = 握手） */
+    /** Classify java.net exceptions into MmNet.F_* ([stage] 0 = TCP connect, 1 = handshake) */
     fun classify(t: Throwable, stage: Int): Int {
         val m = (t.message ?: "").lowercase()
         return when {
@@ -673,8 +673,8 @@ object MmLinkClient {
 }
 
 /**
- * 服务端：监听 TCP/UDP 同一端口号，同一时间服务一条会话（新连接接管旧连接）。
- * 配对码连续错 5 次锁 60 秒（限制在线猜码）。
+ * Server: listens on the same port number for TCP/UDP, serves one session at a time (a new connection takes over the old one).
+ * Pairing code wrong 5 times in a row locks for 60 seconds (limits online code guessing).
  */
 class MmLinkServer(
     private val port: Int,
@@ -692,11 +692,11 @@ class MmLinkServer(
     private val rnd = java.security.SecureRandom()
     private var badCount = 0
     private var lockUntil = 0L
-    /** 单测钩子：丢弃所有收到的 UDP（模拟隧道 / 防火墙不放行 UDP） */
+    /** Test hook: drop all received UDP (simulates a tunnel / firewall that doesn't pass UDP) */
     @Volatile internal var testDropUdp = false
     val boundPort get() = ss?.localPort ?: port
 
-    /** 监听 0.0.0.0（IPv4 + IPv6 双栈，所有网卡：Wi-Fi、热点、USB、VPN / EasyTier / Tailscale / ZeroTier 虚拟网卡） */
+    /** Listen on 0.0.0.0 (IPv4 + IPv6 dual stack, all network interfaces: Wi-Fi, hotspot, USB, VPN / EasyTier / Tailscale / ZeroTier virtual adapters) */
     fun start() {
         val s = ServerSocket(); s.reuseAddress = true; s.bind(InetSocketAddress(port)); ss = s
         val u = try { DatagramSocket(null as SocketAddress?).also { it.reuseAddress = true; it.bind(InetSocketAddress(s.localPort)); runCatching { it.receiveBufferSize = 256 * 1024; it.sendBufferSize = 256 * 1024 } } }
@@ -705,7 +705,7 @@ class MmLinkServer(
         runCatching { TsBridge.current.takeIf { it.enabled }?.let { if (it.expose(s.localPort)) log("Tailscale 插件：端口 ${s.localPort} 已暴露到 tailnet") } }
         Thread({ acceptLoop(s) }, "mml-accept").apply { isDaemon = true }.start()
         Thread({ udpLoop(u) }, "mml-sudp").apply { isDaemon = true }.start()
-        log("监听 TCP/UDP ${s.localPort}（所有网卡）本机地址：${MmNet.localAddrs().joinToString { "${it.ip}（${it.iface}${if (it.vpn.isNotEmpty()) " " + it.vpn else ""}）" }.ifEmpty { "无" }}")
+        log("Listening on TCP/UDP ${s.localPort} (all interfaces) this device's addresses: ${MmNet.localAddrs().joinToString { "${it.ip} (${it.iface}${if (it.vpn.isNotEmpty()) " " + it.vpn else ""})" }.ifEmpty { "none" }}")
     }
 
     fun stop() {
@@ -718,7 +718,7 @@ class MmLinkServer(
 
     private fun acceptLoop(s: ServerSocket) {
         while (running) {
-            val c = try { s.accept() } catch (t: Throwable) { if (running) log("accept 失败：${t.message}"); break }
+            val c = try { s.accept() } catch (t: Throwable) { if (running) log("accept failed: ${t.message}"); break }
             Thread({ handle(c) }, "mml-hs").apply { isDaemon = true }.start()
         }
     }
@@ -729,19 +729,19 @@ class MmLinkServer(
             if (nowMs() < lockUntil) { runCatching { c.getOutputStream().write(MmWire.error(MmLink.E_BUSY, "配对码错误次数过多，请 1 分钟后再试")) }; c.close(); return }
             var cid: Int; do { cid = rnd.nextInt() } while (cid == 0 || byConn.containsKey(cid))
             val ses = try { MmHandshake.server(c, cfg, code(), cid, listenerFor(), log) } catch (e: MmLinkException) {
-                if (e.code == MmLink.E_BAD_CODE) synchronized(this) { if (++badCount >= 5) { lockUntil = nowMs() + 60_000; badCount = 0; log("配对码连续错误 5 次，锁定 60 秒") } }
+                if (e.code == MmLink.E_BAD_CODE) synchronized(this) { if (++badCount >= 5) { lockUntil = nowMs() + 60_000; badCount = 0; log("Pairing code wrong 5 times in a row, locked for 60 seconds") } }
                 throw e
             }
             synchronized(this) { badCount = 0 }
-            current?.let { log("新连接接管旧连接 ${it.peerName}"); it.close("被新连接接管") }
+            current?.let { log("New connection takes over the old one ${it.peerName}"); it.close("被新连接接管") }
             byConn[cid] = ses; current = ses
             ses.udp = us
             ses.start(null, null)
             onSession(ses)
-            // 会话结束后清理
+            // Clean up after the session ends
             Thread({ while (!ses.closed) try { Thread.sleep(500) } catch (_: InterruptedException) { break }; byConn.remove(cid); if (current === ses) current = null }, "mml-reap").apply { isDaemon = true }.start()
         } catch (t: Throwable) {
-            log("连接 ${c.inetAddress.hostAddress} 握手失败：${t.message ?: t.javaClass.simpleName}")
+            log("Connection ${c.inetAddress.hostAddress} handshake failed: ${t.message ?: t.javaClass.simpleName}")
             runCatching { c.close() }
         }
     }
@@ -754,11 +754,11 @@ class MmLinkServer(
                 if (testDropUdp) continue
                 val h = MmWire.udpPeek(buf, dp.length) ?: continue
                 val ses = byConn[h.second] ?: continue
-                // 2.1.1-alpha.13：不再要求来源 IP = TCP 对端。EasyTier / Tailscale userspace 等会代理 TCP（服务端看到的 TCP 来源变成本机或网关地址），
-                // UDP 却是原始来源，旧规则把它们全丢了，表现为「UDP 始终不通、全程走 TCP」。数据报本身有 connId + AES-GCM 认证 + 重放窗口，
-                // 认证不过的照样丢（rxRejected），回包发往最近一个认证通过的来源地址。
+                // 2.1.1-alpha.13: no longer require source IP = TCP peer. EasyTier / Tailscale userspace and the like proxy TCP (the server sees the TCP source as this device or the gateway address),
+                // while UDP keeps the original source, and the old rule dropped all of it, showing up as "UDP never works, everything goes over TCP". The datagram itself has connId + AES-GCM authentication + a replay window,
+                // anything failing authentication is dropped anyway (rxRejected), and replies go to the most recent source address that passed authentication.
                 ses.onDatagram(buf, dp.length, dp.socketAddress)
-            } catch (t: Throwable) { if (running) log("UDP 接收出错：${t.message}") }
+            } catch (t: Throwable) { if (running) log("UDP receive error: ${t.message}") }
         }
     }
 }

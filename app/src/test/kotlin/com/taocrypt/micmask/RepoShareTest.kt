@@ -19,9 +19,9 @@ class RepoShareTest {
         assertEquals(RepoShare.Parsed("Mine", u), RepoShare.parseShare(RepoShare.format("Mine", u, true)))
     }
     @Test fun parseLenient() {
-        // 前后有别的文字、半角冒号、多余空行、地址有全角符号
+        // other text before and after, half-width colon, extra blank lines, full-width symbols in the address
         assertEquals(RepoShare.Parsed("A", u), RepoShare.parseShare("看看这个\n  MicMask 模型仓库: A \n\n https：//cnb.cool/someone/voices \n"))
-        // 地址和标题同一行
+        // address and title on the same line
         assertEquals(RepoShare.Parsed("", u), RepoShare.parseShare("MicMask 模型仓库：$u"))
     }
     @Test fun parseNotShare() {
@@ -58,7 +58,7 @@ class RepoShareTest {
     }
     @Test fun clipFillExists() {
         assertEquals(Fill.Exists(u), RepoShare.clipFill(u, listOf(u)))
-        // 写法不同但清单地址相同（末尾斜杠）也算已添加
+        // written differently but with the same manifest address (trailing slash) also counts as already added
         assertEquals(Fill.Exists(u), RepoShare.clipFill(RepoShare.format("A", u), listOf("$u/")))
     }
 }

@@ -1,7 +1,7 @@
-# MicMask 模块原生部分（arm64-v8a，Android 10+）：Zygisk loader + 后端 + ShadowHook 辅助库。
-# 依赖先用 prepare_deps.py 下载到 third_party/（版本与 sha256 固定在 deps.lock.json）。
-# 编译：cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29
-# 结构参照 GlassMic（lm060719/glassmic-module，GPL-3.0）native/CMakeLists.txt。
+# Native part of the MicMask module (arm64-v8a, Android 10+): Zygisk loader + backend + ShadowHook helper library.
+# Dependencies are downloaded to third_party/ first with prepare_deps.py (versions and sha256 are pinned in deps.lock.json).
+# Build: cmake -S . -B build -DCMAKE_TOOLCHAIN_FILE=$NDK/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29
+# The structure follows GlassMic (lm060719/glassmic-module, GPL-3.0) native/CMakeLists.txt.
 cmake_minimum_required(VERSION 3.22)
 project(micmask_zygisk C CXX ASM)
 set(CMAKE_CXX_STANDARD 17)
@@ -35,7 +35,7 @@ target_link_libraries(micmask_loader log dl)
 add_library(micmask_zyg SHARED backend.cpp opensl.cpp)
 target_include_directories(micmask_zyg PRIVATE ${THIRD})
 target_compile_options(micmask_zyg PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
-# ShadowHook 挂 linker 时会 dlopen libshadowhook_nothing.so：backend.cpp 的包装按模块里的描述符加载
+# When ShadowHook hooks the linker it dlopens libshadowhook_nothing.so: the wrapper in backend.cpp loads it by the descriptor inside the module
 target_link_options(micmask_zyg PRIVATE -Wl,--exclude-libs,ALL -Wl,--wrap=dlopen)
 target_link_libraries(micmask_zyg shadowhook_embedded aaudio OpenSLES log)
 

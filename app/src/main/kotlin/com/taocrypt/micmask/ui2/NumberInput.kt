@@ -24,10 +24,10 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import kotlin.math.roundToInt
 
-/** 按 [step] 取整（0.1 / 0.5 …），避免 0.30000001 这类浮点尾巴 */
+/** Round to [step] (0.1 / 0.5 ...) to avoid float tails like 0.30000001 */
 internal fun snapTo(v: Float, step: Float): Float = ((v / step).roundToInt() * step).let { (it * 1000f).roundToInt() / 1000f }
 
-/** 半音 / dB 的显示：整数不带小数，否则 1 位（0.5 步长也是 1 位） */
+/** Display for semitones / dB: integers without decimals, otherwise 1 decimal (0.5 steps also use 1) */
 internal fun fmtSigned(v: Float): String {
     val r = (v * 10f).roundToInt() / 10f
     val s = if (r == r.roundToInt().toFloat()) r.roundToInt().toString() else "%.1f".format(r)
@@ -35,8 +35,8 @@ internal fun fmtSigned(v: Float): String {
 }
 
 /**
- * 点数值直接输入（第 6 轮）：音高、音调、文件变调、音量增益共用。输入按 [step] 取整并限制在 [min]..[max]；
- * 非法输入不关闭对话框，提示范围。
+ * Tap the value to type it in (round 6): shared by pitch, tone, file pitch shift and volume gain. Input is rounded to [step] and clamped to [min]..[max];
+ * invalid input keeps the dialog open and shows the range.
  */
 @Composable
 internal fun NumberInputDialog(title: String, unit: String, value: Float, min: Float, max: Float, step: Float, onDismiss: () -> Unit, onOk: (Float) -> Unit) {

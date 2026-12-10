@@ -15,20 +15,20 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * shell 侧诊断进程（uid 2000），由 App 通过 Shizuku.newProcess 用 app_process 拉起（与 MicMask 自启注入进程同一方式）：
+ * Shell-side diagnostic process (uid 2000), started by the app via Shizuku.newProcess using app_process (the same way as MicMask's auto-started injection process):
  *   CLASSPATH=<apk> app_process -Djava.class.path=<apk> /system/bin --nice-name=micmask-audiodiag \
- *       com.taocrypt.micmask.audiodiag.ShellDiag <目标uid> <本App包名> <轮次标签> <本App uid>
- * 结果逐行打到 stdout；"DESC|编号|分组｜说明" 与 "RESULT|编号|OK/PART/FAIL/TIMEOUT|说明" 行供 App 汇总。
+ *       com.taocrypt.micmask.audiodiag.ShellDiag <target uid> <this app package name> <round label> <this app uid>
+ * Results are printed line by line to stdout; the "DESC|id|group｜description" and "RESULT|id|OK/PART/FAIL/TIMEOUT|description" lines are for the app to aggregate.
  *
- * audiodiag-2 新增的 SH 身份、SRVR 式 mix、手建轨道的 setSystemUsage / 性能模式 / 紧凑缓冲变体，
- * 思路来自 SR-Voiceover-Roulette（https://github.com/assdazz/SR-Voiceover-Roulette--，MIT，
- * Copyright (c) 2026 ChiZhou (迟昼)），改写代码集中在 SrvrStyle.kt（文件头附 MIT 许可全文）。
+ * The SH identity, SRVR-style mix, and the hand-built track variants of setSystemUsage / performance mode / compact buffer newly added in audiodiag-2,
+ * are inspired by SR-Voiceover-Roulette (https://github.com/assdazz/SR-Voiceover-Roulette--, MIT,
+ * Copyright (c) 2026 ChiZhou (迟昼)); the rewritten code is concentrated in SrvrStyle.kt (the file header carries the full MIT license text).
  */
 object ShellDiag {
     private val out: (String) -> Unit = { synchronized(this) { println(it); System.out.flush() } }
-    /** PKG 身份：本包包上下文 + ShellContext（audiodiag-1 / MicMask 现用） */
+    /** PKG identity: this package's context + ShellContext (audiodiag-1 / currently used by MicMask) */
     private lateinit var ctxPkg: Context
-    /** SH 身份：SRVR 式 com.android.shell 包上下文 + ShellIdentityContext */
+    /** SH identity: SRVR-style com.android.shell package context + ShellIdentityContext */
     private lateinit var ctxSh: Context
     private var amPkg: AudioManager? = null
     private var amSh: AudioManager? = null
@@ -43,10 +43,10 @@ object ShellDiag {
         val label = args.getOrNull(2) ?: "常规"
         appUid = args.getOrNull(3)?.toIntOrNull() ?: -1
         Thread.setDefaultUncaughtExceptionHandler { _, e ->
-            out("shell 进程崩溃：\n" + stack(e)); out("RESULT|SHELL-CRASH|FAIL|${oneLine(e)}"); System.exit(3)
+            out("shell process crashed:\n" + stack(e)); out("RESULT|SHELL-CRASH|FAIL|${oneLine(e)}"); System.exit(3)
         }
-        out("== shell 进程（$label）uid=${Process.myUid()} pid=${Process.myPid()} 目标uid=$targetUid 本App uid=$appUid ==")
-        // app_process 默认不限制隐藏 API；保险起见再放开一次
+        out("== shell process ($label) uid=${Process.myUid()} pid=${Process.myPid()} target uid=$targetUid this app uid=$appUid ==")
+        // app_process does not restrict hidden APIs by default; open them up once more to be safe
         runCatching {
             val vm = Class.forName("dalvik.system.VMRuntime")
             val rt = vm.getMethod("getRuntime").invoke(null)
@@ -64,10 +64,10 @@ object ShellDiag {
             amPkg = newAm(ctxPkg)
             amSh = newAm(ctxSh)
         } catch (t: Throwable) {
-            out("拿不到系统 Context：\n" + stack(t)); out("RESULT|SHELL-CTX|FAIL|${oneLine(t)}"); System.exit(2)
+            out("cannot get the system Context:\n" + stack(t)); out("RESULT|SHELL-CTX|FAIL|${oneLine(t)}"); System.exit(2)
         }
         Thread({
-            try { runAll(targetUid) } catch (t: Throwable) { out("诊断线程异常：\n" + stack(t)) }
+            try { runAll(targetUid) } catch (t: Throwable) { out("diagnostic thread exception:\n" + stack(t)) }
             out("== shell 进程（$label）结束 ==")
             System.exit(0)
         }, "audiodiag").start()
@@ -81,7 +81,7 @@ object ShellDiag {
     private fun ctxOf(id: String) = if (id == "SH") ctxSh else ctxPkg
     private fun amOf(id: String) = if (id == "SH") amSh else amPkg
 
-    // ------------------------------------------------------------------ 测试项定义
+    // ------------------------------------------------------------------ test item definitions
 
     private class Fmt(val id: String, val name: String, val sr: Int, val mask: Int, val enc: Int)
     private val F48S = Fmt("48s16", "48k 立体声 16bit", 48000, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT)
@@ -106,8 +106,8 @@ object ShellDiag {
     )
 
     /**
-     * pol = AudioPolicy.Builder / AudioManager 用的身份；trk = AudioTrack.Builder.setContext 的身份（仅 BLDCTX）；
-     * sys = true 反射 setSystemUsage / false 公开 setUsage；perf = null 不设；compact = 紧凑缓冲，否则 minBuf
+     * pol = identity used by AudioPolicy.Builder / AudioManager; trk = identity of AudioTrack.Builder.setContext (BLDCTX only);
+     * sys = true reflects setSystemUsage / false uses the public setUsage; perf = null leaves it unset; compact = compact buffer, otherwise minBuf
      */
     private class Spec(
         val group: String, val path: String, val pol: String, val trk: String?, val mix: String,
@@ -132,89 +132,89 @@ object ShellDiag {
         val LL = AudioTrack.PERFORMANCE_MODE_LOW_LATENCY
         val NO = AudioTrack.PERFORMANCE_MODE_NONE
         val l = ArrayList<Spec>()
-        // createAudioTrackSource（兜底路径）：身份 × mix，48k 立体声
+        // createAudioTrackSource (fallback path): identity × mix, 48k stereo
         for (id in listOf("PKG", "SH")) for (m in listOf("UID", "PRE5", "SRVR")) l += Spec("A 系统接口", "SRC", id, null, m, false, null, false, F48S)
         l += Spec("A 系统接口", "SRC", "PKG", null, "TUID", false, null, false, F48S)
         l += Spec("A 系统接口", "SRC", "PKG", null, "TPRE5", false, null, false, F48S)
         for (f in listOf(F48M, F16M, F48F)) l += Spec("A 系统接口", "SRC", "SH", null, "SRVR", false, null, false, f)
-        // G1 SRVR 复刻：SH 身份（策略 + 轨道 Context），SRVR mix，紧凑缓冲
+        // G1 SRVR replica: SH identity (policy + track Context), SRVR mix, compact buffer
         for (sys in listOf(true, false)) for (p in listOf(LL, NO)) l += Spec("B SRVR 复刻", "BLDCTX", "SH", "SH", "SRVR", sys, p, true, F48S)
-        // G2 同上但用 PKG 身份
+        // G2 same as above but with the PKG identity
         for (sys in listOf(true, false)) for (p in listOf(LL, NO)) l += Spec("C PKG 身份", "BLDCTX", "PKG", "PKG", "SRVR", sys, p, true, F48S)
-        // G3 同上但 mix 用 UID 规则（MicMask 现用规则）
+        // G3 same as above but the mix uses the UID rule (the rule MicMask currently uses)
         for (sys in listOf(true, false)) for (p in listOf(LL, NO)) l += Spec("D UID 规则", "BLDCTX", "SH", "SH", "UID", sys, p, true, F48S)
-        // G4 交叉身份
+        // G4 crossed identities
         l += Spec("E 交叉身份", "BLDCTX", "SH", "PKG", "SRVR", true, LL, true, F48S)
         l += Spec("E 交叉身份", "BLDCTX", "PKG", "SH", "SRVR", true, LL, true, F48S)
-        // G5 建轨道路径
+        // G5 track creation path
         l += Spec("F 建轨路径", "CTOR", "SH", null, "SRVR", true, null, true, F48S)
         l += Spec("F 建轨路径", "CTOR", "SH", null, "SRVR", false, null, true, F48S)
         l += Spec("F 建轨路径", "BLD", "SH", null, "SRVR", true, LL, true, F48S)
         l += Spec("F 建轨路径", "BLD", "SH", null, "SRVR", true, NO, true, F48S)
-        // G6 缓冲 / 性能模式
+        // G6 buffer / performance mode
         l += Spec("G 缓冲/性能", "BLDCTX", "SH", "SH", "SRVR", true, LL, false, F48S)
         l += Spec("G 缓冲/性能", "BLDCTX", "SH", "SH", "SRVR", true, NO, false, F48S)
         l += Spec("G 缓冲/性能", "BLDCTX", "SH", "SH", "SRVR", true, null, true, F48S)
-        // G7 格式
+        // G7 format
         for (f in listOf(F48M, F48IM, F16M, F48F)) l += Spec("H 格式", "BLDCTX", "SH", "SH", "SRVR", true, LL, true, f)
-        // G8 audiodiag-1 的 MAN 项（PKG 身份 + UID 规则 + minBuf + 不设性能模式），修 usage 后与 setUsage 对照
+        // G8 the MAN items of audiodiag-1 (PKG identity + UID rule + minBuf + no performance mode), compared against setUsage after fixing usage
         for (p in listOf("CTOR", "BLD", "BLDCTX")) for (sys in listOf(true, false))
             l += Spec("I 旧版对照", p, "PKG", if (p == "BLDCTX") "PKG" else null, "UID", sys, null, false, F48S)
         return l
     }
 
-    // ------------------------------------------------------------------ 总流程
+    // ------------------------------------------------------------------ overall flow
 
     private fun runAll(targetUid: Int) {
         shellHeader()
-        // 0) usage 对照：只建 AudioAttributes，看 setSystemUsage / setUsage 哪个被拒
+        // 0) usage comparison: build only AudioAttributes and see which of setSystemUsage / setUsage is rejected
         runItem("ATTR-SYS", "0 usage 对照", "只建 AudioAttributes：反射 setSystemUsage(USAGE_VIRTUAL_SOURCE) + addTag") {
             val a = SrvrStyle.injectionAttributes("addr=diag-probe", true); Res("OK", SrvrStyle.describeAttrs(a))
         }
         runItem("ATTR-USG", "0 usage 对照", "只建 AudioAttributes：公开 setUsage(USAGE_VIRTUAL_SOURCE) + addTag") {
             val a = SrvrStyle.injectionAttributes("addr=diag-probe", false); Res("OK", SrvrStyle.describeAttrs(a))
         }
-        // 1) 对照：shell 里普通 USAGE_MEDIA 播放轨道
+        // 1) baseline: an ordinary USAGE_MEDIA playback track in the shell
         runItem("S-MEDIA", "1 对照", "shell 普通 USAGE_MEDIA AudioTrack（Builder，不设 Context）") { mediaTrack(null) }
         runItem("S-MEDIA-PKG", "1 对照", "shell 普通 USAGE_MEDIA AudioTrack（Builder + setContext(PKG 身份)）") { mediaTrack(ctxPkg) }
         runItem("S-MEDIA-SH", "1 对照", "shell 普通 USAGE_MEDIA AudioTrack（Builder + setContext(SH 身份)）") { mediaTrack(ctxSh) }
-        // 2) 注入轨道各组合
+        // 2) injection track combinations
         for (s in specs()) runItem(s.id, s.group, title(s)) { policyTrack(s, targetUid) }
     }
 
     private fun shellHeader() {
-        out("-- shell 环境 --")
-        out("Build：${Build.MANUFACTURER} ${Build.MODEL}（${Build.DEVICE}）Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}")
+        out("-- shell environment --")
+        out("Build: ${Build.MANUFACTURER} ${Build.MODEL} (${Build.DEVICE}) Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}")
         for (k in listOf("ro.product.model", "ro.product.marketname", "ro.soc.manufacturer", "ro.soc.model", "ro.board.platform",
             "ro.build.version.release", "ro.build.version.sdk", "ro.build.fingerprint", "ro.build.display.id",
             "ro.build.version.ota", "ro.build.version.oplusrom", "ro.build.version.security_patch")) {
             out("  $k = ${sh("getprop $k").joinToString(" ").trim()}")
         }
-        out("myAttributionSource()：" + runCatching { AttributionSource::class.java.getMethod("myAttributionSource").invoke(null).toString() }.getOrElse { "取不到：${oneLine(it)}" })
-        out("PKG 身份 AttributionSource：" + runCatching { ctxPkg.attributionSource.toString() }.getOrElse { "取不到：${oneLine(it)}" })
-        out("SH 身份基底：$shBaseNote")
-        out("SH 身份 AttributionSource：" + runCatching { ctxSh.attributionSource.toString() }.getOrElse { "取不到：${oneLine(it)}" })
-        out("权限检查（Context.checkPermission，pid/uid=当前进程，PKG 身份）：")
+        out("myAttributionSource(): " + runCatching { AttributionSource::class.java.getMethod("myAttributionSource").invoke(null).toString() }.getOrElse { "取不到：${oneLine(it)}" })
+        out("PKG identity AttributionSource: " + runCatching { ctxPkg.attributionSource.toString() }.getOrElse { "取不到：${oneLine(it)}" })
+        out("SH identity base: $shBaseNote")
+        out("SH identity AttributionSource: " + runCatching { ctxSh.attributionSource.toString() }.getOrElse { "取不到：${oneLine(it)}" })
+        out("Permission check (Context.checkPermission, pid/uid = current process, PKG identity):")
         for (p in listOf("MODIFY_AUDIO_ROUTING", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_SETTINGS", "RECORD_AUDIO", "MODIFY_PHONE_STATE")) {
             val r = runCatching { ctxPkg.checkPermission("android.permission.$p", Process.myPid(), Process.myUid()) }.getOrDefault(-99)
-            out("  $p = ${if (r == 0) "已授予" else "未授予($r)"}")
+            out("  $p = ${if (r == 0) "granted" else "not granted($r)"}")
         }
-        out("AudioManager：PKG=${amPkg?.javaClass?.name ?: "null"} SH=${amSh?.javaClass?.name ?: "null"}")
-        out("AudioAttributes.Builder.setSystemUsage：" + (runCatching { AudioAttributes.Builder::class.java.getMethod("setSystemUsage", Integer.TYPE); "存在" }.getOrElse { "不存在（${oneLine(it)}）" }))
-        out("AudioMixingRule.Builder.excludeMixRule：" + (runCatching { Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder").getMethod("excludeMixRule", Integer.TYPE, Any::class.java); "存在" }.getOrElse { "不存在（${oneLine(it)}）" }))
-        out("-- 音频加固（hardening）相关 --")
-        out("cmd audio help 中的 hardening：")
+        out("AudioManager: PKG=${amPkg?.javaClass?.name ?: "null"} SH=${amSh?.javaClass?.name ?: "null"}")
+        out("AudioAttributes.Builder.setSystemUsage: " + (runCatching { AudioAttributes.Builder::class.java.getMethod("setSystemUsage", Integer.TYPE); "存在" }.getOrElse { "不存在（${oneLine(it)}）" }))
+        out("AudioMixingRule.Builder.excludeMixRule: " + (runCatching { Class.forName("android.media.audiopolicy.AudioMixingRule\$Builder").getMethod("excludeMixRule", Integer.TYPE, Any::class.java); "存在" }.getOrElse { "不存在（${oneLine(it)}）" }))
+        out("-- audio hardening related --")
+        out("hardening in cmd audio help:")
         sh("cmd audio help 2>&1 | grep -i -E 'harden' | head -n 10").ifEmpty { listOf("（无匹配）") }.forEach { out("  $it") }
-        out("dumpsys audio 中的 hardening：")
+        out("hardening in dumpsys audio:")
         sh("dumpsys audio 2>&1 | grep -i -E 'harden' | head -n 30").ifEmpty { listOf("（无匹配）") }.forEach { out("  $it") }
     }
 
-    // ------------------------------------------------------------------ 单项执行
+    // ------------------------------------------------------------------ single item execution
 
     private class Fail(msg: String, cause: Throwable? = null) : Exception(msg, cause)
     private class Res(val status: String, val text: String)
 
-    /** 每项单独线程跑，15 秒没回就记超时继续（防止某次 binder 调用卡死整个诊断） */
+    /** Each item runs in its own thread; if there is no reply in 15 s it is recorded as a timeout and we move on (prevents one stuck binder call from hanging the whole diagnosis) */
     private fun runItem(id: String, group: String, title: String, body: (MutableList<String>) -> Res) {
         out("")
         out("DESC|$id|$group｜$title")
@@ -232,28 +232,28 @@ object ShellDiag {
         synchronized(lines) { lines.forEach { out("  $it") } }
         when {
             t.isAlive -> {
-                out("  结果：超时（15 秒无返回，线程仍卡住）")
-                out("RESULT|$id|TIMEOUT|15 秒无返回")
+                out("  result: timeout (no return in 15 s, thread still stuck)")
+                out("RESULT|$id|TIMEOUT|no return in 15 s")
                 dumpLogcat(start)
             }
             err != null -> {
                 val e = err!!
-                out("  结果：失败")
-                out("  异常全文：")
+                out("  result: failed")
+                out("  full exception:")
                 stack(e).lines().forEach { out("    $it") }
                 out("RESULT|$id|FAIL|${oneLine(e)}")
                 dumpLogcat(start)
             }
             else -> {
                 val r = result!!
-                out("  结果：${if (r.status == "OK") "成功" else "部分成功"}｜${r.text}")
+                out("  result: ${if (r.status == "OK") "success" else "partial success"}｜${r.text}")
                 out("RESULT|$id|${r.status}|${r.text.replace('|', '/')}")
                 if (r.status != "OK") dumpLogcat(start)
             }
         }
     }
 
-    // ------------------------------------------------------------------ 测试体
+    // ------------------------------------------------------------------ test bodies
 
     private fun mediaTrack(c: Context?): Res {
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_MUSIC).build()
@@ -264,7 +264,7 @@ object ShellDiag {
         return exercise(b.build(), AudioFormat.ENCODING_PCM_16BIT, 2)
     }
 
-    /** 建规则 → 建 mix(LOOP_BACK) → 用 pol 身份注册策略 → 按 path 建注入轨道 → 播放/写 20ms 静音 → 释放 → 注销策略 */
+    /** Build rule → build mix (LOOP_BACK) → register the policy with the pol identity → build the injection track per path → play / write 20 ms of silence → release → unregister the policy */
     private fun policyTrack(s: Spec, targetUid: Int): Res {
         val I = Integer.TYPE
         val ruleCls = Class.forName("android.media.audiopolicy.AudioMixingRule")
@@ -275,7 +275,7 @@ object ShellDiag {
         val polB = Class.forName("android.media.audiopolicy.AudioPolicy\$Builder")
         val log = currentLines()
 
-        // ---- 规则
+        // ---- rule
         val rb = ruleB.getConstructor().newInstance()
         val addMixRule = ruleB.getMethod("addMixRule", I, Any::class.java)
         if (s.mix.startsWith("T")) {
@@ -325,7 +325,7 @@ object ShellDiag {
         val mixFmt = runCatching { mixCls.getMethod("getFormat").invoke(mix) as AudioFormat? }.getOrNull() ?: fmt
         log.add("mix：mixType=$mixType targetMixRole=$mixRole getFormat()=$mixFmt")
 
-        // ---- 策略（pol 身份）
+        // ---- policy (pol identity)
         val pctx = ctxOf(s.pol)
         val pb = polB.getConstructor(Context::class.java).newInstance(pctx)
         polB.getMethod("addMix", mixCls).invoke(pb, mix)
@@ -377,8 +377,8 @@ object ShellDiag {
     }
 
     /**
-     * 记录 track state；已初始化就 play + 写 20ms 静音，记 playState / 写入返回值 / 路由，然后释放。
-     * OK = 初始化成功 且 write 返回 >0 且 playState=PLAYING；初始化成功但写入/播放异常记 PART。
+     * Records the track state; if initialized, play + write 20 ms of silence, record playState / write return value / routing, then release.
+     * OK = initialization succeeded and write returned >0 and playState=PLAYING; initialization succeeded but write/playback abnormal is recorded as PART.
      */
     private fun exercise(t: AudioTrack, enc: Int, ch: Int): Res {
         val log = currentLines()
@@ -409,22 +409,22 @@ object ShellDiag {
         m.invoke(b, c)
     }
 
-    // 当前测试项的附加行（每项一个线程，用 ThreadLocal 传）
+    // Extra lines of the current test item (one thread per item, passed via ThreadLocal)
     private val tl = ThreadLocal<MutableList<String>>()
     private fun currentLines(): MutableList<String> = tl.get() ?: ArrayList<String>().also { tl.set(it) }
 
-    // ------------------------------------------------------------------ logcat / shell 工具
+    // ------------------------------------------------------------------ logcat / shell tools
 
     private fun logTime(): String = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US).format(Date(System.currentTimeMillis() - 500))
 
-    /** 本项开始后的相关 logcat 行；时间窗内没有就退回最后 30 行相关日志 */
+    /** Relevant logcat lines after this item started; if none in the time window, fall back to the last 30 relevant log lines */
     private fun dumpLogcat(start: String) {
         Thread.sleep(300)
         val all = sh("logcat -d -v threadtime -t 2000").filter { logRe.containsMatchIn(it) }
         val win = all.filter { it.length >= 18 && it.substring(0, 18) >= start }
         val pick = if (win.isNotEmpty()) win.takeLast(80) else all.takeLast(30)
-        out("  相关 logcat（${if (win.isNotEmpty()) "本项开始后 ${win.size} 行，显示最后 ${pick.size} 行" else "本项时间窗内无匹配，显示最近 ${pick.size} 行"}）：")
-        if (pick.isEmpty()) out("    （无匹配行；若全为空，可能 logcat 读不到）")
+        out("  relevant logcat (${if (win.isNotEmpty()) "${win.size} lines since this item started, showing the last ${pick.size}" else "no match in this item's time window, showing the latest ${pick.size}"}):")
+        if (pick.isEmpty()) out("    (no matching lines; if all empty, logcat may be unreadable)")
         pick.forEach { out("    $it") }
     }
 
@@ -442,7 +442,7 @@ object ShellDiag {
 
     private fun oneLine(e: Throwable): String = "${e.javaClass.name}: ${e.message ?: ""}".replace('\n', ' ').replace('|', '/')
 
-    /** 包名伪装成 com.android.shell，和 uid 2000 对得上（同 MicMask InjectorService.ShellContext） */
+    /** The package name is disguised as com.android.shell to match uid 2000 (same as MicMask InjectorService.ShellContext) */
     private class ShellContext(base: Context) : ContextWrapper(base) {
         private val isShell = Process.myUid() == 2000
         override fun getPackageName(): String = if (isShell) "com.android.shell" else super.getPackageName()

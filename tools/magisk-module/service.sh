@@ -1,19 +1,19 @@
 #!/system/bin/sh
-# MicMask 模块 service（late_start，管理器不等它结束；所有循环都在后台子 shell 里，本脚本立即返回）：
-#   1. 开机看门狗：开机完成前 system_server 或 zygote 重启 ≥ 3 次 → 主动重启手机（1 小时内最多 2 次），
-#      下次开机由 post-fs-data.sh 判为失败并自动降级（降级动作只在 post-fs-data 里做，两处逻辑不会不一致）
-#   2. 阶段时间戳 + 心跳（post-fs-data 据此判断上一次开机卡没卡）；收走 Zygisk 阶段标记 /dev/micmask/zyg
-#   3. 开机完成 + 稳定 120 s 后把诊断交给 App（diag-export.sh）
-#   4. 原有：白名单从 /dev/micmask 同步到 /data/adb/micmask（重启后还原）与模块目录（loader 的回退副本）
+# MicMask module service (late_start; the manager does not wait for it to finish; all loops run in background subshells and this script returns immediately):
+#   1. Boot watchdog: if system_server or zygote restarts ≥ 3 times before boot completes -> reboot the phone proactively (at most 2 times within 1 hour),
+#      the next boot is judged a failure by post-fs-data.sh and downgraded automatically (the downgrade is done only in post-fs-data, so the two places cannot become inconsistent)
+#   2. Stage timestamps + heartbeat (post-fs-data uses them to tell whether the previous boot got stuck); collect the Zygisk stage marker /dev/micmask/zyg
+#   3. After boot completes + 120 s of stability, hand the diagnostics to the App (diag-export.sh)
+#   4. Original: sync the whitelist from /dev/micmask to /data/adb/micmask (restored after a reboot) and to the module directory (the loader's fallback copy)
 MODDIR=${0%/*}
 R=${MM_ROOT:-}
 PKG=com.taocrypt.micmask
 P=$R/data/adb/micmask
 G=$P/diag
 D=$R/dev/micmask
-WATCH_MAX=600       # 看门狗最多盯 600 s；之后只标记 watchdog_timeout，不主动重启（可能只是首次开机 dexopt 慢）
-RESTART_LIMIT=3     # 开机完成前 system_server 或 zygote 重启（pid 变化，不含第一次出现）≥ 3 次 → 判定软循环
-MAX_RESCUE_REBOOT=2 # 看门狗 1 小时内最多主动重启 2 次，防止自救本身变成循环
+WATCH_MAX=600       # the watchdog watches for 600 s at most; after that it only sets watchdog_timeout and does not reboot proactively (it may just be a slow first-boot dexopt)
+RESTART_LIMIT=3     # system_server or zygote restarts before boot completes (pid changes, not counting the first appearance) ≥ 3 times -> judged a soft loop
+MAX_RESCUE_REBOOT=2 # the watchdog reboots proactively at most 2 times within 1 hour, so the self-rescue itself cannot become a loop
 POLL=${MM_POLL:-3}
 
 now() { date +%s; }
@@ -21,7 +21,7 @@ up() { cut -d' ' -f1 $R/proc/uptime 2>/dev/null | cut -d. -f1; }
 mark() { echo "$(now) $(up) $*" >> $G/cur/stages 2>/dev/null; }
 kv() { sed -n "s/^$1=//p" $G/state 2>/dev/null | head -n 1; }
 num() { case "$1" in ''|*[!0-9]*) echo 0 ;; *) echo "$1" ;; esac; }
-setkv() { # setkv key value：改 state 里的一行
+setkv() { # setkv key value: change one line in state
   if grep -q "^$1=" $G/state 2>/dev/null; then sed -i "s|^$1=.*|$1=$2|" $G/state; else echo "$1=$2" >> $G/state; fi
 }
 gp() { if [ -n "$R" ]; then cat "$R/prop/$1" 2>/dev/null; else getprop "$1" 2>/dev/null; fi; }
@@ -31,7 +31,7 @@ do_reboot() { if [ -n "$R" ]; then echo reboot > $R/REBOOTED; else /system/bin/r
 mkdir -p $P $G/cur
 mark svc_begin
 
-# ---------------------------------------------------------------- 1. 开机看门狗 + 心跳（后台）
+# ---------------------------------------------------------------- 1. Boot watchdog + heartbeat (background)
 (
   zy=; ss=; zyn=0; ssn=0; t0=$(up)
   while [ "$(gp sys.boot_completed)" != 1 ]; do
@@ -44,7 +44,7 @@ mark svc_begin
       if [ -n "$ss" ]; then ssn=$((ssn + 1)); mark ss_restart $s n=$ssn; else mark ss_first $s; fi; ss=$s
     fi
     echo "$(now) $(up)" > $G/cur/hb
-    # Zygisk 阶段标记（loader 写在 /dev/micmask/zyg）随时收走，崩了也留得下
+    # Collect the Zygisk stage marker (the loader writes it to /dev/micmask/zyg) at any time, so it survives a crash
     [ -s $D/zyg ] && cp -f $D/zyg $G/cur/zyg.txt 2>/dev/null
     el=$(( $(up) - t0 ))
     if [ $ssn -ge $RESTART_LIMIT ] || [ $zyn -ge $RESTART_LIMIT ]; then
@@ -54,7 +54,7 @@ mark svc_begin
       NR=$(num "$(kv watchdog_reboots)")
       [ $(( $(now) - LASTR )) -gt 3600 ] && NR=0
       if [ ! -f $G/norescue ] && [ "$MODE" != hard ] && [ $NR -lt $MAX_RESCUE_REBOOT ]; then
-        # 本次开机已不可能完成：记下标记后立刻重启，下次 post-fs-data 看到 watchdog_reboot 就判为失败并降级
+        # This boot can no longer complete: reboot immediately after recording the marker; next time post-fs-data sees watchdog_reboot it judges a failure and downgrades
         setkv watchdog_reboots $((NR + 1)); setkv last_watchdog_reboot $(now)
         mark watchdog_reboot n=$((NR + 1))
         sync; sleep 1; sync
@@ -68,21 +68,21 @@ mark svc_begin
     sleep $POLL
   done
 
-  # 等到 boot_completed（看门狗 break 后仍可能稍后完成），期间继续写心跳
+  # Wait for boot_completed (it may still complete later after the watchdog breaks out), writing the heartbeat meanwhile
   until [ "$(gp sys.boot_completed)" = 1 ]; do echo "$(now) $(up)" > $G/cur/hb; sleep 5; done
   mark boot_completed boot_reason=$(gp sys.boot.reason)
   setkv fail 0
-  # 再活 120 s 才算「稳定」（开机后 SystemUI 等崩溃循环由 RescueParty 处理；这里只记，不自救）
+  # Only after another 120 s alive does it count as "stable" (crash loops of SystemUI etc. after boot are handled by RescueParty; here we only record, no self-rescue)
   [ -n "$R" ] || sleep 120
   mark stable
   [ -s $D/zyg ] && cp -f $D/zyg $G/cur/zyg.txt 2>/dev/null
-  # 用户解锁后把诊断交给 App（DE 存储不需要解锁，等一下是为了让 App 目录与 packages.list 都已就绪）
+  # Hand the diagnostics to the App after the user unlocks (DE storage does not need an unlock; the wait is so that the App directory and packages.list are both ready)
   i=0; while [ -z "$R" ] && [ "$(gp sys.user.0.ce_available)" != true ] && [ $i -lt 120 ]; do sleep 5; i=$((i + 1)); done
   [ -f $MODDIR/diag-export.sh ] && sh $MODDIR/diag-export.sh >/dev/null 2>&1
 ) </dev/null >/dev/null 2>&1 &
 [ -n "$MM_SYNC" ] && wait
 
-# ---------------------------------------------------------------- 2. 原有：白名单同步（软禁用时也照跑，App 改的白名单不丢）
+# ---------------------------------------------------------------- 2. Original: whitelist sync (it also runs during soft disable, so whitelist changes made by the App are not lost)
 if [ -z "$R" ]; then
   (
     while true; do

@@ -1,5 +1,5 @@
-# qnntest-8：从 pthkit 的 v2_40k L35/L55 模板按常量线性外推出 L35/L30/L25 流式合成器，填重复的小随机权重（只计时，不含任何音色），再做 QDQ 量化。
-# 用法：先解压 app/src/main/assets/pthkit.zip 的 v2_40k_* 到 /tmp/kit，再 python3 tier_synth_gen.py 35 30 25；产物拷到 qnntest/src/main/assets/tier/synth_L{L}_qdq.onnx（不进仓库）
+# qnntest-8: linearly extrapolate L35/L30/L25 streaming synthesizers by a constant from the pthkit v2_40k L35/L55 templates, fill them with repeated small random weights (timing only, no voice at all), then QDQ-quantize.
+# Usage: first extract v2_40k_* from app/src/main/assets/pthkit.zip into /tmp/kit, then run python3 tier_synth_gen.py 35 30 25; copy the products to qnntest/src/main/assets/tier/synth_L{L}_qdq.onnx (not committed to the repo)
 import onnx, numpy as np, sys
 from onnx import numpy_helper as nh
 K='/tmp/kit/v2_40k'

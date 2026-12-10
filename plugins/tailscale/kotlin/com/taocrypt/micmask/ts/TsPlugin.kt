@@ -182,6 +182,7 @@ object TsPlugin {
     }
 
     private fun open(u: String): HttpURLConnection {
+        if (com.taocrypt.micmask.Offline.BUILD) com.taocrypt.micmask.Offline.deny()
         var url: URL = URI(u).toURL()
         repeat(6) {
             val c = (url.openConnection() as HttpURLConnection).apply {

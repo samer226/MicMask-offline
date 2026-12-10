@@ -7,20 +7,20 @@ import android.os.IBinder
 import android.os.Looper
 
 /**
- * 不经 Shizuku UserService，自己用 app_process 以 shell 身份起注入服务进程。
- * 1.15~1.18 日志：vivo 上 App 重启后 Shizuku 建了服务记录却不拉起进程，只能重启 Shizuku。
- * 这里由 Shizuku.newProcess 跑：
+ * Without the Shizuku UserService, starts the injection service process itself via app_process with shell identity.
+ * 1.15~1.18 log: on vivo, after an app restart Shizuku created the service record but never started the process, and only restarting Shizuku helped.
+ * Run here by Shizuku.newProcess:
  *   app_process -Djava.class.path=<apk> /system/bin --nice-name=<pkg>:injector com.taocrypt.micmask.inject.ShellMain <pkg>
- * 起来后把 binder 通过 App 的 ShellBinderProvider 交回去；App 进程死了这边也退出。
+ * Once up, it hands the binder back through the app's ShellBinderProvider; it also exits when the app process dies.
  */
 object ShellMain {
     @JvmStatic
     fun main(args: Array<String>) {
         val pkg = args.getOrNull(0) ?: "com.taocrypt.micmask"
         println("ShellMain start uid=${android.os.Process.myUid()} pid=${android.os.Process.myPid()} pkg=$pkg")
-        // exitstuck：崩溃 / App 死亡都先让服务注销注入、还原，再 SIGKILL（不用 System.exit：atexit / 静态析构可能卡在 ORT 线程池里，进程半死、注入还在）
-        Thread.setDefaultUncaughtExceptionHandler { _, e -> println("ShellMain 崩溃: $e"); e.printStackTrace(); System.out.flush(); exitVia(svcRef, "注入进程崩溃：$e") }
-        Runtime.getRuntime().addShutdownHook(Thread { println("ShellMain 退出"); System.out.flush() })
+        // exitstuck: on a crash / app death, first let the service unregister injection and restore, then SIGKILL (no System.exit: atexit / static destructors may hang in the ORT thread pool, leaving the process half-dead with injection still active)
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> println("ShellMain crashed: $e"); e.printStackTrace(); System.out.flush(); exitVia(svcRef, "注入进程崩溃：$e") }
+        Runtime.getRuntime().addShutdownHook(Thread { println("ShellMain exiting"); System.out.flush() })
         Looper.prepareMainLooper()
         val at = Class.forName("android.app.ActivityThread")
         val thread = at.getMethod("systemMain").invoke(null)
@@ -28,31 +28,31 @@ object ShellMain {
         println("ShellMain systemMain ok")
         val ctx = sys.createPackageContext(pkg, Context.CONTEXT_INCLUDE_CODE or Context.CONTEXT_IGNORE_SECURITY)
         println("ShellMain ctx ok")
-        // 用包上下文的 ClassLoader 加载服务：它带 App 的原生库路径（ORT 的 .so），系统类路径没有
+        // Load the service with the package context's ClassLoader: it carries the app's native library path (ORT's .so), which the system classpath lacks
         val svc = ctx.classLoader.loadClass("com.taocrypt.micmask.inject.InjectorService")
             .getConstructor(Context::class.java).newInstance(ctx) as IBinder
         svcRef = svc
         println("ShellMain loader=${ctx.classLoader}")
-        println("ShellMain service ok，交 binder")
+        println("ShellMain service ok，handing over binder")
         val reply = sendBinder("$pkg.shellbinder", svc)
         val token = reply?.getBinder("token")
-        if (token == null) { println("ShellMain: App 没收下 binder，退出"); System.out.flush(); exitVia(svc, "App 没收下 binder") }
-        token!!.linkToDeath({ println("ShellMain: App 进程没了，退出"); System.out.flush(); exitVia(svc, "App 进程没了（ShellMain 令牌 binder 死亡）") }, 0)
+        if (token == null) { println("ShellMain: app did not accept the binder, exiting"); System.out.flush(); exitVia(svc, "App 没收下 binder") }
+        token!!.linkToDeath({ println("ShellMain: app process is gone, exiting"); System.out.flush(); exitVia(svc, "App 进程没了（ShellMain 令牌 binder 死亡）") }, 0)
         println("ShellMain ready")
         Looper.loop()
     }
 
     @Volatile private var svcRef: IBinder? = null
 
-    /** 服务由包 ClassLoader 加载，和这里不是同一个类：反射调 guardExit（注销注入、还原、SIGKILL）；不行就直接 SIGKILL */
+    /** The service is loaded by the package ClassLoader and is not the same class as here: call guardExit by reflection (unregister injection, restore, SIGKILL); if that fails, SIGKILL directly */
     private fun exitVia(svc: IBinder?, why: String) {
         if (svc != null) runCatching { svc.javaClass.getMethod("guardExit", String::class.java).invoke(svc, why) }
-            .onFailure { println("ShellMain guardExit 失败: $it") }
+            .onFailure { println("ShellMain guardExit failed: $it") }
         System.out.flush()
         android.os.Process.killProcess(android.os.Process.myPid())
     }
 
-    /** 以 shell 身份直接调 App 的 ContentProvider.call（IActivityManager.getContentProviderExternal） */
+    /** Call the app's ContentProvider.call directly with shell identity (IActivityManager.getContentProviderExternal) */
     private fun sendBinder(authority: String, b: IBinder): Bundle? {
         val sm = Class.forName("android.os.ServiceManager")
         val amBinder = sm.getMethod("getService", String::class.java).invoke(null, "activity") as IBinder
@@ -66,13 +66,13 @@ object ShellMain {
         val provider = holder.javaClass.getField("provider").get(holder)!!
         val extras = Bundle().apply { putBinder("binder", b) }
         try {
-            // 只用带 authority 的那个重载（参数最多的）；4 参数的默认方法会把 authority 填成 "unknown"
+            // Use only the overload that takes an authority (the one with the most parameters); the 4-parameter default method fills authority with "unknown"
             val call = provider.javaClass.methods.filter { it.name == "call" && it.parameterTypes.lastOrNull() == Bundle::class.java }
                 .maxByOrNull { it.parameterTypes.size }!!
-            println("ShellMain 调用 " + call.parameterTypes.joinToString { it.simpleName })
+            println("ShellMain calling " + call.parameterTypes.joinToString { it.simpleName })
             val pt = call.parameterTypes
             val a = arrayOfNulls<Any>(pt.size)
-            // 末尾固定为 (…, method, arg, extras)；前面按类型填 AttributionSource / 包名 / authority
+            // The tail is always (…, method, arg, extras); the leading ones are filled by type with AttributionSource / package name / authority
             a[pt.size - 1] = extras; a[pt.size - 2] = null; a[pt.size - 3] = "binder"
             var strings = 0
             for (i in 0 until pt.size - 3) {

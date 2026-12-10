@@ -27,39 +27,39 @@ import android.widget.Toast
 import kotlin.math.abs
 
 /**
- * 「QQ 语音代发」的**悬浮小窗**（前台服务）。
+ * The **floating mini window** of "QQ voice relay" (foreground service).
  *
- * ## 为什么要做悬浮窗，而不是让用户来回切界面
+ * ## Why a floating window instead of making the user switch screens back and forth
  *
- * 外放这条通路有个绕不开的前置条件：**QQ 必须保持在前台**（见 VoiceSender 类头）。
- * 如果用户切回本 App 点播放，QQ 退到后台会暂停采集，录出来就是一段静音。
+ * The speaker-output path has an unavoidable precondition: **QQ must stay in the foreground** (see the VoiceSender class header).
+ * If the user switches back to this app to tap play, QQ goes to the background and pauses capture, so what gets recorded is silence.
  *
- * 所以正确姿势是：QQ 在前台 → 本 App 以一个**小悬浮球**浮在上面 →
- * 用户点一下就能播放，**不需要切换任何界面**。
+ * So the right way is: QQ in the foreground -> this app floats on top as a **small floating ball** ->
+ * the user taps once to play, **with no screen switching**.
  *
- * 这套交互形态是从同类产品（橘雪梨语音盒）学来的 —— 只学交互，不学原理：
- * 它的交互没问题（悬浮窗 + 一键播放），但它的"不用外放也能进麦克风"是假的
- * （逆向结论：无 RECORD_AUDIO、无 DSP 库、APK 内 0 个音频文件、运行时不占麦克风，
- * 它只是播放联网下载的预录语音包）。我们借它的**形态**，走我们实测成立的**通路**。
+ * This interaction form was learned from a similar product (Juxueli Voice Box) -- we learned only the interaction, not the principle:
+ * its interaction is fine (floating window + one-tap play), but its claim of "reaching the microphone without speaker output" is fake
+ * (reverse-engineering conclusions: no RECORD_AUDIO, no DSP library, 0 audio files in the APK, does not hold the microphone at runtime,
+ * it just plays pre-recorded voice packs downloaded from the network). We borrow its **form** and use the **path** we verified to work.
  *
- * ## 权限
+ * ## Permissions
  *
- * - `SYSTEM_ALERT_WINDOW`（悬浮窗）：`Settings.ACTION_MANAGE_OVERLAY_PERMISSION`
- *   引导用户手动授权，App 内无法静默授予。
- * - 前台服务类型：Android 14 起 `mediaPlayback` 需要声明并申请
- *   `FOREGROUND_SERVICE_MEDIA_PLAYBACK`，且必须在 `startForeground` 时传类型。
+ * - `SYSTEM_ALERT_WINDOW` (floating window): `Settings.ACTION_MANAGE_OVERLAY_PERMISSION`
+ *   guides the user to grant it manually; the app cannot grant it silently.
+ * - Foreground service type: from Android 14, `mediaPlayback` must be declared and
+ *   `FOREGROUND_SERVICE_MEDIA_PLAYBACK` requested, and the type must be passed to `startForeground`.
  *
- * ## 与 QQ 的关系
+ * ## Relationship with QQ
  *
- * 悬浮窗**不监听 QQ**（那要无障碍），它只是个手动按钮。
- * 两者互补：无障碍能自动触发但有版本限制，悬浮窗是永远可用的兜底。
+ * The floating window **does not listen to QQ** (that would need accessibility); it is just a manual button.
+ * The two complement each other: accessibility can trigger automatically but has version limits, while the floating window is an always-available fallback.
  *
- * ## 窗口参数上的两个坑
+ * ## Two pitfalls in the window parameters
  *
- * 1. 必须用 `TYPE_APPLICATION_OVERLAY`（API 26+）。旧的 `TYPE_PHONE`
- *    在 Android 8 之后会被系统拒绝，且部分 ROM 直接不放行。
- * 2. `FLAG_NOT_FOCUSABLE` 必须加：否则悬浮窗会抢焦点，
- *    QQ 的输入框/录音按钮收不到触摸，"按住说话"直接失效。
+ * 1. Must use `TYPE_APPLICATION_OVERLAY` (API 26+). The old `TYPE_PHONE`
+ *    is rejected by the system after Android 8, and some ROMs simply do not allow it.
+ * 2. `FLAG_NOT_FOCUSABLE` must be added: otherwise the floating window steals focus,
+ *    QQ's input box / record button gets no touches, and "hold to talk" simply stops working.
  */
 class FloatingPlayService : Service() {
 
@@ -71,7 +71,7 @@ class FloatingPlayService : Service() {
         private const val CH_NAME = "变声悬浮窗"
         private const val NOTI_ID = 0xA771
 
-        /** 悬浮球直径（dp） */
+        /** Floating ball diameter (dp) */
         private const val BALL_DP = 58
         private const val KEY_X = "float_x"
         private const val KEY_Y = "float_y"
@@ -80,17 +80,17 @@ class FloatingPlayService : Service() {
         var running = false
             private set
 
-        /** 一键开关：设置页的「显示悬浮窗」用这个 */
+        /** One-tap switch: used by "Show floating window" on the settings page */
         fun toggle(ctx: Context, on: Boolean) {
             val i = Intent(ctx, FloatingPlayService::class.java)
                 .setAction(if (on) ACTION_SHOW else ACTION_HIDE)
             runCatching {
                 if (on) ctx.startForegroundService(i) else ctx.startService(i)
-            }.onFailure { L.w("FloatingPlayService 启动失败：${it.message}") }
+            }.onFailure { L.w("FloatingPlayService start failed: ${it.message}") }
         }
 
-        /** 是否已授予悬浮窗权限（未授予时 startForegroundService 会被系统静默拒绝） */
-        // round8：canDrawOverlays + appops 兜底 + 主线程时 addView 试探，每次检查写日志（HyperOS 已允许仍提示要权限）
+        /** Whether the floating window permission has been granted (when not granted, startForegroundService is silently rejected by the system) */
+        // round8: canDrawOverlays + appops fallback + an addView probe on the main thread, logged on every check (HyperOS already allows it yet still prompts for the permission)
         fun canDraw(ctx: Context, why: String = "悬浮窗"): Boolean =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) com.taocrypt.micmask.link.OverlayPerm.granted(ctx, why)
             else true
@@ -102,7 +102,7 @@ class FloatingPlayService : Service() {
     private var label: TextView? = null
     private var lp: WindowManager.LayoutParams? = null
 
-    /** 播放中的动画任务（按钮上的呼吸感） */
+    /** Animation job while playing (the breathing effect on the button) */
     private var pulse: Runnable? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -118,7 +118,7 @@ class FloatingPlayService : Service() {
                 startAsForeground()
                 if (ball == null) {
                     if (!canDraw(this)) {
-                        L.w("FloatingPlayService 没有悬浮窗权限，无法显示")
+                        L.w("FloatingPlayService no floating window permission, cannot show")
                         Toast.makeText(this, tr("请先授予「显示在其他应用上层」权限"), Toast.LENGTH_LONG).show()
                         stopSelf()
                         return START_NOT_STICKY
@@ -130,14 +130,14 @@ class FloatingPlayService : Service() {
         return START_STICKY
     }
 
-    // ------------------------------------------------------------ 前台通知
+    // ------------------------------------------------------------ foreground notification
 
     /**
-     * 起前台服务。
+     * Start the foreground service.
      *
-     * ⚠️ Android 14 (API 34) 起 `startForeground()` 必须显式传服务类型，
-     * 不传会抛 `MissingForegroundServiceTypeException`。
-     * 这里用 mediaPlayback（我们确实会放音频）。
+     * WARNING: from Android 14 (API 34), `startForeground()` must be passed the service type explicitly,
+     * otherwise it throws `MissingForegroundServiceTypeException`.
+     * Here mediaPlayback is used (we do play audio).
      */
     private fun startAsForeground() {
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -179,7 +179,7 @@ class FloatingPlayService : Service() {
         }
     }
 
-    // ------------------------------------------------------------ 悬浮球
+    // ------------------------------------------------------------ floating ball
 
     private fun addBall() {
         val w = wm ?: (getSystemService(Context.WINDOW_SERVICE) as WindowManager).also { wm = it }
@@ -215,7 +215,7 @@ class FloatingPlayService : Service() {
                 WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             else
                 @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            // 不抢焦点（否则 QQ 的「按住说话」收不到触摸）
+            // Do not steal focus (otherwise QQ's "hold to talk" gets no touches)
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
@@ -230,7 +230,7 @@ class FloatingPlayService : Service() {
         container.setOnTouchListener(DragTapListener(params, w))
         container.setOnClickListener { onBallTapped() }
 
-        // 播放状态 → 按钮文字跟着变
+        // Playback state -> the button text changes accordingly
         val stateCb: (VoiceSender.State) -> Unit = { st ->
             handler.post {
                 val l = label ?: return@post
@@ -260,21 +260,21 @@ class FloatingPlayService : Service() {
 
         runCatching { w.addView(container, params) }
             .onFailure {
-                L.e("FloatingPlayService 添加悬浮球失败", it)
+                L.e("FloatingPlayService failed to add the floating ball", it)
                 Toast.makeText(this, tr("悬浮窗添加失败：{0}", it.message), Toast.LENGTH_LONG).show()
                 stopSelf()
                 return
             }
         ball = container
         lp = params
-        L.i("FloatingPlayService 悬浮球已显示 at (${params.x}, ${params.y})")
+        L.i("FloatingPlayService floating ball shown at (${params.x}, ${params.y})")
     }
 
     /**
-     * 点一下悬浮球。**播放中再点 = 停止**，否则播一遍。
+     * Tap the floating ball. **Tapping again while playing = stop**, otherwise play once.
      *
-     * ⚠️ 播放前先把自己的状态同步一次：`pendingFile` 可能是别的进程/页面刚更新的，
-     * 而悬浮窗是常驻的，很容易显示旧值。
+     * WARNING: sync its own state once before playing: `pendingFile` may have just been updated by another process/page,
+     * and the floating window is resident, so it easily shows a stale value.
      */
     private fun onBallTapped() {
         if (VoiceSender.isPlaying) {
@@ -302,7 +302,7 @@ class FloatingPlayService : Service() {
         startPulse()
     }
 
-    /** 播放中让按钮轻微呼吸，给一个"正在响"的视觉反馈 */
+    /** Make the button breathe slightly while playing, as visual feedback that "it is sounding" */
     private fun startPulse() {
         stopPulse()
         var up = true
@@ -328,11 +328,11 @@ class FloatingPlayService : Service() {
     }
 
     /**
-     * 「拖动 + 点击」二合一的手势监听。
+     * Combined "drag + tap" gesture listener.
      *
-     * 为什么不用 `setOnClickListener` 单独接管点击：一旦在 `onTouch` 里消费了事件
-     * （拖动需要），`OnClickListener` 就不会再被触发。所以自己判定 ——
-     * 移动距离小于阈值（8dp）且时间短，就当成点击。
+     * Why not take over taps separately with `setOnClickListener`: once an event is consumed in `onTouch`
+     * (needed for dragging), `OnClickListener` is no longer triggered. So we judge it ourselves --
+     * if the movement distance is below the threshold (8dp) and the time is short, it counts as a tap.
      */
     private inner class DragTapListener(
         private val params: WindowManager.LayoutParams,
@@ -372,7 +372,7 @@ class FloatingPlayService : Service() {
                     if (!moved && quick) {
                         onBallTapped()
                     } else {
-                        // 位置落盘，下次还在原地
+                        // Persist the position, so it stays in place next time
                         Prefs.main(this@FloatingPlayService).edit()
                             .putInt(KEY_X, params.x).putInt(KEY_Y, params.y).apply()
                     }
@@ -388,15 +388,15 @@ class FloatingPlayService : Service() {
 
     private fun removeBall() {
         stopPulse()
-        // 只清掉自己装的那两个回调。
-        // ⚠️ 不能直接写 `VoiceSender.onState = null`：那是**全局单槽**，
-        // MainViewModel 也订阅了同一个字段，粗暴置空会让设置页的「正在播放…」永远不更新。
+        // Remove only the two callbacks we installed.
+        // WARNING: we cannot write `VoiceSender.onState = null` directly: it is a **global single slot**,
+        // MainViewModel subscribes to the same field too, and a blunt null would leave the settings page's "Playing..." never updating.
         if (myStateCb != null) { VoiceSender.onState = null; myStateCb = null }
         if (myFinishCb != null) { VoiceSender.onFinished = null; myFinishCb = null }
         ball?.let { b -> runCatching { wm?.removeView(b) } }
         ball = null
         label = null
-        L.i("FloatingPlayService 悬浮球已移除")
+        L.i("FloatingPlayService floating ball removed")
     }
 
     override fun onDestroy() {

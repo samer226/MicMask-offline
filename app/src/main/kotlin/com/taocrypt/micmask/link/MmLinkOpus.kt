@@ -6,8 +6,8 @@ import io.github.jaredmdobson.concentus.OpusEncoder
 import io.github.jaredmdobson.concentus.OpusSignal
 
 /*
- * MicMask Link 的 Opus 编解码（Concentus 1.0.2：libopus 的纯 Java 移植，BSD-3-Clause，手机与电脑共用）。
- * 48 kHz 单声道、10 ms 一帧（480 样本）、VOIP 模式、带内 FEC 开、DTX 关（静音段也照常出包，接收端判断断流更简单）。
+ * Opus codec for MicMask Link (Concentus 1.0.2: pure-Java port of libopus, BSD-3-Clause, shared by phone and PC).
+ * 48 kHz mono, 10 ms per frame (480 samples), VOIP mode, in-band FEC on, DTX off (packets are sent during silence too, so the receiver detects a dropped stream more simply).
  */
 class MmOpusEncoder(bitrate: Int = DEFAULT_BITRATE, complexity: Int = 5) {
     private val enc = OpusEncoder(MmLink.SR, 1, OpusApplication.OPUS_APPLICATION_VOIP).apply {
@@ -20,7 +20,7 @@ class MmOpusEncoder(bitrate: Int = DEFAULT_BITRATE, complexity: Int = 5) {
     }
     private val out = ByteArray(1500)
 
-    /** 编码一帧（必须正好 480 样本）→ Opus 包 */
+    /** Encode one frame (must be exactly 480 samples) → Opus packet */
     fun encode(pcm: ShortArray, off: Int = 0): ByteArray {
         val n = enc.encode(pcm, off, MmLink.FRAME, out, 0, out.size)
         return out.copyOf(n)
@@ -41,7 +41,7 @@ class MmOpusDecoder {
     }
 
     /**
-     * 丢了 [lost] 帧、下一包是 [next]：最后一帧用 next 里的带内 FEC 恢复，更早的用 PLC 补；最多补 [maxConceal] 帧（之后由抖动缓冲当断流处理）。
+     * [lost] frames lost, next packet is [next]: the last frame is recovered with the in-band FEC in next, earlier ones are filled by PLC; at most [maxConceal] frames are filled (beyond that the jitter buffer treats it as a dropped stream).
      */
     fun conceal(lost: Int, next: ByteArray?, maxConceal: Int = 5): List<ShortArray> {
         val k = lost.coerceAtMost(maxConceal)

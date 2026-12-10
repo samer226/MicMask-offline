@@ -1,4 +1,4 @@
-// MicMask Link v1 纯逻辑单测：kotlinc 独立编译运行，不依赖 Android / Gradle。用法：bash tools/linktest/run.sh
+// MicMask Link v1 pure-logic unit tests: compiled and run standalone with kotlinc, no Android / Gradle needed. Usage: bash tools/linktest/run.sh
 import com.taocrypt.micmask.link.*
 import java.math.BigInteger
 
@@ -9,7 +9,7 @@ private fun hex(b: ByteArray) = b.joinToString("") { "%02x".format(it) }
 private fun unhex(s: String) = P256.hex(s.replace(Regex("\\s"), ""))
 
 fun testSpake2Vector() {
-    // RFC 9382 附录 B 第一组：A='server', B='client'
+    // RFC 9382 Appendix B, first set: A='server', B='client'
     val w = BigInteger("2ee57912099d31560b3a44b1184b9b4866e904c49d12ac5042c97dca461b1a5f", 16)
     val x = BigInteger("43dd0fd7215bdcb482879fca3220c6a968e66d70b1356cac18bb26c84a78d729", 16)
     val y = BigInteger("dcb60106f276b02606d8ef0a328c02e4b629f84f89786af5befb0bc75b6e66be", 16)
@@ -39,7 +39,7 @@ fun testSpake2WrongCode() {
 }
 
 fun testHkdf() {
-    // RFC 5869 测试用例 1
+    // RFC 5869 test case 1
     val okm = MmCrypto.hkdf(unhex("0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"), unhex("000102030405060708090a0b0c"), unhex("f0f1f2f3f4f5f6f7f8f9"), 42)
     check("hkdf RFC5869 #1", hex(okm) == "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865", hex(okm))
 }
@@ -58,7 +58,7 @@ fun testGcmAndWire() {
     val bad = body.copyOf(); bad[bad.size - 1] = (bad[bad.size - 1] + 1).toByte()
     check("sealed 篡改拒绝", runCatching { MmWire.open(s.rxCtrl, bad, ReplayWindow()) }.isFailure)
     check("方向密钥不同", runCatching { MmWire.open(c.rxCtrl, body, ReplayWindow()) }.isFailure)
-    // UDP 音频
+    // UDP audio
     val pcm = ShortArray(MmLink.FRAME) { (it * 37 - 9000).toShort() }
     val a = MmAudio(42, 123456, MmLink.CODEC_PCM16, 0, MmLink.FRAME, MmWire.pcmToBytes(pcm, 0, pcm.size))
     val d = MmWire.udpAudio(c.txAudio, 0x11223344, 5, a)
@@ -66,12 +66,12 @@ fun testGcmAndWire() {
     check("udp 头", h != null && h.first == MmLink.U_AUDIO && h.second == 0x11223344 && h.third == 5)
     val r = MmWire.udpOpenAudio(s.rxAudio, d, d.size)
     check("udp 音频往返", r != null && r.seq == 42 && r.ts == 123456 && MmWire.bytesToPcm(r.data).contentEquals(pcm))
-    val d2 = d.copyOf(); d2[14] = 99   // 改 seq（在 AAD 里）
+    val d2 = d.copyOf(); d2[14] = 99   // change seq (it is in the AAD)
     check("udp 头篡改拒绝", MmWire.udpOpenAudio(s.rxAudio, d2, d2.size) == null)
     check("udp 长度", d.size == MmLink.UDP_AUDIO_HDR + 960 + MmLink.TAG && d.size <= 1472, "${d.size}")
     val p = MmWire.udpProbe(c.txAudio, 1, 6, false, 999L)
     check("udp 探测往返", MmWire.udpOpenProbe(s.rxAudio, p, p.size) == 999L)
-    // HELLO / CAPS / 版本协商
+    // HELLO / CAPS / version negotiation
     val hc = MmHello(1, 1, ByteArray(16) { 1 }, "手机", "android", ByteArray(16) { 2 })
     val hd = MmHello.decode(hc.encode())
     check("hello 往返", hd.name == "手机" && hd.platform == "android" && hd.deviceId.contentEquals(hc.deviceId))
@@ -82,7 +82,7 @@ fun testGcmAndWire() {
     check("caps 往返", cd == caps)
     check("编码选择：对方不支持 Opus → PCM", MmCaps.pickCodec(caps, MmCaps(MmLink.CAP_RECV or MmLink.CAP_PCM, 0, 0)) == MmLink.CODEC_PCM16)
     check("编码选择：双方支持 Opus → Opus", MmCaps.pickCodec(caps, MmCaps(MmLink.CAP_RECV or MmLink.CAP_PCM or MmLink.CAP_OPUS, 0, 0)) == MmLink.CODEC_OPUS)
-    // 防重放窗口
+    // Anti-replay window
     val w = ReplayWindow()
     check("重放窗口", w.accept(5) && w.accept(3) && !w.accept(3) && w.accept(100) && !w.accept(30) && w.accept(99))
 }
@@ -98,7 +98,7 @@ fun testOpus() {
         val o = dec.decode(pkt); System.arraycopy(o, 0, outAll, f * MmLink.FRAME, o.size)
         if (f == 0) check("opus 帧长 480", o.size == MmLink.FRAME, "${o.size}")
     }
-    // Opus 有约 6.5 ms（312 样本）算法延迟：按最佳对齐比较 SNR
+    // Opus has about 6.5 ms (312 samples) of algorithmic delay: compare SNR at the best alignment
     var best = -1e9; var bestLag = 0
     for (lag in 0..800) {
         var sig = 0.0; var err = 0.0
@@ -107,7 +107,7 @@ fun testOpus() {
         if (snr > best) { best = snr; bestLag = lag }
     }
     check("opus 往返 SNR ≥ 10 dB", best >= 10, "SNR=${"%.1f".format(best)} lag=$bestLag")
-    println("    opus 平均包长 ${bytes / n} 字节（≈ ${bytes * 8 / n / 10} kbps），对齐延迟 $bestLag 样本，SNR ${"%.1f".format(best)} dB")
+    println("    opus average packet size ${bytes / n} bytes (≈ ${bytes * 8 / n / 10} kbps), alignment delay $bestLag samples, SNR ${"%.1f".format(best)} dB")
     val pl = dec.conceal(2, enc.encode(src, 0))
     check("opus PLC/FEC 补 2 帧", pl.size == 2 && pl.all { it.size == MmLink.FRAME } && dec.plcFrames == 1L && dec.fecFrames == 1L)
 }
@@ -127,13 +127,13 @@ fun testLoopback(codec: Int) {
     val srvCfg = MmLinkConfig(MmCrypto.random(16), "电脑", "windows", MmLink.CAP_SEND or MmLink.CAP_RECV, codec)
     val cliCfg = MmLinkConfig(MmCrypto.random(16), "手机", "android", MmLink.CAP_SEND or MmLink.CAP_RECV, codec)
     var srvSes: MmSession? = null
-    val srv = MmLinkServer(0, srvCfg, { code }, { object : MmSessionListener { override fun onPcm(s: MmSession, pcm: ShortArray) { srvRx.add(pcm) } } }, { srvSes = it }, { println("    [服务端] $it") })
+    val srv = MmLinkServer(0, srvCfg, { code }, { object : MmSessionListener { override fun onPcm(s: MmSession, pcm: ShortArray) { srvRx.add(pcm) } } }, { srvSes = it }, { println("    [server] $it") })
     srv.start()
     val port = srv.boundPort
-    // 配对码错
+    // Wrong pairing code
     val e = runCatching { MmLinkClient.connect("127.0.0.1", port, cliCfg, if (code == "000000") "111111" else "000000", false, object : MmSessionListener {}) }.exceptionOrNull()
     check("$tag 回环：配对码错被拒", e is MmLinkException && e.code == MmLink.E_BAD_CODE, "$e")
-    val cli = MmLinkClient.connect("127.0.0.1", port, cliCfg, code, false, object : MmSessionListener { override fun onPcm(s: MmSession, pcm: ShortArray) { cliRx.add(pcm) } }, { println("    [客户端] $it") })
+    val cli = MmLinkClient.connect("127.0.0.1", port, cliCfg, code, false, object : MmSessionListener { override fun onPcm(s: MmSession, pcm: ShortArray) { cliRx.add(pcm) } }, { println("    [client] $it") })
     val t0 = System.currentTimeMillis()
     while ((srvSes?.peerCaps == null || cli.peerCaps == null || !cli.udpTx || srvSes?.udpTx != true) && System.currentTimeMillis() - t0 < 4000) Thread.sleep(20)
     check("$tag 回环：能力交换", cli.peerCaps != null && srvSes?.peerCaps != null)
@@ -183,8 +183,8 @@ fun testNetHelpers() {
     check("跨网段判定", !MmNet.looksRemote("192.168.3.4") && MmNet.looksRemote("10.144.144.2") && MmNet.looksRemote("100.100.1.1") && !MmNet.looksRemote("127.0.0.1"))
     val la = MmNet.localAddrs()
     check("本机地址枚举不抛异常", la.none { it.ip.startsWith("127.") || it.ip.startsWith("fe80") || it.ip.startsWith("169.254.") })
-    println("    本机地址：" + la.joinToString { "${it.ip}(${it.iface}/${it.kind}${if (it.vpn.isNotEmpty()) "/" + it.vpn else ""})" })
-    // MTU：PCM 一帧 UDP 数据报 ≤ 1200
+    println("    local addresses: " + la.joinToString { "${it.ip}(${it.iface}/${it.kind}${if (it.vpn.isNotEmpty()) "/" + it.vpn else ""})" })
+    // MTU: one PCM frame as a UDP datagram ≤ 1200
     val ke = MmCrypto.random(16); val k = MmKeys.derive(ke, MmCrypto.random(16), MmCrypto.random(16), true)
     val d = MmWire.udpAudio(k.txAudio, 1, 1, MmAudio(0, 0, MmLink.CODEC_PCM16, 0, MmLink.FRAME, ByteArray(MmLink.FRAME * 2)))
     check("UDP 数据报 ≤ ${MmLink.MAX_UDP_DATAGRAM}（PCM ${d.size}）", d.size <= MmLink.MAX_UDP_DATAGRAM && d.size + 48 <= 1280)
@@ -194,30 +194,30 @@ private fun failOf(block: () -> Unit): Throwable? = runCatching(block).exception
 private val cfgC = MmLinkConfig(MmCrypto.random(16), "手机", "android", MmLink.CAP_SEND)
 
 fun testConnectFailures() {
-    // 拒绝：绑定后关掉的端口
+    // refused: a port that was bound and then closed
     val free = java.net.ServerSocket(0).let { val p = it.localPort; it.close(); p }
     val r = failOf { MmLinkClient.connect("127.0.0.1", free, cfgC, "123456", false, object : MmSessionListener {}) }
     check("连接失败：拒绝", r is MmConnectFail && r.kind == MmNet.F_REFUSED && r.stage == 0, "$r")
-    // 主机名解析失败
+    // hostname resolution failure
     val u = failOf { MmLinkClient.connect("no-such-host.invalid", 47310, cfgC, "123456", false, object : MmSessionListener {}, timeoutMs = 1000) }
     check("连接失败：无法到达（解析失败）", u is MmConnectFail && u.kind == MmNet.F_UNREACHABLE, "$u")
-    // 连上不回握手
+    // connects but never answers the handshake
     val silent = java.net.ServerSocket(0); val held = ArrayList<java.net.Socket>()
     Thread { runCatching { while (true) held.add(silent.accept()) } }.apply { isDaemon = true }.start()
     val t0 = System.currentTimeMillis()
     val h = failOf { MmLinkClient.connect("127.0.0.1", silent.localPort, cfgC, "123456", false, object : MmSessionListener {}, handshakeTimeoutMs = 600) }
     check("连接失败：握手超时", h is MmConnectFail && h.kind == MmNet.F_HS_TIMEOUT && h.stage == 1 && System.currentTimeMillis() - t0 < 3000, "$h")
-    // 连上即断
+    // disconnects right after connecting
     val closer = java.net.ServerSocket(0)
     Thread { runCatching { while (true) closer.accept().close() } }.apply { isDaemon = true }.start()
     val c = failOf { MmLinkClient.connect("127.0.0.1", closer.localPort, cfgC, "123456", false, object : MmSessionListener {}) }
     check("连接失败：握手中断开", c is MmConnectFail && c.kind == MmNet.F_CLOSED, "$c")
-    // 对方不是 MicMask（回了别的协议）
+    // the peer is not MicMask (it answered with another protocol)
     val other = java.net.ServerSocket(0)
     Thread { runCatching { while (true) { val x = other.accept(); x.getOutputStream().write(MmWire.frame(MmLink.T_HELLO, "HTTP/1.1 400 Bad Request\r\n".toByteArray())); x.getOutputStream().flush() } } }.apply { isDaemon = true }.start()
     val o = failOf { MmLinkClient.connect("127.0.0.1", other.localPort, cfgC, "123456", false, object : MmSessionListener {}) }
     check("连接失败：不是 MicMask", o is MmLinkException && o.code == MmLink.E_PROTOCOL, "$o")
-    // 版本不符：服务端只支持 v2–v3
+    // version mismatch: the server only supports v2–v3
     val vs = java.net.ServerSocket(0)
     Thread { runCatching { while (true) { val x = vs.accept(); val inp = java.io.DataInputStream(x.getInputStream()); MmWire.readFrame(inp)
         x.getOutputStream().write(MmWire.frame(MmLink.T_HELLO, MmHello(2, 3, ByteArray(16), "新版", "windows", ByteArray(16), 5).encode())); x.getOutputStream().flush() } } }.apply { isDaemon = true }.start()
@@ -226,7 +226,7 @@ fun testConnectFailures() {
     listOf(silent, closer, other, vs).forEach { runCatching { it.close() } }; held.forEach { runCatching { it.close() } }
 }
 
-/** UDP 被拦：1.5 s 后确认走 TCP、音频照常；放行后自动切到 UDP；再拦截时 UDP_DEAD_MS 内切回 TCP；保活期间不误判 */
+/** UDP blocked: after 1.5 s it is confirmed to use TCP and audio continues; once unblocked it switches to UDP automatically; when blocked again it falls back to TCP within UDP_DEAD_MS; no false positive during keepalive */
 fun testUdpFallback() {
     val code = "135790"
     val got = java.util.concurrent.atomic.AtomicInteger()
@@ -257,7 +257,7 @@ fun testUdpFallback() {
 
 private fun waitUntil(ms: Long, f: () -> Boolean): Boolean { val t = System.currentTimeMillis(); while (!f() && System.currentTimeMillis() - t < ms) Thread.sleep(20); return f() }
 
-/** 编码「接收方偏好优先」：纯逻辑 + 回环会话 */
+/** Codec "receiver preference first": pure logic + loopback session */
 fun testCodecFollow() {
     val snd = MmCaps(MmLink.CAP_SEND or MmLink.CAP_OPUS or MmLink.CAP_PCM or MmLink.CAP_PREF_RX, MmLink.CODEC_OPUS, 48000)
     val rxPcmNew = MmCaps(MmLink.CAP_RECV or MmLink.CAP_OPUS or MmLink.CAP_PCM or MmLink.CAP_PREF_RX, MmLink.CODEC_PCM16, 48000)
@@ -270,7 +270,7 @@ fun testCodecFollow() {
     check("编码跟随：发送方偏好 PCM、接收方偏好 Opus → Opus", MmCaps.pickCodec(snd.copy(preferCodec = MmLink.CODEC_PCM16), rxOpusNew) == MmLink.CODEC_OPUS)
     check("编码跟随：接收方不支持 Opus → PCM", MmCaps.pickCodec(snd, rxNoOpus) == MmLink.CODEC_PCM16)
     check("编码跟随：caps 带 PREF_RX 位且往返不变", MmLinkConfig(ByteArray(16), "a", "b", MmLink.CAP_RECV).caps.let { c -> c.prefRx && BIn(c.encode()).let { it.u8(); MmCaps.decode(it) } == c })
-    // 回环：电脑接收端偏好 PCM，手机发送端偏好 Opus → 跟随后发 PCM；固定模式发 Opus；setTxCodec 可改
+    // Loopback: the PC receiver prefers PCM and the phone sender prefers Opus -> after following it sends PCM; fixed mode sends Opus; setTxCodec can change it
     val code = "135790"
     val srv = MmLinkServer(0, MmLinkConfig(MmCrypto.random(16), "电脑", "windows", MmLink.CAP_RECV, MmLink.CODEC_PCM16), { code }, { object : MmSessionListener {} }, {})
     srv.start()
@@ -283,7 +283,7 @@ fun testCodecFollow() {
     c2.close(); srv.stop()
 }
 
-/** 同一条会话双向：客户端发送中改意图为「发 + 收」，服务端（电脑）在同一条会话上回发 */
+/** Bidirectional on one session: while sending, the client changes its intent to "send + receive", and the server (PC) sends back on the same session */
 fun testBidirectionalSingleSession() {
     val code = "864209"
     var srvSes: MmSession? = null
@@ -312,7 +312,7 @@ fun testPairUri() {
     check("二维码：缺配对码 → null", MmPairUri.parse("micmask://link?h=1.2.3.4&p=47310&c=12") == null)
     check("二维码：别的二维码 → null", MmPairUri.parse("https://example.com/?h=1.2.3.4&c=123456") == null)
     check("二维码：没写端口用默认、坏 ID 置空", MmPairUri.parse("micmask://link?h=1.2.3.4&c=123456&id=zz")?.let { it.port == MmLink.DEFAULT_PORT && it.id == "" } == true)
-    // 2.1.1-alpha.14 二维码精简写法：字段名不变、只省略可选字段（p 默认、id、n、IPv6），旧解析照样认
+    // 2.1.1-alpha.14 compact QR form: field names unchanged, only optional fields omitted (default p, id, n, IPv6); the old parser still accepts it
     val q = u.encodeQr()
     check("二维码精简：只含 h、c", q == "micmask://link?h=192.168.1.8,10.126.126.5&c=012345", q)
     check("二维码精简：解析出地址与配对码、端口默认、ID/名字为空", MmPairUri.parse(q) == MmPairUri(listOf("192.168.1.8", "10.126.126.5"), MmLink.DEFAULT_PORT, "012345", "", ""), "${MmPairUri.parse(q)}")
@@ -352,13 +352,13 @@ fun testDriftCtl() {
     val r1 = d.decide(loud)
     val r2 = d.decide(quiet)
     check("漂移：有声帧先不丢，低能量帧上丢", r1 == MmDriftCtl.KEEP && r2 == MmDriftCtl.DROP && d.lastQuiet)
-    // 第 5 轮：一直有声时按偏差缩短等待（偏差 80 ms → 只等 1 帧），在有声段执行（调用方平滑拼接），每窗口最多 40 ms
+    // Round 5: when always voiced, shorten the wait according to the deviation (80 ms deviation -> wait only 1 frame), act within the voiced segment (the caller splices smoothly), at most 40 ms per window
     val d2 = MmDriftCtl(targetMs = 80)
     t = 0; for (i in 0..200) { d2.report(160, t); t += 10 }
     var acts = 0; repeat(25) { if (d2.decide(loud) == MmDriftCtl.DROP) acts++ }
     check("漂移：一直有声 + 偏差大 → 很快在有声段执行（25 帧内 4 次 = 40 ms）", acts == 4 && d2.forced == 4L && !d2.lastQuiet, "acts=$acts forced=${d2.forced}")
     val d2b = MmDriftCtl(targetMs = 80)
-    t = 0; for (i in 0..200) { d2b.report(100, t); t += 10 }   // 偏差 20 ms → 等 maxWaitFrames（30）帧
+    t = 0; for (i in 0..200) { d2b.report(100, t); t += 10 }   // deviation 20 ms -> wait maxWaitFrames (30) frames
     var first = -1; for (i in 0 until 40) if (d2b.decide(loud) == MmDriftCtl.DROP && first < 0) first = i
     check("漂移：偏差小时先等低能量帧（30 帧后才在有声段执行）", first == 30, "first=$first")
     val d3 = MmDriftCtl(targetMs = 80)
@@ -368,14 +368,14 @@ fun testDriftCtl() {
     t = 0; for (i in 0..200) { d4.report(if (i % 50 == 0) 300 else 85, t); t += 10 }
     check("漂移：偶发尖峰（谷底正常）不丢", d4.dropMs == 0 && d4.insertMs == 0)
     check("漂移：lowWaterMs = 1 s 谷底", d4.lowWaterMs == 85, "${d4.lowWaterMs}")
-    // MmStretch：周期信号上找到整数个周期的偏移
-    val per = tone(2000, 8000)   // 220 Hz，周期 218.18 样本
+    // MmStretch: on a periodic signal, finds an offset of a whole number of periods
+    val per = tone(2000, 8000)   // 220 Hz, period 218.18 samples
     val sh = MmStretch.bestShift(per, 0, MmStretch.MIN_SHIFT, MmStretch.MAX_SHIFT)
     val k = Math.round(sh / (48000 / 220.0)).toInt()
     check("拼接：220 Hz 上偏移落在整数个周期（$sh ≈ $k × 218.2）", kotlin.math.abs(sh - k * 48000 / 220.0) < 2.0)
 }
 
-/** 「音乐」：五个音的和弦 + 慢速响度起伏（0.2–1.0），始终高于低能量门限 */
+/** "Music": a five-note chord + slow loudness swell (0.2–1.0), always above the low-energy threshold */
 private fun music(i: Long): Short {
     val tt = i / 48000.0
     val f = doubleArrayOf(196.0, 246.94, 293.66, 392.0, 523.25)
@@ -385,9 +385,9 @@ private fun music(i: Long): Short {
 private fun maxStep(s: ShortArray, n: Int = s.size): Int { var m = 0; for (i in 1 until n) m = maxOf(m, kotlin.math.abs(s[i] - s[i - 1])); return m }
 
 /**
- * 第 5 轮：连续音乐（没有低能量段）+ 时钟漂移。拉取式（外放 / 电脑端）：
- *  - ±300 ppm 跑 300 s、±1 % 跑 120 s（电脑端以前 104 ms 那个用例的强度），后半段平均水位 ≤ 目标 + 40、最高 ≤ 目标 + 70，不断流；
- *  - 接缝：输出相邻样本最大跳变不超过原信号的 1.6 倍（没有爆音）。
+ * Round 5: continuous music (no low-energy segments) + clock drift. Pull mode (speaker / PC side):
+ *  - ±300 ppm for 300 s, ±1 % for 120 s (the intensity of the old 104 ms PC case); second-half average level ≤ target + 40, peak ≤ target + 70, no underrun;
+ *  - seams: the largest jump between adjacent output samples is at most 1.6 times that of the original signal (no pops).
  */
 fun testMusicDrift() {
     var natural = 0; run { val x = ShortArray(48000) { music(it.toLong()) }; natural = maxStep(x) }
@@ -402,7 +402,7 @@ fun testMusicDrift() {
         for (tick in 0 until ticks) {
             wAcc += 480.0 * (1 + ppm / 1e6)
             while (wAcc >= 480) { pending++; wAcc -= 480 }
-            // 网络：偶尔攒 2–3 帧一起到
+            // network: occasionally 2-3 frames pile up and arrive together
             if (rnd.nextInt(10) != 0 || pending > 2) { repeat(pending) { for (i in 0 until 480) f[i] = music(wi++); p.write(f) }; pending = 0 }
             val k = p.read(out, 480)
             if (k == 480) { if (started) worst = maxOf(worst, kotlin.math.abs(out[0] - prevLast)); worst = maxOf(worst, maxStep(out)); prevLast = out[479].toInt(); started = true }
@@ -416,12 +416,12 @@ fun testMusicDrift() {
     }
 }
 
-/** 第 5 轮：推入式（手机注入路径）连续音乐 ± 漂移：下游（shell 输出缓冲）水位贴近目标，输出拼接无爆音 */
+/** Round 5: push mode (phone injection path) continuous music ± drift: the downstream (shell output buffer) level stays near the target, no pops at output splices */
 fun testMusicDriftPush() {
     var natural = 0; run { val x = ShortArray(48000) { music(it.toLong()) }; natural = maxStep(x) }
     for (ppm in intArrayOf(300, -300, 10_000, -10_000)) {
         val ctl = MmDriftCtl(targetMs = 80); val dp = MmDriftPush(ctl)
-        var level = 80 * 48   // 下游缓冲（样本），从目标开始
+        var level = 80 * 48   // downstream buffer (samples), starting at the target
         var wAcc = 0.0; var wi = 0L
         var prevLast = Int.MIN_VALUE; var worst = 0
         var sum = 0L; var cnt = 0; var maxMs = 0; var minMs = Int.MAX_VALUE
@@ -443,7 +443,7 @@ fun testMusicDriftPush() {
     }
 }
 
-/** 电脑端自测 playout-drift 的同一模拟（手机时钟快 1%、恒定幅度 1000、随机突发，120 s）：共享 MmPlayout 目标 40 ms 时最高水位 < 120 */
+/** The same simulation as the PC-side playout-drift self-test (phone clock 1% fast, constant amplitude 1000, random bursts, 120 s): with the shared MmPlayout target of 40 ms the peak level is < 120 */
 fun testDeskDriftCase() {
     val p = MmPlayout(targetMs = 40, hardMs = 400)
     val f = ShortArray(480) { 1000 }; val o = ShortArray(480)
@@ -458,7 +458,7 @@ fun testDeskDriftCase() {
     check("电脑端用例（恒定音 1%）：最高水位 $maxMs ms（以前共享版 390、电脑自有 104）裁剪 ${p.trimmedMs} ms 断流 ${p.underruns}", maxMs < 120 && p.trimmedMs in 600..2400 && p.underruns <= 3)
 }
 
-/** 模拟两端时钟漂移：发送比播放快 / 慢 1 %，60 s 后缓冲仍贴近目标、几乎不断流；断流处无硬跳变 */
+/** Simulate clock drift between both ends: sending 1 % faster / slower than playing; after 60 s the buffer still stays near the target with almost no underruns; no hard jump at underruns */
 fun testPlayoutDrift() {
     for (ppm in intArrayOf(10_000, -10_000)) {
         val p = MmPlayout(targetMs = 80)
@@ -468,7 +468,7 @@ fun testPlayoutDrift() {
         for (tick in 0 until 6000) {      // 6000 × 10 ms = 60 s
             wAcc += 480.0 * (1 + ppm / 1e6)
             while (wAcc >= 480) {
-                // 语音样：1 s 有声 + 0.5 s 静音 交替
+                // speech-like: 1 s voiced + 0.5 s silence, alternating
                 val voiced = (phase / 48000.0) % 1.5 < 1.0
                 p.write(if (voiced) tone(480, 6000, phase) else ShortArray(480)); phase += 480; wAcc -= 480
             }
@@ -481,18 +481,18 @@ fun testPlayoutDrift() {
         if (ppm > 0) check("播放缓冲 $tag：裁剪 ${p.trimmedMs} ms（低能量段整帧 ${p.drift.dropped - p.drift.forced} 次、有声段平滑拼接 ${p.smoothOps} 次）", p.trimmedMs > 300 && p.drift.dropped > p.drift.forced, "trim=${p.trimmedMs}")
         else check("播放缓冲 $tag：靠低能量处补帧（补 ${p.insertedMs} ms）", p.insertedMs > 300, "ins=${p.insertedMs}")
     }
-    // 断流：最后一段有声音频之后不硬切到 0
+    // underrun: do not cut hard to 0 after the last stretch of voiced audio
     val p = MmPlayout(targetMs = 30)
     p.write(tone(48 * 40, 10000))
     val out = ShortArray(480)
     repeat(3) { p.read(out, 480) }
-    val k = p.read(out, 480)   // 只剩 10 ms → 正好读完；下一次断流
+    val k = p.read(out, 480)   // only 10 ms left -> read exactly to the end; the next read underruns
     val o2 = ShortArray(480); val k2 = p.read(o2, 480)
     val jump = kotlin.math.abs(o2[0].toInt() - out[479].toInt())
     check("断流：PLC 接缝无硬跳变（跳变 $jump）", k2 == 0 && p.underruns == 1L && jump < 2500 && kotlin.math.abs(o2[479].toInt()) < 50, "k=$k k2=$k2 jump=$jump")
 }
 
-/** 第 5 轮 推理节点：CAPS 新能力位、M_VC 状态、请求方原声 → 节点处理 → 同一会话回传 */
+/** Round 5 inference node: new CAPS capability bit, M_VC state, requester's original voice -> node processing -> returned on the same session */
 fun testVcNode() {
     val st = MmVcStat(MmVcStat.RUNNING, 187, 412, 236, 95, "atri", 2)
     check("推理节点：M_VC 往返", BIn(st.encode()).let { it.u8(); MmVcStat.decode(it) } == st && st.tempC == 41.2f)
@@ -508,7 +508,7 @@ fun testVcNode() {
     val back = java.util.concurrent.atomic.AtomicInteger(); val bad = java.util.concurrent.atomic.AtomicInteger()
     val srv = MmLinkServer(0, MmLinkConfig(MmCrypto.random(16), "强机", "android", MmLink.CAP_RECV, MmLink.CODEC_PCM16),
         { code }, { object : MmSessionListener { override fun onPcm(s: MmSession, pcm: ShortArray) {
-            // 节点：对方请求代为变声且本端开着 → 「推理」（这里取反）后在同一会话回传
+            // node: if the peer asks for voice changing on its behalf and this side has it on -> after "inference" (inverted here), return on the same session
             if (nodeOnRef.get() && s.peerCaps?.vcReq == true) s.sendPcm(ShortArray(pcm.size) { (-pcm[it]).toShort() })
         } } }, { node = it }, {})
     srv.start()
@@ -530,7 +530,7 @@ fun testVcNode() {
     cli.close(); srv.stop()
 }
 
-/** 第 6 轮 推理节点延迟打点：消息往返 + 两端计时逻辑（模拟：上行 30 ms、凑块 0–300、推理 200、回传缓冲 380、下行 30，节点时钟快 5000 ms） */
+/** Round 6 inference node latency timestamps: message round trip + timing logic on both ends (simulated: uplink 30 ms, block fill 0–300, inference 200, return buffer 380, downlink 30, node clock 5000 ms fast) */
 fun testVcTiming() {
     val m = MmVcMark(1, 7, 1000L, 48000, 2L, 3L, 4L, 5L, 6L, 7L, 96000, 1)
     check("打点：回应往返", BIn(m.encode()).let { it.u8(); MmVcMark.decode(it) } == m)
@@ -538,21 +538,21 @@ fun testVcTiming() {
     check("打点：请求往返", BIn(q.encode()).let { it.u8(); MmVcMark.decode(it) } == q)
     val vp = MmVcVp(true, 0.42f, FloatArray(192) { it / 192f })
     check("声纹参数往返", BIn(vp.encode()).let { it.u8(); MmVcVp.decode(it) }.let { it.on && it.thr == 0.42f && it.emb.size == 192 && it.emb[191] == 191 / 192f })
-    // 模拟：请求方每 10 ms 发一帧；节点时钟 = 请求方 + 5000
+    // simulation: the requester sends one frame every 10 ms; node clock = requester + 5000
     val skew = 5000L
     var nodeNow = 0L
     val req = MmVcTiming(); val node = MmVcNodeTiming { nodeNow }
-    val block = 14400   // 300 ms 块
+    val block = 14400   // 300 ms block
     var written = 0L; var blockStart = 0L
-    val backlog = java.util.ArrayDeque<LongArray>()   // 回传缓冲：[写入位置终点, 可发时刻]
+    val backlog = java.util.ArrayDeque<LongArray>()   // return buffer: [write position end, time it may be sent]
     var txEnd = 0; var consumed = 0L
     val repliesToReq = java.util.ArrayDeque<Pair<MmVcMark, Long>>()
     val rxQ = java.util.ArrayDeque<Pair<Int, Long>>()
     for (f in 0 until 1500) {
         val t = f * 10L
-        // 请求方发帧
-        req.onSend(f * 480, t)?.let { mk -> node.onReq(mk, t + 30 + skew) }   // 控制消息上行 30 ms
-        // 节点收到（上行 30 ms）
+        // requester sends a frame
+        req.onSend(f * 480, t)?.let { mk -> node.onReq(mk, t + 30 + skew) }   // control message uplink 30 ms
+        // node receives (uplink 30 ms)
         nodeNow = t + 30 + skew
         node.onIn((f + 1) * 480, nodeNow)
         if ((f + 1) * 480L - blockStart >= block) {
@@ -561,7 +561,7 @@ fun testVcTiming() {
             written += block; blockStart += block
             backlog.addLast(longArrayOf(written, t1))
         }
-        // 节点回传线程：缓冲目标 380 ms 后开始按 10 ms 匀速发
+        // node return thread: after the 380 ms buffer target, start sending at a steady 10 ms pace
         if (t >= 900) {
             consumed += 480; txEnd += 480
             for (r in node.onSent(consumed, txEnd)) repliesToReq.add(r to (nodeNow - skew + 30))
@@ -572,13 +572,13 @@ fun testVcTiming() {
     }
     val w = req.window()
     val s = w.lastOrNull()
-    println("  打点汇总：${req.summary()}")
+    println("  timestamp summary: ${req.summary()}")
     check("打点：时钟差按往返估计（≈5000）", kotlin.math.abs(req.theta - skew) <= 2, "theta=${req.theta}")
     check("打点：有样本且上行 ≈30、推理 =200、下行 ≈30", w.size >= 30 && s != null && kotlin.math.abs(s.up - 30) <= 2 && s.infer == 200 && kotlin.math.abs(s.down - 30) <= 12, "n=${w.size} last=$s")
     check("打点：合计 = 各段之和", w.all { it.total == it.up + it.wait + it.infer + it.outBuf + it.down })
 }
 
-/** 第 6 轮 不加密协商 + 监听流 */
+/** Round 6 plaintext negotiation + monitor stream */
 fun testPlainAndMonitor() {
     check("隧道判断：tailnet 地址算隧道、局域网不算", MmNet.tunnelOf(java.net.InetAddress.getByName("100.101.102.103"), null) == "Tailscale" &&
         MmNet.tunnelOf(java.net.InetAddress.getByName("192.168.1.5"), java.net.InetAddress.getByName("192.168.1.9"), listOf(MmNet.LocalAddr("wlan0", "192.168.1.9", "wifi", "", false))) == "" &&
@@ -604,7 +604,7 @@ fun testPlainAndMonitor() {
         val r = Triple(cli.plain && node!!.plain, got.get(), mon.get())
         val lat = cli.monLatencyMs
         cli.close(); srv.stop(); MmSession.testTunnel = null
-        println("  不加密=${srvPlain}/${cliPlain} tcpOnly=$tcpOnly → 明文=${r.first} 收 ${r.second} 监听回 ${r.third} 往返 ${lat}ms")
+        println("  plaintext=${srvPlain}/${cliPlain} tcpOnly=$tcpOnly -> clear=${r.first} recv ${r.second} monitor return ${r.third} round trip ${lat}ms")
         return r
     }
     val a = run(true, true, false)
@@ -620,6 +620,6 @@ fun main() {
     testLoopback(MmLink.CODEC_PCM16); testLoopback(MmLink.CODEC_OPUS); testTcpOnly()
     testNetHelpers(); testConnectFailures(); testUdpFallback()
     testCodecFollow(); testBidirectionalSingleSession(); testPairUri(); testHeartbeatAndTarget(); testDriftCtl(); testPlayoutDrift(); testMusicDrift(); testMusicDriftPush(); testDeskDriftCase(); testVcNode(); testVcTiming(); testPlainAndMonitor()
-    println("\n通过 $passes，失败 $fails")
+    println("\npassed $passes, failed $fails")
     if (fails > 0) kotlin.system.exitProcess(1)
 }

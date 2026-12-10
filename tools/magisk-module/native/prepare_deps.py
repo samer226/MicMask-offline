@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""下载模块原生部分的固定依赖到 third_party/（sha256 不符直接失败）。不在运行时下载任何东西。
-  zygisk.hpp   topjohnwu/zygisk-module-sample（ISC）
-  ShadowHook   bytedance/android-inline-hook（MIT）
-思路参照 GlassMic（lm060719/glassmic-module，GPL-3.0）scripts/prepare_deps.py。"""
+"""Download the pinned dependencies of the module's native part into third_party/ (fail outright on a sha256 mismatch). Nothing is downloaded at run time.
+  zygisk.hpp   topjohnwu/zygisk-module-sample (ISC)
+  ShadowHook   bytedance/android-inline-hook (MIT)
+Idea follows GlassMic (lm060719/glassmic-module, GPL-3.0) scripts/prepare_deps.py."""
 import hashlib, io, json, pathlib, sys, tarfile, urllib.request
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -27,7 +27,7 @@ def main():
         data = cached.read_bytes() if cached.exists() else get(url)
         digest = hashlib.sha256(data).hexdigest()
         if digest != lock['sha256'][name]:
-            sys.exit(f'sha256 不符：{name} {digest}')
+            sys.exit(f'sha256 mismatch: {name} {digest}')
         cached.write_bytes(data)
         if name == 'shadowhook.tar.gz':
             prefix = f"android-inline-hook-{tag.lstrip('v')}/"
@@ -38,10 +38,10 @@ def main():
                         continue
                     t = (DEST / f'shadowhook-{tag}' / rel).resolve()
                     if not str(t).startswith(str(DEST.resolve())):
-                        sys.exit('不安全的压缩包路径')
+                        sys.exit('unsafe archive path')
                     t.parent.mkdir(parents=True, exist_ok=True)
                     t.write_bytes(ar.extractfile(m).read())
-    print('依赖已校验：', ', '.join(urls))
+    print('dependencies verified:', ', '.join(urls))
 
 
 if __name__ == '__main__':

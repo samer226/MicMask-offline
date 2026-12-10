@@ -60,21 +60,36 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 
 /**
- * 设置 → 其他 → 使用教程。
- * 内容来源优先级：filesDir 缓存（上次联网拿到的，且不早于本版本内置）→ assets/manual.md（构建时由 docs/manual.md 复制，见 app/build.gradle.kts copyManual）。
- * 打开页面时后台拉 GitHub main 分支最新手册（直连 → 镜像，复用 Updater），成功就替换显示并写缓存。
+ * Settings → Other → User Guide.
+ * Content source priority: filesDir cache (fetched online last time and not older than the built-in one) → assets/manual.md (copied from docs/manual.md at build time, see copyManual in app/build.gradle.kts).
+ * When the page opens, the latest manual from the GitHub main branch is fetched in the background (direct → mirror, reusing Updater); on success it replaces the display and is written to the cache.
  */
 object ManualStore {
     const val URL = "https://raw.githubusercontent.com/Taocrypt/MicMask/main/docs/manual.md"
     private fun cache(ctx: Context) = File(ctx.filesDir, "manual.md")
     private fun cacheVer(ctx: Context) = File(ctx.filesDir, "manual.ver")
 
-    /** round11：手册首行后的机读修订号 `<!-- manual-rev: 2026120101 -->`（每次改手册递增）；没有标记 = 0（旧手册） */
+    /** round11: machine-readable revision number after the manual's first line `<!-- manual-rev: 2026120101 -->` (incremented on every manual change); no marker = 0 (old manual) */
     private val revRe = Regex("<!--\\s*manual-rev:\\s*(\\d+)\\s*-->")
     fun rev(t: String): Long = revRe.find(t.take(2000))?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-    private fun bundled(ctx: Context): String = runCatching { ctx.assets.open("manual.md").bufferedReader().use { it.readText() } }.getOrDefault("")
+    private fun asset(ctx: Context, name: String): String = runCatching { ctx.assets.open(name).bufferedReader().use { it.readText() } }.getOrDefault("")
+    /** Built-in manual in the UI language (English build of the manual: docs/manual.en.md) */
+    private fun bundled(ctx: Context): String =
+        if (com.taocrypt.micmask.I18n.english) asset(ctx, "manual.en.md").ifEmpty { asset(ctx, "manual.md") } else asset(ctx, "manual.md")
 
-    /** 本地可立即显示的版本：fromCache=true 表示来自上次联网缓存（缓存修订号不低于内置才用） */
+    /**
+     * In-app jumps name a Chinese heading anchor. The English manual keeps the same headings in the same order, so the
+     * anchor is mapped by heading position. Returns [anchor] unchanged when it is already valid or can't be mapped.
+     */
+    fun mapAnchor(ctx: Context, anchor: String, shown: String): String {
+        val headings = { md: String -> Md.parse(md).filterIsInstance<Md.Block.Heading>().map { it.anchor } }
+        val target = headings(shown)
+        if (anchor.lowercase() in target) return anchor
+        val i = headings(asset(ctx, "manual.md")).indexOf(anchor.lowercase())
+        return target.getOrNull(i) ?: anchor
+    }
+
+    /** Version that can be shown locally right away: fromCache=true means it came from the last online cache (the cache is used only if its revision is not lower than the built-in one) */
     fun local(ctx: Context): Pair<String, Boolean> {
         val c = cache(ctx)
         val ver = runCatching { cacheVer(ctx).readText().trim().toInt() }.getOrDefault(0)
@@ -83,21 +98,21 @@ object ManualStore {
         return b to false
     }
 
-    /** 粗校验：是 Markdown 手册而不是镜像返回的错误页 */
+    /** Rough check: it is a Markdown manual, not an error page returned by a mirror */
     fun valid(t: String) = t.length > 500 && t.trimStart().startsWith("#") && !t.contains("<html", ignoreCase = true)
 
     /**
-     * 拉最新手册。round11：镜像可能返回缓存的旧手册（以前取最先返回的、校验通过就写缓存，App 里一直是旧教程）。
-     * 现在：URL 带时间戳防缓存；只接受修订号不低于「内置 / 当前显示」的结果，镜像之间取修订号最高的；直连拿到合格结果就直接用。
+     * Fetch the latest manual. round11: a mirror may return a stale cached manual (previously the first result to pass validation was taken and cached, so the app kept showing the old guide).
+     * Now: the URL carries a timestamp to defeat caching; only results whose revision is not lower than "built-in / currently shown" are accepted, the mirror with the highest revision wins; a qualifying direct result is used immediately.
      */
     suspend fun fetch(ctx: Context, current: String? = null): String? {
         val floor = maxOf(rev(bundled(ctx)), current?.let { rev(it) } ?: 0L)
         val url = URL + "?t=" + System.currentTimeMillis() / 60_000
         val t = com.taocrypt.micmask.update.Updater.fetchGhBest(ctx, url, { valid(it) }, { rev(it) }, minScore = floor, enough = floor) ?: return null
-        L.i("使用教程：取到修订号 ${rev(t)}（内置 / 当前不低于 $floor）")
+        L.i("User guide: got revision ${rev(t)} (built-in / current not lower than $floor)")
         withContext(Dispatchers.IO) {
             runCatching { cache(ctx).writeText(t); cacheVer(ctx).writeText(BuildConfig.VERSION_CODE.toString()) }
-                .onFailure { L.w("使用教程：写缓存失败 ${it.message}") }
+                .onFailure { L.w("User guide: failed to write cache ${it.message}") }
         }
         return t
     }
@@ -108,12 +123,12 @@ fun ManualPage(jump: String? = null) {
     val ctx = LocalContext.current
     val first = remember { ManualStore.local(ctx) }
     var text by remember { mutableStateOf(first.first) }
-    // 0 正在获取 1 已更新到最新 2 获取失败（显示本地）
-    var net by remember { mutableStateOf(0) }
-    LaunchedEffect(Unit) {
+    // 0 fetching, 1 up to date, 2 fetch failed (showing local)
+    var net by remember { mutableStateOf(if (com.taocrypt.micmask.Offline.BUILD) 3 else 0) }
+    if (!com.taocrypt.micmask.Offline.BUILD) LaunchedEffect(Unit) {
         val t = runCatching { ManualStore.fetch(ctx.applicationContext, first.first) }.getOrNull()
-        if (t != null) { if (t != text) text = t; net = 1; L.i("使用教程：已获取最新版（${t.length} 字）") }
-        else { net = 2; L.i("使用教程：获取最新版失败，显示${if (first.second) "缓存" else "内置"}版本") }
+        if (t != null) { if (t != text) text = t; net = 1; L.i("User guide: fetched latest version (${t.length} chars)") }
+        else { net = 2; L.i("User guide: fetch of latest version failed, showing ${if (first.second) "cached" else "built-in"} version") }
     }
     val blocks = remember(text) { Md.parse(text) }
     val anchors = remember(blocks) {
@@ -123,10 +138,10 @@ fun ManualPage(jump: String? = null) {
     }
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
-    // alpha.32：从说明弹窗进来时跳到对应小节（只跳一次；联网换了新版手册后不再抢用户的滚动位置）
+    // alpha.32: when coming from the help dialog, jump to the matching section (only once; after the online manual swaps in, don't steal the user's scroll position)
     var jumped by remember { mutableStateOf(false) }
     LaunchedEffect(anchors, jump) {
-        if (!jumped && jump != null) anchors[jump.lowercase()]?.let { jumped = true; list.scrollToItem(it) }
+        if (!jumped && jump != null) anchors[ManualStore.mapAnchor(ctx, jump, text).lowercase()]?.let { jumped = true; list.scrollToItem(it) }
     }
     val onLink: (String) -> Unit = { url ->
         if (url.startsWith("#")) {
@@ -140,6 +155,7 @@ fun ManualPage(jump: String? = null) {
             Text(when (net) {
                 0 -> tr("正在获取最新版…")
                 1 -> tr("已是最新版")
+                3 -> tr("离线版本：显示内置手册")
                 else -> if (first.second) tr("网络不通，显示上次获取的版本") else tr("网络不通，显示内置版本")
             }, fontSize = 12.sp, color = summary, modifier = Modifier.padding(bottom = 8.dp))
         }
@@ -148,7 +164,7 @@ fun ManualPage(jump: String? = null) {
     }
 }
 
-// ------------------------------------------------------------------ 渲染
+// ------------------------------------------------------------------ Rendering
 
 @Composable
 private fun mdStyle(size: Int = 15, weight: FontWeight = FontWeight.Normal, color: Color = MiuixTheme.colorScheme.onSurface) =
@@ -158,7 +174,7 @@ private fun mdStyle(size: Int = 15, weight: FontWeight = FontWeight.Normal, colo
 private fun MdText(s: String, onLink: (String) -> Unit, style: TextStyle, modifier: Modifier = Modifier) {
     val primary = MiuixTheme.colorScheme.primary
     val codeBg = MiuixTheme.colorScheme.surfaceContainerHigh
-    val cur by rememberUpdatedState(onLink)   // 换内容后锚点表会变，链接回调总用最新的
+    val cur by rememberUpdatedState(onLink)   // the anchor table changes with new content; the link callback always uses the latest
     val a = remember(s, primary, codeBg) { Md.inline(s, primary, codeBg) { cur(it) } }
     BasicText(a, modifier, style = style)
 }
@@ -208,7 +224,7 @@ private fun MdListItem(it: Md.Item, onLink: (String) -> Unit, level: Int) {
 private fun MdTable(t: Md.Block.Table, onLink: (String) -> Unit) {
     val cs = MiuixTheme.colorScheme
     val cols = t.header.size
-    // 列宽按最长单元格估算（中文算 2），可横向滚动
+    // Column width is estimated from the longest cell (CJK counts as 2); scrolls horizontally
     val widths = (0 until cols).map { c ->
         val w = (listOf(t.header) + t.rows).maxOf { r -> Md.visualLen(r.getOrElse(c) { "" }) }
         (w * 7.5f + 24f).coerceIn(64f, 260f).dp
@@ -229,9 +245,9 @@ private fun MdTable(t: Md.Block.Table, onLink: (String) -> Unit) {
     }
 }
 
-// ------------------------------------------------------------------ 轻量 Markdown 解析
+// ------------------------------------------------------------------ Lightweight Markdown parser
 
-/** 只覆盖手册用到的 GitHub Markdown 子集：标题、段落、列表（一级嵌套）、代码块、引用、表格、分隔线、行内粗斜体/代码/链接。 */
+/** Covers only the GitHub Markdown subset the manual uses: headings, paragraphs, lists (one nesting level), code blocks, quotes, tables, dividers, inline bold/italic/code/links. */
 internal object Md {
     sealed class Block {
         class Heading(val level: Int, val text: String, val anchor: String) : Block()
@@ -250,7 +266,7 @@ internal object Md {
     private val hr = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
     private val tableSep = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
 
-    /** GitHub 标题锚点：小写，字母数字（含中文）、-、_ 保留，空格变 -，其余去掉 */
+    /** GitHub heading anchor: lowercase; letters/digits (including CJK), -, _ kept; spaces become -; everything else dropped */
     fun slug(s: String): String {
         val plain = s.replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1").replace("`", "").replace("*", "")
         val sb = StringBuilder()
@@ -279,7 +295,7 @@ internal object Md {
         return out
     }
 
-    // HTML 注释（如 manual-rev 标记）不显示
+    // HTML comments (such as the manual-rev marker) are not shown
     private val htmlComment = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
     fun parse(src: String): List<Block> = parseLines(src.replace("\r\n", "\n").replace(htmlComment, "").split("\n"))
 
@@ -327,7 +343,7 @@ internal object Md {
                         val l = lines[i]
                         val mu = ul.find(l); val mo = ol.find(l)
                         if (mu == null && mo == null) {
-                            // 列表项的续行（缩进的普通文字）并入上一项
+                            // continuation line of a list item (indented plain text) is merged into the previous item
                             if (l.isNotBlank() && l.startsWith("  ") && items.isNotEmpty()) {
                                 val last = items.last().children.lastOrNull() ?: items.last()
                                 val merged = Item(last.ordered, last.number, last.text + " " + l.trim(), last.children)
@@ -352,7 +368,7 @@ internal object Md {
         return out
     }
 
-    // 行内：粗体（两个星号）、斜体（单星号或下划线）、行内代码、[文字](链接)、尖括号自动链接
+    // Inline: bold (two asterisks), italic (single asterisk or underscore), inline code, [text](link), angle-bracket autolinks
     fun inline(s: String, link: Color, codeBg: Color, onLink: (String) -> Unit): AnnotatedString = buildAnnotatedString {
         appendInline(s, link, codeBg, onLink)
     }

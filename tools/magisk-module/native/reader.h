@@ -1,14 +1,14 @@
 // MicMask — GPL-3.0-or-later
-// 读取端：把共享环形缓冲（48 kHz 单声道 s16）按目标流的采样率 / 声道 / 格式填进录音缓冲。
-// 重采样滤波与按流分配读取器的做法改写自 GlassMic（lm060719/glassmic-module，GPL-3.0）native/reader.h。
-// 规则：心跳 > 500 ms 或状态为关 → 不动缓冲（放行真麦）；落后超过 目标 + 60 ms → 前跳到 目标延迟；
-//       欠载 → 补 ±3 LSB 舒适噪声（不写纯 0：微信会把全零当成麦克风异常）。
-// 第 6 轮 平滑拼接（与 App 侧 MmDriftCtl / MmStretch 同一思路）：
-//   - 真麦 → 共享音频（开始供音 / 心跳恢复）：缓冲里本来就是真麦，前 8 ms 交叉淡化到共享音频；
-//   - 共享音频 → 真麦（停止 / 心跳过期）：本次读取不立刻放行，前 8 ms 从共享音频的延续交叉淡化回真麦；
-//   - 落后前跳：在新位置 ±5 ms 里找与旧位置延续最相似（归一化互相关）的偏移，8 ms 交叉淡化拼过去（WSOLA 式）；
-//   - 欠载：最后一个样本 5 ms 淡出到舒适噪声；数据恢复时 5 ms 淡入。
-// 在音频回调里调用：不分配内存、不加锁等待、不用 thread_local。
+// Reader: fill the shared ring buffer (48 kHz mono s16) into the recording buffer according to the sample rate / channels / format of the target stream.
+// The resampling filter and the per-stream reader allocation are adapted from GlassMic (lm060719/glassmic-module, GPL-3.0) native/reader.h.
+// Rules: heartbeat > 500 ms or state off → leave the buffer untouched (pass the real mic through); behind by more than target + 60 ms → jump forward to the target latency;
+//       underrun → fill with ±3 LSB comfort noise (never pure 0: WeChat treats all zeros as a microphone fault).
+// Round 6 smooth splicing (same idea as MmDriftCtl / MmStretch on the App side):
+//   - real mic → shared audio (feeding starts / heartbeat recovers): the buffer holds the real mic, so crossfade to shared audio over the first 8 ms;
+//   - shared audio → real mic (stop / heartbeat expired): this read is not passed through immediately; crossfade from the continuation of the shared audio back to the real mic over the first 8 ms;
+//   - forward jump when behind: search ±5 ms around the new position for the offset that best continues the old position (normalized cross-correlation) and splice over with an 8 ms crossfade (WSOLA style);
+//   - underrun: fade the last sample out to comfort noise over 5 ms; fade in over 5 ms when data returns.
+// Called from the audio callback: no memory allocation, no lock waiting, no thread_local.
 #pragma once
 #include "micmask_shm.h"
 #include <algorithm>
@@ -19,10 +19,10 @@
 
 namespace mm {
 
-constexpr int MM_XFADE_MS = 8;      // 切换 / 前跳的交叉淡化
-constexpr int MM_UFADE_MS = 5;      // 欠载淡出 / 恢复淡入
-constexpr int MM_SEARCH = 240;      // 前跳找相似：±5 ms（48 kHz 样本）
-constexpr int MM_CORR = 240;        // 相关窗 5 ms
+constexpr int MM_XFADE_MS = 8;      // crossfade on switch / forward jump
+constexpr int MM_UFADE_MS = 5;      // underrun fade-out / recovery fade-in
+constexpr int MM_SEARCH = 240;      // forward-jump similarity search: ±5 ms (48 kHz samples)
+constexpr int MM_CORR = 240;        // correlation window 5 ms
 
 class Reader {
     uint32_t generation_ = 0;
@@ -30,14 +30,14 @@ class Reader {
     double cursor_ = 0;
     uint64_t lastRead_ = 0;
     uint32_t noise_ = 0x12345678u;
-    // 平滑拼接状态（单位：本流的帧）
-    bool shared_ = false;           // 上一次读取是否用了共享音频
-    int xIn_ = 0;                   // 真麦 → 共享：剩余交叉淡化帧
-    int jump_ = 0;                  // 前跳：剩余交叉淡化帧
-    double jumpOld_ = 0;            // 前跳前的旧位置（继续推进）
-    int fadeIn_ = 0;                // 欠载恢复：剩余淡入帧
-    int under_ = 0;                 // 欠载已持续帧数
-    float last_ = 0;                // 最近输出的共享样本（-1..1）
+    // smooth splicing state (unit: frames of this stream)
+    bool shared_ = false;           // whether the previous read used shared audio
+    int xIn_ = 0;                   // real mic → shared: remaining crossfade frames
+    int jump_ = 0;                  // forward jump: remaining crossfade frames
+    double jumpOld_ = 0;            // old position before the forward jump (keeps advancing)
+    int fadeIn_ = 0;                // underrun recovery: remaining fade-in frames
+    int under_ = 0;                 // frames the underrun has lasted
+    float last_ = 0;                // latest shared sample output (-1..1)
     std::array<std::array<float, 17>, 64> filter_{};
 
     void configure(int rate) {
@@ -63,7 +63,7 @@ class Reader {
     static float at(const MmPcm* s, uint64_t i) {
         return float(s->samples[i % MM_CAPACITY].load(std::memory_order_relaxed)) * (1.0f / 32768.0f);
     }
-    /** 在 [cursor] 位置取一个样本（下采样用 17 抽头，否则线性插值）；调用方保证数据已写到 */
+    /** Take one sample at position [cursor] (17 taps when downsampling, otherwise linear interpolation); the caller guarantees the data has been written */
     float sample(const MmPcm* s, double cursor, uint64_t oldest, bool down) const {
         const uint64_t index = uint64_t(cursor);
         const double frac = cursor - double(index);
@@ -76,7 +76,7 @@ class Reader {
         float a = at(s, index), b = at(s, index + 1);
         return a + float(frac) * (b - a);
     }
-    /** 前跳的落点微调：在 [to-MM_SEARCH, to+MM_SEARCH] 里找与 [from] 处延续最像的位置（步长 4，相关窗步长 2） */
+    /** Fine-tune the landing point of a forward jump: within [to-MM_SEARCH, to+MM_SEARCH] find the position that best continues what is at [from] (step 4, correlation window step 2) */
     static uint64_t bestJoin(const MmPcm* s, uint64_t from, uint64_t to, uint64_t oldest, uint64_t write) {
         double best = -2; uint64_t pick = to;
         for (int d = -MM_SEARCH; d <= MM_SEARCH; d += 4) {
@@ -99,7 +99,7 @@ class Reader {
     }
 
 public:
-    /** 返回 true = 已用共享音频覆盖 out；false = 没动（放行真麦） */
+    /** Returns true = out was overwritten with shared audio; false = untouched (the real mic is passed through) */
     bool fill(const MmPcm* s, MmSlot* slot, void* out, bool floating, int channels, int rate, int frames) {
         if (!s || !out || channels < 1 || channels > 8 || rate < 8000 || rate > 192000 || frames <= 0 || frames > 65536) return false;
         const uint64_t now = mmNowNs();
@@ -113,7 +113,7 @@ public:
             if (slot) slot->passthru.fetch_add(1, std::memory_order_relaxed);
             lastRead_ = 0;
             if (!shared_) return false;
-            // 共享音频 → 真麦：缓冲里是真麦，前 8 ms 从上一个共享样本（衰减）交叉淡化过来，避免咔嗒
+            // shared audio → real mic: the buffer holds the real mic, crossfade in over the first 8 ms from the previous shared sample (attenuated) to avoid a click
             shared_ = false; jump_ = 0; xIn_ = 0;
             const int n = std::min(frames, std::max(1, rate * MM_XFADE_MS / 1000));
             for (int f = 0; f < n; ++f) {
@@ -138,7 +138,7 @@ public:
             if (rate_ != rate) configure(rate);
             jump_ = 0; fadeIn_ = 0; under_ = 0;
         }
-        // 真麦 → 共享音频：这次读取的前 8 ms 与缓冲里的真麦交叉淡化
+        // real mic → shared audio: crossfade the first 8 ms of this read with the real mic in the buffer
         if (!shared_) { xIn_ = xf; shared_ = true; }
         lastRead_ = now;
         if (cursor_ < double(oldest) || (write > cursor_ && write - uint64_t(cursor_) > late)) {
@@ -146,7 +146,7 @@ public:
             const bool canJoin = cursor_ >= double(oldest) && before + MM_CORR + 2 < write;
             resync();
             if (canJoin && uint64_t(cursor_) > before) {
-                // 有声段 WSOLA 式拼接：落点微调到最像的位置，旧位置继续推进并交叉淡化过去
+                // WSOLA-style splice on voiced segments: fine-tune the landing point to the most similar position, keep advancing the old position and crossfade over to the new one
                 const uint64_t to = bestJoin(s, before, uint64_t(cursor_), oldest, write);
                 cursor_ = double(to); jumpOld_ = double(before); jump_ = xf;
                 if (slot) slot->smoothed.fetch_add(1, std::memory_order_relaxed);
@@ -174,7 +174,7 @@ public:
                 cursor_ += step;
                 real = true;
             } else {
-                // 欠载：最后一个样本 5 ms 淡出，之后舒适噪声；前跳中途断了就放弃拼接
+                // underrun: fade the last sample out over 5 ms, then comfort noise; give up splicing if the forward jump was cut off midway
                 ++missing; jump_ = 0;
                 const float tail = under_ < uf ? last_ * float(uf - under_) / float(uf + 1) : 0.0f;
                 ++under_;
@@ -184,7 +184,7 @@ public:
             if (real) {
                 last_ = value;
                 int16_t iv = int16_t(std::lrintf(value * 32767.0f));
-                if (iv == 0) value = float(nextNoise()) * (1.0f / 32768.0f);   // 不写纯 0（微信把全零当麦克风异常）
+                if (iv == 0) value = float(nextNoise()) * (1.0f / 32768.0f);   // never write pure 0 (WeChat treats all zeros as a microphone fault)
             } else last_ = value;
             if (xIn_ > 0) {
                 const float w = float(xf - xIn_ + 1) / float(xf + 1);
@@ -203,7 +203,7 @@ public:
     }
 };
 
-// 按流（AudioRecord / AAudioStream / SL 缓冲队列）固定分配读取器；回调里只做 try-lock。
+// per stream (AudioRecord / AAudioStream / SL buffer queue) a reader is allocated permanently; the callback only does try-lock.
 template <size_t N>
 class ReaderPool {
     struct Slot {
@@ -231,7 +231,7 @@ public:
                 if (wanted(slot, pass, stream, now)) { found = &slot; break; }
                 slot.busy.clear(std::memory_order_release);
             }
-        if (!found) return false;  // 流太多：放行真麦
+        if (!found) return false;  // too many streams: pass the real mic through
         if (found->key.load(std::memory_order_relaxed) != stream) {
             found->reader = Reader{};
             found->key.store(stream, std::memory_order_relaxed);

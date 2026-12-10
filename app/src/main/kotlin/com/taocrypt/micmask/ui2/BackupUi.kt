@@ -35,7 +35,7 @@ import top.yukonga.miuix.kmp.window.WindowDialog
 
 private fun sizeText(b: Long) = if (b >= 1048576) "%.1f MB".format(b / 1048576.0) else "${(b + 1023) / 1024} KB"
 
-/** 设置 → 其他 →「备份与恢复」（电池白名单下面）：纯本地，SAF 选位置，单个 zip，不含模型 */
+/** Settings → Other → "Backup & Restore" (below the battery allowlist): purely local, location chosen via SAF, a single zip, no models */
 @Composable
 fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
     val ctx = LocalContext.current
@@ -54,7 +54,7 @@ fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
             r.onSuccess { d ->
                 vm.toast(tr("备份完成：{0} 项设置、{1} 个文件，共 {2}", d.manifest.prefs.values.sum(), d.manifest.roots.values.sumOf { it.files }, sizeText(d.bytes)))
             }.onFailure {
-                L.w("备份与恢复：备份失败 ${it.javaClass.simpleName}")
+                L.w("Backup & restore: backup failed ${it.javaClass.simpleName}")
                 vm.toast(tr("备份失败：{0}", it.message ?: it.javaClass.simpleName))
             }
         }
@@ -66,7 +66,7 @@ fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
             val r = withContext(Dispatchers.IO) { runCatching { BackupManager.inspect(ctx, uri) } }
             busy = null
             r.onSuccess { pending = it }.onFailure {
-                L.w("备份与恢复：读取备份失败 ${it.javaClass.simpleName}")
+                L.w("Backup & restore: reading the backup failed ${it.javaClass.simpleName}")
                 vm.toast(if (it is BackupCodec.BadBackup) tr("不是有效的 MicMask 备份文件") else tr("读取备份失败：{0}", it.message ?: it.javaClass.simpleName))
             }
         }
@@ -112,13 +112,13 @@ fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(tr("取消"), enabled = busy == null, onClick = { pending = null; BackupManager.discard(ctx) }, modifier = Modifier.weight(1f))
                     TextButton(tr("恢复"), enabled = busy == null, onClick = {
-                        if (running) { L.i("备份与恢复：恢复前停止变声"); vm.stopAll() }
+                        if (running) { L.i("Backup & restore: stopping voice changing before restore"); vm.stopAll() }
                         busy = tr("正在恢复…")
                         scope.launch {
                             val r = withContext(Dispatchers.IO) { runCatching { BackupManager.apply(ctx, u) } }
                             busy = null; pending = null
                             r.onSuccess { menu = false; restarted = true }.onFailure {
-                                L.w("备份与恢复：恢复失败 ${it.javaClass.simpleName}")
+                                L.w("Backup & restore: restore failed ${it.javaClass.simpleName}")
                                 BackupManager.discard(ctx)
                                 vm.toast(tr("恢复失败：{0}。部分内容可能已写入，建议重新恢复一次", it.message ?: it.javaClass.simpleName))
                             }
@@ -129,7 +129,7 @@ fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
         }
     }
 
-    // 恢复完成：必须重启（内存里的设置还是旧的，继续用可能把旧值写回去），不给关闭
+    // Restore finished: a restart is required (the settings in memory are still old and could write the old values back if used), cannot be dismissed
     if (restarted) WindowDialog(show = true, title = tr("恢复完成"), summary = tr("需要重启 App 才能生效。"), onDismissRequest = {}) {
         TextButton(tr("立即重启"), onClick = { BackupManager.restart(ctx) }, modifier = Modifier.fillMaxWidth(),
             colors = ButtonDefaults.textButtonColorsPrimary())

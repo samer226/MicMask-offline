@@ -1,10 +1,10 @@
 // MicMask — GPL-3.0-or-later
-// Zygisk loader（zygisk/arm64-v8a.so）：每个应用进程启动时由 Zygisk 调用。
-//  - 不在白名单的进程：立即 DLCLOSE_MODULE_LIBRARY，不留任何东西
-//  - MicMask 自身：setenv MICMASK_ZYGISK=<版本>（App 用 Os.getenv 判断模块的 Zygisk 部分已生效），然后卸载
-//  - 白名单进程：直接 open + mmap /dev/micmask/{pcm,stat}（随后关 fd，映射在特化后仍有效，进程里不留 root fd），
-//    认领一个消费者槽，按 fd 加载后端 .so、初始化 ShadowHook，postAppSpecialize 里安装录音 hook
-// 结构参照 GlassMic（lm060719/glassmic-module，GPL-3.0）native/zygisk_module.cpp；去掉了 companion / daemon。
+// Zygisk loader (zygisk/arm64-v8a.so): called by Zygisk when each app process starts.
+//  - processes not in the whitelist: DLCLOSE_MODULE_LIBRARY immediately, leaving nothing behind
+//  - MicMask itself: setenv MICMASK_ZYGISK=<version> (the App uses Os.getenv to tell that the Zygisk part of the module is active), then unload
+//  - whitelisted processes: open + mmap /dev/micmask/{pcm,stat} directly (then close the fd; the mapping stays valid after specialization, so no root fd is left in the process),
+//    claim a consumer slot, load the backend .so by fd, initialize ShadowHook, and install the audio capture hooks in postAppSpecialize
+// The structure follows GlassMic (lm060719/glassmic-module, GPL-3.0) native/zygisk_module.cpp; the companion / daemon was removed.
 #include <sys/types.h>
 #include "zygisk.hpp"
 #include "micmask_shm.h"
@@ -24,14 +24,14 @@
 #include <unistd.h>
 
 #ifndef MM_ZYG_VERSION
-#define MM_ZYG_VERSION "4"   // = module.prop versionCode = App MicInjector.MODULE_BUILD（micmask_shm.h 的 MM_MODULE_BUILD 是共享内存头的构建号，布局没变仍为 3）
+#define MM_ZYG_VERSION "4"   // = module.prop versionCode = App MicInjector.MODULE_BUILD (MM_MODULE_BUILD in micmask_shm.h is the build number of the shared memory header; the layout is unchanged so it is still 3)
 #endif
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MicMaskZyg", __VA_ARGS__)
 
 namespace {
 constexpr const char* SELF_PKG = "com.taocrypt.micmask";
-// 2.1.4：Zygisk 阶段标记（开机诊断用）。post-fs-data.sh 建 /dev/micmask/zyg（0666，micmask_shm 标签），service.sh 收进诊断目录。
-// 只在 system_server 分叉、MicMask 自身、命中白名单 / 被硬拒绝 / 加载失败时各写一行，单次 open+write+close，文件超过 64 KB 不再写。
+// 2.1.4: Zygisk stage markers (for boot diagnostics). post-fs-data.sh creates /dev/micmask/zyg (0666, micmask_shm label) and service.sh collects it into the diagnostics directory.
+// One line each is written only when forking system_server, for MicMask itself, and on a whitelist hit / hard deny / load failure, as a single open+write+close; nothing more is written once the file exceeds 64 KB.
 constexpr const char* ZYG_MARK = "/dev/micmask/zyg";
 
 void zmark(const char* fmt, ...) {
@@ -54,37 +54,37 @@ void zmark(const char* fmt, ...) {
     close(fd);
 }
 
-// 2.1.4：关键系统进程硬拒绝名单——不管白名单写了什么都不加载（进程内供音一旦在这些进程里崩溃，会卡开机或触发 RescueParty 重启 / 恢复出厂提示）。
-// 与 App 侧 inject/ZygDeny.kt 保持一致（App 界面同步过滤；App 写白名单时也会剔除）。
-//  - system_server：preServerSpecialize 里直接卸载，从不加载（这里不需要列）
-//  - uid < 10000 的进程（电话 com.android.phone、设置 com.android.settings、蓝牙等多数系统核心）：preAppSpecialize 第一行就卸载；仍列出名字作双保险（部分 ROM 的 uid 不同）
+// 2.1.4: hard-deny list of critical system processes: never loaded regardless of what the whitelist says (if in-process audio crashed in these processes it would hang the boot or trigger a RescueParty reboot / factory reset prompt).
+// Kept consistent with inject/ZygDeny.kt on the App side (the App UI filters in sync; the App also strips them when writing the whitelist).
+//  - system_server: unloaded directly in preServerSpecialize and never loaded (no need to list it here)
+//  - uid < 10000 processes (phone com.android.phone, settings com.android.settings, bluetooth and most other core system apps): unloaded on the first line of preAppSpecialize; names are still listed as a double safeguard (uid differs on some ROMs)
 const char* const kDenyExact[] = {
-    "android",                                   // 框架包（uid 1000）
-    "com.android.systemui",                      // 状态栏 / 锁屏 / 导航：崩溃循环 → RescueParty → 进恢复模式
-    "com.android.settings",                      // 系统设置：救急时要能打开
-    "com.android.phone",                         // 电话 / 基带服务
-    "com.android.server.telecom",                // 通话管理
-    "com.android.permissioncontroller",          // 权限弹窗（开机首屏、授权都依赖）
+    "android",                                   // framework package (uid 1000)
+    "com.android.systemui",                      // status bar / lock screen / navigation: a crash loop → RescueParty → recovery mode
+    "com.android.settings",                      // system settings: must be openable during a rescue
+    "com.android.phone",                         // phone / baseband service
+    "com.android.server.telecom",                // call management
+    "com.android.permissioncontroller",          // permission dialogs (the first screen after boot and grants all depend on it)
     "com.google.android.permissioncontroller",
-    "com.android.networkstack",                  // 网络栈常驻
+    "com.android.networkstack",                  // network stack, always resident
     "com.google.android.networkstack",
-    "com.android.bluetooth",                     // 蓝牙常驻
+    "com.android.bluetooth",                     // Bluetooth, always resident
     "com.android.nfc",
     "com.android.se",
-    "com.google.android.gsf",                    // Google 服务框架（常驻）
-    "com.android.vending",                       // Play 商店（与 GMS 同为常驻依赖）
-    // 桌面（launcher）：崩溃循环 = 回不到桌面；App 界面另按「本机所有 HOME 应用」动态过滤
+    "com.google.android.gsf",                    // Google Services Framework (always resident)
+    "com.android.vending",                       // Play Store (a resident dependency like GMS)
+    // launcher (home screen): a crash loop = no way back to the home screen; the App UI additionally filters dynamically by "all HOME apps on this device"
     "com.android.launcher", "com.android.launcher2", "com.android.launcher3",
     "com.google.android.apps.nexuslauncher", "com.miui.home", "com.mi.android.globallauncher",
     "com.oppo.launcher", "com.coloros.launcher", "net.oneplus.launcher", "com.bbk.launcher2",
     "com.huawei.android.launcher", "com.hihonor.android.launcher", "com.sec.android.app.launcher",
     "com.transsion.hilauncher", "com.zui.launcher", "com.meizu.flyme.launcher",
 };
-// 前缀（含其所有进程）：GMS 各进程名形如 com.google.android.gms.persistent / .unstable / :car
+// prefixes (including all their processes): GMS process names look like com.google.android.gms.persistent / .unstable / :car
 const char* const kDenyPrefix[] = {
-    "com.google.android.gms",                    // Google Play 服务及其所有进程
-    "com.google.process.",                       // com.google.process.gapps / .location 等 GMS 共享进程
-    "com.android.providers.",                    // 系统内容提供者（媒体库、设置、通讯录…），各应用都依赖
+    "com.google.android.gms",                    // Google Play services and all its processes
+    "com.google.process.",                       // com.google.process.gapps / .location and other shared GMS processes
+    "com.android.providers.",                    // system content providers (media library, settings, contacts...), which every app depends on
     "android.process.",                          // android.process.acore / android.process.media
 };
 
@@ -123,10 +123,10 @@ T* mapFile(const char* path, int prot) {
     return p == MAP_FAILED ? nullptr : static_cast<T*>(p);
 }
 
-/** 认领消费者槽：空槽，或进程已不在且 60 s 没读过的旧槽 */
+/** Claim a consumer slot: an empty slot, or an old slot whose process is gone and which has not been read for 60 s */
 mm::MmSlot* claim(mm::MmStat* st, int uid, const char* name) {
     if (!st || st->magic.load(std::memory_order_acquire) != mm::MM_STAT_MAGIC) {
-        // 写入端还没初始化过 stat：读取端先填头（多个进程同时填结果一样）
+        // the writer has not initialized stat yet: the reader fills the header first (several processes filling it at once give the same result)
         if (st) {
             st->version = mm::MM_STAT_VERSION; st->slots = mm::MM_SLOTS; st->slotSize = sizeof(mm::MmSlot); st->build = mm::MM_MODULE_BUILD;
             st->magic.store(mm::MM_STAT_MAGIC, std::memory_order_release);
@@ -186,14 +186,14 @@ public:
             unload();
             return;
         }
-        // 关键系统进程：不读白名单、不加载（进程全名和去掉 :后缀的包名都查）
+        // critical system process: do not read the whitelist and do not load (check both the full process name and the package name with the :suffix removed)
         if (critical(name) || critical(base)) {
-            // 白名单里确实写了它（旧版 App 或手动写的）才记一行，便于在诊断里看到「被拒绝」
+            // only log a line if the whitelist really contains it (an old App version or a hand-written entry), so that "denied" is visible in the diagnostics
             if (listed(open(mm::MM_TARGETS, O_RDONLY | O_CLOEXEC), base)) zmark("deny %s", name);
             unload();
             return;
         }
-        // 白名单：/dev 优先（App / 注入服务实时写），回退模块目录里的副本（service.sh 每 3 s 同步）
+        // whitelist: /dev first (the App / injection service writes it in real time), falling back to the copy in the module directory (service.sh syncs it every 3 s)
         int dir = api_->getModuleDir();
         bool hit = false;
         int lf = open(mm::MM_TARGETS, O_RDONLY | O_CLOEXEC);
@@ -206,7 +206,7 @@ public:
         auto* st = mapFile<mm::MmStat>(mm::MM_STAT, PROT_READ | PROT_WRITE);
         if (!pcm) {
             const int er = errno;
-            LOGW("%s 在白名单但打不开 %s（errno=%d），不加载", base, mm::MM_PCM, er);
+            LOGW("%s is on the whitelist but %s cannot be opened (errno=%d), not loading", base, mm::MM_PCM, er);
             zmark("nopcm %s errno=%d", name, er);
             if (st) munmap(st, sizeof(mm::MmStat));
             if (dir >= 0) close(dir);
@@ -230,10 +230,10 @@ public:
             if (nothing >= 0) close(nothing);
             if (backend_) { dlclose(backend_); backend_ = nullptr; }
             munmap(pcm, sizeof(mm::MmPcm));
-            // stat 映射保留（槽里留着失败原因，写入端日志能看到）；loader 卸载
+            // keep the stat mapping (the slot holds the failure reason, so the writer's log can see it); the loader unloads
             unload();
         };
-        if (!backend_) { LOGW("后端库加载失败：%s", dlerror()); fail(2001); return; }
+        if (!backend_) { LOGW("backend library failed to load: %s", dlerror()); fail(2001); return; }
         auto bind = reinterpret_cast<void (*)(const mm::MmPcm*, mm::MmSlot*)>(dlsym(backend_, "mm_zyg_bind"));
         auto meta = reinterpret_cast<void (*)(JNIEnv*, void*)>(dlsym(backend_, "mm_zyg_metadata"));
         auto prepare = reinterpret_cast<int (*)(int)>(dlsym(backend_, "mm_zyg_prepare"));

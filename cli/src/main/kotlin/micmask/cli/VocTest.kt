@@ -3,7 +3,7 @@ package micmask.cli
 import micmask.core.VocoderSplit
 import java.io.File
 
-/** PC 上验证原生声码器拆分：VocTest <流式合成器.onnx> <输出目录>  → pre.onnx / check.onnx / dec.mmvoc + 输出名 */
+/** Verify the native vocoder split on a PC: VocTest <streaming-synthesizer.onnx> <output dir>  → pre.onnx / check.onnx / dec.mmvoc + output names */
 fun main(a: Array<String>) {
     val src = File(a[0]); val out = File(a[1]); out.mkdirs()
     val t0 = System.currentTimeMillis()

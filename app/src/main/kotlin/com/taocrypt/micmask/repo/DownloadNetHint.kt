@@ -1,19 +1,19 @@
 package com.taocrypt.micmask.repo
 
 /**
- * 下载慢 / 中断时弹一次网络说明（dl-net-hint）。模型、音色、TTS、FCPE、声纹、NPU 组件下载入口调 [begin]，
- * 读数据时调 [bytes]，分片重试调 [retry]，失败时调 [failed]；同一次下载（两次 begin 之间）最多弹一次。
- * 全部 runCatching：JVM 单测里调到也不会因 Android 存根崩。
+ * Show a one-time network explanation (dl-net-hint) when a download is slow / interrupted. The download entry points for models, voices, TTS, FCPE, voiceprint and NPU components call [begin],
+ * call [bytes] when reading data, [retry] on chunk retries and [failed] on failure; at most one popup per download (between two begin calls).
+ * Everything is wrapped in runCatching, so calling it from JVM unit tests will not crash on Android stubs.
  */
 object DownloadNetHint {
-    /** 弹窗开关（V2App 根部渲染）；反馈分流选「下载慢 / 中断」也用它 */
+    /** Popup switch (rendered at the V2App root); the feedback triage choice "download slow / interrupted" also uses it */
     val show = androidx.compose.runtime.mutableStateOf(false)
 
     private class Session { val det = SlowDownloadDetector(); @Volatile var shown = false }
     @Volatile private var cur: Session? = null
     private fun session(): Session = cur ?: Session().also { cur = it }
 
-    /** 新的一次下载开始 */
+    /** A new download starts */
     fun begin() { cur = Session() }
 
     fun bytes(n: Long) = runCatching {
@@ -23,18 +23,18 @@ object DownloadNetHint {
 
     fun retry(e: Throwable) = runCatching { if (DownloadNetRules.isNetwork(e)) fire(session(), "网络中断重试 ${e.javaClass.simpleName}") }
 
-    /** 下载失败：是网络问题就弹（本次下载还没弹过的话）并返回 true，调用方在错误文案后加一句 */
+    /** Download failed: if it is a network problem, show the popup (if not yet shown for this download) and return true; the caller appends a sentence to the error text */
     fun failed(e: Throwable?): Boolean = runCatching {
         if (!DownloadNetRules.isNetwork(e)) false else { fire(session(), "下载失败 ${e?.javaClass?.simpleName}"); true }
     }.getOrDefault(false)
 
-    /** 直接打开说明（反馈分流） */
+    /** Open the explanation directly (feedback triage) */
     fun open() { show.value = true }
 
     private fun fire(s: Session, why: String) {
         if (s.shown) return
         s.shown = true
-        runCatching { com.taocrypt.micmask.L.i("下载网络提示：$why") }
+        runCatching { com.taocrypt.micmask.L.i("Download network hint: $why") }
         runCatching { android.os.Handler(android.os.Looper.getMainLooper()).post { show.value = true } }
     }
 }

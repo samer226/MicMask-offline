@@ -46,10 +46,10 @@ import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
-/** 「延迟太高？」弹窗的开关：状态行按钮、反馈分流都从这里打开（V2App 根部渲染） */
+/** Switch of the "Latency too high?" dialog: the status-row button and the feedback triage both open it from here (rendered at the V2App root) */
 internal object LatencyHelpUi {
     val show = mutableStateOf(false)
-    /** 关闭时回调一次（反馈分流用：自检完回到导出） */
+    /** Called once on close (used by feedback triage: back to export after the self-check) */
     var onClosed: (() -> Unit)? = null
     fun open(after: (() -> Unit)? = null) { onClosed = after; show.value = true }
 }
@@ -71,7 +71,7 @@ private fun itemName(i: LatItem) = when (i) {
 
 private fun thermalName(t: Int) = when (t) { 0 -> tr("无"); 1 -> tr("轻微"); 2 -> tr("中等"); 3 -> tr("严重"); 4 -> tr("紧急"); else -> tr("极限") }
 
-/** 每项一句结论 */
+/** One conclusion per item */
 private fun conclusion(f: LatFinding, s: LatencySnapshot): String {
     val chip = listOfNotNull(s.socModel, s.hardware.takeIf { s.socModel == null }, s.board.takeIf { s.socModel == null })
         .filter { it.isNotBlank() }.distinct().joinToString(" / ").ifEmpty { "?" }
@@ -155,7 +155,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
     LatTip.WIRED -> tr("换有线耳机")
 }
 
-/** 「延迟太高？」弹窗：通俗说明 → 常见因素 → 本机检测 → 建议；底部「还是觉得高」 */
+/** "Latency too high?" dialog: plain explanation → common factors → on-device check → suggestions; at the bottom "Still feels high" */
 @Composable
 internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> Unit) {
     var show by LatencyHelpUi.show
@@ -167,7 +167,7 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> U
     var confirm by remember { mutableStateOf(false) }
     LaunchedEffect(gen) {
         res = null
-        res = withContext(Dispatchers.IO) { runCatching { vm.latencyCheck() }.onFailure { L.w("延迟自检失败：${it.message}") }.getOrNull() }
+        res = withContext(Dispatchers.IO) { runCatching { vm.latencyCheck() }.onFailure { L.w("Latency self-check failed: ${it.message}") }.getOrNull() }
     }
     fun close() { show = false; confirm = false; LatencyHelpUi.onClosed?.also { LatencyHelpUi.onClosed = null }?.invoke() }
     WindowDialog(show = true, title = if (confirm) tr("还是觉得高") else tr("延迟太高？"), onDismissRequest = { close() }) {
@@ -218,13 +218,13 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> U
                         Text("${i + 1}. ${tipText(t, s)}", fontSize = 13.sp)
                         when (t) {
                             LatTip.FASTER_TIER -> if (rep.fasterTier >= 0) TextButton(tr("改用 {0}", tierLabel(rep.fasterTier)), onClick = {
-                                L.i("延迟自检：一键换档 → ${rep.fasterTier}")
+                                L.i("Latency self-check: one-tap tier change → ${rep.fasterTier}")
                                 vm.setAiTune(tier = rep.fasterTier); vm.commitAiTune(); close()
                             }, modifier = Modifier.fillMaxWidth())
                             LatTip.USE_LINK -> TextButton(tr("打开传音"), onClick = { close(); openLink() }, modifier = Modifier.fillMaxWidth())
                             LatTip.APP_THROTTLED -> if (vm.aiSchedMode() != com.taocrypt.micmask.RvcSched.AUTO || vm.aiBacklog() != com.taocrypt.micmask.RvcBacklog.CAP_3)
                                 TextButton(tr("调度改自动、积压 3 块"), onClick = {
-                                    L.i("延迟自检：限频应用一键 → 调度自动、积压 3 块")
+                                    L.i("Latency self-check: throttled-app one-tap → scheduling auto, backlog 3 blocks")
                                     vm.setAiSchedMode(com.taocrypt.micmask.RvcSched.AUTO); vm.setAiBacklog(com.taocrypt.micmask.RvcBacklog.CAP_3); gen++
                                 }, modifier = Modifier.fillMaxWidth())
                             LatTip.POWER_SAVE_OFF -> TextButton(tr("省电设置"), onClick = {

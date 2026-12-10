@@ -23,7 +23,7 @@ class RepoRefreshGateTest {
         val g = RepoRefreshGate(10_000)
         g.request(0, Kind.MANUAL); g.finish(1_000)
         assertEquals(Decision.Cooldown(10), g.request(1_000, Kind.MANUAL))
-        assertEquals(Decision.Cooldown(8), g.request(3_500, Kind.MANUAL))  // 剩 7.5 s 向上取整
+        assertEquals(Decision.Cooldown(8), g.request(3_500, Kind.MANUAL))  // 7.5 s left rounded up
         assertEquals(Decision.Cooldown(1), g.request(10_999, Kind.MANUAL))
         assertEquals(Decision.Start, g.request(11_000, Kind.MANUAL))
     }
@@ -33,7 +33,7 @@ class RepoRefreshGateTest {
         g.request(0, Kind.MANUAL); g.finish(1_000)
         assertEquals(Decision.Start, g.request(2_000, Kind.FORCE)); g.finish(3_000)
         assertEquals(Decision.Start, g.request(4_000, Kind.AUTO)); g.finish(5_000)
-        // 自动 / 强制刷新完成后也计入冷却
+        // automatic / forced refresh completion also counts toward the cooldown
         assertEquals(Decision.Cooldown(10), g.request(5_000, Kind.MANUAL))
     }
 
@@ -42,9 +42,9 @@ class RepoRefreshGateTest {
         g.request(0, Kind.AUTO)
         assertEquals(Decision.Queued, g.request(10, Kind.FORCE))
         assertEquals(Decision.Queued, g.request(20, Kind.FORCE))
-        assertTrue(g.finish(100))          // 结束时提示再刷一次
+        assertTrue(g.finish(100))          // hint to refresh once more when it ends
         assertEquals(Decision.Start, g.request(100, Kind.FORCE))
-        assertFalse(g.finish(200))         // 合并为一次
+        assertFalse(g.finish(200))         // merged into one
     }
 
     @Test fun clockBackwardsDoesNotBlock() {

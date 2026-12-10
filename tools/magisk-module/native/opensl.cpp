@@ -1,5 +1,5 @@
 // MicMask — GPL-3.0-or-later
-// OpenSL ES 录音（尽力）：改写自 GlassMic（lm060719/glassmic-module，GPL-3.0）native/opensl.cpp。
+// OpenSL ES recording (best effort): adapted from GlassMic (lm060719/glassmic-module, GPL-3.0) native/opensl.cpp.
 #include "capture.h"
 #include <SLES/OpenSLES.h>
 #include <SLES/OpenSLES_Android.h>

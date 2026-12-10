@@ -12,32 +12,32 @@ import java.nio.ByteOrder
 import java.nio.FloatBuffer
 
 /**
- * 骁龙 NPU（QNN HTP）声码器：与 NEON 声码器共用拆分产物（前半图 + MMVOC16 权重），
- * 把 MMVOC16 里的 NSF-HiFiGAN dec 写成 HTP 能整图接受的 fp32 ONNX（固定形状），由 HTP 以 fp16 执行。
+ * Snapdragon NPU (QNN HTP) vocoder: shares the split artifacts with the NEON vocoder (front-half graph + MMVOC16 weights),
+ * writes the NSF-HiFiGAN dec in MMVOC16 as an fp32 ONNX (fixed shapes) that HTP can accept as a whole graph, executed by HTP in fp16.
  *
- * 改写（做法移植自 nasuiyile/mobile-rvc，MIT）：
- *  - 谐波源上的 noise_convs（单输入通道、kernel=2s、stride=s）→ 在 CPU 上把 har 按 s 做多相分解，
- *    图里变成 s 个输入通道上的 3 抽头普通卷积，W'[c,p,j] = W[c,(j-1)s+p+s/2]（越界为 0）；
- *  - 48k 重采样尾巴不进图，在 CPU 上做多相 FIR（与 NEON 声码器同一实现）。
- * 首次为某音色 + 块长生成 QNN 上下文缓存（约 5–9 秒），之后从缓存加载（约 0.2 秒）。
- * 首次还会与 fp32 原生声码器比对输出，SNR 不够就判为不可用（回退）。
+ * Rewrite (approach ported from nasuiyile/mobile-rvc, MIT):
+ *  - noise_convs on the harmonic source (single input channel, kernel=2s, stride=s) → on the CPU, har is polyphase-decomposed by s,
+ *    and in the graph it becomes a 3-tap ordinary convolution over s input channels, W'[c,p,j] = W[c,(j-1)s+p+s/2] (0 when out of range);
+ *  - the 48k resampling tail stays out of the graph and is done on the CPU as a polyphase FIR (same implementation as the NEON vocoder).
+ * The QNN context cache is generated the first time for a voice + block length (about 5–9 s), then loaded from the cache (about 0.2 s).
+ * The first time it also compares the output with the fp32 native vocoder; if the SNR is not enough it is judged unusable (fall back).
  *
- * 判定稳定性（2.1.1-alpha.9）：
- *  - 校验输入改为固定种子的多组样本（调用方给），SNR 按总能量合并，同一设备 + 模型 + QNN 版本结果可复现；
- *    以前用随机输入单次比对，同一音色在阈值附近时每次判定可能不同（实测 17.4 dB 被永久判死）。
- *  - 滞回：≥ [CHECK_SNR_DB] 启用，< [FAIL_SNR_DB] 才禁用；中间灰区沿用该缓存之前的结论，没有之前结论按不启用。
- *  - 结论写进 .json（rule=[RULE]），同一进程内同一缓存只判一次，不来回切。
- *  - 旧规则（无 rule 字段）落在灰区的「不可用」结论按新规则重判一次（需重新生成上下文，约 5–9 秒，只此一次）。
+ * Decision stability (2.1.1-alpha.9):
+ *  - Verification inputs are now several sets of samples with a fixed seed (supplied by the caller), the SNR is combined by total energy, and the result is reproducible for the same device + model + QNN version;
+ *    before, a single comparison on random input could give a different verdict each time for a voice near the threshold (measured: 17.4 dB was judged dead permanently).
+ *  - Hysteresis: ≥ [CHECK_SNR_DB] enables, < [FAIL_SNR_DB] disables; in the gray zone in between, the earlier conclusion for that cache is kept, and with no earlier conclusion it is not enabled.
+ *  - The conclusion is written to .json (rule=[RULE]); within one process the same cache is judged only once, no flip-flopping.
+ *  - An "unusable" conclusion from the old rule (no rule field) that falls in the gray zone is re-judged once under the new rule (the context must be regenerated, about 5–9 s, this one time only).
  */
 object QnnVocoder {
     private const val CHECK_SNR_DB = 20.0
     private const val FAIL_SNR_DB = 15.0
     private const val RULE = 2
 
-    /** 本进程内已下的结论（缓存路径 → 是否可用），同一会话不重判 */
+    /** Conclusions already reached in this process (cache path → usable or not); not re-judged within the same session */
     private val verdicts = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
 
-    /** 滞回判定：≥20 启用，<15 禁用，灰区沿用 prev（没有按不启用） */
+    /** Hysteresis decision: ≥20 enable, <15 disable, gray zone keeps prev (not enabled if none) */
     internal fun verdict(snr: Double, prev: Boolean?): Boolean = when {
         snr >= CHECK_SNR_DB -> true
         snr < FAIL_SNR_DB -> false
@@ -46,41 +46,41 @@ object QnnVocoder {
 
     @Volatile private var loadedDir: String? = null
 
-    /** 本线程最近一次 [open] 因校验 SNR 不够而返回 null 时的 SNR（其他原因或通过时为 null）。调用方据此判断灰区（rt-overload） */
+    /** The SNR when the latest [open] on this thread returned null because the verification SNR was not enough (null for other reasons or when it passed). The caller uses it to detect the gray zone (rt-overload) */
     private val rejectSnr = ThreadLocal<Double?>()
     fun lastRejectSnr(): Double? = rejectSnr.get()
     fun clearReject() = rejectSnr.set(null)
 
-    /** 预加载 QNN 库并设置 DSP 搜索路径；同进程只做一次 */
+    /** Preload the QNN libraries and set the DSP search path; done only once per process */
     @Synchronized fun init(dir: File): Boolean {
         if (loadedDir == dir.absolutePath) return true
-        if (loadedDir != null) { L.w("QNN 已从 $loadedDir 加载，忽略 ${dir.path}"); return true }
+        if (loadedDir != null) { L.w("QNN already loaded from $loadedDir, ignoring ${dir.path}"); return true }
         runCatching { android.system.Os.setenv("ADSP_LIBRARY_PATH", "${dir.absolutePath};/vendor/dsp/cdsp;/vendor/lib/rfsa/adsp;/system/lib/rfsa/adsp;/dsp", true) }
-        // Stub 依赖厂商库 libcdsprpc.so：App 进程靠清单 uses-native-library 放行；shell(app_process) 进程的命名空间里找不到它时，
-        // 依次试 loadLibrary、绝对路径、复制到组件目录再加载（一加 SM8750 / Android 17 实测 shell 里 not found）
+        // The Stub depends on the vendor library libcdsprpc.so: the app process gets it through uses-native-library in the manifest; when the shell (app_process) process namespace cannot find it,
+        // try loadLibrary, the absolute path, and copying into the component directory then loading, in that order (OnePlus SM8750 / Android 17: not found in the shell in testing)
         if (runCatching { System.loadLibrary("cdsprpc") }.isFailure) {
             val sys = listOf("/vendor/lib64/libcdsprpc.so", "/system/vendor/lib64/libcdsprpc.so", "/odm/lib64/libcdsprpc.so").map(::File).firstOrNull { it.isFile }
             val e1 = sys?.let { f -> runCatching { System.load(f.absolutePath) }.exceptionOrNull() }
-            if (sys == null) L.w("QNN：找不到 libcdsprpc.so")
+            if (sys == null) L.w("QNN: libcdsprpc.so not found")
             else if (e1 != null) {
                 val cp = File(dir, "libcdsprpc.so")
                 val e2 = runCatching { if (!cp.isFile || cp.length() != sys.length()) sys.copyTo(cp, true); System.load(cp.absolutePath) }.exceptionOrNull()
-                if (e2 != null) L.w("QNN：加载 libcdsprpc.so 失败（${e1.message}；复制后：${e2.message}）")
-                else L.i("QNN：libcdsprpc.so 已从组件目录加载（直接加载失败：${e1.message}）")
-            } else L.i("QNN：libcdsprpc.so 已从 ${sys.path} 加载")
+                if (e2 != null) L.w("QNN: loading libcdsprpc.so failed (${e1.message}; after copying: ${e2.message})")
+                else L.i("QNN: libcdsprpc.so loaded from the component directory (direct load failed: ${e1.message})")
+            } else L.i("QNN: libcdsprpc.so loaded from ${sys.path}")
         }
         val stubs = dir.listFiles()?.map { it.name }?.filter { Regex("libQnnHtpV\\d+Stub\\.so").matches(it) }.orEmpty()
         for (n in listOf("libQnnSystem.so") + stubs + listOf("libQnnHtp.so", "libQnnHtpPrepare.so")) {
             val f = File(dir, n)
             if (!f.isFile) continue
-            try { System.load(f.absolutePath) } catch (t: Throwable) { L.e("QNN 预加载 $n 失败", t); return false }
+            try { System.load(f.absolutePath) } catch (t: Throwable) { L.e("QNN preload of $n failed", t); return false }
         }
         loadedDir = dir.absolutePath
-        L.i("QNN 库已加载：${dir.path}")
+        L.i("QNN libraries loaded: ${dir.path}")
         return true
     }
 
-    // ------------------------------------------------------------ MMVOC16 解析
+    // ------------------------------------------------------------ MMVOC16 parsing
 
     class Conv(val w: FloatArray, val dims: LongArray, val b: FloatArray?, val k: Int, val pad: Int, val stride: Int = 1, val dil: Int = 1)
     class Stage(val rate: Int, val up: Conv, val noise: Conv, val noiseS: Int, val res: List<List<Conv>>)
@@ -126,7 +126,7 @@ object QnnVocoder {
         return Spec(cin, c0, nk, rb1, upp, pre, stages, post, up, dn, off, per, h)
     }
 
-    // ------------------------------------------------------------ ONNX 写出（手写 protobuf，流式）
+    // ------------------------------------------------------------ ONNX writing (hand-written protobuf, streaming)
 
     private sealed class P {
         abstract fun size(): Long
@@ -189,7 +189,7 @@ object QnnVocoder {
         fun lrelu(x: String, a: Float) = node("LeakyRelu", listOf(x), listOf(attrF("alpha", a)))
     }
 
-    /** 多相改写后的 noise_conv 权重 [co][s][3] */
+    /** noise_conv weights after the polyphase rewrite [co][s][3] */
     private fun noiseW(c: Conv, s: Int): FloatArray {
         val co = c.dims[0].toInt(); val k = c.k
         val w = FloatArray(co * s * 3)
@@ -200,7 +200,7 @@ object QnnVocoder {
         return w
     }
 
-    /** 写 dec 图：输入 z[1,cin,T]、(cond[1,c0,1])、h<i>[1,s_i,T·∏rate]；输出 y[1,1,T·upp]（tanh 之后，不含 48k 尾巴） */
+    /** Write the dec graph: inputs z[1,cin,T], (cond[1,c0,1]), h<i>[1,s_i,T·∏rate]; output y[1,1,T·upp] (after tanh, without the 48k tail) */
     fun writeGraph(sp: Spec, t: Int, hasCond: Boolean, out: File) {
         val g = G()
         g.ins += g.vi(11, "z", longArrayOf(1, sp.cin.toLong(), t.toLong()))
@@ -238,7 +238,7 @@ object QnnVocoder {
         }
         val y = g.node("Tanh", listOf(g.conv(g.lrelu(x, 0.01f), sp.post, "post")))
         val yo = g.node("Identity", listOf(y))
-        // 把最后一个节点的输出名改成 "y"：直接再加一个 Identity 命名 y
+        // Rename the last node's output to "y": simply add one more Identity named y
         g.nodes += Msg(1, listOf(s(1, yo), s(2, "y"), s(3, "y_out"), s(4, "Identity")))
         g.outs += g.vi(12, "y", longArrayOf(1, 1, (t * sp.upp).toLong()))
         val graph = Msg(7, g.nodes + listOf(s(2, "micmask_dec")) + g.inits + g.ins + g.outs)
@@ -248,7 +248,7 @@ object QnnVocoder {
         out.delete(); require(tmp.renameTo(out)) { "写 ${out.name} 失败" }
     }
 
-    // ------------------------------------------------------------ 运行
+    // ------------------------------------------------------------ running
 
     class Dec internal constructor(
         private val env: OrtEnvironment, private val s: OrtSession, private val sp: Spec, val t: Int, private val hasCond: Boolean,
@@ -257,7 +257,7 @@ object QnnVocoder {
         private val lens = IntArray(sp.stages.size).also { var l = t; for ((i, st) in sp.stages.withIndex()) { l *= st.rate; it[i] = l } }
         private val poly = Array(sp.stages.size) { i -> FloatArray(sp.stages[i].noiseS * lens[i]) }
 
-        /** 与 NeonVocoder.Dec.run 同样的接口：z[C*T] har[T*upp] cond[c0]? → 48k 波形 [T*480] */
+        /** Same interface as NeonVocoder.Dec.run: z[C*T] har[T*upp] cond[c0]? → 48k waveform [T*480] */
         @Synchronized fun run(z: FloatArray, tt: Int, har: FloatArray, cond: FloatArray?): FloatArray {
             require(tt == t) { "块长 $tt 与 NPU 图 $t 不符" }
             val ins = LinkedHashMap<String, OnnxTensor>()
@@ -277,7 +277,7 @@ object QnnVocoder {
             } finally { ins.values.forEach { runCatching { it.close() } } }
         }
 
-        /** 48k 尾巴（ConvTranspose(stride=up) + Slice(off::dn)），与原生声码器同一写法 */
+        /** 48k tail (ConvTranspose(stride=up) + Slice(off::dn)), written the same way as the native vocoder */
         private fun tail(o: FloatArray): FloatArray {
             val nout = t * sp.perFrame
             if (sp.up == sp.dn) return if (o.size == nout) o else o.copyOf(nout)
@@ -316,9 +316,9 @@ object QnnVocoder {
     }
 
     /**
-     * 为拆分产物准备 NPU 声码器。t = 前半图 z 的帧数（块长相关）。
-     * 缓存：<拆分目录>/<stem>.qnn<T>_<架构>.ctx.onnx；校验结论 .qnn<T>_<架构>.json（不通过就不再试）。
-     * ref = fp32 参考实现（原生声码器），用于首次校验；为 null 时跳过校验。
+     * Prepares the NPU vocoder for the split artifacts. t = the frame count of the front-half graph's z (depends on block length).
+     * Cache: <split dir>/<stem>.qnn<T>_<arch>.ctx.onnx; verification conclusion .qnn<T>_<arch>.json (not retried once it fails).
+     * ref = the fp32 reference implementation (the native vocoder), used for the first verification; verification is skipped when null.
      */
     fun open(env: OrtEnvironment, dir: File, split: NeonVocoder.Split, t: Int, samples: List<Triple<FloatArray, FloatArray, FloatArray?>>?,
              ref: ((FloatArray, Int, FloatArray, FloatArray?) -> FloatArray)?): Dec? {
@@ -331,7 +331,7 @@ object QnnVocoder {
         val prevOk: Boolean? = mj?.optBoolean("ok", true)
         val prevSnr: Double? = mj?.let { j -> j.optDouble("snr").takeIf { !it.isNaN() }
             ?: Regex("SNR (-?[0-9.]+) dB").find(j.optString("why"))?.groupValues?.get(1)?.toDoubleOrNull() }
-        // 旧规则（随机输入单次比对）落在灰区的「不可用」：按新规则重判一次
+        // "Unusable" from the old rule (a single comparison on random input) that fell in the gray zone: re-judge once under the new rule
         val recheck = mj != null && prevOk == false && mj.optInt("rule", 1) < RULE && prevSnr != null && prevSnr >= FAIL_SNR_DB
         val sessionNo = verdicts[base.path] == false
         if (sessionNo || (prevOk == false && !recheck)) {
@@ -376,8 +376,8 @@ object QnnVocoder {
                 }
                 10 * kotlin.math.log10(sig / maxOf(err, 1e-30))
             }.onFailure { L.e("NPU 声码器校验出错", it) }.getOrNull()
-            if (snr == null || snr.isNaN()) { dec.close(); return null }   // 出错不记结论
-            // 重判旧灰区结论时不拿旧的「不可用」当滞回前态（那是随机输入下的结论），只按新阈值判
+            if (snr == null || snr.isNaN()) { dec.close(); return null }   // on error, no conclusion is recorded
+            // When re-judging an old gray-zone conclusion, do not use the old "unusable" as the hysteresis prior state (it was reached on random input); judge only by the new thresholds
             val ok = verdict(snr, if (recheck) null else prevOk)
             val why = "与 fp32 原生声码器 SNR ${"%.1f".format(snr)} dB（${samples.size} 组固定样本 ${each.joinToString("/")}；启用 ≥$CHECK_SNR_DB，禁用 <$FAIL_SNR_DB）"
             L.i("NPU 声码器校验：$why → ${if (ok) "通过" else "不通过"}")

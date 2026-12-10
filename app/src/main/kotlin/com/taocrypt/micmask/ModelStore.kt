@@ -6,77 +6,77 @@ import java.io.File
 import java.io.FileOutputStream
 
 /**
- * 模型仓库。
+ * Model repository.
  *
- * 双目录查找（谁有文件用谁）：
- *  1. 外部私有目录 Android/data/com.taocrypt.micmask/files/models/  —— adb push / 文件管理器都能放
- *  2. 内部私有目录 /data/data/com.taocrypt.micmask/files/models/    —— 沙盒内一定可写（run-as 拷贝）
+ * Two-directory lookup (whichever has the file wins):
+ *  1. External private directory Android/data/com.taocrypt.micmask/files/models/  -- usable by both adb push and file managers
+ *  2. Internal private directory /data/data/com.taocrypt.micmask/files/models/    -- always writable inside the sandbox (run-as copy)
  *
- * 注意 Android 11+ 的一个坑：
- *  - adb push 到外部目录会把文件属主留成 shell，App 有时仍读不到；
- *  - 而 `run-as` 进程的 SELinux 域是 runas_app，过不了 /sdcard 的 FUSE，写不进去。
- *  所以真机/模拟器灌模型时，走「adb push 到 /data/local/tmp → run-as cp 到内部目录」最稳。
+ * A pitfall on Android 11+:
+ *  - adb push to the external directory leaves the file owner as shell, so the app sometimes still cannot read it;
+ *  - and the `run-as` process's SELinux domain is runas_app, which cannot pass the /sdcard FUSE and so cannot write there.
+ *  So when loading models onto a real device/emulator, "adb push to /data/local/tmp -> run-as cp into the internal directory" is the most reliable.
  *
- * 三件套：
- *  - atri_net_g_t1024_q8.onnx   45.4MB  合成器（INT8 静态量化）
- *  - hubert_dyn8.onnx          116.8MB  内容特征（INT8 动态量化）
- *  - rmvpe_q8.onnx              94.0MB  音高（INT8 静态量化）
- *  - index_mobile.bin           30.1MB  faiss IVF 检索结构（可选）
+ * Three-piece set:
+ *  - atri_net_g_t1024_q8.onnx   45.4MB  synthesizer (INT8 static quantization)
+ *  - hubert_dyn8.onnx          116.8MB  content features (INT8 dynamic quantization)
+ *  - rmvpe_q8.onnx              94.0MB  pitch (INT8 static quantization)
+ *  - index_mobile.bin           30.1MB  faiss IVF retrieval structure (optional)
  */
 object ModelStore {
 
     const val NET_G = "atri_net_g_t1024_q8.onnx"
     const val HUBERT = "hubert_dyn8.onnx"
     const val RMVPE = "rmvpe_q8.onnx"
-    /** FCPE 音高模型（可选，按需下载，见 FcpeStore）；不放进 [optional]，文件变声的模型列表里不显示 */
+    /** FCPE pitch model (optional, downloaded on demand, see FcpeStore); not put in [optional], so it is not shown in the file voice-changing model list */
     const val FCPE = "fcpe_q8.onnx"
     const val INDEX = "index_mobile.bin"
-    /** 实时变声用的流式合成器（48k，可选） */
+    /** Streaming synthesizer for live voice changing (48k, optional) */
     const val LIVE_NETG = "atri48_stream_qdq.onnx"
-    /** 兼容模式：直接导入的 w-okada voice-changer 导出 ONNX（整段动态长度、fp32），存成 <音色>_stream_compat.onnx */
+    /** Compatibility mode: a directly imported w-okada voice-changer exported ONNX (whole-segment dynamic length, fp32), stored as <voice>_stream_compat.onnx */
     const val COMPAT_CANON = "atri48_stream_compat.onnx"
-    /** 流式合成器候选：App 启动实时时逐个测速，用最快的 */
+    /** Streaming synthesizer candidates: benchmarked one by one when the app starts live, the fastest is used */
     val LIVE_NETG_ALL = listOf("atri48_stream_qdq.onnx", "atri48_stream_b50_qdq.onnx", "atri48_stream_fp32.onnx", "atri48_stream_d8.onnx", COMPAT_CANON)
 
     val required = listOf(NET_G, HUBERT, RMVPE)
     val optional = listOf(INDEX) + LIVE_NETG_ALL
 
-    /** 实时变声要交给 shell 的模型：特征 + 本机有的合成器（有量化版时不传 d8，ARM 上它最慢） */
+    /** Models live voice changing hands to the shell: features + the synthesizers present on this device (when a quantized one exists, d8 is not passed, it is slowest on ARM) */
     fun liveNames(ctx: Context): List<String> {
         val v = currentVoice(ctx) ?: return listOf(HUBERT, RMVPE)
         val netg = LIVE_NETG_ALL.map { voiceFile(v, it) }.filter { locate(ctx, it) != null }
             .let { l -> if (l.size > 1) l.filterNot { it.endsWith("_d8.onnx") } else l }
         return listOf(HUBERT, RMVPE) + netg + listOfNotNull(voiceFile(v, LIVE_INDEX).takeIf { locate(ctx, it) != null }) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
     }
-    /** FCPE 音高模型：下载过就一起交给 shell（不管选没选），变声中切换音高算法不用重传模型 */
+    /** FCPE pitch model: once downloaded it is handed to the shell too (selected or not), so switching the pitch algorithm during voice changing needs no model re-upload */
     private fun fcpeNames(ctx: Context): List<String> = listOfNotNull(FCPE.takeIf { FcpeStore.ready(ctx) })
-    /** 声纹门限模型：下载过就一起交给 shell（不管开关），变声中开关声纹门限即时生效，不用重传模型 */
+    /** Voiceprint gate model: once downloaded it is handed to the shell too (switch on or off), so toggling the voiceprint gate during voice changing takes effect immediately without re-uploading the model */
     private fun voiceprintNames(ctx: Context): List<String> = listOfNotNull(SpeakerEmbedder.MODEL.takeIf { Voiceprint.modelReady(ctx) })
-    /** 声纹聚焦（Alkove）模型：三个都下载齐了就一起交给 shell（不管模式），变声中切到聚焦即时生效 */
+    /** Voiceprint focus (Alkove) models: once all three are downloaded they are handed to the shell together (any mode), so switching to focus during voice changing takes effect immediately */
     private fun focusNames(ctx: Context): List<String> = if (AlkoveStore.modelsReady(ctx)) AlkoveStore.FILES else emptyList()
 
-    // ---------------------------------------------------------------- 多音色
-    /** 实时音色文件：<音色>_stream[_b50]_<qdq|fp32|d8>.onnx；DEFAULT_VOICE 是内部标准名（历史沿用，仅作文件名约定） */
+    // ---------------------------------------------------------------- multiple voices
+    /** Live voice files: <voice>_stream[_b50]_<qdq|fp32|d8>.onnx; DEFAULT_VOICE is the internal canonical name (kept for history, used only as a file name convention) */
     val VOICE_RE = Regex("^(.+?)_stream(_b50)?_(qdq|fp32|d8|compat)\\.onnx$")
-    /** 音色的检索索引（由 RVC .index 转成 ATRIIDX1）：<音色>_stream_index.bin */
+    /** Retrieval index of a voice (converted from the RVC .index to ATRIIDX1): <voice>_stream_index.bin */
     val INDEX_RE = Regex("^(.+?)_stream_index\\.bin$")
     const val LIVE_INDEX = "atri48_stream_index.bin"
     const val DEFAULT_VOICE = "atri48"
-    /** 把标准名（atri48_stream_xxx）换成某个音色的文件名 */
+    /** Replace the canonical name (atri48_stream_xxx) with a given voice's file name */
     fun voiceFile(voice: String, canonical: String) = voice + canonical.removePrefix(DEFAULT_VOICE)
-    /** 发给 shell 时统一用标准名，shell 侧不用管音色 */
+    /** Always use the canonical name when sending to the shell, so the shell side need not care about voices */
     fun canonicalName(file: String): String =
         (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { DEFAULT_VOICE + file.removePrefix(it.groupValues[1]) } ?: file
     fun voiceLabel(v: String) = if (v == DEFAULT_VOICE) tr("默认音色") else v
-    /** 该音色只有兼容模式模型（w-okada 导出，没转流式版） */
+    /** This voice has only a compatibility-mode model (w-okada export, not converted to the streaming version) */
     fun isCompatOnly(ctx: Context, v: String): Boolean {
         val fs = voiceFiles(ctx, v).map { it.name }.filter { it.endsWith(".onnx") }
         return fs.isNotEmpty() && fs.all { it.endsWith("_stream_compat.onnx") }
     }
 
     /**
-     * 检查一个 ONNX 是不是 w-okada voice-changer 导出的 RVC 模型（输入 feats/p_len/pitch/pitchf/sid）。
-     * 返回 null 表示可以作为兼容模式导入，否则返回不能导入的原因。
+     * Checks whether an ONNX is an RVC model exported by w-okada voice-changer (inputs feats/p_len/pitch/pitchf/sid).
+     * Returns null if it can be imported as compatibility mode, otherwise the reason it cannot be imported.
      */
     fun checkCompatOnnx(f: File): String? = runCatching {
         val env = ai.onnxruntime.OrtEnvironment.getEnvironment()
@@ -95,29 +95,29 @@ object ModelStore {
             null
         }
     }.getOrElse { tr("读取模型失败：{0}", it.message) }
-    /** 用户给音色起的显示名（编辑），没起就用默认 */
+    /** Display name the user gave a voice (edited); the default if none */
     fun voiceLabel(ctx: Context, v: String): String =
         ctx.getSharedPreferences("live", 0).getString("alias_$v", null)?.takeIf { it.isNotBlank() } ?: voiceLabel(v)
     fun setVoiceAlias(ctx: Context, v: String, alias: String) {
         ctx.getSharedPreferences("live", 0).edit().putString("alias_$v", alias.trim()).apply()
     }
-    /** 某音色的全部文件（两个目录） */
+    /** All files of a voice (both directories) */
     fun voiceFiles(ctx: Context, v: String): List<File> = candidateDirs(ctx).flatMap { d ->
         d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
     }.let { fs -> staleExternal(ctx).let { st -> if (st.isEmpty()) fs else fs.filterNot { it.parentFile == externalDir(ctx) && it.name in st } } }
     fun hasIndex(ctx: Context, v: String) = locate(ctx, voiceFile(v, LIVE_INDEX)) != null
     fun voiceSize(ctx: Context, v: String): Long = voiceFiles(ctx, v).sumOf { it.length() }
-    /** 删除音色：删文件 + 测速缓存 + 别名 */
+    /** Delete a voice: files + benchmark cache + alias */
     fun deleteVoice(ctx: Context, v: String): Int {
         val fs = voiceFiles(ctx, v)
         fs.forEach { OrtLoad.dropCache(it); NeonVocoder.dropCache(it); it.delete() }
         ctx.getSharedPreferences("live", 0).edit().remove("bench_$v").remove("alias_$v").apply()
         return fs.size
     }
-    /** 只有文件变声用的模型（合成器 + 检索索引）；hubert/rmvpe 实时也要用，不在这里删 */
+    /** Only the models used by file voice changing (synthesizer + retrieval index); hubert/rmvpe are also needed by live, so they are not deleted here */
     val FILE_ONLY = listOf(NET_G, INDEX)
     fun fileOnlyBytes(ctx: Context): Long = FILE_ONLY.sumOf { n -> candidateDirs(ctx).sumOf { File(it, n).takeIf { f -> f.isFile }?.length() ?: 0L } }
-    /** 删除文件变声模型，返回释放的字节数 */
+    /** Delete the file voice-changing models, returns the number of bytes freed */
     fun deleteFileModels(ctx: Context): Long {
         var b = 0L
         for (d in candidateDirs(ctx)) for (n in FILE_ONLY) {
@@ -135,25 +135,25 @@ object ModelStore {
         return if (want in all) want else all.firstOrNull()
     }
 
-    /** 外部私有目录：Android/data/com.taocrypt.micmask/files/models */
+    /** External private directory: Android/data/com.taocrypt.micmask/files/models */
     fun externalDir(ctx: Context): File =
         File(ctx.getExternalFilesDir(null) ?: File(ctx.filesDir, "ext"), "models")
 
-    /** 内部私有目录：/data/data/com.taocrypt.micmask/files/models */
+    /** Internal private directory: /data/data/com.taocrypt.micmask/files/models */
     fun internalDir(ctx: Context): File = File(ctx.filesDir, "models")
 
-    /** 搜索顺序：外部优先（方便随时替换），再内部；外部删不掉的同名旧副本除外（见 [staleExternal]，locate 对它优先内部） */
+    /** Search order: external first (easy to replace at any time), then internal; except same-name stale copies that cannot be deleted externally (see [staleExternal], locate prefers internal for those) */
     fun candidateDirs(ctx: Context): List<File> {
         val internal = internalDir(ctx)
         val external = externalDir(ctx)
         if (File(internal, ".pth-ready").isDirectory) {
             try { PthInstall.recover(internal, external) }
-            catch (e: Exception) { L.w("待完成的音色安装：${e.message}") }
+            catch (e: Exception) { L.w("pending voice install: ${e.message}") }
         }
         return listOf(external, internal)
     }
 
-    /** 按文件名在候选目录里定位，找不到返回 null */
+    /** Locate by file name in the candidate directories, null if not found */
     fun locate(ctx: Context, name: String): File? {
         val dirs = candidateDirs(ctx)
         val marker = File(internalDir(ctx), ".pth-ready/voice")
@@ -161,22 +161,22 @@ object ModelStore {
             val pending = runCatching { marker.readText() }.getOrNull()
             if (pending == null || PthInstall.suffixes.any { name == pending + it }) return null
         }
-        // 外部同名旧副本删不掉（外部目录不可写）时，这个名字优先用内部目录的新文件
+        // When the stale external copy of the same name cannot be deleted (external directory not writable), this name prefers the new file in the internal directory
         val order = if (name in staleExternal(ctx)) dirs.reversed() else dirs
         return order.map { File(it, name) }.firstOrNull { it.exists() && it.length() > 1024 }
     }
 
-    /** 外部删不掉、内部已有新文件的名字（见 [PthInstall.dropExternal]）；内部那份不在了就不算，仍用外部 */
+    /** Names whose external copy cannot be deleted and which already have a new file internally (see [PthInstall.dropExternal]); if the internal one is gone it does not count and external is still used */
     fun staleExternal(ctx: Context): Set<String> {
         val internal = internalDir(ctx)
         return PthInstall.staleExternal(internal, externalDir(ctx)).filterTo(HashSet()) { File(internal, it).let { f -> f.isFile && f.length() > 1024 } }
     }
 
-    /** 新文件写进内部目录后删外部同名旧副本；删不掉只记日志，查找时优先内部 */
+    /** After the new file is written into the internal directory, delete the stale external copy of the same name; if it cannot be deleted, only log it and prefer internal when searching */
     fun dropExternal(ctx: Context, name: String, what: String) =
         PthInstall.dropExternal(internalDir(ctx), externalDir(ctx), name, what)
 
-    /** 展示用主目录：优先返回真的装着东西的那个 */
+    /** Primary directory for display: prefer the one that really holds something */
     fun primaryDir(ctx: Context): File =
         candidateDirs(ctx).firstOrNull { d -> d.listFiles()?.any { it.isFile } == true }
             ?: externalDir(ctx)
@@ -185,7 +185,7 @@ object ModelStore {
         if (d == externalDir(ctx)) Dirs.extOrInternal(d, internalDir(ctx), "模型目录") else d.also { it.mkdirs() }
     }
 
-    /** 两个目录都给出来，便于排查 */
+    /** Give both directories, to ease troubleshooting */
     fun modelDirHint(ctx: Context): String = candidateDirs(ctx).joinToString("\n") { it.absolutePath }
 
     class Status(
@@ -204,19 +204,19 @@ object ModelStore {
         return Status(items)
     }
 
-    // ---------------------------------------------------------------- 全量包自动导入
+    // ---------------------------------------------------------------- full-package auto import
 
     /**
-     * 把打包进 APK 的模型释放到工作目录 —— 「装完就能用」的关键一环。
+     * Release the models bundled in the APK into the working directory -- the key step of "ready to use right after install".
      *
-     * 只在**全量包**（`model_assets/models/` 里有东西）时才有活干；
-     * 轻量包 assets 里没有 models/ 目录，这里会立刻返回 0，不影响原来的 adb push 流程。
+     * Only has work to do for the **full package** (`model_assets/models/` has content);
+     * the lite package has no models/ directory in assets, so this returns 0 immediately and does not affect the original adb push flow.
      *
-     * 已存在且大小一致的文件直接跳过 —— 所以重复调用是幂等的，
-     * 用户自己替换过的模型也不会被覆盖。
+     * Files that already exist with the same size are skipped -- so repeated calls are idempotent,
+     * and models the user replaced themselves are not overwritten.
      *
-     * @param onProgress 已复制文件数 / 总文件数 的回调（切后台线程前会调到 UI）
-     * @return 实际复制的文件数
+     * @param onProgress callback with copied file count / total file count (called on the UI before switching to a background thread)
+     * @return number of files actually copied
      */
     fun ensureExtractedFromAssets(
         ctx: Context,
@@ -229,7 +229,7 @@ object ModelStore {
         }
         if (names.isEmpty()) return 0
 
-        val dir = Dirs.extOrInternal(externalDir(ctx), internalDir(ctx), "导入内置模型")   // 外部建不出改用内部（查找两处都认）
+        val dir = Dirs.extOrInternal(externalDir(ctx), internalDir(ctx), "导入内置模型")   // If the external one cannot be created, use internal (lookup honors both places)
         var done = 0
         var copied = 0
 
@@ -237,7 +237,7 @@ object ModelStore {
             val dst = File(dir, n)
             val assetSize = assetSizeOf(ctx, "models/$n")
             done++
-            // 大小一致 = 已经导过了（也覆盖「用户自己替换成别的同内容模型」的情况）
+            // Same size = already imported (also covers "the user replaced it with a different model of the same content")
             val upToDate = dst.exists() && dst.length() > 1024 &&
                 (assetSize <= 0 || dst.length() == assetSize)
             if (upToDate) {
@@ -249,10 +249,10 @@ object ModelStore {
                     FileOutputStream(dst).use { outs -> ins.copyTo(outs, 1 shl 20) }
                 }
                 copied++
-                L.i("导入模型 $n ($(%.1f MB))".format(dst.length() / 1048576.0))
+                L.i("import model $n ($(%.1f MB))".format(dst.length() / 1048576.0))
             } catch (t: Throwable) {
-                L.w("导入模型 $n 失败：${t.message}")
-                // 半截文件必须删掉，否则下次会被当成「已存在」而永久损坏
+                L.w("import model $n failed: ${t.message}")
+                // A half-written file must be deleted, otherwise next time it counts as "already exists" and stays permanently corrupt
                 runCatching { if (dst.exists()) dst.delete() }
             }
             onProgress?.invoke(done, names.size, n)
@@ -261,11 +261,11 @@ object ModelStore {
     }
 
     /**
-     * 读 assets 里某个文件的字节数。
+     * Read the byte size of a file in assets.
      *
-     * `.onnx` / `.bin` / `.data` 在 build.gradle.kts 里声明了 noCompress，
-     * 所以正常情况下 openFd() 能拿到真实长度；万一被压缩了就退化成 -1，
-     * 此时跳过「大小比对」改用「存在即跳过」。
+     * `.onnx` / `.bin` / `.data` are declared noCompress in build.gradle.kts,
+     * so normally openFd() gets the real length; if one was compressed it degrades to -1,
+     * and then the "size comparison" is skipped in favor of "skip if it exists".
      */
     private fun assetSizeOf(ctx: Context, path: String): Long = try {
         ctx.assets.openFd(path).use { it.length }
@@ -273,7 +273,7 @@ object ModelStore {
         -1L
     }
 
-    /** assets 里是否带了模型（= 这是全量包） */
+    /** Whether the assets contain models (= this is the full package) */
     fun hasBundledModels(ctx: Context): Boolean = try {
         !ctx.assets.list("models").isNullOrEmpty()
     } catch (e: Exception) {

@@ -7,7 +7,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/** NPU 组件下载 ENOENT：写文件前确保目录存在，建不成时请系统重建一次，仍不行抛 DirUnavailable */
+/** NPU component download ENOENT: make sure the directory exists before writing the file; if it cannot be created ask the system to rebuild it once; if still failing throw DirUnavailable */
 class QnnPackDirTest {
     @Test fun createsMissingDir() {
         val root = Files.createTempDirectory("qnn").toFile()
@@ -15,17 +15,17 @@ class QnnPackDirTest {
         var recreated = 0
         QnnPack.ensureDir(dir, recreate = { recreated++ })
         assertTrue(dir.isDirectory)
-        assertEquals(0, recreated)   // mkdirs 一次就成，不需要重建
+        assertEquals(0, recreated)   // mkdirs succeeds the first time, no rebuild needed
         root.deleteRecursively()
     }
 
     @Test fun recreateThenRetry() {
         val root = Files.createTempDirectory("qnn").toFile()
         val files = File(root, "files")
-        files.writeText("挡路的文件")   // 模拟 Android/data/<包名>/files 不可用：mkdirs 失败
+        files.writeText("挡路的文件")   // simulate Android/data/<package name>/files being unusable: mkdirs fails
         val dir = File(files, "qnn-2.42.0-V81")
         var recreated = 0
-        QnnPack.ensureDir(dir, recreate = { recreated++; files.delete(); files.mkdirs() })   // 系统重建外部目录
+        QnnPack.ensureDir(dir, recreate = { recreated++; files.delete(); files.mkdirs() })   // the system rebuilds the external directory
         assertEquals(1, recreated)
         assertTrue(dir.isDirectory)
         root.deleteRecursively()

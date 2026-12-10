@@ -12,17 +12,17 @@ object RvcTuner {
     data class Result(val winner: RvcProfile?, val report: String)
 
     /**
-     * 测速 / 推理代码的口径版本：只有改了会让旧测速结果不再适用的代码（调度、声码器、块处理、测速方法）时才加 1。
-     * 以前键里带 versionName / versionCode，每次升级 App 都要整套重测（sidefx 修正，2.1.1-alpha.28 之后）。
+     * Version of the benchmark / inference code baseline: add 1 only when code changes that make old benchmark results no longer valid (scheduling, vocoder, block processing, benchmark method).
+     * Previously the key carried versionName / versionCode, so every app upgrade forced a full re-benchmark (sidefx fix, after 2.1.1-alpha.28).
      */
     const val CAL_LOGIC = "cal-logic-1"
     /**
-     * 「默认绑大核」恢复后（无测速配置的非天玑机型平时绑大核）：这些机型以前的测速配置没和这个默认基线比较过，
-     * 测速候选也新增了基线（[RvcDefaultPin.calBaseline]），所以口径加 1、旧配置作废重测。天玑与平时不绑核的情况口径不变，原配置照用。
+     * After "default pin to big cores" was restored (non-Dimensity models without a benchmark config normally pin to big cores): the earlier benchmark configs of these models were never compared with this default baseline,
+     * and the benchmark candidates also gained a baseline ([RvcDefaultPin.calBaseline]), so the version is bumped by 1 and old configs are invalidated and re-benchmarked. Dimensity and the cases that normally do not pin cores keep the same version, so their existing configs are still used.
      */
     const val CAL_LOGIC_PINNED = "cal-logic-2"
 
-    /** [defaultPinned] = 无测速配置时这台机器平时会绑大核（[RvcDefaultPin.plan] 的结果） */
+    /** [defaultPinned] = without a benchmark config this device normally pins to big cores (the result of [RvcDefaultPin.plan]) */
     fun calLogic(defaultPinned: Boolean) = if (defaultPinned) CAL_LOGIC_PINNED else CAL_LOGIC
 
     fun cacheKey(models: Map<String, File>, topology: CpuTopology, settings: String, logic: String = CAL_LOGIC): String {

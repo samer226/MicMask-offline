@@ -1,11 +1,11 @@
 /*
- * 本文件的思路与部分代码改写自 SR-Voiceover-Roulette（SRVR）项目：
+ * The ideas and part of the code of this file are adapted from the SR-Voiceover-Roulette (SRVR) project:
  *   https://github.com/assdazz/SR-Voiceover-Roulette--
  *   app/src/main/java/com/srvr/mobile/ShizukuVirtualMicService.java
- *   （resolvePrivilegedContext、ShellIdentityContext、registerInjectorPolicy / applyUidExclusion、
- *     createManualInjectionTrack；原为 Java，这里改写为 Kotlin 并拆成可参数化的诊断变体）
+ *   (resolvePrivilegedContext, ShellIdentityContext, registerInjectorPolicy / applyUidExclusion,
+ *     createManualInjectionTrack; originally Java, here rewritten in Kotlin and split into parameterizable diagnostic variants)
  *
- * 原项目许可证如下（MIT）：
+ * The original project's license is as follows (MIT):
  *
  * MIT License
  *
@@ -41,11 +41,11 @@ import android.media.MediaRecorder
 import android.os.Build
 import android.os.Process
 
-/** SRVR 式的身份、规则、手建轨道工具 */
+/** SRVR-style identity, rule and hand-built track tools */
 object SrvrStyle {
     const val USAGE_VIRTUAL_SOURCE = 15
 
-    /** SRVR 的 CAPTURE_PRESET 列表 */
+    /** SRVR's CAPTURE_PRESET list */
     val CAPTURE_PRESETS = intArrayOf(
         MediaRecorder.AudioSource.DEFAULT,
         MediaRecorder.AudioSource.MIC,
@@ -57,9 +57,9 @@ object SrvrStyle {
     )
 
     /**
-     * SRVR resolvePrivilegedContext：以 systemContext.createPackageContext("com.android.shell", CONTEXT_IGNORE_SECURITY)
-     * 为基底（失败退回 systemContext），外面包一层 [ShellIdentityContext]。
-     * 返回 (context, 基底说明)。
+     * SRVR resolvePrivilegedContext: use systemContext.createPackageContext("com.android.shell", CONTEXT_IGNORE_SECURITY)
+     * as the base (fall back to systemContext on failure), wrapped by a [ShellIdentityContext].
+     * Returns (context, base description).
      */
     fun shellIdentityContext(sys: Context): Pair<Context, String> {
         val base = runCatching { sys.createPackageContext("com.android.shell", Context.CONTEXT_IGNORE_SECURITY) }
@@ -67,7 +67,7 @@ object SrvrStyle {
         return ShellIdentityContext(base.getOrElse { sys }, Process.myUid(), "com.android.shell") to note
     }
 
-    /** SRVR ShellIdentityContext：AttributionSource.Builder(uid).setPackageName(shell)，API 34+ 再 setPid(myPid) */
+    /** SRVR ShellIdentityContext: AttributionSource.Builder(uid).setPackageName(shell), and on API 34+ also setPid(myPid) */
     class ShellIdentityContext(base: Context, private val uid: Int, private val shellPkg: String) : ContextWrapper(base) {
         override fun getPackageName(): String = shellPkg
         override fun getOpPackageName(): String = shellPkg
@@ -75,7 +75,7 @@ object SrvrStyle {
             if (Build.VERSION.SDK_INT < 31) return super.getAttributionSource()
             val b = AttributionSource.Builder(uid).setPackageName(shellPkg)
             if (Build.VERSION.SDK_INT >= 34) {
-                // 反射调用，避免不同 SDK 存根里可见性不一致
+                // call via reflection to avoid visibility inconsistencies across different SDK stubs
                 runCatching { AttributionSource.Builder::class.java.getMethod("setPid", Integer.TYPE).invoke(b, Process.myPid()) }
             }
             return b.build()
@@ -84,8 +84,8 @@ object SrvrStyle {
     }
 
     /**
-     * SRVR applyUidExclusion：优先 excludeMixRule(RULE_MATCH_UID, uid)，没有就 addMixRule(RULE_EXCLUDE_UID, uid)。
-     * 返回说明文字（成功/回退/失败），不抛异常（与 SRVR 一致：排除失败也继续）。
+     * SRVR applyUidExclusion: prefer excludeMixRule(RULE_MATCH_UID, uid), otherwise addMixRule(RULE_EXCLUDE_UID, uid).
+     * Returns a description text (success / fallback / failure) and never throws (consistent with SRVR: continue even if exclusion fails).
      */
     fun applyUidExclusion(ruleB: Class<*>, rb: Any, ruleCls: Class<*>, uids: List<Int>): String {
         val I = Integer.TYPE
@@ -96,7 +96,7 @@ object SrvrStyle {
             val r = runCatching { uids.forEach { ex.invoke(rb, matchUid, Integer.valueOf(it)) } }
             if (r.isSuccess) return "excludeMixRule(RULE_MATCH_UID, $uids) 成功"
             val e1 = r.exceptionOrNull()!!.let { (it as? java.lang.reflect.InvocationTargetException)?.targetException ?: it }
-            // 继续尝试回退
+            // keep trying the fallback
             val add = runCatching { ruleB.getMethod("addMixRule", I, Any::class.java) }.getOrNull()
                 ?: return "excludeMixRule 失败（${e1.javaClass.simpleName}: ${e1.message}），且无 addMixRule，未排除"
             val r2 = runCatching { uids.forEach { add.invoke(rb, excludeUid, Integer.valueOf(it)) } }
@@ -109,21 +109,21 @@ object SrvrStyle {
         else "addMixRule(RULE_EXCLUDE_UID) 失败，未排除：${r2.exceptionOrNull()}"
     }
 
-    /** SRVR normalizeOutChannelMask：mix 的 IN_MONO 等掩码换成播放端能用的 OUT 掩码 */
+    /** SRVR normalizeOutChannelMask: turn masks such as the mix's IN_MONO into the OUT mask usable by the playback side */
     fun normalizeOutMask(mask: Int): Int = when (mask) {
         AudioFormat.CHANNEL_IN_MONO -> AudioFormat.CHANNEL_OUT_MONO
         AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.CHANNEL_OUT_MONO -> mask
         else -> AudioFormat.CHANNEL_OUT_STEREO
     }
 
-    /** 由 mix.getFormat() 推出播放端格式（SRVR 同款：编码/采样率缺省时回退 PCM16/48k） */
+    /** Derive the playback-side format from mix.getFormat() (same as SRVR: fall back to PCM16/48k when encoding/sample rate is missing) */
     fun trackFormatFromMix(mixFmt: AudioFormat): AudioFormat = AudioFormat.Builder()
         .setEncoding(if (mixFmt.encoding != 0) mixFmt.encoding else AudioFormat.ENCODING_PCM_16BIT)
         .setSampleRate(if (mixFmt.sampleRate > 0) mixFmt.sampleRate else 48000)
         .setChannelMask(normalizeOutMask(mixFmt.channelMask))
         .build()
 
-    /** 紧凑缓冲：max(minBuf, 2×10ms 帧)（SRVR 为减少 r_submix 起播延迟用的大小） */
+    /** Compact buffer: max(minBuf, 2×10ms of frames) (the size SRVR uses to reduce r_submix start-up latency) */
     fun compactBuffer(f: AudioFormat, minBuf: Int): Int {
         val ch = if (f.channelMask == AudioFormat.CHANNEL_OUT_STEREO) 2 else 1
         val bps = when (f.encoding) { AudioFormat.ENCODING_PCM_FLOAT -> 4; AudioFormat.ENCODING_PCM_8BIT -> 1; else -> 2 }
@@ -132,9 +132,9 @@ object SrvrStyle {
     }
 
     /**
-     * 注入轨道的 AudioAttributes：usage = USAGE_VIRTUAL_SOURCE，tag = "addr=<mix registration>"。
-     * system=true 时反射 setSystemUsage（SRVR 的 sysUsage 分支），否则用公开 setUsage。
-     * 抛出的异常原样上抛，由调用方记录。
+     * AudioAttributes of the injection track: usage = USAGE_VIRTUAL_SOURCE, tag = "addr=<mix registration>".
+     * system=true reflects setSystemUsage (SRVR's sysUsage branch), otherwise uses the public setUsage.
+     * Exceptions thrown are rethrown as is, for the caller to record.
      */
     fun injectionAttributes(reg: String, system: Boolean): AudioAttributes {
         val ab = AudioAttributes.Builder()
@@ -151,7 +151,7 @@ object SrvrStyle {
         return ab.build()
     }
 
-    /** 读 AudioAttributes 的 usage / systemUsage，便于报告对照 */
+    /** Read usage / systemUsage of AudioAttributes, for comparison in reports */
     fun describeAttrs(a: AudioAttributes): String {
         val sys = runCatching { AudioAttributes::class.java.getMethod("getSystemUsage").invoke(a) }.getOrElse { "?" }
         val tags = runCatching { AudioAttributes::class.java.getMethod("getTags").invoke(a) }.getOrElse { "?" }

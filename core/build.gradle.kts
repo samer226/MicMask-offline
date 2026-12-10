@@ -1,7 +1,7 @@
-// core：纯 Kotlin 的 DSP + RVC 管线，Android 与 PC(JVM) 共用。
-// ONNX Runtime 用 compileOnly —— 具体实现由宿主模块提供：
+// core: pure-Kotlin DSP + RVC pipeline, shared by Android and PC (JVM).
+// ONNX Runtime is compileOnly -- the concrete implementation is provided by the host module:
 //   app -> onnxruntime-android (AAR)   cli -> onnxruntime (desktop jar)
-// 两边暴露的 ai.onnxruntime.* Java API 是一致的。
+// The ai.onnxruntime.* Java API exposed on both sides is consistent.
 plugins {
     id("org.jetbrains.kotlin.jvm")
 }
@@ -19,6 +19,6 @@ kotlin {
 
 dependencies {
     compileOnly("com.microsoft.onnxruntime:onnxruntime:1.19.2")
-    // 纯 JVM 单测（FormantEnvShifterTest）：./gradlew :core:test
+    // Pure JVM unit test (FormantEnvShifterTest): ./gradlew :core:test
     testImplementation("junit:junit:4.13.2")
 }

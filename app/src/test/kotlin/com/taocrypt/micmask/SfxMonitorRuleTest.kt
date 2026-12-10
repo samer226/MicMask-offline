@@ -5,12 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 2.1.4-alpha.4：送麦时外放 + 耳返同开，音效仍在本机外放（耳返不含音效） */
+/** 2.1.4-alpha.4: with speaker playback + ear return both on while sending mic, sound effects still play on this device's speaker (the ear return does not contain effects) */
 class SfxMonitorRuleTest {
     @Test fun monitorDoesNotCarrySfx() = assertFalse(SfxMonitorRule.MONITOR_HAS_SFX)
 
     @Test fun earMonitorOnStillPlaysLocal() {
-        // 12-08 真机：耳返开 + 在送麦，旧逻辑跳过外放 → 两头都听不到
+        // 12-08 real device: ear return on + sending mic, the old logic skipped speaker playback → neither end could hear it
         assertTrue(SfxMonitorRule.playLocal(monSwitch = true, earMonitor = true, injLive = true))
         assertEquals("App 媒体流外放", SfxMonitorRule.localPath(true, true, true))
     }

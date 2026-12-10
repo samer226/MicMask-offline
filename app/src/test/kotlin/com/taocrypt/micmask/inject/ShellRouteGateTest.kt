@@ -40,7 +40,7 @@ class ShellRouteGateTest {
         val s = Mem()
         assertEquals(ShellRouteGate.Check.NONE, ShellRouteGate.check(s, k("shizuku")))
         ShellRouteGate.remember(s, k("shizuku"))
-        // 43 次反复点开始：每次都直接拦，不改记录
+        // tapping start 43 times in a row: blocked directly each time, the record is unchanged
         val w = s.writes
         repeat(43) { assertEquals(ShellRouteGate.Check.BLOCKED, ShellRouteGate.check(s, k("shizuku"))) }
         assertEquals(w, s.writes)
@@ -52,7 +52,7 @@ class ShellRouteGateTest {
         val s = Mem(k("shizuku"))
         assertEquals(ShellRouteGate.Check.CLEARED, ShellRouteGate.check(s, k("root")))
         assertNull(s.v)
-        // 换回 Shizuku：记录已清，重新检测一次（不拦）
+        // switch back to Shizuku: the record is cleared, detect once again (not blocked)
         assertEquals(ShellRouteGate.Check.NONE, ShellRouteGate.check(s, k("shizuku")))
     }
 
@@ -75,7 +75,7 @@ class ShellRouteGateTest {
 
     @Test
     fun privModeNeverBlockedAndClearsStaleRecord() {
-        // 万一记下了 priv 的钥匙（不应发生），系统权限模式也不拦，并把它清掉
+        // in case the priv key was recorded (should not happen), system-permission mode does not block either and clears it
         val s = Mem(k("priv"))
         assertEquals(ShellRouteGate.Check.CLEARED, ShellRouteGate.check(s, k("priv")))
         assertNull(s.v)
@@ -95,7 +95,7 @@ class ShellRouteGateTest {
 
     @Test
     fun manualHasSection() {
-        // 手册里要有弹窗「查看说明」跳转的小节标题
+        // the manual must have the section title for the dialog's "View instructions" jump
         val f = sequenceOf("docs/manual.md", "../docs/manual.md")
             .map { java.io.File(it) }.firstOrNull { it.isFile } ?: return
         assertTrue(f.readText().contains("### " + ShellRouteGate.MANUAL_HEADING))

@@ -11,19 +11,19 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /*
- * 软件回声消除（SoftAec）用到的纯计算部分，不依赖 Android，可在 JVM 上单测：
- *  - [AecBandBridge]：48 kHz ⇄ 16 kHz 分带。webrtc-aec3-kmp 1.0.3 的 JNI 在 32/48 kHz 下没有调用
- *    SplitIntoFrequencyBands/MergeFrequencyBands（上游 2026-09-16 的提交 b493670 才补上，Maven 上仍是 1.0.3），
- *    AEC3 看到的参考恒为空、永不收敛、输出原样返回（实测与 vivo V2329A 日志一致：ERL=-30.0 ERLE=0.2 估计延迟=12 ms）。
- *    16 kHz 是单频带，不受影响，所以 AEC3 改在 16 kHz 跑：低频带（< ~7 kHz）由 AEC3 处理，
- *    高频带 = 原信号 − 低频带（同样经过一遍降采样/升采样），按低频带的压低比例同步压低。
- *  - [PlayoutAligner]：按耳返 AudioTrack 实际出声位置（优先 getTimestamp，退回 playbackHeadPosition）把参考对齐到「这帧麦克风录音时刚出声的 10 ms」；
- *    [CaptureClock] 估计麦克风帧的录音时刻，[TrackClock] 把时间戳外推到该时刻。
- *  - [MonQueue]：耳返排队稳定器（启动/欠载后预填静音到目标排队，长期积压过多时少写一点）。
- *  - [AecDuck]：兜底压低（AEC 持续无效时，只在回声主导的帧把麦克风压低最多 8 dB，近端说话不压）。
+ * Pure computation parts used by software echo cancellation (SoftAec); no Android dependency, unit-testable on the JVM:
+ *  - [AecBandBridge]: 48 kHz ⇄ 16 kHz band splitting. The JNI of webrtc-aec3-kmp 1.0.3 does not call
+ *    SplitIntoFrequencyBands/MergeFrequencyBands at 32/48 kHz (upstream only added them in commit b493670 of 2026-09-16, and Maven still has 1.0.3),
+ *    so AEC3 always sees an empty reference, never converges and returns the output unchanged (measured, consistent with the vivo V2329A log: ERL=-30.0 ERLE=0.2 estimated delay=12 ms).
+ *    16 kHz is a single band and unaffected, so AEC3 is run at 16 kHz instead: the low band (< ~7 kHz) is processed by AEC3,
+ *    and the high band = original signal − low band (also passed through downsampling/upsampling), attenuated in step with the low band's attenuation ratio.
+ *  - [PlayoutAligner]: aligns the reference, by the position where the monitor AudioTrack actually plays out (getTimestamp preferred, falling back to playbackHeadPosition), to "the 10 ms that had just played out when this microphone frame was recorded";
+ *    [CaptureClock] estimates the recording time of a microphone frame, [TrackClock] extrapolates the timestamp to that time.
+ *  - [MonQueue]: monitor queue stabilizer (pre-fills silence to the target queue at start / after an underrun, and writes a bit less when the backlog stays too large).
+ *  - [AecDuck]: fallback attenuation (when AEC stays ineffective, attenuates the microphone by up to 8 dB only on echo-dominated frames; near-end speech is not attenuated).
  */
 
-/** Kaiser 窗低通 FIR（奇数长度，线性相位，群延迟 (n-1)/2，直流增益 1） */
+/** Kaiser-window low-pass FIR (odd length, linear phase, group delay (n-1)/2, DC gain 1) */
 internal object AecFir {
     fun lowpass(n: Int, cutoffHz: Double, sr: Double, beta: Double): FloatArray {
         require(n % 2 == 1)
@@ -49,36 +49,36 @@ internal object AecFir {
     }
 }
 
-/** 流式 3:1 降采样（因果 FIR，群延迟 (h.size-1)/2 个 48k 样本） */
+/** Streaming 3:1 decimation (causal FIR, group delay (h.size-1)/2 samples at 48k) */
 internal class Decim3(private val h: FloatArray) {
     private val hist = FloatArray(h.size - 1 + 480 * 2)
 
-    /** [x] 长度为 3 的倍数（这里固定 480）→ [y] 长度 x.size/3 */
+    /** [x] length is a multiple of 3 (fixed at 480 here) → [y] length x.size/3 */
     fun process(x: FloatArray, y: FloatArray) {
         val l = h.size - 1
         System.arraycopy(x, 0, hist, l, x.size)
         for (m in 0 until x.size / 3) {
-            // y[m] = Σ h[k]·x[3m-k]（与升采样的补零位置对齐，降+升合起来正好延迟 2G）
+            // y[m] = Σ h[k]·x[3m-k] (aligned with the zero-stuffing positions of the upsampler; decimation + interpolation together delay exactly 2G)
             val c = l + 3 * m
             var acc = 0f
             for (k in h.indices) acc += h[k] * hist[c - k]
             y[m] = acc
         }
-        // 留下最后 l 个样本作为下一帧的历史
+        // Keep the last l samples as history for the next frame
         System.arraycopy(hist, x.size, hist, 0, l)
     }
 
     fun reset() { java.util.Arrays.fill(hist, 0f) }
 }
 
-/** 流式 1:3 升采样（补零 + 同一低通 ×3，群延迟 (h.size-1)/2 个 48k 样本） */
+/** Streaming 1:3 interpolation (zero-stuffing + the same low-pass ×3, group delay (h.size-1)/2 samples at 48k) */
 internal class Interp3(h: FloatArray) {
-    // 多相分解：phase p 用 h[p], h[p+3], …
+    // Polyphase decomposition: phase p uses h[p], h[p+3], …
     private val nTap = (h.size + 2) / 3
     private val ph = Array(3) { p -> FloatArray(nTap) { j -> val k = p + 3 * j; if (k < h.size) 3f * h[k] else 0f } }
     private val hist = FloatArray(nTap - 1 + 160 * 2)
 
-    /** [x] 16k 一帧（160）→ [y] 48k（480） */
+    /** [x] one 16k frame (160) → [y] 48k (480) */
     fun process(x: FloatArray, y: FloatArray) {
         val l = nTap - 1
         System.arraycopy(x, 0, hist, l, x.size)
@@ -96,7 +96,7 @@ internal class Interp3(h: FloatArray) {
     fun reset() { java.util.Arrays.fill(hist, 0f) }
 }
 
-/** 固定延迟线（float） */
+/** Fixed delay line (float) */
 internal class FDelay(private val d: Int) {
     private val buf = FloatArray(max(1, d))
     private var p = 0
@@ -108,18 +108,18 @@ internal class FDelay(private val d: Int) {
 }
 
 /**
- * 48 kHz 一帧（480）⇄ 16 kHz 一帧（160）的分带桥。用法（每 10 ms 一次，顺序固定）：
- *  1. [render48]：参考 48k → 16k（喂给 AEC3 的 analyzeRender）
- *  2. [capture48]：麦克风 48k → 16k（喂给 AEC3 的 analyzeCapture/processCapture，原地处理）
- *  3. [merge]：AEC3 处理后的 16k + 第 2 步留下的高频带 → 48k 输出
- * 延迟：低频带 = 降采样 G + AEC3 自身 [aecLat16]×3 + 升采样 G；高频带与「未经 AEC 的低频带」都对齐到同样的延迟，
- * 所以 AEC3 不改动信号时输出 = 输入延迟 [latency48] 个样本（逐样本精确，不含混叠误差）。
+ * Band bridge between one 48 kHz frame (480) ⇄ one 16 kHz frame (160). Usage (once every 10 ms, fixed order):
+ *  1. [render48]: reference 48k → 16k (fed to AEC3's analyzeRender)
+ *  2. [capture48]: microphone 48k → 16k (fed to AEC3's analyzeCapture/processCapture, processed in place)
+ *  3. [merge]: AEC3-processed 16k + the high band left over from step 2 → 48k output
+ * Delay: low band = decimation G + AEC3's own [aecLat16]×3 + interpolation G; the high band and the "low band without AEC" are both aligned to the same delay,
+ *  so when AEC3 leaves the signal unchanged, output = input delayed by [latency48] samples (sample-exact, no aliasing error).
  */
 internal class AecBandBridge(private val aecLat16: Int = AEC3_LAT16) {
     companion object {
         const val N48 = 480
         const val N16 = 160
-        /** 实测（webrtc-aec3-kmp 1.0.3，16 kHz）：processCapture 输出比输入晚 128 个样本（8 ms） */
+        /** Measured (webrtc-aec3-kmp 1.0.3, 16 kHz): processCapture output lags the input by 128 samples (8 ms) */
         const val AEC3_LAT16 = 128
         const val TAPS = 97
         const val CUTOFF_HZ = 7600.0
@@ -127,13 +127,13 @@ internal class AecBandBridge(private val aecLat16: Int = AEC3_LAT16) {
 
     private val h = AecFir.lowpass(TAPS, CUTOFF_HZ, 48000.0, 6.0)
     private val g = (TAPS - 1) / 2
-    /** 整条链路相对输入的延迟（48k 样本） */
+    /** Delay of the whole chain relative to the input (48k samples) */
     val latency48 = 2 * g + 3 * aecLat16
 
     private val decR = Decim3(h)
     private val decC = Decim3(h)
-    private val upA = Interp3(h)   // AEC 后的低频带
-    private val upD = Interp3(h)   // 未经 AEC 的低频带（同样延迟），用来求高频带
+    private val upA = Interp3(h)   // low band after AEC
+    private val upD = Interp3(h)   // low band without AEC (same delay), used to derive the high band
     private val dly16 = FDelay(aecLat16)
     private val dly48 = FDelay(latency48)
 
@@ -144,26 +144,26 @@ internal class AecBandBridge(private val aecLat16: Int = AEC3_LAT16) {
     private val lowA = FloatArray(N48)
     private val lowD = FloatArray(N48)
     private var eD = 0.0; private var eA = 0.0
-    /** 高频带增益（随低频带压低比例变化，平滑） */
+    /** High-band gain (follows the low band's attenuation ratio, smoothed) */
     var hiGain = 1f; private set
 
     fun render48(x: FloatArray): FloatArray { decR.process(x, r16); return r16 }
 
-    /** 麦克风 48k → [c16]（返回同一数组，由 AEC3 原地处理） */
+    /** Microphone 48k → [c16] (returns the same array, processed in place by AEC3) */
     fun capture48(x: FloatArray): FloatArray {
         decC.process(x, c16)
-        dly16.process(c16, c16d)          // 未经 AEC 的 16k，延迟到与 AEC3 输出对齐
-        dly48.process(x, xd)              // 原始 48k，延迟到与输出对齐
+        dly16.process(c16, c16d)          // 16k without AEC, delayed to align with AEC3's output
+        dly48.process(x, xd)              // original 48k, delayed to align with the output
         return c16
     }
 
-    /** [a16] = AEC3 处理后的 16k（通常就是 [c16]）→ [out] 48k */
+    /** [a16] = 16k processed by AEC3 (usually just [c16]) → [out] 48k */
     fun merge(a16: FloatArray, out: FloatArray) {
         upA.process(a16, lowA)
         upD.process(c16d, lowD)
         var ed = 0.0; var ea = 0.0
         for (i in 0 until N16) { ed += c16d[i].toDouble() * c16d[i]; ea += a16[i].toDouble() * a16[i] }
-        // 低频带的压低比例 → 高频带增益：压得快（立即跟随），放得慢（每帧最多 +1.5 dB）
+        // Low band's attenuation ratio → high-band gain: attenuate fast (follow immediately), release slowly (at most +1.5 dB per frame)
         eD = 0.5 * eD + 0.5 * ed; eA = 0.5 * eA + 0.5 * ea
         val tgt = if (eD <= 1e-3) 1f else min(1.0, sqrt(eA / eD)).toFloat()
         val prev = hiGain
@@ -181,37 +181,37 @@ internal class AecBandBridge(private val aecLat16: Int = AEC3_LAT16) {
 }
 
 /**
- * 按耳返实际出声位置对齐 AEC 参考。
- * - [write]：每次写进耳返 AudioTrack 的样本（含预填的静音）按写入顺序记下，绝对下标从 0 起 = 这个 AudioTrack 的帧号。
- * - [read]：每处理一帧麦克风取一帧参考，取的是「出声位置之前的最后 hop 个样本」= 这帧麦克风录音时刚从喇叭出来的声音。
- *   出声位置由调用方给：alpha.7 之后优先用 AudioTrack.getTimestamp()（framePosition + nanoTime，含 HAL/DSP 出声延迟）
- *   外推到这帧麦克风的录音时刻（[CaptureClock]），取不到再退回 playbackHeadPosition（只到混音器，不含 DSP 延迟）。
- *   出声位置的抖动用指数平滑吸收，偏差超过 [nudgeMs] 才挪一次（计入 [nudges]）：
- *   参考落后 → 跳过几毫秒；参考超前（欠载时喇叭在放静音、出声位置停住）→ 补同样长的静音，参考与实际外放保持同一时间线，
- *   不再只靠逐次 3 ms 的跳动慢慢追（每跳一次 AEC3 都当回声路径变了）。偏差超过 [resyncMs]：超前且不超过 [maxZeroMs] 时一次补足静音，
- *   否则直接重同步（都计入 [resyncs]）。
- * - playedFrames < 0（取不到出声位置）时退回「刚写进去的就当参考」（与 alpha.6 以前一致）。
+ * Aligns the AEC reference by where the monitor actually plays out.
+ * - [write]: every sample written to the monitor AudioTrack (including pre-filled silence) is recorded in write order; the absolute index starting from 0 = this AudioTrack's frame number.
+ * - [read]: for every microphone frame processed, one frame of reference is taken: "the last hop samples before the playout position" = the sound that had just come out of the speaker when this microphone frame was recorded.
+ *   The playout position is supplied by the caller: since alpha.7, AudioTrack.getTimestamp() is preferred (framePosition + nanoTime, including HAL/DSP playout delay),
+ *   extrapolated to the recording time of this microphone frame ([CaptureClock]); if unavailable it falls back to playbackHeadPosition (only up to the mixer, no DSP delay).
+ *   Jitter in the playout position is absorbed with exponential smoothing, and it shifts once only when the deviation exceeds [nudgeMs] (counted in [nudges]):
+ *   reference lagging → skip a few milliseconds; reference ahead (on underrun the speaker plays silence and the playout position stalls) → insert the same length of silence, keeping the reference and the actual playback on one timeline,
+ *   instead of slowly chasing with 3 ms jumps one at a time (each jump makes AEC3 think the echo path changed). When the deviation exceeds [resyncMs]: if ahead and within [maxZeroMs], the silence is inserted in one go,
+ *   otherwise it resyncs directly (both counted in [resyncs]).
+ * - playedFrames < 0 (playout position unavailable) falls back to "treat what was just written as the reference" (same as before alpha.6).
  */
 class PlayoutAligner(capacity: Int, private val sr: Int = 48000,
                      private val nudgeMs: Int = 3, private val resyncMs: Int = 50, private val maxZeroMs: Int = 250,
                      private val fastSteps: Int = 3) {
     private val buf = ShortArray(capacity)
-    /** 已写入的样本总数（下一个写入样本的绝对下标） */
+    /** Total samples written (absolute index of the next sample to be written) */
     var written = 0L; private set
     private var feed = Long.MIN_VALUE
-    /** 还要先输出的静音样本数（参考超前时补的，期间 [feed] 不前进） */
+    /** Silence samples still to be output first (inserted when the reference is ahead; [feed] does not advance meanwhile) */
     private var zeroPending = 0L
     private var errS = 0.0
-    /** 最近几帧的偏差（[fastSteps] > 0 时用）：连续 [fastSteps] 帧同向且都超过门限 → 一次挪到位（时间戳外推平滑，台阶就是真的欠载/跳变） */
+    /** Deviations of the last few frames (used when [fastSteps] > 0): [fastSteps] consecutive frames in the same direction all above the threshold → shift into place in one go (timestamp extrapolation is smooth, so a step is a real underrun / jump) */
     private val lastD = DoubleArray(max(1, fastSteps))
     private var nD = 0
     var nudges = 0; private set
     var resyncs = 0; private set
-    /** 因参考超前补的静音样本数 */
+    /** Silence samples inserted because the reference was ahead */
     var zeroed = 0L; private set
-    /** 取参考时落在「还没写」或「已被覆盖」范围、补零的样本数 */
+    /** Zero-filled samples because the reference fell in the "not yet written" or "already overwritten" range */
     var missing = 0L; private set
-    /** 最近一帧：参考起点相对已写入末尾的距离（样本）= 写入到出声的估计时长 */
+    /** Last frame: distance of the reference start relative to the written end (samples) = estimated time from write to playout */
     var lastQueue = 0L; private set
 
     fun reset() { written = 0; feed = Long.MIN_VALUE; errS = 0.0; zeroPending = 0; nD = 0 }
@@ -226,16 +226,16 @@ class PlayoutAligner(capacity: Int, private val sr: Int = 48000,
     }
 
     /**
-     * 取 [hop] 个参考样本到 [dst]；[playedFrames] = 这帧麦克风录音时已从喇叭出声的帧数（这个 AudioTrack 的帧号），未知传 -1。
-     * [smooth] = 出声位置来自时间戳外推（平滑）：偏差连续 [fastSteps] 帧同向超门限就一次挪到位；
-     * false（播放头，一跳 20~40 ms）只用指数平滑，免得追着跳动走
+     * Fetch [hop] reference samples into [dst]; [playedFrames] = number of frames already played out of the speaker when this microphone frame was recorded (this AudioTrack's frame number), pass -1 if unknown.
+     * [smooth] = the playout position comes from timestamp extrapolation (smooth): if the deviation exceeds the threshold in the same direction for [fastSteps] consecutive frames, shift into place in one go;
+     * false (playback head, jumping 20~40 ms at a time) uses only exponential smoothing, so as not to chase the jumps
      */
     fun read(dst: ShortArray, hop: Int, playedFrames: Long, smooth: Boolean = false) {
         val p = if (playedFrames in 0..written) playedFrames else written
         val ideal = p - hop
         if (feed == Long.MIN_VALUE) { feed = ideal; errS = 0.0; zeroPending = 0 }
         else {
-            // 有效读位置 = feed − 还没输出的静音
+            // effective read position = feed − silence not yet output
             val d = (ideal - (feed - zeroPending)).toDouble()
             if (abs(d) > sr * resyncMs / 1000.0) {
                 if (d < 0 && -d <= sr * maxZeroMs / 1000.0) zeroPending += (-d).toLong() else { feed = ideal; zeroPending = 0 }
@@ -246,7 +246,7 @@ class PlayoutAligner(capacity: Int, private val sr: Int = 48000,
                 if (fastSteps > 0 && smooth) {
                     lastD[nD % fastSteps] = d; nD++
                     if (nD >= fastSteps) {
-                        // 只看最近 fastSteps 个
+                        // Look only at the last fastSteps
                         var mn = Double.MAX_VALUE; var pos = 0; var neg = 0
                         for (v in lastD) { if (v >= th) pos++ else if (v <= -th) neg++; mn = min(mn, abs(v)) }
                         if (pos == fastSteps || neg == fastSteps) errS = if (pos > 0) mn else -mn
@@ -273,10 +273,10 @@ class PlayoutAligner(capacity: Int, private val sr: Int = 48000,
 }
 
 /**
- * 麦克风录音时刻估计：liveLoop 读麦克风是一阵一阵的（HAL 按周期交数据、偶尔卡几十 ms 后连读几帧），
- * 「处理这帧的时刻」比「这帧录下来的时刻」晚得不规则。第 n 帧的录音时刻 ≈ t0 + n·10 ms，
- * t0 取最近 [winFrames] 帧里 (处理时刻 − n·10 ms) 的最小值（处理只会晚不会早），这样参考按录音时刻取、不随读取抖动。
- * 丢帧/重开录音后 1 s 内（窗口滑过）自动跟上。
+ * Microphone recording time estimate: liveLoop reads the microphone in bursts (the HAL delivers data periodically, occasionally stalls tens of ms and then reads several frames in a row),
+ * so "when this frame is processed" is irregularly later than "when this frame was recorded". Recording time of frame n ≈ t0 + n·10 ms,
+ * t0 is the minimum of (processing time − n·10 ms) over the last [winFrames] frames (processing can only be late, never early), so the reference is taken by recording time and doesn't jitter with reads.
+ * After dropped frames / recording reopen, it catches up automatically within 1 s (as the window slides past).
  */
 class CaptureClock(private val hopNs: Long = 10_000_000L, private val winFrames: Int = 100) {
     private var n = 0L
@@ -285,10 +285,10 @@ class CaptureClock(private val hopNs: Long = 10_000_000L, private val winFrames:
     private var qh = 0; private var qt = 0; private var qs = 0
     fun reset() { n = 0; qh = 0; qt = 0; qs = 0 }
 
-    /** 每处理一帧调一次，[nowNs] = 当前单调时钟；返回这帧（结束时刻）的估计录音时刻 */
+    /** Called once per processed frame, [nowNs] = current monotonic clock; returns the estimated recording time of this frame (its end time) */
     fun frame(nowNs: Long): Long {
         val v = nowNs - n * hopNs
-        // 单调队列求窗口最小值
+        // Monotonic queue for the window minimum
         while (qs > 0 && qv[(qt - 1 + qv.size) % qv.size] >= v) { qt = (qt - 1 + qv.size) % qv.size; qs-- }
         qv[qt] = v; qi[qt] = n; qt = (qt + 1) % qv.size; qs++
         while (qi[qh] <= n - winFrames) { qh = (qh + 1) % qv.size; qs-- }
@@ -299,8 +299,8 @@ class CaptureClock(private val hopNs: Long = 10_000_000L, private val winFrames:
 }
 
 /**
- * AudioTrack.getTimestamp() 外推：时间戳 (framePosition, nanoTime) 表示那一刻喇叭正好放出第 framePosition 帧，
- * 往后按采样率线性外推到 [atNs]。[written] 为上限（不可能放出还没写的）。时间戳无效/太旧（> [maxAgeMs]）返回 -1。
+ * AudioTrack.getTimestamp() extrapolation: the timestamp (framePosition, nanoTime) means that at that instant the speaker was playing exactly frame framePosition,
+ * extrapolated linearly by the sample rate to [atNs]. [written] is the upper bound (it can't play what hasn't been written). Returns -1 if the timestamp is invalid / too old (> [maxAgeMs]).
  */
 object TrackClock {
     fun framesAt(tsFrame: Long, tsNs: Long, atNs: Long, sr: Int, written: Long, maxAgeMs: Int = 1000): Long {
@@ -313,10 +313,10 @@ object TrackClock {
 }
 
 /**
- * 耳返排队稳定器（纯逻辑）。每次往耳返写一帧前调用 [plan]：
- * - 新建的 AudioTrack 第一次写、或刚发生过欠载且排队已低于目标一半：先补静音到 [targetMs]；
- * - 每秒统计一次排队最小值，若整秒都比目标多出 [excessMs] 以上，接下来几帧少写（丢最旧的几毫秒），把排队拉回目标。
- * 返回值写进 [prefill]（要先写的静音样本数）和 [skip]（这一帧开头要丢掉的样本数）。
+ * Monitor queue stabilizer (pure logic). Call [plan] before writing each frame to the monitor:
+ * - First write of a newly created AudioTrack, or right after an underrun with the queue below half the target: pad silence up to [targetMs] first;
+ * - Once a second the queue minimum is counted; if the whole second stayed above the target by more than [excessMs], the next few frames write less (dropping the oldest few milliseconds) to pull the queue back to the target.
+ * The return values are written to [prefill] (silence samples to write first) and [skip] (samples to drop at the start of this frame).
  */
 class MonQueue(private val sr: Int = 48000, val targetMs: Int = 40, private val excessMs: Int = 25, private val statSkipMs: Int = 300) {
     var prefill = 0; private set
@@ -325,13 +325,13 @@ class MonQueue(private val sr: Int = 48000, val targetMs: Int = 40, private val 
     private var winMin = Long.MAX_VALUE
     private var winN = 0
     private var pendingSkip = 0L
-    /** round16：开始（播放头走动、首次预填）之后经过的帧数；前 [statSkipMs] 内不计入排队统计、不判断积压 */
+    /** round16: frames elapsed since start (playback head moving, first pre-fill); within the first [statSkipMs] the queue is not counted in statistics and no backlog is judged */
     private var sinceStart = 0
-    /** 统计（调用方读后自行清零） */
+    /** Statistics (the caller zeroes them after reading) */
     var prefills = 0
     var prefillSamples = 0L
     var trimmedSamples = 0L
-    /** round16：播放头还没走时为了不堆积少写的样本数 */
+    /** round16: samples written less, to avoid accumulation, while the playback head isn't moving yet */
     var waitTrimmed = 0L
     var qSum = 0L; var qN = 0; var qMin = Long.MAX_VALUE; var qMax = 0L
 
@@ -339,10 +339,10 @@ class MonQueue(private val sr: Int = 48000, val targetMs: Int = 40, private val 
     fun clearStats() { prefills = 0; prefillSamples = 0; trimmedSamples = 0; waitTrimmed = 0; qSum = 0; qN = 0; qMin = Long.MAX_VALUE; qMax = 0 }
 
     /**
-     * [queued] = 写之前耳返里还没播的样本数（已写 − 播放头，未知传 -1）；[underran] = 上次写之后欠载计数是否增加；[n] = 这一帧样本数；
-     * [headMoving] = 播放头已经开始走（round16：新建的 AudioTrack 播放头要过几十 ms 才动，这之前预填的静音只会堆在缓冲里，
-     * 等播放头一动排队就偏高、又被当成积压削掉。现在播放头没走时不预填，排队到目标就限量写；走了才预填并开始计时，
-     * 开始后 [statSkipMs] 内的排队不计入统计、也不判断积压）
+     * [queued] = samples in the monitor not yet played before this write (written − playback head, pass -1 if unknown); [underran] = whether the underrun count increased since the last write; [n] = samples in this frame;
+     * [headMoving] = the playback head has started moving (round16: a newly created AudioTrack's playback head takes tens of ms to move; silence pre-filled before that just piles up in the buffer,
+     * so once the head moves the queue looks too high and gets trimmed as backlog. Now nothing is pre-filled while the head isn't moving, writes are limited once the queue reaches the target; pre-fill and timing begin only once it moves,
+     * and the queue within [statSkipMs] after the start isn't counted in statistics or judged as backlog)
      */
     fun plan(queued: Long, underran: Boolean, n: Int, hopsPerSec: Int = 100, headMoving: Boolean = true) {
         prefill = 0; skip = 0
@@ -371,7 +371,7 @@ class MonQueue(private val sr: Int = 48000, val targetMs: Int = 40, private val 
             winMin = Long.MAX_VALUE; winN = 0
         }
         if (pendingSkip > 0) {
-            // 每帧最多丢 1/4 帧，分几帧丢完，避免一下子跳一大段
+            // Drop at most 1/4 frame per frame, spread over several frames, to avoid skipping a large chunk at once
             val s = min(pendingSkip, (n / 4).toLong()).toInt()
             skip = s; pendingSkip -= s; trimmedSamples += s
         }
@@ -379,22 +379,22 @@ class MonQueue(private val sr: Int = 48000, val targetMs: Int = 40, private val 
 }
 
 /**
- * 参考预延迟（round16，纯逻辑）：vivo V2329A 外放时扬声器链路约有 200 ms getTimestamp() 不报告的延迟，
- * AEC3 估计延迟一直在 200~250 ms、ERLE < 2 dB 不收敛（alpha.8 真机）。这里按 AEC3 自己估的延迟把参考再往后推，
- * 让 AEC3 看到的剩余延迟回到 [residualMs] 左右。
- * - 只在 [step] 的 allowed（AEC 开 + 外放）且参考有声时计数；
- * - 触发：连续 [needReads] 次读数（约 100 ms 一次 → 3 s）ERLE < [trigErleDb]、估计延迟都 > [trigDelayMs] 且彼此相差 ≤ [spreadMs]
- *   → 预延迟 += 中位数 − [residualMs]（上限 [maxMs]）；
- * - 推过头（预延迟 > 0、估计延迟 ≤ [lowMs] 且 ERLE 仍低，同样连续 [needReads] 次）→ 预延迟 −= [backMs]；
- * - 每次调整后 [holdReads] 次读数内不再调（等 AEC3 重新估）；ERLE 达到门限就清零计数（已收敛，保持现状）。
- * 估计延迟本来就小（时间戳对齐正常的机型）永远不会触发，行为与以前相同。
+ * Reference pre-delay (round16, pure logic): on vivo V2329A with speaker output the speaker chain has about 200 ms of delay that getTimestamp() doesn't report,
+ * AEC3's estimated delay stays at 200~250 ms and ERLE < 2 dB never converges (alpha.8 real device). Here the reference is pushed back further by AEC3's own estimated delay,
+ * so the residual delay AEC3 sees returns to about [residualMs].
+ * - Counted only when [step]'s allowed (AEC on + speaker) and the reference is voiced;
+ * - Trigger: [needReads] consecutive readings (about once per 100 ms → 3 s) with ERLE < [trigErleDb], estimated delays all > [trigDelayMs] and within [spreadMs] of each other
+ *   → pre-delay += median − [residualMs] (capped at [maxMs]);
+ * - Overshoot (pre-delay > 0, estimated delay ≤ [lowMs] and ERLE still low, again [needReads] consecutive times) → pre-delay −= [backMs];
+ * - After each adjustment, no further adjustment within [holdReads] readings (wait for AEC3 to re-estimate); when ERLE reaches the threshold the counter is cleared (converged, keep as is).
+ * If the estimated delay is small to begin with (models whose timestamp alignment is normal) it never triggers, and behavior is the same as before.
  */
 class AecPreDelay(val maxMs: Int = 300, private val trigDelayMs: Int = 100, private val trigErleDb: Float = 3f,
                   private val needReads: Int = 30, private val spreadMs: Int = 30, private val residualMs: Int = 20,
                   private val lowMs: Int = 4, private val backMs: Int = 40, private val holdReads: Int = 50) {
     var preMs = 0; private set
     var changes = 0; private set
-    /** 最近一次调整的说明（日志用） */
+    /** Description of the last adjustment (for logs) */
     var lastWhy = ""; private set
     private val hist = IntArray(needReads)
     private var n = 0
@@ -404,7 +404,7 @@ class AecPreDelay(val maxMs: Int = 300, private val trigDelayMs: Int = 100, priv
     fun reset() { preMs = 0; n = 0; low = 0; hold = 0; lastWhy = "" }
     fun clearCounters() { changes = 0 }
 
-    /** 每次读到新的 AEC3 指标调一次。返回 true = [preMs] 变了（调用方记日志） */
+    /** Called once for each new AEC3 metric reading. Returns true = [preMs] changed (the caller logs it) */
     fun step(delayMs: Int, erleDb: Float, refActive: Boolean, allowed: Boolean): Boolean {
         if (!allowed) {
             val changed = preMs != 0
@@ -429,7 +429,7 @@ class AecPreDelay(val maxMs: Int = 300, private val trigDelayMs: Int = 100, priv
         hist[n % needReads] = delayMs; n++
         if (n < needReads) return false
         val a = hist.copyOf(); a.sort()
-        if (a.last() - a.first() > spreadMs) return false   // 估计还在跳：继续等（窗口滑动）
+        if (a.last() - a.first() > spreadMs) return false   // estimate still jumping: keep waiting (window slides)
         val med = a[a.size / 2]
         val old = preMs
         preMs = min(maxMs, preMs + med - residualMs)
@@ -442,18 +442,18 @@ class AecPreDelay(val maxMs: Int = 300, private val trigDelayMs: Int = 100, priv
 }
 
 /**
- * 兜底压低（纯逻辑，alpha.7 之后改温和）：只在 [allowed]（AEC 开 + 外放）时工作。
- * - 触发（与 alpha.7 相同）：参考有声时 AEC3 的 ERLE 持续 < [trigErleDb] 累计 [trigMs]；
- *   解除：参考有声时 ERLE ≥ [relErleDb] 累计 [relMs]，或不再 allowed。
- * - 触发后不再「参考一响就压 15~25 dB」，而是逐帧判断这一帧是不是回声主导，只有回声主导才压，最多压 [maxDuckDb]（默认 8 dB）：
- *   1) 电平先在功率域做 [smoothFrames] 帧滑动平均（压掉逐帧起伏）；
- *   2) 回声延迟：麦克风电平与「延迟 L 帧的参考电平」的相关（L = 0~[maxLagFrames]，约 2 s 平滑），取相关最高的 L；
- *   3) 耦合量 = 麦克风 − 延迟 L 的参考 的 [couplingQ] 分位（分位跟踪，近端说话只会让差值变大，取偏低的分位）；
- *      预期回声 = max(延迟 L 的参考, L±2 帧参考最大值 − 3 dB) + 耦合量（容忍 10~20 ms 的对齐抖动）；
- *   4) 近端说话 = 麦克风 > 预期回声 + [nearMarginDb] → 立即放开，之后 [nearHoldMs] 内不压（保住尾音），计入 [nearCount]；
- *   5) 回声主导 = 延迟参考有声 且 相关 ≥ [minCorr]（麦克风确实跟着参考走）且 不是近端；
- *   6) 压下去慢（每帧 [attackDb]）、回声主导结束后保持 [holdMs] 再按每帧 [releaseDb] 放开。
- * [step] 每 10 ms 调一次，返回这一帧的目标增益（dB，≤ 0），调用方在帧内从上一帧增益线性过渡。
+ * Fallback attenuation (pure logic, made gentler after alpha.7): works only when [allowed] (AEC on + speaker).
+ * - Trigger (same as alpha.7): while the reference is voiced, AEC3's ERLE stays < [trigErleDb] for an accumulated [trigMs];
+ *   release: while the reference is voiced, ERLE ≥ [relErleDb] for an accumulated [relMs], or no longer allowed.
+ * - After triggering, instead of "attenuate 15~25 dB as soon as the reference sounds", each frame is judged for being echo-dominated, and only echo-dominated frames are attenuated, by at most [maxDuckDb] (default 8 dB):
+ *   1) levels are first averaged over a sliding window of [smoothFrames] frames in the power domain (flattening frame-to-frame ripple);
+ *   2) echo delay: correlation between the microphone level and the "reference level delayed by L frames" (L = 0~[maxLagFrames], smoothed over about 2 s), take the L with the highest correlation;
+ *   3) coupling = the [couplingQ] quantile of (microphone − reference delayed by L) (quantile tracking; near-end speech only makes the difference larger, so a low quantile is taken);
+ *      expected echo = max(reference delayed by L, max of the reference over L±2 frames − 3 dB) + coupling (tolerates 10~20 ms of alignment jitter);
+ *   4) near-end speech = microphone > expected echo + [nearMarginDb] → release immediately, then no attenuation for [nearHoldMs] (to keep word tails), counted in [nearCount];
+ *   5) echo-dominated = the delayed reference is voiced and correlation ≥ [minCorr] (the microphone really follows the reference) and not near-end;
+ *   6) attenuate slowly (each frame [attackDb]); after echo domination ends, hold for [holdMs] and then release at [releaseDb] per frame.
+ * [step] is called every 10 ms and returns this frame's target gain (dB, ≤ 0); the caller ramps linearly from the previous frame's gain within the frame.
  */
 class AecDuck(
     private val hopMs: Int = 10,
@@ -480,35 +480,35 @@ class AecDuck(
     private var holdLeft = 0
     private var nearLeft = 0
     private var nearPrev = false
-    // 平滑用的原始功率
+    // Raw power used for smoothing
     private val rawR = DoubleArray(smoothFrames)
     private val rawM = DoubleArray(smoothFrames)
     private var rp = 0
-    // 平滑后电平历史（dB，下限 FLOOR）与相关统计
+    // Smoothed level history (dB, floor FLOOR) and correlation statistics
     private val refHist = FloatArray(maxLagFrames + 4)
     private var hp = 0
     private var mMean = 0.0; private var mVar = 1.0
     private var rMean = 0.0; private var rVar = 1.0
     private val cxy = DoubleArray(maxLagFrames + 1)
     private var nStat = 0
-    /** 当前估计：回声延迟（帧）、相关、耦合（麦克风 − 参考，dB；NaN = 还没估出来） */
+    /** Current estimates: echo delay (frames), correlation, coupling (microphone − reference, dB; NaN = not yet estimated) */
     var lag = 0; private set
     var corr = 0f; private set
     var couplingDb = Float.NaN; private set
-    /** 这一帧 麦克风 − 延迟参考（dB；延迟参考无声时 NaN），单测/诊断用 */
+    /** This frame's microphone − delayed reference (dB; NaN when the delayed reference is silent), for unit tests / diagnostics */
     var lastDiff = Float.NaN; private set
     var lastAlignedRefDb = FLOOR; private set
-    /** 这一帧是否判为近端说话 / 回声主导（诊断用） */
+    /** Whether this frame was judged near-end speech / echo-dominated (diagnostics) */
     var lastNear = false; private set
     var lastEchoDom = false; private set
-    /** 统计（调用方读后清零） */
+    /** Statistics (the caller zeroes them after reading) */
     var engages = 0
     var duckFrames = 0
     var duckDbSum = 0.0
     var maxDuck = 0f
-    /** 触发期间判为近端说话的次数（每次从「不是近端」变成「是近端」计一次） */
+    /** Number of times judged near-end speech during triggering (counted once per change from "not near-end" to "near-end") */
     var nearCount = 0
-    /** 触发期间延迟参考有声、但判为近端/相关不足而没压的帧数 */
+    /** Frames during triggering where the delayed reference was voiced but was judged near-end / correlation insufficient and so not attenuated */
     var spareFrames = 0
 
     fun clearStats() { engages = 0; duckFrames = 0; duckDbSum = 0.0; maxDuck = 0f; nearCount = 0; spareFrames = 0 }
@@ -525,20 +525,20 @@ class AecDuck(
     private fun toDb(p: Double) = max(FLOOR, (10 * log10(p + 1e-12)).toFloat())
 
     /**
-     * [refDb] = 这一帧送给 AEC 的参考电平，[micDb] = 这一帧原始麦克风电平（AEC 前），[erleDb] = AEC3 当前 ERLE。
-     * 返回 true = 这一步触发/解除状态变了，调用方记日志
+     * [refDb] = reference level sent to AEC this frame, [micDb] = raw microphone level this frame (before AEC), [erleDb] = AEC3's current ERLE.
+     * Returns true = the trigger / release state changed in this step, and the caller logs it
      */
     fun step(refDb: Float, micDb: Float, erleDb: Float, allowed: Boolean): Boolean {
         var changed = false
         rawR[rp] = 10.0.pow(max(refDb, FLOOR) / 10.0); rawM[rp] = 10.0.pow(max(micDb, FLOOR) / 10.0); rp = (rp + 1) % smoothFrames
         val r = toDb(rawR.average()); val m = toDb(rawM.average())
         refHist[hp] = r; hp = (hp + 1) % refHist.size
-        // ---- 相关（只在参考或麦克风有声时更新，约 2 s 平滑）
+        // ---- Correlation (updated only when the reference or microphone is voiced, smoothed over about 2 s)
         if (r > activeDb || m > activeDb) {
             val a = if (nStat < 200) 1.0 / (nStat + 1) else 0.005
             nStat++
             mMean += a * (m - mMean); mVar += a * ((m - mMean) * (m - mMean) - mVar)
-            // 参考的均值/方差用当前帧（各延迟的统计量近似相同）
+            // The reference's mean/variance use the current frame (the statistics for each delay are approximately the same)
             rMean += a * (r - rMean); rVar += a * ((r - rMean) * (r - rMean) - rVar)
             for (l in 0..maxLagFrames) cxy[l] += a * ((m - mMean) * (refAt(l) - rMean) - cxy[l])
             var best = 0; var bv = -2.0
@@ -546,19 +546,19 @@ class AecDuck(
             for (l in 0..maxLagFrames) { val c = cxy[l] / den; if (c > bv) { bv = c; best = l } }
             lag = best; corr = bv.toFloat()
         }
-        // 延迟参考：耦合按估计的延迟 L 算；预期回声取 L±2 帧的最大值（上界，容忍 20 ms 级的对齐抖动，近端判定只会更保守）
+        // Delayed reference: coupling is computed by the estimated delay L; expected echo takes the max over L±2 frames (an upper bound, tolerating 20 ms-level alignment jitter, which only makes the near-end decision more conservative)
         val r0 = refAt(lag)
         var rl = FLOOR
         for (l in max(0, lag - 2)..min(maxLagFrames + 2, lag + 2)) rl = max(rl, refAt(l))
         val refActive = rl >= activeDb
         lastAlignedRefDb = rl
         lastDiff = if (r0 >= activeDb) m - r0 else Float.NaN
-        // ---- 耦合：差值的 couplingQ 分位（参考明显有声时才更新，每帧 ±0.5 dB 量级）
+        // ---- Coupling: the couplingQ quantile of the difference (updated only when the reference is clearly voiced, on the order of ±0.5 dB per frame)
         if (r0 >= activeDb + 10f) {
             val d = m - r0
             couplingDb = if (couplingDb.isNaN()) d else if (d < couplingDb) couplingDb - 1f * (1 - couplingQ) else couplingDb + 1f * couplingQ
         }
-        // ---- 触发 / 解除（ERLE，按延迟参考是否有声）
+        // ---- Trigger / release (ERLE, depending on whether the delayed reference is voiced)
         if (!allowed) {
             if (engaged) { engaged = false; changed = true }
             lowMs = 0; okMs = 0
@@ -571,9 +571,9 @@ class AecDuck(
                 if (okMs >= relMs) { engaged = false; lowMs = 0; changed = true }
             }
         }
-        // ---- 近端 / 回声主导
+        // ---- Near-end / echo-dominated
         val expected = if (couplingDb.isNaN()) Float.NaN else max(r0, rl - 3f) + couplingDb
-        // 原始（未平滑）麦克风也参与近端判定：说话起头更快放开
+        // The raw (unsmoothed) microphone also takes part in the near-end decision: release faster at the start of speech
         val near = refActive && !expected.isNaN() && max(m, micDb) > expected + nearMarginDb
         if (near) { nearLeft = nearHoldMs; if (engaged && !nearPrev) nearCount++ } else if (nearLeft > 0) nearLeft -= hopMs
         nearPrev = near
@@ -583,7 +583,7 @@ class AecDuck(
         if (engaged && refActive && !echoDom) spareFrames++
         val target = if (engaged && nearLeft <= 0 && (echoDom || holdLeft > 0)) -maxDuckDb else 0f
         gainDb = when {
-            nearLeft > 0 -> 0f                                   // 近端说话：立即放开
+            nearLeft > 0 -> 0f                                   // near-end speech: release immediately
             target < gainDb -> max(target, gainDb - attackDb)
             else -> min(target, gainDb + releaseDb)
         }

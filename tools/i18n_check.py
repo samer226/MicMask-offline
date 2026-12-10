@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""检查界面翻译：扫描源码里所有 tr("…") 字面量键，对比 app/src/main/assets/i18n/en.json。
+"""Check the UI translations: scan all tr("…") literal keys in the source and compare them with app/src/main/assets/i18n/en.json.
 
-用法：python3 tools/i18n_check.py [--dump keys.json]
-报告 en.json 缺失的键（必须为 0）、多余的键、占位符不一致的条目；有缺失或占位符不一致时退出码 1。
+Usage: python3 tools/i18n_check.py [--dump keys.json]
+Reports keys missing from en.json (must be 0), extra keys, and entries with inconsistent placeholders; exits with code 1 when there are missing keys or inconsistent placeholders.
 
-除 tr("…") 字面量外，还收集运行时才传给 tr() 的「数据型」中文键：
-声线/场景预设名（VoicePreset / cardPresets）、效果旋钮名（FxCtl）、TTS 语气名（RefFeatureStore.LABELS）、
-通知渠道名（CH_NAME）以及 DYNAMIC 里手工列出的键。
+Besides tr("…") literals, it also collects the "data-type" Chinese keys that are only passed to tr() at run time:
+voice / scene preset names (VoicePreset / cardPresets), effect knob names (FxCtl), TTS mood names (RefFeatureStore.LABELS),
+notification channel names (CH_NAME), and the keys listed by hand in DYNAMIC.
 """
 import json, os, re, sys
 
@@ -19,11 +19,13 @@ TR = re.compile(r'(?<![\w.])tr\(\s*' + LIT)
 DATA = [
     re.compile(r'\bVoicePreset\(\s*' + LIT),
     re.compile(r'\bFxCtl\(\s*' + LIT),
+    re.compile(r'\bSpec\(\s*F\.\w+\s*,\s*' + LIT),               # FxSpec labels
+    re.compile(r'\bExpr\(\s*' + LIT),                              # emotion / style / condition names
     re.compile(r'^\s*' + LIT + r'\s+to\s+fx\(', re.M),               # cardPresets
     re.compile(r'\bCH_NAME\s*=\s*' + LIT),
 ]
 LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)', re.S)
-DYNAMIC = ['自定义']  # fxPreset 的特殊值，显示时 tr(st.fxPreset)
+DYNAMIC = ['自定义']  # special value of fxPreset; displayed with tr(st.fxPreset)
 HAN = re.compile(r'[\u4e00-\u9fff]')
 
 

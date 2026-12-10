@@ -17,13 +17,13 @@ import rikka.shizuku.Shizuku
 import java.io.File
 
 /**
- * 测试流程：
- * 1. 「从 MicMask 复制模型」：用 Shizuku 把正式版已经交给 shell 的模型（/data/local/tmp/micmask-models）拷到本 App 目录；
- *    没装正式版 / 没用过 AI 变声时，用「选择模型文件」自己挑 .onnx（可多选）。
- * 2. 「App 进程测试」「shell 进程测试」各跑一遍 CPU / GPU / NPU。
- * 3. 「复制日志」发给开发者。
- * qnntest-4：「4. qnntest-4 App 进程」只测 dec_rewrite.py 的产物（*_dec_*、*_synth_rw）和 hubert_f32_static，
- *    档位 CPU / NPU fp16 / NPU fp16 整图 / NPU fp16 整图+上下文缓存。模型旁的 <模型>.onnx.inputs 一起导入。
+ * Test procedure:
+ * 1. "Copy models from MicMask": use Shizuku to copy the models that the release build has already handed to the shell (/data/local/tmp/micmask-models) into this app's directory;
+ *    if the release build is not installed / AI voice changing has never been used, use "Select model files" to pick the .onnx files yourself (multi-select is allowed).
+ * 2. Run "App process test" and "shell process test" to cover CPU / GPU / NPU in each.
+ * 3. "Copy log" and send it to the developer.
+ * qnntest-4: "4. qnntest-4 App process" only tests the output of dec_rewrite.py (*_dec_*, *_synth_rw) and hubert_f32_static,
+ *    tiers CPU / NPU fp16 / NPU fp16 whole graph / NPU fp16 whole graph + context cache. The <model>.onnx.inputs next to a model is imported with it.
  */
 class MainActivity : Activity() {
     private lateinit var log: TextView
@@ -36,7 +36,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        // QNN HTP 的 skel 库在 App 的 lib 目录里，DSP 侧按 ADSP_LIBRARY_PATH 找
+        // The QNN HTP skel libraries are in the app's lib directory; the DSP side finds them through ADSP_LIBRARY_PATH
         runCatching { Os.setenv("ADSP_LIBRARY_PATH", adsp, true) }
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(24, 48, 24, 24) }
         fun btn(t: String, f: () -> Unit) = Button(this).apply { text = t; isAllCaps = false; setOnClickListener { f() } }.also { root.addView(it) }
@@ -63,8 +63,8 @@ class MainActivity : Activity() {
         log = TextView(this).apply { textSize = 11f; setTextIsSelectable(true) }
         root.addView(ScrollView(this).apply { addView(log) }, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        out("${Probe.VERSION} · 模型目录：$modelDir（现有 ${models().joinToString { it.name }.ifEmpty { "无" }}）")
-        out("提示：测试时保持亮屏、App 在前台；整个过程约 1–3 分钟。")
+        out("${Probe.VERSION} · model directory: $modelDir (existing: ${models().joinToString { it.name }.ifEmpty { "none" }})")
+        out("Note: keep the screen on and the app in the foreground during the test; the whole run takes about 1-3 minutes.")
     }
 
     private fun out(s: String) { all.add(s); runOnUiThread { sb.append(s).append('\n'); log.text = sb } }
@@ -74,19 +74,19 @@ class MainActivity : Activity() {
     private fun bg(f: () -> Unit) {
         if (busy) { Toast.makeText(this, "还在跑，稍等", Toast.LENGTH_SHORT).show(); return }
         busy = true
-        Thread { try { f() } catch (t: Throwable) { out("异常：$t") } finally { busy = false } }.start()
+        Thread { try { f() } catch (t: Throwable) { out("exception: $t") } finally { busy = false } }.start()
     }
 
     private fun shizukuOk(): Boolean {
         val ok = runCatching { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
         if (!ok) {
-            out("Shizuku 未运行或未授权，正在申请…")
+            out("Shizuku is not running or not authorized, requesting...")
             runCatching { if (Shizuku.pingBinder()) Shizuku.requestPermission(7) }
         }
         return ok
     }
 
-    /** 以 shell 身份跑命令（newProcess 在 API 13 是私有的，反射调用），逐行回调 */
+    /** Run a command as shell (newProcess is private in API 13, so it is called via reflection), with a per-line callback */
     private fun sh(cmd: String, line: (String) -> Unit): Int {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
@@ -98,11 +98,11 @@ class MainActivity : Activity() {
     private fun copyFromMicMask() {
         if (!shizukuOk()) return
         bg {
-            out("从 ${Probe.MM_DIR} 复制模型…")
+            out("copying models from ${Probe.MM_DIR}...")
             val files = Probe.MODEL_NAMES.joinToString(" ") { "'${Probe.MM_DIR}/$it'" }
             sh("for f in $files; do [ -f \"\$f\" ] && cp \"\$f\" '$modelDir/' && echo \"已复制 \$(basename \$f)\"; done; ls -l '$modelDir'") { out(it) }
             val m = models()
-            out(if (m.isEmpty()) "没找到模型：先在 MicMask 里开一次 AI 实时变声（会把模型交给 shell），或用「选择模型文件」" else "就绪：${m.joinToString { it.name }}")
+            out(if (m.isEmpty()) "没找到模型：先在 MicMask 里开一次 AI 实时变声（会把模型交给 shell），或用「选择模型文件」" else "ready: ${m.joinToString { it.name }}")
         }
     }
 
@@ -116,7 +116,7 @@ class MainActivity : Activity() {
             uris.forEach { u ->
                 val name = (contentResolver.query(u, null, null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(c.getColumnIndexOrThrow("_display_name")) else null } ?: "model_${System.nanoTime()}.onnx")
                 contentResolver.openInputStream(u)?.use { i -> File(modelDir, name).outputStream().use { i.copyTo(it) } }
-                out("已导入 $name")
+                out("imported $name")
             }
         }
     }
@@ -124,18 +124,18 @@ class MainActivity : Activity() {
     private fun tasks(): List<Pair<File?, String>> = listOf<Pair<File?, String>>(null to "header") +
         models().filter { !Probe.isQ4Model(it.name) }.flatMap { m -> Probe.TIERS.map { m to it.first } }
 
-    /** qnntest-4：先测改写后的声码器（notail → 带尾巴 → 整合成器），再测未改写的对照和 hubert */
+    /** qnntest-4: first test the rewritten vocoder (notail -> with tail -> whole synthesizer), then the unrewritten baseline and hubert */
     private fun tasks4(): List<Pair<File?, String>> {
         val order = listOf("_dec_rw_notail", "_dec_rw.", "_synth_rw", "_dec_f32", "hubert_f32")
         val ms = models().filter { Probe.isQ4Model(it.name) }.sortedBy { m -> order.indexOfFirst { m.name.contains(it) }.let { if (it < 0) 99 else it } }
-        if (ms.isEmpty()) out("没有 qnntest-4 模型：用「选择模型文件」导入 *_dec_rw*.onnx（连同 .onnx.inputs）或 hubert_f32_static.onnx")
+        if (ms.isEmpty()) out("no qnntest-4 models: use 'Select model files' to import *_dec_rw*.onnx (together with .onnx.inputs) or hubert_f32_static.onnx")
         return listOf<Pair<File?, String>>(null to "header") + ms.flatMap { m -> Probe.TIERS4.map { m to it.first } }
     }
     private fun tierName(t: String) = (Probe.TIERS + Probe.TIERS4 + Probe.TIERS6 + Probe.TIERS7).first { it.first == t }.second
 
-    /** App 进程：每项起一次 :probe 进程，跟踪它写的日志文件；进程消失却没写 END 就记为崩溃 */
+    /** App process: start one :probe process per item and follow the log file it writes; if the process disappears without writing END, record a crash */
     private fun appTest(list: List<Pair<File?, String>>? = null, timeoutMs: Long = 180_000L, q4: Boolean = false, q6: Boolean = false) = bg {
-        if (q6 && !File(appQnn, "libQnnHtp.so").isFile) { out("还没导入 QNN 包：先点「6a. 导入 QNN 包」"); return@bg }
+        if (q6 && !File(appQnn, "libQnnHtp.so").isFile) { out("QNN package not imported yet: first tap button 6a (import QNN package)"); return@bg }
         val start = all.size
         for ((m, tier) in list ?: tasks()) {
             if (m != null) out("-- ${m.name} · ${tierName(tier)}")
@@ -144,7 +144,7 @@ class MainActivity : Activity() {
                 override fun onServiceConnected(n: android.content.ComponentName?, b: android.os.IBinder?) {}
                 override fun onServiceDisconnected(n: android.content.ComponentName?) {}
             }
-            // 每次用不同的 action，保证 onBind 都会被调用（同一 Intent 的 binder 会被缓存）
+            // Use a different action every time so that onBind is always called (the binder of the same Intent is cached)
             val it = Intent(this, ProbeService::class.java).setAction("run${System.nanoTime()}").putExtra("log", f.path).putExtra("model", m?.path).putExtra("tier", tier)
                 .putExtra("q6", q6).putExtra("qnn", appQnn.path).putExtra("qnn_noprep", appQnnNoPrep.path)
             bindService(it, conn, BIND_AUTO_CREATE or BIND_IMPORTANT or BIND_ABOVE_CLIENT)
@@ -158,8 +158,8 @@ class MainActivity : Activity() {
                     else -> out(l)
                 }
                 read = lines.size
-                if (!done && pid != 0 && !File("/proc/$pid").exists()) { if (++gone > 3) { out("  进程崩溃（无输出）"); if (m != null) out("RESULT|${m.name}|$tier|CRASH"); done = true } }
-                if (!done && System.currentTimeMillis() - t0 > timeoutMs) { out("  超时 ${timeoutMs / 1000}s"); if (m != null) out("RESULT|${m.name}|$tier|TIMEOUT"); done = true }
+                if (!done && pid != 0 && !File("/proc/$pid").exists()) { if (++gone > 3) { out("  process crashed (no output)"); if (m != null) out("RESULT|${m.name}|$tier|CRASH"); done = true } }
+                if (!done && System.currentTimeMillis() - t0 > timeoutMs) { out("  timeout ${timeoutMs / 1000}s"); if (m != null) out("RESULT|${m.name}|$tier|TIMEOUT"); done = true }
             }
             runCatching { unbindService(conn) }; Thread.sleep(300)
         }
@@ -167,7 +167,7 @@ class MainActivity : Activity() {
     }
 
     // ---------------- qnntest-6 ----------------
-    /** 包解压到外部目录（shell 能读）；App 进程从内部 files/qnn 加载（外部存储不可执行），shell 从 /data/local/tmp 加载 */
+    /** The package is extracted to an external directory (readable by the shell); the app process loads from internal files/qnn (external storage is not executable), and the shell loads from /data/local/tmp */
     private val packDir by lazy { File(getExternalFilesDir(null), "qnnpack") }
     private val appQnn by lazy { File(filesDir, "qnn") }
     private val appQnnNoPrep by lazy { File(filesDir, "qnn_noprep") }
@@ -184,7 +184,7 @@ class MainActivity : Activity() {
                     val name = File(e.name).name
                     if (e.isDirectory || !name.endsWith(".so")) continue
                     File(packDir, name).outputStream().use { z.copyTo(it) }
-                    n += File(packDir, name).length(); out("  解压 $name ${File(packDir, name).length() / 1024} KB")
+                    n += File(packDir, name).length(); out("  extracting $name ${File(packDir, name).length() / 1024} KB")
                 }
             }
         }
@@ -192,7 +192,7 @@ class MainActivity : Activity() {
             dir.deleteRecursively(); dir.mkdirs()
             packDir.listFiles()?.filter { !(noPrep && it.name == "libQnnHtpPrepare.so") }?.forEach { it.copyTo(File(dir, it.name), true) }
         }
-        out("QNN 包已导入：共 %.1f MB → ${appQnn.path}（无编译器版 ${appQnnNoPrep.path}）".format(n / 1e6))
+        out("QNN package imported: %.1f MB in total → ${appQnn.path} (no-compiler version ${appQnnNoPrep.path})".format(n / 1e6))
         if (Shizuku.pingBinder()) shellCopy()
     }
 
@@ -202,11 +202,11 @@ class MainActivity : Activity() {
         return true
     }
 
-    /** qnntest-7：hubert / rmvpe / 声码器 × CPU 与 WebGPU */
+    /** qnntest-7: hubert / rmvpe / vocoder × CPU and WebGPU */
     private fun tasks7(): List<Pair<File?, String>> {
         val order = listOf("hubert_f32", "hubert_dyn8", "rmvpe", "_dec_rw_notail", "_dec_rw.", "atri48_stream_fp32")
         val ms = models().filter { m -> order.any { m.name.contains(it) } }.sortedBy { m -> order.indexOfFirst { m.name.contains(it) } }
-        if (ms.isEmpty()) out("没有模型：先点 1 从 MicMask 复制，或用 1' 导入 hubert_f32_static.onnx、*_dec_rw*.onnx")
+        if (ms.isEmpty()) out("no models: first tap 1 to copy from MicMask, or use 1' to import hubert_f32_static.onnx and *_dec_rw*.onnx")
         return listOf<Pair<File?, String>>(null to "header") + ms.flatMap { m -> Probe.TIERS7.map { m to it.first } }
     }
 
@@ -219,16 +219,16 @@ class MainActivity : Activity() {
 
     private fun shellTest6() {
         if (!shizukuOk()) return
-        if (!File(packDir, "libQnnHtp.so").isFile) { out("还没导入 QNN 包：先点「6a. 导入 QNN 包」"); return }
+        if (!File(packDir, "libQnnHtp.so").isFile) { out("QNN package not imported yet: first tap button 6a (import QNN package)"); return }
         bg {
             shellCopy()
             val start = all.size
             val apk = applicationInfo.sourceDir
-            // LD_LIBRARY_PATH 只给 ORT 本体；QNN 库由 Probe.useQnnDir 从 /data/local/tmp 按绝对路径加载
+            // LD_LIBRARY_PATH is only for ORT itself; the QNN libraries are loaded by Probe.useQnnDir from /data/local/tmp by absolute path
             val base = "export LD_LIBRARY_PATH='$libDir'; export MICMASK_QNN_DIR='$shQnn'; export MICMASK_QNN_NOPREP='$shQnnNoPrep'; " +
                 "CLASSPATH='$apk' app_process -Djava.class.path='$apk' -Djava.library.path='$libDir' /system/bin com.taocrypt.micmask.qnntest.ShellProbe"
             for ((m, tier) in tasks6()) {
-                if (m != null) out("-- ${m.name} · ${tierName(tier)}（shell）")
+                if (m != null) out("-- ${m.name} · ${tierName(tier)}(shell)")
                 val rc = sh(if (m == null) "$base header" else "$base '${m.path}' $tier q6") { out(it) }
                 if (rc != 0 && m != null) { out("  shell 进程异常退出 rc=$rc"); out("RESULT|${m.name}|$tier|CRASH") }
             }
@@ -244,7 +244,7 @@ class MainActivity : Activity() {
             val base = "export LD_LIBRARY_PATH='$libDir'; export ADSP_LIBRARY_PATH='$adsp'; " +
                 "CLASSPATH='$apk' app_process -Djava.class.path='$apk' -Djava.library.path='$libDir' /system/bin com.taocrypt.micmask.qnntest.ShellProbe"
             for ((m, tier) in list ?: tasks()) {
-                if (m != null) out("-- ${m.name} · ${tierName(tier)}（shell）")
+                if (m != null) out("-- ${m.name} · ${tierName(tier)}(shell)")
                 val rc = sh(if (m == null) "$base header" else "$base '${m.path}' $tier") { out(it) }
                 if (rc != 0 && m != null) { out("  shell 进程异常退出 rc=$rc"); out("RESULT|${m.name}|$tier|CRASH") }
             }
@@ -252,7 +252,7 @@ class MainActivity : Activity() {
         }
     }
 
-    /** qnntest-8：解出 assets/tier 的随机权重合成器，缺特征模型就先从 MicMask 复制，然后在 shell 进程里按实时节拍压测三档 */
+    /** qnntest-8: extract the random-weight synthesizers from assets/tier, copy the feature models from MicMask first if they are missing, then stress the three tiers in the shell process at the real-time cadence */
     private fun tierStress() {
         if (!shizukuOk()) return
         bg {
@@ -262,16 +262,16 @@ class MainActivity : Activity() {
                 if (!dst.isFile) assets.open("tier/$n").use { i -> dst.outputStream().use { i.copyTo(it) } }
             }
             if (!File(modelDir, "hubert_dyn8.onnx").isFile || !File(modelDir, "rmvpe_q8.onnx").isFile) {
-                out("先从 ${Probe.MM_DIR} 复制特征模型…")
+                out("first copying the feature models from ${Probe.MM_DIR}...")
                 sh("for f in hubert_dyn8.onnx rmvpe_q8.onnx; do [ -f '${Probe.MM_DIR}'/\$f ] && cp '${Probe.MM_DIR}'/\$f '$modelDir/' && echo 已复制 \$f; done") { out(it) }
             }
-            out("开始压测：保持亮屏；中途可以切到别的 App 看后台表现，结束前别关 Shizuku。")
+            out("Starting the stress test: keep the screen on; you may switch to other apps midway to see background behaviour, and do not close Shizuku before it ends.")
             val apk = applicationInfo.sourceDir
             val cmd = "export LD_LIBRARY_PATH='$libDir'; CLASSPATH='$apk' app_process -Djava.class.path='$apk' -Djava.library.path='$libDir' /system/bin " +
                 "com.taocrypt.micmask.qnntest.ShellProbe stress '$modelDir' '$tierDir' 60 4 3"
             val rc = sh(cmd) { out(it) }
             if (rc != 0) out("shell 进程异常退出 rc=$rc")
-            out("压测结束，点「复制日志」发给开发者。")
+            out("Stress test finished; tap 'Copy log' and send it to the developer.")
         }
     }
 }

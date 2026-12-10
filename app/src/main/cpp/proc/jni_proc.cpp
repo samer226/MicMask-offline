@@ -1,8 +1,8 @@
-// MicMask (GPL-3.0)：给 Tailscale 插件宿主进程 :ts 用的进程小工具（第 6 轮）。
-// Go 的 c-shared 库在 Android 上不读 C 环境变量（runtime 用的是 rt0_android_lib 里写死的空 envp），
-// App 侧 Os.setenv 对插件的 os.Getenv 无效；但 os.Getwd 走 getcwd 系统调用。tailscale logpolicy.LogsDir 在
-// TS_LOGS_DIR / UserCacheDir 都拿不到时会用「当前目录（不是 /）」，所以加载插件前先 chdir 到可写目录就不会 panic
-// （「no safe place found to store log state」）。不需要重发插件。
+// MicMask (GPL-3.0): small process utility for the Tailscale plugin host process :ts (round 6).
+// Go c-shared libraries on Android do not read C environment variables (the runtime uses the hard-coded empty envp in rt0_android_lib),
+// so the app-side Os.setenv has no effect on the plugin's os.Getenv; but os.Getwd goes through the getcwd system call. When tailscale logpolicy.LogsDir finds neither
+// TS_LOGS_DIR nor UserCacheDir it uses the "current directory (not /)", so doing a chdir to a writable directory before loading the plugin avoids the panic
+// ("no safe place found to store log state"). No need to re-release the plugin.
 #include <jni.h>
 #include <unistd.h>
 #include <errno.h>

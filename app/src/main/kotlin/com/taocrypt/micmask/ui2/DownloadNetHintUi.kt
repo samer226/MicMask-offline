@@ -16,7 +16,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
 
-/** dl-net-hint：下载慢 / 中断的网络说明（同一次下载只弹一次；反馈分流选「下载慢 / 中断」也打开它）。App 内不写备用仓库地址 */
+/** dl-net-hint: network note for slow / interrupted downloads (shown only once per download; the feedback triage option "download slow / interrupted" also opens it). No mirror repo address is written in the app */
 @Composable
 internal fun DownloadNetHintDialog(openRepo: () -> Unit) {
     var show by DownloadNetHint.show

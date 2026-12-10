@@ -5,15 +5,15 @@ import java.io.RandomAccessFile
 import java.nio.channels.FileChannel
 
 /**
- * round7 N14：ONNX 文件完整性快速检查（不加载模型）。按 protobuf 线格式走一遍 ModelProto 顶层字段和 GraphProto 的一层字段：
- * 截断（字段长度越过文件尾）、不是 protobuf（非法线类型）、没有图（字段 7）都会查出来。mmap 读，不占 Java 堆。
- * 返回问题描述；没问题返回 null。
+ * round7 N14: quick ONNX file integrity check (does not load the model). Walks the ModelProto top-level fields and one level of GraphProto fields following the protobuf wire format:
+ * truncation (a field length past the end of the file), not protobuf (illegal wire type), and no graph (field 7) are all detected. Read via mmap, no Java heap use.
+ * Returns a problem description; null if there is no problem.
  */
 object ModelCheck {
     fun onnxProblem(f: File): String? = runCatching {
         val len = f.length()
         if (len < 1024) return "文件太小（$len 字节）"
-        if (len > Int.MAX_VALUE) return null   // 超过 2 GB 的不查（实时模型都远小于这个）
+        if (len > Int.MAX_VALUE) return null   // files over 2 GB are not checked (real-time models are far smaller)
         val b = RandomAccessFile(f, "r").use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, len) }
         val n = len.toInt()
         var graph: IntArray? = null

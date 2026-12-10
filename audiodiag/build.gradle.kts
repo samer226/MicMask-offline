@@ -1,8 +1,8 @@
 import java.util.Properties
 import java.io.FileInputStream
 
-// 音频注入诊断包：独立包名，不影响正式版，CI 不构建（build.yml 只跑 :app:assembleRelease）。
-// 在 Shizuku shell 进程里批量测 AudioPolicy 注入轨道的各种组合，出一份可分享的中文报告。
+// Audio injection diagnostic package: separate package name, does not affect the release build, not built by CI (build.yml only runs :app:assembleRelease).
+// Batch-tests the various combinations of AudioPolicy injection tracks inside the Shizuku shell process and produces a shareable report.
 plugins {
     id("com.android.application")
 }
@@ -34,7 +34,7 @@ android {
             getByName("debug") { signingConfig = signingConfigs.getByName("taocrypt") }
             getByName("release") { signingConfig = signingConfigs.getByName("taocrypt") }
         }
-        // 大量反射调用隐藏 API，不混淆
+        // Heavy use of reflection on hidden APIs, no obfuscation
         getByName("release") { isMinifyEnabled = false }
     }
     compileOptions {

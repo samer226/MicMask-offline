@@ -2,7 +2,7 @@ import numpy as np, onnx, onnxruntime as ort
 from onnx import numpy_helper as nh, TensorProto
 SUFS = ['_quantized_scale','_quantized_zero_point','_quantized','_scale','_zero_point']
 def split_template(qm, recipe):
-    """把 QDQ 模型拆成：模板（去掉所有待算初始化器）+ 计划 plan"""
+    """Split the QDQ model into: the template (with all initializers to be computed removed) + the plan"""
     rn = {r['name']: r for r in recipe}
     cons = {}
     for n in qm.graph.node:
@@ -18,8 +18,8 @@ def split_template(qm, recipe):
         if base in rn:
             dq = [n for n, i in cons.get(base+'_quantized', []) if n.op_type == 'DequantizeLinear'][0]
             axis = next((a.i for a in dq.attribute if a.name == 'axis'), 1)
-            if init.data_type == TensorProto.INT32 or suf.startswith('_quantized_'):   # bias 一族
-                if suf != '_quantized': continue   # 统一由 bias 条目一次写三个
+            if init.data_type == TensorProto.INT32 or suf.startswith('_quantized_'):   # the bias family
+                if suf != '_quantized': continue   # handled uniformly by the bias entry, which writes all three at once
                 conv = cons[dq.output[0]][0][0]
                 xdq = prod[conv.input[0]]; wdq = prod[conv.input[1]]
                 plan.append(dict(kind='bias', name=base, r=rn[base], act=xdq.input[1][:-len('_scale')], w=wdq.input[0][:-len('_quantized')], axis=axis))

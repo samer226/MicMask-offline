@@ -8,7 +8,7 @@
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
-    <!-- 录音：用户可以直接录自己的声音做变声/合成参考 -->
+    <!-- Recording: users can record their own voice directly as a reference for voice changing / synthesis -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -16,34 +16,36 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
-    <!-- 悬浮小窗：让「一键播放待发语音」浮在 QQ 上面，不用来回切界面 -->
+    <!-- Floating window: lets the "one-tap play pending voice message" float above QQ, so there is no switching back and forth -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- 系统权限模式：只有刷了 tools/magisk-module（priv-app + privapp-permissions）才会被授予；普通安装下系统直接忽略，不影响其他模式 -->
+    <!-- System-permission mode: granted only when tools/magisk-module (priv-app + privapp-permissions) is flashed; on a normal install the system simply ignores it and other modes are unaffected -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING"
         tools:ignore="ProtectedPermissions" />
     <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT"
         tools:ignore="ProtectedPermissions" />
-    <!-- 进程内供音（模块）+ 系统权限模式：Android 16+ 并发录音仲裁的旁路权限（signature|privileged，同样只有刷模块才会被授予；旧系统忽略） -->
+    <!-- In-process audio supply (module) + system-permission mode: bypass permission for Android 16+ concurrent-recording arbitration (signature|privileged, likewise granted only when the module is flashed; ignored on older systems) -->
     <uses-permission android:name="android.permission.BYPASS_CONCURRENT_RECORD_AUDIO_RESTRICTION"
         tools:ignore="ProtectedPermissions" />
-    <!-- 系统权限模式下 LiveService 以 mediaPlayback|microphone 启动（其他模式仍只传 mediaPlayback） -->
+    <!-- In system-permission mode LiveService starts with mediaPlayback|microphone (other modes still pass only mediaPlayback) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
-    <!-- 输入通道「蓝牙耳机」（phone15）：选择时才申请 BLUETOOTH_CONNECT（API 31+）；旧版系统 startBluetoothSco 需要 BLUETOOTH / MODIFY_AUDIO_SETTINGS -->
+    <!-- Input channel "Bluetooth headset" (phone15): BLUETOOTH_CONNECT (API 31+) is requested only when selected; on older systems startBluetoothSco needs BLUETOOTH / MODIFY_AUDIO_SETTINGS -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
-    <uses-permission android:name="android.permission.INTERNET" />
-    <!-- 应用内更新：下载完拉起系统安装器 -->
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Offline build: no network access at all. tools:node="remove" also strips INTERNET when a library
+         (beacon, AARs) merges it back in, so the OS blocks every socket to the network. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
     <queries>
         <package android:name="com.tencent.mobileqq" />
         <package android:name="com.tencent.tim" />
         <package android:name="com.tencent.mm" />
         <package android:name="moe.shizuku.privileged.api" />
-        <!-- 加入频道：mqqapi://forward/url 唤起 QQ（resolveActivity 判断有没有应用能接） -->
+        <!-- Join channel: mqqapi://forward/url launches QQ (resolveActivity checks whether any app can handle it) -->
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="mqqapi" />
@@ -60,7 +62,7 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MicMask">
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
-        <!-- 传音扫码配对：zxing-android-embedded 的扫码界面默认锁横屏，改成跟随传感器（竖屏也能扫） -->
+        <!-- Link QR-code pairing: the zxing-android-embedded scan UI locks landscape by default; changed to follow the sensor (so portrait can scan too) -->
         <activity
             android:name="com.journeyapps.barcodescanner.CaptureActivity"
             android:screenOrientation="fullSensor"
@@ -76,9 +78,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- 桌面长按图标：导出日志 / 安全模式（静态快捷方式，指向 :crash 进程，主界面闪退、强制停止后也能用） -->
+            <!-- Long-press the launcher icon: export logs / safe mode (static shortcuts pointing to the :crash process, usable even after the main UI crashes or is force-stopped) -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
-            <!-- round10：分享 / 打开方式只留这一个入口「导入到 MicMask」（原 .SfxImport 别名已删除，其 mimeType 合并到这里），App 内按后缀分流 -->
+            <!-- round10: Share / Open with keeps only this one entry "Import to MicMask" (the old .SfxImport alias is removed, its mimeType merged here); the app dispatches by file extension -->
             <intent-filter android:label="@string/share_label">
                 <action android:name="android.intent.action.SEND" />
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
@@ -102,7 +104,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 崩溃提示 / 导出日志 / 安全模式：独立轻量进程，不初始化引擎、注入、插件（主进程启动即崩也能打开） -->
+        <!-- Crash prompt / export logs / safe mode: a separate lightweight process that does not initialize the engine, injection or plugins (it can open even if the main process crashes at startup) -->
         <activity
             android:name=".CrashActivity"
             android:exported="false"
@@ -110,15 +112,15 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.taocrypt.micmask.crash"
             android:theme="@style/Theme.MicMask.Crash" />
-        <!-- Tailscale 插件宿主：插件 .so 只加载进 :ts 进程，崩溃不影响 App -->
+        <!-- Tailscale plugin host: the plugin .so is loaded only into the :ts process, so a crash does not affect the app -->
         <service
             android:name=".link.TsService"
             android:exported="false"
             android:process=":ts" />
 
-        <!-- QQ 语音代发：监听 QQ 进入录音态，自动外放合成好的语音 -->
-        <!-- 应用内更新下载：前台服务保证通知常驻、进度实时刷新 -->
-        <!-- 文件变声：前台服务显示分段进度、可取消 -->
+        <!-- QQ voice relay: watches QQ entering the recording state and automatically plays the synthesized voice through the speaker -->
+        <!-- In-app update download: a foreground service keeps the notification persistent and progress updating live -->
+        <!-- File voice changing: a foreground service shows segmented progress and can be cancelled -->
         <service
             android:name=".FileVcService"
             android:exported="false"
@@ -127,7 +129,7 @@
             android:name=".update.UpdateService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
-        <!-- 模型/TTS 下载：前台服务保证切后台不断（alpha.7） -->
+        <!-- Model / TTS download: a foreground service keeps it from being interrupted when sent to the background (alpha.7) -->
         <service
             android:name=".repo.DownloadService"
             android:exported="false"
@@ -145,7 +147,7 @@
                 android:resource="@xml/qq_watch_config" />
         </service>
 
-        <!-- 悬浮小窗：浮在 QQ 上面，点一下播一遍待发语音（外放通路的前置条件是 QQ 保持前台） -->
+        <!-- Floating window: floats above QQ, one tap plays the pending voice message once (the precondition of the speaker path is that QQ stays in the foreground) -->
         <service
             android:name=".FloatingPlayService"
             android:exported="false"
@@ -158,12 +160,12 @@
             android:name=".LiveService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
-        <!-- 传音：局域网音频收发（App 进程里做网络），用户在「传音」页开启才启动 -->
+        <!-- Link: LAN audio send/receive (networking is done inside the app process), starts only when the user enables it on the "Link" page -->
         <service
             android:name=".link.LinkService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone|dataSync" />
-        <!-- Shizuku：免 root 获得 shell 身份，跑麦克风注入服务 -->
+        <!-- Shizuku: get shell identity without root and run the microphone injection service -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
@@ -185,7 +187,7 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths" />
         </provider>
-        <!-- :crash 进程自用的分享通道（主进程起不来时主 FileProvider 不可用） -->
+        <!-- Sharing channel used by the :crash process itself (the main FileProvider is unavailable when the main process cannot start) -->
         <provider
             android:name=".CrashFileProvider"
             android:authorities="${applicationId}.crashfiles"

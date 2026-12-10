@@ -1,302 +1,302 @@
-# MicMask Link v1 传音协议规范
+# MicMask Link v1 protocol specification
 
-> 状态：v1（2026-11-28 定稿第一版）。实现：`app/src/main/kotlin/com/taocrypt/micmask/link/MmLink*.kt`（纯 Kotlin，不依赖 Android），
-> 电脑版（`desktop/`）构建时原样复制这几份源码编译，两端同一份代码。单测：`tools/linktest/`（kotlinc 独立运行）。
-> MicYou 兼容协议（`MicYouWire.kt`、`LinkNet.kt`）保持原样，作为可选项继续提供。
+> Status: v1 (first version finalized 2026-11-28). Implementation: `app/src/main/kotlin/com/taocrypt/micmask/link/MmLink*.kt` (pure Kotlin, no Android dependency);
+> the desktop app (`desktop/`) copies these source files unchanged at build time and compiles them, so both ends run the same code. Unit tests: `tools/linktest/` (run standalone with kotlinc).
+> The MicYou-compatible protocol (`MicYouWire.kt`, `LinkNet.kt`) is kept as it was and is still offered as an option.
 >
-> 2026-11-28 修订（2.1.1-alpha.13）：线格式**未变**（仍是 v1，新旧版本互通），只改实现行为：UDP 数据报上限 1200 字节、UDP 回退/保活/中途回退 TCP、全部网卡监听与地址展示、连接失败分类、按设备 ID 自动连接。见 §2.1、§6、§11。
+> Revision of 2026-11-28 (2.1.1-alpha.13): the wire format is **unchanged** (still v1, old and new versions interoperate); only implementation behavior changed: UDP datagram limit of 1200 bytes, UDP fallback / keep-alive / mid-session fallback to TCP, listening on all network adapters and showing their addresses, classification of connection failures, auto-connect by device ID. See §2.1, §6, §11.
 >
-> 2026-11-28 第二次修订（2.1.1-alpha.13，phone13）：线格式**仍未变**，帧与字段一个不改，只新增一个 CAPS 能力位并调整实现行为，旧版照样能连：
-> - CAPS 新增能力位 `16 = CAP_PREF_RX`：编码改为「接收方偏好优先」（§5.1）；CAPS 允许会话中重发，用于同一条会话双向（§5.2）；
-> - STATS.bufMs 含义写清（§5.3）；接收缓冲目标随抖动 / TCP / 断流自适应、漂移裁剪与 PLC（§7）；
-> - 服务端不再要求 UDP 来源 IP = TCP 对端（修 EasyTier 等代理 TCP 时 UDP 永远不通，§6）；心跳超时随 RTT 自适应；TCP 发送队列积压丢旧音频（§7.1）；
-> - 二维码配对（§12）；Tailscale 插件预留接口 `TsBridge`（§13）。
+> Second revision of 2026-11-28 (2.1.1-alpha.13, phone13): the wire format is **still unchanged**; not a single frame or field changed. Only one CAPS capability bit was added and implementation behavior adjusted, and old versions can still connect:
+> - A new CAPS capability bit `16 = CAP_PREF_RX`: the codec becomes "receiver's preference first" (§5.1); CAPS may be resent mid-session, used for both directions on one session (§5.2);
+> - The meaning of STATS.bufMs is spelled out (§5.3); the receive buffer target adapts to jitter / TCP / underruns, with drift trimming and PLC (§7);
+> - The server no longer requires UDP source IP = TCP peer (fixes UDP never working when EasyTier and the like proxy TCP, §6); the heartbeat timeout adapts to RTT; a backlog in the TCP send queue drops old audio (§7.1);
+> - QR code pairing (§12); the Tailscale plugin reserves the interface `TsBridge` (§13).
 >
-> 2026-11-30 第 5 轮（2.1.1 之后，未发版）：线格式**仍是 v1**，只新增两个 CAPS 能力位和一个内层消息，旧版忽略：
-> - CAPS `32 = CAP_VC_NODE`（本端开着「为对方变声」）、`64 = CAP_VC_REQ`（请对方代为变声）；内层消息 `0x27 VC`（推理节点状态）——推理节点见 §14；
-> - 漂移裁剪改为按偏差缩短等待、有声段用 WSOLA 式平滑拼接（§7），连续音乐下缓冲不再涨到硬上限；电脑端接收缓冲改用共享 `MmPlayout`；
-> - Tailscale：插件节点接口改名 `ts.TsNode`，适配层 `ts.TsLinkAdapter` 放在插件侧两端共用（§13）。
+> 2026-11-30 round 5 (after 2.1.1, unreleased): the wire format is **still v1**; only two CAPS capability bits and one inner message were added, which old versions ignore:
+> - CAPS `32 = CAP_VC_NODE` (this end has "Change voice for others" on), `64 = CAP_VC_REQ` (asks the peer to change the voice); inner message `0x27 VC` (inference node state); for the inference node see §14;
+> - Drift trimming now shortens the wait according to the deviation, and voiced segments use WSOLA-style smooth splicing (§7), so with continuous music the buffer no longer rises to the hard limit; the desktop receive buffer now uses the shared `MmPlayout`;
+> - Tailscale: the plugin node interface was renamed `ts.TsNode`, and the adapter layer `ts.TsLinkAdapter` sits on the plugin side, shared by both ends (§13).
 
-## 1. 目标与范围
+## 1. Goals and scope
 
-- 局域网内手机 ↔ 电脑、手机 ↔ 手机互传实时音频，**双向**：一条会话里任一端都可以发也可以收（由 CAPS 声明）。
-- 默认加密：不知道配对码的人连不上，被动监听也听不到。
-- 48 kHz 单声道，10 ms 一帧（480 样本），与手机端 shell 主循环节拍一致。
-- 编码可选：Opus（默认）或 PCM s16le。
+- Real-time audio transfer over a LAN, phone ↔ PC and phone ↔ phone, **bidirectional**: on one session either end can send and also receive (declared by CAPS).
+- Encrypted by default: someone who does not know the pairing code cannot connect, and passive eavesdropping hears nothing.
+- 48 kHz mono, one frame per 10 ms (480 samples), matching the beat of the phone-side shell main loop.
+- Selectable codec: Opus (default) or PCM s16le.
 
-## 2. 角色、端口与发现
+## 2. Roles, ports and discovery
 
-| 项 | 值 |
+| Item | Value |
 |---|---|
-| 监听方（服务端） | 打开「接收」的一端：显示 6 位配对码 |
-| 发起方（客户端） | 选设备并输入配对码的一端 |
-| 端口 | TCP 与 UDP 同号，默认 **47310** |
-| mDNS 服务类型 | `_micmask._tcp`（实例名 = 设备名，如 `MicMask-<机型>`、`MicMask-PC-<主机名>`） |
-| mDNS TXT | `app=micmask`、`v=<协议最高版本>`、`plat=android|windows`、`id=<设备 ID 前 4 字节十六进制>` |
-| USB | 电脑执行 `adb reverse tcp:47310 tcp:47310`，手机连 `127.0.0.1`；adb reverse 只转 TCP，此时音频走 TCP（见 §6） |
+| Listener (server) | The end with "Receive" on: shows a 6-digit pairing code |
+| Initiator (client) | The end that picks a device and enters the pairing code |
+| Port | Same number for TCP and UDP, default **47310** |
+| mDNS service type | `_micmask._tcp` (instance name = device name, such as `MicMask-<model>`, `MicMask-PC-<hostname>`) |
+| mDNS TXT | `app=micmask`, `v=<highest protocol version>`, `plat=android|windows`, `id=<first 4 bytes of the device ID in hex>` |
+| USB | The PC runs `adb reverse tcp:47310 tcp:47310` and the phone connects to `127.0.0.1`; adb reverse forwards only TCP, so audio goes over TCP then (see §6) |
 
-监听方 TCP 与 UDP 都绑定 **0.0.0.0（双栈通配地址）**，所有网卡都能连：Wi-Fi、热点、USB 网卡，以及 VPN / 虚拟网卡（EasyTier、Tailscale、ZeroTier 等）。
+The listener binds both TCP and UDP to **0.0.0.0 (dual-stack wildcard address)**, so every adapter can connect: Wi-Fi, hotspot, USB network adapters, and VPN / virtual adapters (EasyTier, Tailscale, ZeroTier and so on).
 
-### 2.1 跨网段 / 组网（EasyTier、Tailscale、ZeroTier）
+### 2.1 Crossing subnets / overlay networks (EasyTier, Tailscale, ZeroTier)
 
-- mDNS 只在同一链路内有效，跨网段或经隧道时搜不到，需要**手填对方 IP**（手机接收页「本机地址」列出全部网卡地址并标注接口名与类型，VPN 地址单独标出；Android 上第三方 VPN 都叫 `tunN`，按网段推断：`100.64.0.0/10` → Tailscale，`10.144.144.0/24` → EasyTier 默认段，`zt*` → ZeroTier）。
-- 手填地址格式：`host`、`host:port`、`[IPv6]:port`、裸 IPv6。
-- 隧道地址（非 RFC 1918 私网、CGNAT、EasyTier 默认段、主机名）连接超时放宽到 6 s（局域网 3 s），握手超时 8 s（局域网 5 s）——中继/打洞路径首包可能要几秒。
-- 常见失败原因（推断，未实测）：Windows 把虚拟网卡归为「公用网络」，防火墙不放行入站 TCP/UDP 47310（表现为连接超时）。
+- mDNS only works within one link, so devices cannot be found across subnets or through a tunnel; **type the peer's IP by hand** (the phone's Receive page "This device's addresses" lists the addresses of all adapters annotated with interface name and type, with VPN addresses marked separately; on Android all third-party VPNs are called `tunN`, so they are inferred from the subnet: `100.64.0.0/10` → Tailscale, `10.144.144.0/24` → EasyTier default subnet, `zt*` → ZeroTier).
+- Manual address formats: `host`, `host:port`, `[IPv6]:port`, bare IPv6.
+- For tunnel addresses (non-RFC 1918 private, CGNAT, the EasyTier default subnet, host names) the connect timeout is relaxed to 6 s (3 s on a LAN) and the handshake timeout to 8 s (5 s on a LAN), because the first packet on a relay / hole-punched path may take several seconds.
+- Common failure cause (inferred, not measured): Windows classifies the virtual adapter as a "public network" and the firewall does not allow inbound TCP/UDP 47310 (shows up as a connection timeout).
 
-同一时间一个监听方只服务一条会话；新会话握手成功后接管旧会话（旧会话收到 BYE「被新连接接管」）。
+A listener serves only one session at a time; after a new session completes its handshake it takes over the old one (the old session receives BYE "taken over by a new connection").
 
-## 3. TCP 帧
+## 3. TCP frames
 
 ```
-帧 = u16 BE 长度 L（= 1 + 内容长度，≤ 65535）| u8 类型 | 内容（L−1 字节）
+frame = u16 BE length L (= 1 + content length, <= 65535) | u8 type | content (L-1 bytes)
 ```
 
-| 类型 | 名称 | 方向 | 内容 |
+| Type | Name | Direction | Content |
 |---|---|---|---|
-| 0x01 | HELLO | 双方各一次 | 见 §4.1（明文） |
-| 0x02 | PAKE | 双方各一次 | SPAKE2 消息：P-256 非压缩点 65 字节（明文） |
-| 0x03 | CONFIRM | 双方各一次 | HMAC-SHA256 确认值 32 字节（明文） |
-| 0x10 | SEALED | 握手后 | `u64 BE 计数 | AES-GCM(内层消息)‖tag16`，AAD = 类型字节 0x10 |
-| 0x7F | ERROR | 任一时刻 | `u8 错误码 | u8 长度 | UTF-8 说明`（明文，发完即断开） |
+| 0x01 | HELLO | once from each side | See §4.1 (plaintext) |
+| 0x02 | PAKE | once from each side | SPAKE2 message: P-256 uncompressed point, 65 bytes (plaintext) |
+| 0x03 | CONFIRM | once from each side | HMAC-SHA256 confirmation value, 32 bytes (plaintext) |
+| 0x10 | SEALED | after the handshake | `u64 BE counter | AES-GCM(inner message)‖tag16`, AAD = type byte 0x10 |
+| 0x7F | ERROR | any time | `u8 error code | u8 length | UTF-8 description` (plaintext, disconnect right after sending) |
 
-错误码：1 = 版本不兼容，2 = 配对码不对，3 = 忙/被锁定（配对码错太多），4 = 协议错误。
+Error codes: 1 = incompatible version, 2 = wrong pairing code, 3 = busy / locked (too many wrong pairing codes), 4 = protocol error.
 
-## 4. 握手
+## 4. Handshake
 
 ```
-客户端 A                                   服务端 B
+Client A                                   Server B
 HELLO(a) ───────────────────────────────▶
           ◀─────────────────────────────── HELLO(b, connId)
 PAKE(pA) ───────────────────────────────▶
           ◀─────────────────────────────── PAKE(pB)
-CONFIRM(cA) ────────────────────────────▶  校验 cA；错 → ERROR(2)
+CONFIRM(cA) ────────────────────────────▶  verify cA; wrong → ERROR(2)
           ◀─────────────────────────────── CONFIRM(cB)
-校验 cB；之后双方只发 SEALED
+verify cB; after that both sides send only SEALED
 SEALED{CAPS} ◀──────────────────────────▶ SEALED{CAPS}
 ```
 
-### 4.1 HELLO 与版本协商
+### 4.1 HELLO and version negotiation
 
 ```
-HELLO = "MMLK"(4) | minVer u8 | maxVer u8 | deviceId(16) | name(u8 长度 + UTF-8) | platform(u8 长度 + UTF-8)
-      | nonce(16, 随机) | connId u32（服务端分配，非 0；客户端填 0）| needCode u8（v1 恒为 1）
+HELLO = "MMLK"(4) | minVer u8 | maxVer u8 | deviceId(16) | name(u8 length + UTF-8) | platform(u8 length + UTF-8)
+      | nonce(16, random) | connId u32 (assigned by the server, non-zero; the client fills 0) | needCode u8 (always 1 in v1)
 ```
 
-- 协商版本 = `min(双方 maxVer)`，若小于 `max(双方 minVer)` 则不兼容 → ERROR(1)。v1 时 min = max = 1。
-- 将来的 v2 可以把 maxVer 提到 2 而 minVer 保持 1，老客户端照样能连（按 v1 跑）。
-- `deviceId`：每台设备首次运行随机生成并保存（手机 prefs `link_dev_id`，电脑 `%APPDATA%\MicMask\desktop.properties`）。
+- Negotiated version = `min(both maxVer)`; if it is less than `max(both minVer)` they are incompatible → ERROR(1). In v1, min = max = 1.
+- A future v2 can raise maxVer to 2 while keeping minVer at 1, and old clients can still connect (running as v1).
+- `deviceId`: generated randomly the first time each device runs and saved (phone prefs `link_dev_id`, PC `%APPDATA%\MicMask\desktop.properties`).
 
-### 4.2 SPAKE2 配对（RFC 9382）
+### 4.2 SPAKE2 pairing (RFC 9382)
 
-- 套件：**P256-SHA256-HKDF-HMAC**；M、N 为 RFC 9382 §6 给出的 P-256 点；h = 1。
-- A = 客户端、B = 服务端；身份 idA / idB = 双方 deviceId（16 字节）。
-- 口令 w：`w = OS2IP(HKDF-SHA256(ikm = 6 位配对码 ASCII, salt = "MicMask Link v1 pairing", info = "w", L = 64)) mod n`。
-  （RFC 9382 允许自选 MHF；口令只有约 20 bit，慢哈希意义不大，取 64 字节再模 n 以消除偏差。）
-- `pA = x·G + w·M`，`pB = y·G + w·N`；`K = h·x·(pB − w·N) = h·y·(pA − w·M)`。
-- `TT = len(idA)‖idA‖len(idB)‖idB‖len(pA)‖pA‖len(pB)‖pB‖len(K)‖K‖len(w)‖w`（len 为 8 字节小端，w 为 32 字节大端）。
-- `Ke‖Ka = SHA-256(TT)`；`KcA‖KcB = HKDF(Ka, salt = 空, info = "ConfirmationKeys"‖"MicMask Link v1", L = 32)`；
-  `cA = HMAC(KcA, TT)`，`cB = HMAC(KcB, TT)`。
-- 实现已用 RFC 9382 附录 B 第一组测试向量逐项校验（pA、pB、K、Ke、cA、cB，见 `tools/linktest`）。
+- Suite: **P256-SHA256-HKDF-HMAC**; M and N are the P-256 points given in RFC 9382 §6; h = 1.
+- A = client, B = server; identities idA / idB = the deviceId of each side (16 bytes).
+- Password w: `w = OS2IP(HKDF-SHA256(ikm = 6-digit pairing code ASCII, salt = "MicMask Link v1 pairing", info = "w", L = 64)) mod n`.
+  (RFC 9382 allows choosing the MHF; the password has only about 20 bits, so a slow hash adds little; 64 bytes are taken and reduced mod n to remove bias.)
+- `pA = x·G + w·M`, `pB = y·G + w·N`; `K = h·x·(pB − w·N) = h·y·(pA − w·M)`.
+- `TT = len(idA)‖idA‖len(idB)‖idB‖len(pA)‖pA‖len(pB)‖pB‖len(K)‖K‖len(w)‖w` (len is 8 bytes little-endian, w is 32 bytes big-endian).
+- `Ke‖Ka = SHA-256(TT)`; `KcA‖KcB = HKDF(Ka, salt = empty, info = "ConfirmationKeys"‖"MicMask Link v1", L = 32)`;
+  `cA = HMAC(KcA, TT)`, `cB = HMAC(KcB, TT)`.
+- The implementation has been verified item by item against the first test vector in RFC 9382 Appendix B (pA, pB, K, Ke, cA, cB; see `tools/linktest`).
 
-安全性：被动监听拿不到 Ke；主动攻击者每次连接只能验证一个猜测（10⁻⁶）。服务端配对码**连续错 5 次锁 60 秒**（ERROR 3），限制在线猜码速度。
-配对码保存在接收端，可在页面上「换一个」；发送端按设备名记住上次成功的配对码，下次自动填。
+Security: a passive eavesdropper cannot obtain Ke; an active attacker can verify only one guess per connection (10⁻⁶). The server **locks for 60 seconds after 5 wrong pairing codes in a row** (ERROR 3), limiting the online guessing rate.
+The pairing code is stored on the receiving end and can be changed with "Change" on the page; the sending end remembers the last successful pairing code by device name and fills it in automatically next time.
 
-### 4.3 会话密钥
+### 4.3 Session keys
 
 ```
 OKM = HKDF-SHA256(ikm = Ke, salt = nonceA‖nonceB, info = "MicMask Link v1 keys", L = 64)
-c2s 控制 = OKM[0:16]   s2c 控制 = OKM[16:32]   c2s 音频 = OKM[32:48]   s2c 音频 = OKM[48:64]
+c2s control = OKM[0:16]   s2c control = OKM[16:32]   c2s audio = OKM[32:48]   s2c audio = OKM[48:64]
 ```
 
-全部 AES-128-GCM，nonce = `00 00 00 00 ‖ 64 位计数（大端）`。每把密钥只在一个方向、一个通道上用，计数单调递增、不复用。
-接收方用 64 包滑动窗口防重放（控制按 SEALED 计数，UDP 按 pn）。
+All are AES-128-GCM with nonce = `00 00 00 00 ‖ 64-bit counter (big-endian)`. Each key is used in only one direction and one channel, with a monotonically increasing counter that is never reused.
+The receiver uses a 64-packet sliding window against replay (control by the SEALED counter, UDP by pn).
 
-## 5. 内层消息（SEALED 里）
+## 5. Inner messages (inside SEALED)
 
-| 类型 | 名称 | 内容 |
+| Type | Name | Content |
 |---|---|---|
-| 0x20 | CAPS | `flags u32 | 偏好编码 u8 | Opus 码率 u32 | 帧样本数 u16（=480）` |
-| 0x21 | PING | `u64 发送时刻毫秒` |
-| 0x22 | PONG | 原样回 PING 的时刻 → 算 RTT |
-| 0x23 | STATS | `RTT u16 | 抖动 f32 毫秒 | 丢包率 f32 | 接收缓冲 u16 毫秒 | 延迟估计 u16 毫秒`（收音频的一端每秒发） |
-| 0x24 | BYE | `u8 长度 + UTF-8 原因` |
-| 0x25 | AUDIO | 音频走 TCP 时：`seq u32 | ts u32 | codec u8 | flags u8 | 样本数 u16 | 数据` |
-| 0x26 | UDP_OK | 客户端收到 UDP 探测回应后发，告诉服务端「UDP 双向已通」 |
-| 0x27 | VC | 推理节点状态（第 5 轮，节点 → 请求方，约 2 s 一次）：`状态 u8（0 关 / 1 加载中 / 2 运行 / 3 失败 / 4 忙） | CPU% u16 | 温度×10+1000 u16 | 推理延迟 ms u16 | 回传缓冲 ms u16 | 音色名 str8 | 温控状态+1 u8（可选，0 = 未知）` |
+| 0x20 | CAPS | `flags u32 | preferred codec u8 | Opus bitrate u32 | samples per frame u16 (=480)` |
+| 0x21 | PING | `u64 send time in ms` |
+| 0x22 | PONG | echoes the PING time back → used to compute RTT |
+| 0x23 | STATS | `RTT u16 | jitter f32 ms | loss rate f32 | receive buffer u16 ms | latency estimate u16 ms` (sent every second by the end receiving audio) |
+| 0x24 | BYE | `u8 length + UTF-8 reason` |
+| 0x25 | AUDIO | When audio goes over TCP: `seq u32 | ts u32 | codec u8 | flags u8 | sample count u16 | data` |
+| 0x26 | UDP_OK | Sent by the client after it receives a UDP probe reply, telling the server "UDP works both ways" |
+| 0x27 | VC | Inference node state (round 5, node → requester, about every 2 s): `state u8 (0 off / 1 loading / 2 running / 3 failed / 4 busy) | CPU% u16 | temperature×10+1000 u16 | inference latency ms u16 | return buffer ms u16 | voice name str8 | thermal state+1 u8 (optional, 0 = unknown)` |
 
-CAPS flags：`1 = 本端会发音频`、`2 = 本端想收音频`、`4 = 支持 Opus`、`8 = 支持 PCM`（v1 两端都必须支持 PCM）、`16 = CAP_PREF_RX`（本端的「偏好编码」也是接收偏好，2.1.1-alpha.13 起新版恒置位）、`32 = CAP_VC_NODE`、`64 = CAP_VC_REQ`（第 5 轮，见 §14）。
-对方没声明「想收」时，发送方不发音频。未知内层消息类型、未知能力位一律忽略（向前兼容）。
+CAPS flags: `1 = this end will send audio`, `2 = this end wants to receive audio`, `4 = supports Opus`, `8 = supports PCM` (both ends of v1 must support PCM), `16 = CAP_PREF_RX` (this end's "preferred codec" is also its receive preference; new versions always set it since 2.1.1-alpha.13), `32 = CAP_VC_NODE`, `64 = CAP_VC_REQ` (round 5, see §14).
+When the peer has not declared "wants to receive", the sender does not send audio. Unknown inner message types and unknown capability bits are always ignored (forward compatible).
 
-### 5.1 发送编码：接收方偏好优先
+### 5.1 Send codec: receiver's preference first
 
-实现：`MmCaps.pickCodec(sender, receiver, followReceiver)`。
+Implementation: `MmCaps.pickCodec(sender, receiver, followReceiver)`.
 
-| 情况 | 发送编码 |
+| Case | Send codec |
 |---|---|
-| 任一方不支持 Opus | PCM |
-| 发送方「跟随」（`MmLinkConfig.followPeerCodec = true`，默认）且接收方带 `CAP_PREF_RX` | 接收方的偏好编码 |
-| 发送方「固定编码」（`followPeerCodec = false`），或接收方是旧版（没有 `CAP_PREF_RX`） | 发送方自己的偏好编码（v1 原规则） |
+| Either side does not support Opus | PCM |
+| Sender "follows" (`MmLinkConfig.followPeerCodec = true`, the default) and the receiver carries `CAP_PREF_RX` | The receiver's preferred codec |
+| Sender uses "fixed codec" (`followPeerCodec = false`), or the receiver is an old version (no `CAP_PREF_RX`) | The sender's own preferred codec (the original v1 rule) |
 
-- 兼容：旧版发送方不认识 `CAP_PREF_RX`，照旧按自己的偏好发；接收端两种编码都能解，所以任意新旧组合都能出声。
-- 会话中改编码：`MmSession.setTxCodec(codec)`（公开方法；对方不支持 Opus 时只能 PCM）。电脑端不再需要用反射改 `txCodec`。
-- 手机端「高级 › 编码偏好」= 本机的 preferCodec：本机接收时告诉对方按它发；本机发送时默认跟随接收方。
+- Compatibility: an old sender does not know `CAP_PREF_RX` and sends by its own preference as before; the receiving end can decode both codecs, so any combination of old and new produces sound.
+- Changing the codec mid-session: `MmSession.setTxCodec(codec)` (public method; when the peer does not support Opus only PCM is possible). The desktop app no longer needs reflection to change `txCodec`.
+- The phone's "Advanced › Codec preference" = this device's preferCodec: when this device receives, it tells the peer to send by it; when this device sends, it follows the receiver by default.
 
-### 5.2 同一条会话双向（CAPS 可重发）
+### 5.2 Both directions on one session (CAPS can be resent)
 
-- 任一端可以在会话中再发一次 CAPS（`MmSession.updateIntent(intent)`），对端以最后一次为准（旧版本来就是收到 CAPS 就更新 `peerCaps`，兼容）。
-- 用法：手机发送连接建立时若「接收」也开着，CAPS 同时声明 `发 + 收`；之后开关「接收」会重发 CAPS。对端（电脑）若也想发给手机，**可以直接在这条会话上发**，不必再反向建一条连接。
-- 接收方同时从两条会话收到音频时（对方既连了本机「接收」，又在本机的发送连接上回传），只用正在出声的一路（300 ms 没新包才切换），不叠加。
-- 手机音源规则（防回环）：接收注入进行中时，发送取注入服务录到的**真麦**（不是注入前输出，否则会把收到的声音发回去）；自己的变声在运行时取注入前输出；都没开时 App 自己录原始麦克风。普通模式外放播放时，扬声器声音会被麦克风录到（回声），界面提示戴耳机。
+- Either end may send CAPS again during the session (`MmSession.updateIntent(intent)`), and the peer goes by the latest one (old versions already updated `peerCaps` whenever they received CAPS, so this is compatible).
+- Usage: when the phone's send connection is established and "Receive" is also on, CAPS declares `send + receive`; later toggling "Receive" resends CAPS. If the peer (PC) also wants to send to the phone, it **can send directly on this session** without building a connection in the reverse direction.
+- When the receiver gets audio from two sessions at once (the peer both connected to this device's "Receive" and sends back on this device's send connection), it uses only the path that is producing sound (switching only after 300 ms without a new packet) and does not mix them.
+- Phone audio source rules (loop prevention): while receive injection is in progress, sending takes the **real mic** recorded by the injection service (not the pre-injection output, otherwise the received sound would be sent back); while its own voice changing is running it takes the pre-injection output; when neither is on, the app records the raw microphone itself. When Normal mode plays through the speaker, the speaker sound is picked up by the microphone (echo), and the UI prompts to wear headphones.
 
-### 5.3 STATS.bufMs 的含义
+### 5.3 Meaning of STATS.bufMs
 
-- `bufMs` = **接收端本地还没播放 / 注入的音频量**（毫秒）：抖动缓冲 + 本端输出队列（手机注入时为注入服务的输出环形缓冲，外放时为播放缓冲）；不含网络在途数据与声卡硬件缓冲。
-- 2.1.1-alpha.13 起取**最近 1 秒的最低水位（谷底）**，不是瞬时值：瞬时值随包到达锯齿跳动，谷底才反映「多攒了多少」（漂移 / 积压）。旧版是采样瞬间的值。
-- 0 = 还没出声或测不到。`latencyMs` = bufMs + RTT/2 + 10（估计值）。
-- 发送端只应看 bufMs 的**相对变化**判断漂移（例如比本会话见过的最低值高出很多），不要和固定阈值比；接收端自己会裁剪（§7），发送端的追帧只是辅助。
+- `bufMs` = **the amount of audio on the receiving end that has not yet been played / injected** (milliseconds): jitter buffer + this end's output queue (for phone injection, the injection service's output ring buffer; for speaker output, the playback buffer); it excludes data in flight on the network and the sound card hardware buffer.
+- Since 2.1.1-alpha.13 it takes the **lowest water level (trough) over the last 1 second** and not the instantaneous value: the instantaneous value jumps in a sawtooth as packets arrive, while the trough reflects "how much extra has accumulated" (drift / backlog). Old versions used the value at the sampling instant.
+- 0 = no sound yet or cannot be measured. `latencyMs` = bufMs + RTT/2 + 10 (an estimate).
+- The sending end should look only at the **relative change** of bufMs to judge drift (for example far above the lowest value seen in this session) and should not compare it with a fixed threshold; the receiving end trims by itself (§7), and the sender's catching up is only an aid.
 
 ## 6. UDP
 
 ```
-头（明文，作 AAD）= "MA"(2) | ver u8（=1）| 类型 u8 | connId u32 | pn u32（每方向递增，作 GCM 计数）
-音频（类型 1）    = 头 | seq u32 | ts u32 | codec u8 | flags u8 | 样本数 u16 | AES-GCM(编码数据)‖tag16      （AAD = 前 24 字节）
-探测（类型 2）/ 回应（类型 3）= 头 | AES-GCM(u64 发送时刻毫秒)‖tag16
+header (plaintext, used as AAD) = "MA"(2) | ver u8 (=1) | type u8 | connId u32 | pn u32 (increments per direction, used as the GCM counter)
+audio (type 1)    = header | seq u32 | ts u32 | codec u8 | flags u8 | sample count u16 | AES-GCM(encoded data)‖tag16      (AAD = first 24 bytes)
+probe (type 2) / reply (type 3) = header | AES-GCM(u64 send time in ms)‖tag16
 ```
 
-- 音频用「音频」密钥（方向同上）；PCM 10 ms 一包 = 24 + 960 + 16 = 1000 字节，Opus 约 55 字节/包。
-- **数据报总长上限 1200 字节**（含明文头、密文与 tag；`MmLink.MAX_UDP_DATAGRAM`）：IPv6 + UDP 头 48 字节后 ≤ 1280（Tailscale 的 MTU，也是 IPv6 最小 MTU），EasyTier / ZeroTier 隧道 MTU 更大。v1 现有帧都满足，无需切帧；将来若有超长帧，发送端改走 TCP 内层 AUDIO。
-- 音频从握手完成起就先走 TCP 内层 AUDIO，UDP 打通后才切过去，所以 UDP 不通不会无声。
-- 客户端探测节奏：握手后前 **1.5 s** 每 0.5 s 发一次探测；1.5 s 内没回应即判定「UDP 暂不通」（日志说明，音频继续走 TCP），之后每 2 s 低频探测，通了自动切 UDP。
-- 收到回应后发 TCP 内层 UDP_OK，双方音频改走 UDP；之后客户端每 1 s 发一次保活探测。连续 **3.5 s** 没有回应（隧道切换、NAT 映射过期）→ 客户端音频切回 TCP；回应恢复 → 再切回 UDP 并重发 UDP_OK。
-- 服务端：UDP_OK 之后若已收到 ≥ 2 次保活探测（说明对端是会保活的新版本），连续 3.5 s 没收到探测即把本端发往客户端的音频切回 TCP；再收到 UDP_OK 时切回 UDP。老版本客户端打通后不再探测，服务端不据此判断，行为与旧版一致。
-- 服务端接受**认证通过**（connId 匹配 + AES-GCM 校验 + 重放窗口）的数据报，并以最近一个认证通过的来源地址作为回发地址（适应 NAT/端口变化）。
-  2.1.1-alpha.13 起**不再要求来源 IP = TCP 对端**：实测（电脑端日志，EasyTier 10.126.126.x）电脑接收时握手显示对端是 `10.126.126.1`——正是电脑自己的 EasyTier 地址，说明 EasyTier 在电脑侧代理了 TCP（来源被换成本机地址），而 UDP 来源仍是手机 `10.126.126.5`，旧规则把手机的 UDP 探测全部丢弃，表现为「UDP 始终不通、全程走 TCP」（推断，依据是握手日志里的对端地址；Tailscale userspace / 各种端口转发也会这样）。安全性不变：伪造数据报过不了 GCM 认证。
-  首次收到来源与 TCP 对端不同的探测时写日志说明。客户端「UDP 不通」日志里附带已发 / 已收探测数与目标地址，便于区分「发不出去」「对方没回」「回包被防火墙挡」。
-- 探测包 36 字节、Opus 帧约 60–160 字节、PCM 1000 字节，都低于 EasyTier 默认 MTU（1380）与 Tailscale（1280），MTU 不是 UDP 不通的原因（推断）。仍不通时最常见的是电脑防火墙没放行 UDP 47310 入站（Windows 把虚拟网卡归为「公用网络」）。
-- UDP 不通（防火墙、AP 隔离、USB adb reverse）时音频走 TCP 内层 AUDIO，功能不变、抗抖动差一些。
-- `seq`：音频帧序号（与 pn 分开，探测包不占 seq）；`ts`：发送端 48 kHz 样本计数，接收端用来算抖动。
+- Audio uses the "audio" keys (directions as above); PCM at 10 ms per packet = 24 + 960 + 16 = 1000 bytes, Opus about 55 bytes per packet.
+- **The total datagram length is limited to 1200 bytes** (including the plaintext header, ciphertext and tag; `MmLink.MAX_UDP_DATAGRAM`): after the 48-byte IPv6 + UDP headers it stays within 1280 (Tailscale's MTU, which is also the IPv6 minimum MTU), and EasyTier / ZeroTier tunnels have a larger MTU. All existing v1 frames satisfy this and need no splitting; if an over-long frame ever appears, the sender sends it over the TCP inner AUDIO instead.
+- Audio goes over TCP inner AUDIO first from the moment the handshake completes, and switches to UDP only after UDP is established, so UDP not working does not cause silence.
+- Client probe cadence: for the first **1.5 s** after the handshake, one probe every 0.5 s; with no reply within 1.5 s it concludes "UDP not working for now" (stated in the log, audio continues over TCP), then probes at a low rate every 2 s, and switches to UDP automatically once it works.
+- After a reply is received, a TCP inner UDP_OK is sent and both sides switch audio to UDP; the client then sends a keep-alive probe every 1 s. If there is no reply for **3.5 s** in a row (tunnel switch, NAT mapping expired) → client audio goes back to TCP; when replies resume → switch back to UDP and resend UDP_OK.
+- Server: after UDP_OK, if at least 2 keep-alive probes have been received (meaning the peer is a new version that keeps alive), then when no probe is received for 3.5 s in a row it switches this end's audio to the client back to TCP; when UDP_OK is received again it switches back to UDP. Old clients no longer probe after UDP is established, so the server does not judge by that, and the behavior is the same as in old versions.
+- The server accepts datagrams that **pass authentication** (connId matches + AES-GCM verifies + replay window) and uses the most recent authenticated source address as the reply address (adapting to NAT / port changes).
+  Since 2.1.1-alpha.13 it **no longer requires source IP = TCP peer**: measured (PC log, EasyTier 10.126.126.x), when the PC was receiving the handshake showed the peer as `10.126.126.1`, which is the PC's own EasyTier address, meaning that EasyTier proxied TCP on the PC side (the source was replaced by the local address) while the UDP source was still the phone's `10.126.126.5`; the old rule dropped all of the phone's UDP probes, showing up as "UDP never works, TCP all the way" (inferred, based on the peer address in the handshake log; Tailscale userspace and various port forwards behave the same way). Security is unchanged: a forged datagram cannot pass GCM authentication.
+  The first time a probe arrives from a source different from the TCP peer, a log line explains it. The client's "UDP not working" log includes the number of probes sent / received and the target address, to tell apart "cannot send", "the other side did not reply" and "the reply was blocked by a firewall".
+- A probe packet is 36 bytes, an Opus frame about 60-160 bytes and PCM 1000 bytes, all below EasyTier's default MTU (1380) and Tailscale's (1280), so MTU is not the cause of UDP not working (inferred). When it still does not work, the most common cause is that the PC firewall does not allow inbound UDP 47310 (Windows classifies virtual adapters as a "public network").
+- When UDP does not work (firewall, AP isolation, USB adb reverse), audio goes over TCP inner AUDIO; functionality is unchanged with somewhat worse jitter tolerance.
+- `seq`: the audio frame sequence number (separate from pn; probe packets do not use seq); `ts`: the sender's 48 kHz sample count, used by the receiver to compute jitter.
 
-## 7. 接收处理
+## 7. Receive processing
 
-- 重排：`SeqReorder`（与 MicYou 兼容路径同一份）：缺口等 3 个包（30 ms）再判丢；早于期望的丢弃；序号大跳当对端重启。
-- 丢包补偿：Opus 用缺口后第一包的**带内 FEC** 恢复最后一帧，更早的用解码器 **PLC**，最多补 5 帧；PCM 直接跳过（由缓冲处理）。
-- 抖动：`JitterMeter`（RFC 3550 风格）。
-- 缓冲目标水位（`MmBufTarget`，两端共用的控制律，2.1.1-alpha.13）：
-  - UDP：clamp(2.5 × 抖动 + 30, 下限, 上限)；手机取 60–140 ms；
-  - TCP（UDP 不通、USB、隧道）：clamp(3 × 抖动 + RTT, 下限, 上限)，手机 100–200 ms——TCP 丢一个段要等一次重传（约 1 个 RTT），后面的包才一起到，缓冲至少要盖住一次重传；
-  - 断流补偿：每次断流 +15 ms（最多 +80），20 s 无断流后每 5 s 回落 5 ms；目标升高立即生效、降低每 5 s 最多 10 ms。
-  - 手机注入路径：目标通过注入服务 `TX_LINK` 子命令 4 实时改 shell 侧预缓冲（20–400 ms）；外放路径直接设到播放缓冲。
-- 漂移裁剪（`MmDriftCtl`，第 5 轮修订）：每 1 s 结算一次缓冲水位窗口——最低水位 > 目标 + 10 ms（持续超标，不是一次突发）→ 计划丢 偏差 × 3/4（10 ms 取整，至少 10、每窗口 ≤ 40 ms）；
-  最高水位 < 目标且最低水位 < 目标 − 20 ms（持续偏低）→ 计划补 (目标 − 最低水位)/2（10–40 ms）。优先在**低能量 10 ms 帧**（峰值 < −40 dBFS）上整帧执行；
-  一直有声（音乐、连续说话）时最多等：偏差 ≥ 60 ms 1 帧、≥ 35 ms 4 帧、≥ 25 ms 10 帧、否则 30 帧（0.3 s），然后在**有声段平滑拼接**（`MmStretch`，WSOLA 式）：
-  在 5–15 ms 里找与当前位置归一化互相关最大的偏移，用 5 ms 升余弦交叉淡化把两段接起来——丢 = 跳过这段，补 = 往回重复这段；偏移落在周期信号的整数个周期上，接缝连续、无硬跳变。
-  拉取式在 `MmPlayout` 里执行；推入式（手机注入路径）用 `MmDriftPush`：丢 = 扣下一帧、下一帧来时两帧拼成 20 ms − d，补 = 用上一帧已送出的 10 ms 往回拼接。
-  第 5 轮前有声段要等 1.5 s 才强制丢 10 ms（最多 0.67 % 追赶速度），连续音乐 + 1 % 漂移时缓冲涨到 ~390 ms；现在同一用例约 90 ms，±300 ppm 时每 30–50 s 才拼接一次（单测 `tools/linktest`）。
-  手机注入服务自己的「谷底 > 预缓冲 + 30 ms 就裁」作为兜底仍保留。
-- 播放缓冲（`MmPlayout`，手机外放与电脑端接收共用；电脑端第 5 轮起只保留自己的目标水位规则）：攒够目标才出声并 2 ms 淡入；按上面的漂移裁剪丢 / 插；断流时在已有尾部之后补 10 ms「镜像衰减」PLC（与上一个样本连续、线性衰减到 0，避免硬切爆音），然后静音并重新预缓冲；硬上限 500 ms。
-- 心跳：双方每秒 PING；超时 = max(5 s, 8 × 最近 30 s 最大 RTT)，音频走 TCP 时至少 10 s，上限 20 s（`MmSession.heartbeatFor`）。收到认证通过的 UDP 数据报也算对方活着。
-  实测日志里 RTT 偶发 913 ms / 8073 ms（隧道上 TCP 重传）导致 5 s 心跳误断；断线后手机发送端照常按 1–30 s 退避自动重连。
+- Reordering: `SeqReorder` (the same one as in the MicYou-compatible path): a gap waits for 3 packets (30 ms) before it is judged lost; packets earlier than expected are dropped; a large sequence jump is treated as a peer restart.
+- Loss compensation: Opus uses the **in-band FEC** of the first packet after the gap to recover the last frame, and the decoder **PLC** for earlier ones, filling at most 5 frames; PCM just skips (handled by the buffer).
+- Jitter: `JitterMeter` (RFC 3550 style).
+- Buffer target level (`MmBufTarget`, the control law shared by both ends, 2.1.1-alpha.13):
+  - UDP: clamp(2.5 × jitter + 30, lower limit, upper limit); the phone uses 60-140 ms;
+  - TCP (UDP not working, USB, tunnels): clamp(3 × jitter + RTT, lower limit, upper limit), phone 100-200 ms; losing a TCP segment waits for one retransmission (about 1 RTT) before the following packets arrive together, so the buffer must at least cover one retransmission;
+  - Underrun compensation: +15 ms per underrun (at most +80), and after 20 s without an underrun it falls back 5 ms every 5 s; a rising target takes effect immediately, and lowering is at most 10 ms every 5 s.
+  - Phone injection path: the target changes the shell-side prebuffer (20-400 ms) in real time through the injection service's `TX_LINK` subcommand 4; the speaker path sets it directly on the playback buffer.
+- Drift trimming (`MmDriftCtl`, round 5 revision): the buffer level window is settled once per second. Lowest level > target + 10 ms (persistently over, not a single burst) → plan to drop deviation × 3/4 (rounded to 10 ms, at least 10, at most 40 ms per window);
+  highest level < target and lowest level < target − 20 ms (persistently low) → plan to fill (target − lowest level)/2 (10-40 ms). It is executed preferably on whole **low-energy 10 ms frames** (peak < −40 dBFS);
+  when there is always sound (music, continuous speech) it waits at most: deviation >= 60 ms 1 frame, >= 35 ms 4 frames, >= 25 ms 10 frames, otherwise 30 frames (0.3 s), and then does a **smooth splice in the voiced segment** (`MmStretch`, WSOLA style):
+  within 5-15 ms it finds the offset with the largest normalized cross-correlation with the current position and joins the two segments with a 5 ms raised-cosine crossfade; dropping = skipping that segment, filling = repeating that segment back; the offset falls on a whole number of periods of a periodic signal, so the seam is continuous with no hard jump.
+  The pull model executes in `MmPlayout`; the push model (the phone injection path) uses `MmDriftPush`: drop = hold back the next frame and, when the next frame arrives, join the two frames into 20 ms − d; fill = splice back using the 10 ms of the previous frame already sent.
+  Before round 5, voiced segments waited 1.5 s before being forced to drop 10 ms (at most 0.67 % catch-up speed), and with continuous music + 1 % drift the buffer rose to ~390 ms; now the same case gives about 90 ms, and at ±300 ppm it splices only once every 30-50 s (unit test `tools/linktest`).
+  The phone injection service's own "trim when trough > prebuffer + 30 ms" is kept as a fallback.
+- Playback buffer (`MmPlayout`, shared by phone speaker output and desktop receive; from round 5 the desktop keeps only its own target level rule): sound starts only after the target is accumulated, with a 2 ms fade-in; it drops / inserts according to the drift trimming above; on an underrun it appends a 10 ms "mirror decay" PLC after the existing tail (continuous with the previous sample and decaying linearly to 0, to avoid a hard-cut pop), then goes silent and prebuffers again; hard limit 500 ms.
+- Heartbeat: both sides PING every second; timeout = max(5 s, 8 × the maximum RTT over the last 30 s), at least 10 s when audio goes over TCP, up to 20 s (`MmSession.heartbeatFor`). Receiving an authenticated UDP datagram also counts as the peer being alive.
+  In measured logs the RTT occasionally reached 913 ms / 8073 ms (TCP retransmission on a tunnel), causing a false disconnect with the 5 s heartbeat; after a disconnect the phone sender reconnects automatically with a 1-30 s backoff as usual.
 
-### 7.1 TCP 发送队列（实现细节）
+### 7.1 TCP send queue (implementation detail)
 
-- 所有 TCP 帧先进发送队列，由写线程按顺序写 socket（SEALED 计数顺序因此不变）；调用方（音频线程）不再因为 TCP 卡住而阻塞。
-- 队列里的音频超过 20 帧（200 ms）时丢最旧的音频帧（控制消息不丢）。被丢帧只在 SEALED 计数上留下空洞，接收端 64 包滑动窗口照常接受；接收端按 seq 缺口走 FEC/PLC。
-- 链路恢复后不会把卡住期间积压的几秒音频一股脑送过去变成延迟。
+- All TCP frames enter the send queue first, and a writer thread writes the socket in order (so the SEALED counter order is unchanged); the caller (the audio thread) no longer blocks when TCP is stuck.
+- When the audio in the queue exceeds 20 frames (200 ms), the oldest audio frames are dropped (control messages are not dropped). Dropped frames leave only a hole in the SEALED counter, which the receiver's 64-packet sliding window accepts as usual; the receiver goes through FEC/PLC by seq gaps.
+- After the link recovers, the several seconds of audio that piled up while it was stuck are not sent all at once and turned into latency.
 
-## 8. 编码参数
+## 8. Codec parameters
 
-- Opus：Concentus 1.0.2（libopus 纯 Java 移植，BSD-3-Clause），48 kHz 单声道、10 ms、VOIP、默认 48 kbps 目标（实测约 44 kbps）、带内 FEC 开、预期丢包 10 %、DTX 关、复杂度 5。
-- PCM：s16le，960 字节/帧，约 800 kbps。适合 USB / 热点直连。
+- Opus: Concentus 1.0.2 (a pure Java port of libopus, BSD-3-Clause), 48 kHz mono, 10 ms, VOIP, default 48 kbps target (about 44 kbps measured), in-band FEC on, expected packet loss 10 %, DTX off, complexity 5.
+- PCM: s16le, 960 bytes per frame, about 800 kbps. Suitable for USB / direct hotspot connections.
 
-## 9. 与 MicYou 兼容协议的关系
+## 9. Relationship to the MicYou-compatible protocol
 
-- 手机「传音」页顶部「协议」可选：**MicMask 自有（默认）** / **兼容 MicYou**。兼容路径（TCP 8554 + UDP 8555、`_micyou._tcp`、明文、只 PCM）保持原样。
-- 两种协议端口不同，互不干扰；同一时间只能用一种（切换前要先停止收发）。
+- The "Protocol" option at the top of the phone's Link page: **MicMask native (default)** / **MicYou compatible**. The compatible path (TCP 8554 + UDP 8555, `_micyou._tcp`, plaintext, PCM only) is unchanged.
+- The two protocols use different ports and do not interfere with each other; only one can be used at a time (stop sending / receiving before switching).
 
-## 10. 实现细节：连接失败分类与自动连接（不影响线格式）
+## 10. Implementation details: connection failure classification and auto-connect (does not affect the wire format)
 
-- 客户端连接失败分两层：协议错误抛 `MmLinkException`（错误码 1–4，§3）；网络错误抛 `MmConnectFail(kind, stage)`，`stage` 0 = TCP 连接、1 = 握手，`kind`：
-  超时（1）/ 被拒绝（2）/ 无法到达或主机名解析失败（3）/ TCP 已连上但对方不回握手（4）/ 握手中被断开（5）/ 其他（9）。`message` 是给人看的中文说明，日志另记阶段与原始异常。
-- 设备身份 = HELLO 里的 `deviceId`（16 字节）。mDNS TXT 的 `id` 是它的前 4 字节十六进制，用来在地址变化后认出已保存设备。
-- 手机端「自动连接」（默认开）：打开 App 时恢复接收（若用户上次没手动关）、依次尝试最近成功的已保存接收端（最多 3 台，局域网连接超时 1.5 s / 隧道 4 s），同时 mDNS 搜 20 秒，按 `id` 认出换了地址的设备并连上；
-  发送中断线后按 1、2、4、8、15、30 秒退避重连（连接维持 30 s 以上才重置退避；配对码错、版本不符、对方主动停止或被别的设备接管时不重连）。接收端是监听方，本来就一直在等，断线后发送端重连即可；端口被占用时 5/10/20/30 秒退避重开。
+- Client connection failures have two layers: protocol errors throw `MmLinkException` (error codes 1-4, §3); network errors throw `MmConnectFail(kind, stage)`, where `stage` 0 = TCP connect, 1 = handshake, and `kind` is:
+  timeout (1) / refused (2) / unreachable or host name resolution failed (3) / TCP connected but the peer does not reply to the handshake (4) / disconnected during the handshake (5) / other (9). `message` is a human-readable description, and the log separately records the stage and the original exception.
+- Device identity = the `deviceId` in HELLO (16 bytes). The `id` in the mDNS TXT is its first 4 bytes in hex, used to recognize a saved device after its address changes.
+- Phone "Auto connect" (on by default): when the app opens it resumes receiving (if the user did not turn it off manually last time) and tries the most recently successful saved receivers in turn (up to 3 devices, LAN connect timeout 1.5 s / tunnel 4 s); at the same time it searches mDNS for 20 seconds and recognizes devices whose address changed by `id` and connects to them;
+  after a disconnect while sending it reconnects with a backoff of 1, 2, 4, 8, 15, 30 seconds (the backoff resets only after the connection has lasted over 30 s; it does not reconnect on wrong pairing code, version mismatch, the peer stopping actively, or being taken over by another device). The receiving end is the listener and is always waiting anyway, so after a disconnect the sender just reconnects; when the port is in use it reopens with a 5/10/20/30 second backoff.
 
-## 11. 后续（未实现）
+## 11. Later (not implemented)
 
-- 配对后保存对端身份，免码重连（需在 HELLO 里加入持久公钥与签名，v2）。
-- 时钟漂移的 ASRC 微调（目前靠低能量帧整帧裁剪 / 补帧 + 有声段 WSOLA 拼接，第 5 轮）。
-- 电脑端在手机的发送连接上回传音频（§5.2，协议与手机端已支持，电脑端由 desk3 实现）。
+- Save the peer identity after pairing for code-free reconnection (needs a persistent public key and a signature in HELLO, v2).
+- ASRC fine adjustment for clock drift (currently by whole-frame trimming / filling of low-energy frames + WSOLA splicing in voiced segments, round 5).
+- The desktop app sending audio back on the phone's send connection (§5.2; the protocol and the phone side already support it, and the desktop side is implemented by desk3).
 
-## 12. 二维码配对（2.1.1-alpha.13）
+## 12. QR code pairing (2.1.1-alpha.13)
 
-- 接收端「传音」页在打开「接收」后显示二维码，内容：
-  `micmask://link?h=<地址,…>&p=<端口>&c=<配对码>&id=<设备 ID 32 位十六进制>&n=<设备名>`，值做 URL 编码（UTF-8）。
-  `h` 为本机全部网卡地址（与「本机地址」列表一致：局域网、热点、USB、VPN、IPv6；Tailscale 插件启用后含 tailnet 地址）。实现：`MmPairUri`（纯 Kotlin，两端共用）。
-- 发送端点「扫码」：按需申请相机权限（拒绝 → 提示手填）；扫到后按「与本机同 /24 > 私网局域网 > 隧道 / 公网 > IPv6」依次尝试（`MmNet.orderHosts`），连上即按设备 ID 保存（含配对码），之后自动连接照常工作。
-- 二维码只是把「地址 + 配对码」搬到发送端，握手仍是 SPAKE2，安全性与手填配对码相同；二维码等同于配对码，不要公开截图。
-- 2.1.1-alpha.14 起二维码用精简写法（`MmPairUri.encodeQr`）：**字段名不变，只省略可选字段**——只放 `h`（IPv4，最多 4 个；没有 IPv4 才放 IPv6）和 `c`，`p` 等于默认端口时省略，`id`、`n` 省略（连上后以握手里的设备 ID / 名字保存）。例：`micmask://link?h=192.168.1.8,10.144.144.5&c=012345`。旧版解析（缺 `p` 用默认端口、缺 `id`/`n` 置空）不用改即可识别；完整写法 `encode()` 保留。
-- 生成：zxing core 3.5.3（alpha.13 纠错 M；alpha.14 起纠错 H、中间放 App 图标、圆角白底）；扫码界面：zxing-android-embedded 4.3.0（Camera1 预览，不引入 CameraX）。两者 Apache-2.0。
+- After "Receive" is turned on, the receiving end's Link page shows a QR code with the content:
+  `micmask://link?h=<addresses,…>&p=<port>&c=<pairing code>&id=<device ID, 32 hex digits>&n=<device name>`, with values URL-encoded (UTF-8).
+  `h` is the addresses of all adapters of this device (the same as the "This device's addresses" list: LAN, hotspot, USB, VPN, IPv6; with the Tailscale plugin enabled it includes the tailnet address). Implementation: `MmPairUri` (pure Kotlin, shared by both ends).
+- The sending end taps "Scan": the camera permission is requested on demand (denied → prompt to type by hand); after scanning it tries in the order "same /24 as this device > private LAN > tunnel / public > IPv6" (`MmNet.orderHosts`), and on connecting it saves by device ID (including the pairing code), after which auto connect works as usual.
+- The QR code merely carries "address + pairing code" to the sending end; the handshake is still SPAKE2, and the security is the same as typing the pairing code by hand; a QR code is equivalent to the pairing code, so do not publish screenshots of it.
+- Since 2.1.1-alpha.14 the QR code uses a compact form (`MmPairUri.encodeQr`): **field names unchanged, only optional fields omitted**: only `h` (IPv4, at most 4; IPv6 only when there is no IPv4) and `c` are included, `p` is omitted when it equals the default port, and `id` and `n` are omitted (after connecting, the device ID / name from the handshake are used for saving). Example: `micmask://link?h=192.168.1.8,10.144.144.5&c=012345`. Old parsers (a missing `p` uses the default port, a missing `id`/`n` is left empty) recognize it unchanged; the full form `encode()` is kept.
+- Generation: zxing core 3.5.3 (alpha.13 error correction M; since alpha.14 error correction H, with the app icon in the middle on a rounded white background); scanning UI: zxing-android-embedded 4.3.0 (Camera1 preview, without introducing CameraX). Both are Apache-2.0.
 
-## 13. Tailscale 插件接口（2.1.1-alpha.13 预留；第 5 轮两端接入）
+## 13. Tailscale plugin interface (reserved in 2.1.1-alpha.13; both ends integrated in round 5)
 
-第 5 轮：插件节点接口为 `com.taocrypt.micmask.ts.TsNode`（原名 `ts.TsBridge`，改名避免与本节的 `link.TsBridge` 同名；JNI 只绑定 `ts.TsNative`，库 ABI 不变）；
-把节点适配成本节接口的 `ts.TsLinkAdapter`（`plugins/tailscale/kotlin/…/ts/TsBridge.kt`）两端共用：判断 tailnet 地址（100.64.0.0/10、fd7a:115c:a1e0::/48、*.ts.net、peer 名）、
-expose 同时开 TCP + UDP、route 缓存 dial 出的本机端口、停用时撤销。依赖方向是「插件 → 协议」，协议源码不依赖插件。
+Round 5: the plugin node interface is `com.taocrypt.micmask.ts.TsNode` (originally `ts.TsBridge`, renamed to avoid sharing a name with this section's `link.TsBridge`; JNI binds only `ts.TsNative`, and the library ABI is unchanged);
+`ts.TsLinkAdapter` (`plugins/tailscale/kotlin/…/ts/TsBridge.kt`), which adapts the node to this section's interface, is shared by both ends: it recognizes tailnet addresses (100.64.0.0/10, fd7a:115c:a1e0::/48, *.ts.net, peer names),
+exposes both TCP + UDP, caches the local ports of routed dials, and revokes them when disabled. The dependency direction is "plugin → protocol"; the protocol source does not depend on the plugin.
 
-`TsBridge`（`MmLinkNet.kt`，纯 Kotlin，两端共用），默认 `TsBridge.None`（全空，不改变任何行为）；插件加载成功后设置 `TsBridge.current`：
+`TsBridge` (`MmLinkNet.kt`, pure Kotlin, shared by both ends) defaults to `TsBridge.None` (all empty, changing no behavior); once the plugin loads successfully it sets `TsBridge.current`:
 
-| 方法 | 含义 | 接入点 |
+| Method | Meaning | Hook point |
 |---|---|---|
-| `enabled` | 插件是否在工作 | 下面各处都先判断 |
-| `tailnetAddrs()` | 本机 tailnet 地址（100.64.0.0/10、fd7a:115c:a1e0::/48） | 并入 `MmNet.localAddrs()` → 「本机地址」与二维码 |
-| `expose(port)` / `unexpose(port)` | 把监听端口（TCP + UDP 同号）暴露到 tailnet（userspace / tsnet 模式需要；内核 TUN 模式返回 true 即可） | `MmLinkServer.start/stop` |
-| `route(host, port)` | 连 tailnet 地址时给出本地代理：TCP `tcpHost:tcpPort`，UDP `udpHost:udpPort`（null = 不转 UDP，音频走 TCP）；返回 null = 直接连 | `MmLinkClient.connect` |
+| `enabled` | Whether the plugin is working | Checked first at every place below |
+| `tailnetAddrs()` | This device's tailnet addresses (100.64.0.0/10, fd7a:115c:a1e0::/48) | Merged into `MmNet.localAddrs()` → "This device's addresses" and the QR code |
+| `expose(port)` / `unexpose(port)` | Expose the listening port (TCP + UDP, same number) to the tailnet (needed in userspace / tsnet mode; in kernel TUN mode just return true) | `MmLinkServer.start/stop` |
+| `route(host, port)` | When connecting to a tailnet address, give the local proxy: TCP `tcpHost:tcpPort`, UDP `udpHost:udpPort` (null = do not forward UDP, audio goes over TCP); returning null = connect directly | `MmLinkClient.connect` |
 
-插件下载、库加载与实现由插件子任务提供，最后集成；实现要求：方法快速返回、不抛异常、线程安全。
+Plugin download, library loading and implementation are provided by the plugin subtask and integrated last; implementation requirements: methods return quickly, do not throw, and are thread-safe.
 
-## 14. 推理节点：强机替弱机变声（第 5 轮）
+## 14. Inference node: a strong phone changes the voice for a weak one (round 5)
 
-拓扑 B（audio-link-plan.md §3.1 / §5）：弱机只采原声 → 强机用当前音色做 RVC → 回传弱机 → 弱机注入目标 App。只走现有一条 MmLink 会话，不新增连接。
+Topology B (audio-link-plan.md §3.1 / §5): the weak phone only captures the original voice → the strong phone runs RVC with the current voice → sends it back to the weak phone → the weak phone injects it into the target app. It uses only the one existing MmLink session and adds no connection.
 
-- 强机（节点）开「为对方变声」并打开「接收」：会话的 CAPS 带 `CAP_VC_NODE`；对方请求时意图再加 `CAP_SEND`（同一会话回传）。
-- 弱机（请求方）开「请对方代为变声」后连强机：CAPS 带 `CAP_SEND | CAP_RECV | CAP_VC_REQ`；发的是**原声**（真麦）。
-  对方没声明 `CAP_VC_NODE`（旧版或没开）时弱机**不发音频**，避免原声被当成普通传音注入；对方开启后（会话中重发 CAPS）自动开始。
-- 节点：收到的原声不注入 / 不外放，送进 App 进程里按当前音色新建的流式 RVC（每块 250–500 ms）；输出一块一块到，进 `MmPlayout`（目标 = 块长 + 80 ms）后按 10 ms 节拍匀速回传；
-  约 2 s 发一次 `VC` 状态（负载 / 温度 / 推理延迟 / 回传缓冲 / 音色）。本机实时变声在跑时回 `BUSY`；没有音色回 `FAILED`。
-- 弱机：回传音频走同一会话的接收路径（§5.2「同一条会话双向」），按普通接收注入（自动打开本机「接收」以复用注入管线）；每 10 s 写延迟估计日志：
-  采集 10 + RTT + 节点推理延迟 + 节点回传缓冲 + 本机接收缓冲。
-- 兼容：旧版忽略两个新能力位与 `0x27`；旧版节点 = 没有 `CAP_VC_NODE` → 新版弱机不发原声；旧版弱机不会带 `CAP_VC_REQ` → 新版节点按普通接收处理。
+- The strong phone (node) turns on "Change voice for others" and turns on "Receive": the session's CAPS carries `CAP_VC_NODE`; when the peer requests, the intent additionally gets `CAP_SEND` (return on the same session).
+- The weak phone (requester) turns on "Ask the other side to change the voice" and connects to the strong phone: CAPS carries `CAP_SEND | CAP_RECV | CAP_VC_REQ`; what it sends is the **original voice** (real mic).
+  When the peer has not declared `CAP_VC_NODE` (old version or not turned on), the weak phone **does not send audio**, so that the original voice is not injected as ordinary Link audio; after the peer turns it on (CAPS resent mid-session) it starts automatically.
+- Node: the received original voice is not injected / played on the speaker, but fed into a streaming RVC built in the app process with the current voice (each block 250-500 ms); the output arrives block by block, enters `MmPlayout` (target = block length + 80 ms), and is then sent back evenly on a 10 ms beat;
+  about every 2 s it sends a `VC` state (load / temperature / inference latency / return buffer / voice). When this device's own live voice changing is running it replies `BUSY`; with no voice it replies `FAILED`.
+- Weak phone: the returned audio goes through the receive path of the same session (§5.2 "both directions on one session") and is injected as ordinary receive (this device's "Receive" is turned on automatically to reuse the injection pipeline); every 10 s a latency estimate log line is written:
+  capture 10 + RTT + node inference latency + node return buffer + this device's receive buffer.
+- Compatibility: old versions ignore the two new capability bits and `0x27`; an old node = no `CAP_VC_NODE` → a new weak phone does not send the original voice; an old weak phone does not carry `CAP_VC_REQ` → a new node handles it as ordinary receive.
 
-## 15. 第 6 轮：延迟打点、请求方声纹、监听流（耳返）、隧道内不加密
+## 15. Round 6: latency marks, requester voiceprint, monitor stream (earpiece monitor), no encryption inside tunnels
 
-全部向后兼容：旧版忽略未知能力位与消息类型；新消息 / 新帧只在双方都声明了对应能力位时才发。
+All backward compatible: old versions ignore unknown capability bits and message types; new messages / new frames are sent only when both sides have declared the corresponding capability bit.
 
-### 15.1 推理节点延迟打点 `M_VC_MARK = 0x28`
+### 15.1 Inference node latency marks `M_VC_MARK = 0x28`
 ```
-请求（kind 0，请求方 → 节点）= u8 0x28 | u8 0 | u32 id | u64 t1 | u32 pos
-回应（kind 1，节点 → 请求方）= u8 0x28 | u8 1 | u32 id | u64 t1 | u32 pos | u64 t2 | u64 tRecv | u64 tInfer0 | u64 tInfer1 | u64 tSend | u64 t3 | u32 outPos | u8 flags
+request (kind 0, requester → node) = u8 0x28 | u8 0 | u32 id | u64 t1 | u32 pos
+reply   (kind 1, node → requester) = u8 0x28 | u8 1 | u32 id | u64 t1 | u32 pos | u64 t2 | u64 tRecv | u64 tInfer0 | u64 tInfer1 | u64 tSend | u64 t3 | u32 outPos | u8 flags
 ```
-- 请求方约每 200 ms 在发出一帧音频的同时发一个请求：`pos` = 这帧的起始样本位置（发送端 ts），`t1` = 发出时刻（请求方毫秒时钟）。
-- 节点：`t2` 收到请求；`tRecv` 这段原声到达（按收到音频的 ts 对齐）；`tInfer0/tInfer1` 所在推理块开始 / 输出完成；`tSend` 对应的变声结果从回传缓冲发出；
-  `outPos` = 它在节点回传流里的样本位置（节点发送端 ts）；`t3` = 回应发出。`flags`：1 = 该块被静音门限 / 声纹门限判为静音（没推理，直接回静音），2 = 没对上推理块（引擎丢块等）。
-- 请求方用 `outPos` 在自己的接收记录里查到「收到」时刻 tBack；时钟差 θ = ((t2 − t1) + (t3 − t4)) / 2（t4 = 收到回应），取最近 30 s 里控制往返最短的一次。
-  各段：上行 = tRecv − θ − t1；凑块 = tInfer0 − tRecv；推理 = tInfer1 − tInfer0；回传缓冲 = tSend − tInfer1；下行 = tBack − (tSend − θ)；合计 = tBack − t1（与 θ 无关）。
-- 回应只在节点（`CAP_VC_NODE`）收到请求后才发；旧版节点忽略请求，请求方没有样本，界面退回估计值。
+- About every 200 ms, while sending an audio frame, the requester sends a request: `pos` = the start sample position of this frame (sender ts), `t1` = the send time (requester millisecond clock).
+- Node: `t2` the request was received; `tRecv` this stretch of original voice arrived (aligned by the ts of the received audio); `tInfer0/tInfer1` the inference block it belongs to started / finished output; `tSend` the corresponding voice-changed result was sent from the return buffer;
+  `outPos` = its sample position in the node's return stream (node sender ts); `t3` = the reply was sent. `flags`: 1 = this block was judged silent by the silence gate / voiceprint gate (not inferred, silence returned directly), 2 = no inference block matched (engine dropped the block, etc.).
+- The requester uses `outPos` to look up in its own receive records the time tBack at which it was "received"; clock offset θ = ((t2 − t1) + (t3 − t4)) / 2 (t4 = reply received), taking the control round trip with the shortest time within the last 30 s.
+  Segments: uplink = tRecv − θ − t1; block assembly = tInfer0 − tRecv; inference = tInfer1 − tInfer0; return buffer = tSend − tInfer1; downlink = tBack − (tSend − θ); total = tBack − t1 (independent of θ).
+- A reply is sent only after the node (`CAP_VC_NODE`) receives a request; an old node ignores the request, the requester has no samples, and the UI falls back to the estimate.
 
-### 15.2 请求方声纹 `M_VC_VP = 0x29`
-`u8 0x29 | u8 on | f32 阈值 | u16 维数 | 维数 × f32`（L2 归一化的 CAM++ 嵌入，192 维）。请求方开了声纹门限且已录入时发给节点；节点在推理前用它（静音门限之后）判断是否是请求方本人。
+### 15.2 Requester voiceprint `M_VC_VP = 0x29`
+`u8 0x29 | u8 on | f32 threshold | u16 dimension | dimension × f32` (L2-normalized CAM++ embedding, 192 dimensions). Sent to the node when the requester has the voiceprint gate on and has enrolled; before inference (after the silence gate) the node uses it to judge whether the speaker is the requester.
 
-### 15.3 监听流（耳返）：`CAP_MON_REQ = 256`、`CAP_MON = 512`、音频 flags `AF_MON = 1`
-- 发送方本机没有变声结果可听（没在本机变声）时在 CAPS 里声明 `CAP_MON_REQ`；接收方支持时声明 `CAP_MON`（新版恒声明）。
-- 双方都有时，接收方把它收到 / 实际送出的声音按 10 ms 一帧回传：普通音频帧格式，`flags = AF_MON`，**独立的 seq**，`ts` = 这段声音在发送方流里的位置（接收方收到它时的位置），
-  低码率 Opus（24 kbps；对方不支持 Opus 时 PCM）。不受接收方意图（有没有 `CAP_SEND`）限制。
-- 发送方：`AF_MON` 帧不进注入 / 外放，交给耳返；用 `ts` 查本端当初发出那帧的时刻，得到监听往返（= 端到端 × 2 的近似）。
-- 代为变声不需要监听流：节点回传的本来就是变声结果。
+### 15.3 Monitor stream (earpiece monitor): `CAP_MON_REQ = 256`, `CAP_MON = 512`, audio flags `AF_MON = 1`
+- When the sender has no voice-changed result to hear locally (it is not changing the voice on this device), it declares `CAP_MON_REQ` in CAPS; when the receiver supports it, it declares `CAP_MON` (new versions always declare it).
+- When both have it, the receiver sends back the sound it received / actually delivered in 10 ms frames: the ordinary audio frame format with `flags = AF_MON`, **an independent seq**, `ts` = the position of this sound in the sender's stream (the position when the receiver received it),
+  at a low-bitrate Opus (24 kbps; PCM if the peer does not support Opus). It is not restricted by the receiver's intent (whether it has `CAP_SEND`).
+- Sender: `AF_MON` frames do not go into injection / the speaker but are handed to the monitor; it uses `ts` to look up the time this end originally sent that frame, which gives the monitor round trip (≈ end-to-end × 2).
+- Voice changing by the peer does not need the monitor stream: what the node returns is already the voice-changed result.
 
-### 15.4 隧道内不加密：`CAP_PLAIN = 128`、UDP 类型 4、TCP 帧 0x11
-- 本端只在「用户开了隧道内不加密」**且**这条连接确实在 VPN 隧道里时声明 `CAP_PLAIN`。隧道判断（`MmNet.tunnelOf`）：对端地址在 tailnet（100.64.0.0/10、fd7a:115c:a1e0::/48），
-  或本端用来连它的本机地址在 VPN 类网卡上（tun / wg / tailscale / zt / EasyTier 等），或对端是回环且 Tailscale 插件在用（userspace 代理）。局域网、热点、公网直连一律不声明。
-- 双方都声明时**音频**改走明文：UDP 类型 `U_AUDIO_PLAIN = 4`（头与类型 1 相同，内容 = 编码数据原样，无 tag）；TCP 外层帧 `T_PLAIN_AUDIO = 0x11`（内容 = 内层 M_AUDIO 原样，不进 SEALED、不占控制计数）。
-  握手（SPAKE2 配对码认证）、控制消息、UDP 探测仍加密。任一方没声明 → 照旧加密。本端没声明却收到明文音频 → 丢弃（计入拒收）。
-- 明文数据报仍检查 connId 与 pn 重放窗口，但没有认证：只应在隧道（隧道本身加密并认证对端）里用。
+### 15.4 No encryption inside tunnels: `CAP_PLAIN = 128`, UDP type 4, TCP frame 0x11
+- This end declares `CAP_PLAIN` only when "the user turned on no encryption inside tunnels" **and** the connection really is inside a VPN tunnel. Tunnel detection (`MmNet.tunnelOf`): the peer address is in the tailnet (100.64.0.0/10, fd7a:115c:a1e0::/48),
+  or the local address this end uses to connect to it is on a VPN-type adapter (tun / wg / tailscale / zt / EasyTier and so on), or the peer is loopback and the Tailscale plugin is in use (userspace proxy). LAN, hotspot and direct public connections never declare it.
+- When both sides declare it, **audio** goes in plaintext: UDP type `U_AUDIO_PLAIN = 4` (same header as type 1, content = the encoded data as is, no tag); TCP outer frame `T_PLAIN_AUDIO = 0x11` (content = the inner M_AUDIO as is, not in SEALED and not using the control counter).
+  The handshake (SPAKE2 pairing code authentication), control messages and UDP probes stay encrypted. If either side did not declare it → encrypted as usual. If plaintext audio is received without having declared it → dropped (counted as rejected).
+- A plaintext datagram still checks connId and the pn replay window but has no authentication: it should be used only inside a tunnel (the tunnel itself encrypts and authenticates the peer).

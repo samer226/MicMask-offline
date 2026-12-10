@@ -1,11 +1,11 @@
 #!/system/bin/sh
-# MicMask 模块：把开机诊断摘要与日志包交给 App。由 service.sh（开机完成后）或 post-fs-data.sh（整体停用那一次）调用。
-# 目标：App 自己的设备加密（DE）私有目录 /data/user_de/0/com.taocrypt.micmask/files/module-diag/
-#   - DE 存储在 post-fs-data 时已解密，App 不需要 root 就能读（createDeviceProtectedStorageContext().filesDir）
-#   - 属主改成 App uid，SELinux 标签照抄 App 包目录本身的标签（带该 App 的 MLS 类别），不依赖 restorecon 规则
-# 导出：RESCUE.txt（有自救时）、state.txt、boots.txt（最近 4 次开机的阶段时间戳与判定）、last-boots.tgz（本次 + 上一次）、
-#       incident-latest.tgz（最近一次事故快照）、exported_at；总量超过 8 MB 时只留摘要。
-# 完整诊断留在 /data/adb/micmask/diag（root 0700），App「导出日志」时经 su 拉取。
+# MicMask module: hand the boot diagnostics summary and log bundle to the App. Called by service.sh (after boot completes) or post-fs-data.sh (the time the whole module is disabled).
+# Target: the App's own device-encrypted (DE) private directory /data/user_de/0/com.taocrypt.micmask/files/module-diag/
+#   - DE storage is already decrypted at post-fs-data, so the App can read it without root (createDeviceProtectedStorageContext().filesDir)
+#   - the owner is changed to the App uid and the SELinux label is copied from the App package directory itself (with that App's MLS categories), without relying on restorecon rules
+# Exports: RESCUE.txt (when a rescue happened), state.txt, boots.txt (stage timestamps and verdicts of the last 4 boots), last-boots.tgz (this boot + the previous one),
+#       incident-latest.tgz (the latest incident snapshot), exported_at; when the total exceeds 8 MB only the summary is kept.
+# The full diagnostics stay in /data/adb/micmask/diag (root 0700) and the App fetches them through su when it does "Export logs".
 R=${MM_ROOT:-}
 PKG=com.taocrypt.micmask
 G=$R/data/adb/micmask/diag

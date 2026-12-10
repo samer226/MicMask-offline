@@ -65,7 +65,7 @@ import kotlin.math.roundToInt
 internal val Pad2 = PaddingValues(horizontal = 12.dp)
 internal val Dim @Composable get() = MiuixTheme.colorScheme.onSurfaceVariantSummary
 
-/** 单实例试听播放器：同时只有一条在响 */
+/** Single-instance preview player: only one plays at a time */
 internal class ClipPlayer {
     var playingKey: String? by mutableStateOf(null)
         private set
@@ -86,7 +86,7 @@ internal class ClipPlayer {
     fun stop() { runCatching { mp?.release() }; mp = null; playingKey = null }
 }
 
-/** 带标题、数值和说明的滑块 */
+/** Slider with title, value and description */
 @Composable
 internal fun LabeledSlider(title: String, value: String, hint: String?, v: Float, range: ClosedFloatingPointRange<Float>,
                            steps: Int = 0, enabled: Boolean = true, onValueClick: (() -> Unit)? = null, onChange: (Float) -> Unit) {
@@ -101,7 +101,7 @@ internal fun LabeledSlider(title: String, value: String, hint: String?, v: Float
     }
 }
 
-/** 文本转语音（GPT-SoVITS）页 */
+/** Text-to-speech (GPT-SoVITS) page */
 @Composable
 internal fun TtsPage(vm: MainViewModel, st: UiState) {
     val ctx = LocalContext.current
@@ -112,7 +112,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
     var delOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
-        // ---- 模型状态 ----
+        // ---- Model status ----
         val dl = st.dlId == "tts"
         if (!st.ttsReady || dl) {
             SmallTitle(tr("模型"))
@@ -120,7 +120,8 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
                 Column(Modifier.padding(16.dp)) {
                     Text(tr("合成模型未就绪"), fontWeight = FontWeight.SemiBold)
                     val miss = st.ttsMissing.size + (RefFeatureStore.EMOTIONS.size - st.ttsRefsReady.size)
-                    Text(tr("还缺 {0} 个文件。从模型仓库一键下载（只下缺的），或导入模型 zip / 文件。", miss), fontSize = 13.sp, color = Dim)
+                    Text(if (com.taocrypt.micmask.Offline.BUILD) tr("还缺 {0} 个文件。离线版本不能下载：把模型 zip / 文件拷到手机后点「从手机导入」。", miss)
+                        else tr("还缺 {0} 个文件。从模型仓库一键下载（只下缺的），或导入模型 zip / 文件。", miss), fontSize = 13.sp, color = Dim)
                     if (dl) {
                         Spacer(Modifier.height(10.dp))
                         LinearProgressIndicator(progress = st.dlProgress)
@@ -128,7 +129,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
                     }
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(
+                        if (!com.taocrypt.micmask.Offline.BUILD) TextButton(
                             when { dl -> tr("下载中…"); st.repoTtsSize > 0 -> tr("从仓库下载（%.0f MB）").format(st.repoTtsSize / 1048576f); st.repoLoading -> tr("读取仓库…"); else -> tr("从仓库下载") },
                             onClick = { vm.downloadTts() }, enabled = st.dlId == null && !st.repoLoading,
                             modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
@@ -137,11 +138,11 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
                     }
                 }
             }
-            // 推荐位 model_download：TTS 模型下载中显示在进度卡片下方，下载结束自动收起
-            if (dl) BeaconSlotCard("model_download", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
+            // Recommendation slot model_download: shown below the progress card while the TTS model downloads, collapses automatically when the download ends
+            if (dl && !com.taocrypt.micmask.Offline.BUILD) BeaconSlotCard("model_download", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
         }
 
-        // ---- 文字 ----
+        // ---- Text ----
         SmallTitle(tr("要读的文字"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
@@ -166,12 +167,12 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // ---- 语气 / 语速 ----
+        // ---- Tone / speed ----
         SmallTitle(tr("语气"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(vertical = 12.dp)) {
                 val emos = RefFeatureStore.EMOTIONS
-                // 分段选择：等宽四格，不截断；缺参考音频的格子变灰不可选
+                // Segmented choice: four equal-width cells, no truncation; cells missing reference audio are greyed out and not selectable
                 val primary = MiuixTheme.colorScheme.primary
                 Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(14.dp))
                     .background(MiuixTheme.colorScheme.secondaryContainer).padding(3.dp)) {
@@ -195,7 +196,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // ---- 高级参数 ----
+        // ---- Advanced parameters ----
         SmallTitle(tr("高级参数"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             SwitchPreference(checked = st.ttsAdvanced, onCheckedChange = { vm.setTtsAdvanced(it) }, title = tr("显示高级参数"),
@@ -212,7 +213,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             .clickable { vm.resetTtsParams() }.padding(vertical = 6.dp, horizontal = 4.dp),
             fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
 
-        // ---- 合成 ----
+        // ---- Synthesis ----
         Spacer(Modifier.height(16.dp))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(16.dp)) {
@@ -228,7 +229,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // ---- 结果 ----
+        // ---- Result ----
         st.ttsResultFile?.let { f ->
             SmallTitle(tr("合成结果"))
             Card(Modifier.fillMaxWidth().padding(Pad2)) {
@@ -248,7 +249,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
 
         if (st.ttsResultFile != null) BeaconSlotCard("file_result", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
-        // ---- 常用语音 ----
+        // ---- Common voices ----
         SmallTitle(tr("常用语音  {0}/{1}", st.library.size, TtsLibrary.MAX))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             if (st.library.isEmpty()) Text(tr("合成一条就会出现在这里。用得多的一直留着，少用的自动清掉。"),
@@ -271,7 +272,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // ---- 模型管理 ----
+        // ---- Model management ----
         val delBytes = remember(st.ttsModelItems, st.ttsReady) { vm.ttsModelBytes() }
         if (delBytes > 0 && !dl) {
             SmallTitle(tr("模型管理"))

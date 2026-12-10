@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""传音（MicYou 兼容协议）本机回环测试工具：模拟 MicYou 电脑端（接收）或手机发送端。
+"""Link (MicYou-compatible protocol) local loopback test tool: simulates the MicYou PC side (receiver) or the phone sender.
 
-用法：
+Usage:
   python3 tools/micyou_sim.py desktop [--port 8554] [--seconds 10] [--wav out.wav]
-      模拟 MicYou 电脑端：监听 TCP 8554 / UDP 8555，握手、每 500 ms ping、每秒下发 stats，统计收到的音频包。
+      Simulates the MicYou PC side: listens on TCP 8554 / UDP 8555, does the handshake, pings every 500 ms, sends stats every second, and counts the received audio packets.
   python3 tools/micyou_sim.py phone HOST [--port 8554] [--seconds 5] [--tcp] [--drop 0.0] [--reorder 0.0] [--opus]
-      模拟发送端：握手 + connect，10 ms 一包发 440 Hz 正弦（48k 单声道 PCM16），回 pong。--drop/--reorder 按比例丢包/交换相邻包。
+      Simulates the sender: handshake + connect, sends a 440 Hz sine (48k mono PCM16) one packet every 10 ms, and answers pong. --drop/--reorder drop packets / swap adjacent packets by the given ratio.
 
-依赖：pip install protobuf grpcio-tools（运行时用 protoc 编译下面内嵌的 .proto，消息与字段号取自
-MicYou 的 tauri-app/crates/micyou-protocol/proto/network.proto，Copyright (C) 2026 LanRhyme，GPL-3.0-or-later + MicYou Plugin Exception）。
-用官方 protobuf 运行时编解码，便于核对 MicMask 手写编解码与 MicYou（prost / kotlinx-serialization-protobuf）线上格式一致。
+Dependencies: pip install protobuf grpcio-tools (protoc compiles the .proto embedded below at run time; messages and field numbers are taken from
+MicYou's tauri-app/crates/micyou-protocol/proto/network.proto, Copyright (C) 2026 LanRhyme, GPL-3.0-or-later + MicYou Plugin Exception).
+Encoding/decoding with the official protobuf runtime makes it easy to check that MicMask's hand-written codec matches MicYou's (prost / kotlinx-serialization-protobuf) wire format.
 """
 import argparse, math, os, random, socket, struct, sys, tempfile, threading, time, wave, importlib
 
@@ -48,7 +48,7 @@ def load_pb():
         f.write(PROTO)
     from grpc_tools import protoc
     if protoc.main(["protoc", "-I" + d, "--python_out=" + d, os.path.join(d, "micyou_net.proto")]) != 0:
-        sys.exit("protoc 失败")
+        sys.exit("protoc failed")
     sys.path.insert(0, d)
     return importlib.import_module("micyou_net_pb2")
 
@@ -83,14 +83,14 @@ def write_frame(s, w, lock):
         s.sendall(struct.pack(">ii", PACKET_MAGIC, len(p)) + p)
 
 
-# ---------------------------------------------------------------- 模拟电脑端
+# ---------------------------------------------------------------- Simulate the PC side
 
 def desktop(a):
     st = {"pk": 0, "bytes": 0, "gaps": 0, "dup": 0, "last": None, "rtt": -1, "sid": None, "peer": None, "pcm": bytearray(), "opus": 0, "bad": 0, "fmt": None}
     us = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); us.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     us.bind(("0.0.0.0", a.port + 1)); us.settimeout(0.2)
     ts = socket.socket(); ts.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1); ts.bind(("0.0.0.0", a.port)); ts.listen(4)
-    print("[desktop] 监听 TCP %d / UDP %d" % (a.port, a.port + 1), flush=True)
+    print("[desktop] listening on TCP %d / UDP %d" % (a.port, a.port + 1), flush=True)
     stop = time.time() + a.seconds
     lock = threading.Lock()
 
@@ -114,13 +114,13 @@ def desktop(a):
     def conn(c, addr):
         c.settimeout(10)
         if recv_exact(c, 12) != HS_C:
-            print("[desktop] 握手串不对"); c.close(); return
+            print("[desktop] wrong handshake string"); c.close(); return
         c.sendall(HS_S)
         w = read_frame(c)
         if not w.HasField("connect"):
-            print("[desktop] 首帧没有 connect（旧客户端）")
+            print("[desktop] first frame is not connect (old client)")
         st["sid"] = w.connect.sessionId; st["peer"] = addr[0]
-        print("[desktop] 握手成功 %s platform=%s transport=%s session=%d" % (addr[0], w.connect.platform, w.connect.transport, w.connect.sessionId), flush=True)
+        print("[desktop] handshake ok %s platform=%s transport=%s session=%d" % (addr[0], w.connect.platform, w.connect.transport, w.connect.sessionId), flush=True)
 
         def pinger():
             i = 0
@@ -144,7 +144,7 @@ def desktop(a):
                 if m.HasField("audioPacket"):
                     on_audio(m.audioPacket, "tcp")
         except Exception as e:
-            print("[desktop] 连接结束：%s" % e, flush=True)
+            print("[desktop] connection ended: %s" % e, flush=True)
         c.close()
 
     def acc():
@@ -167,7 +167,7 @@ def desktop(a):
         if magic != UDP_MAGIC or n < 0 or 8 + n > len(d):
             st["bad"] += 1; continue
         if len(d) > 1472:
-            print("[desktop] 警告：数据报 %d 字节 > 1472" % len(d))
+            print("[desktop] warning: datagram is %d bytes > 1472" % len(d))
         w = pb.MessageWrapper(); w.ParseFromString(d[8:8 + n])
         if w.HasField("audioPacket"):
             if addr[0] != st["peer"]:
@@ -186,19 +186,19 @@ def desktop(a):
             wf.setnchannels(1); wf.setsampwidth(2); wf.setframerate(48000); wf.writeframes(pcm)
 
 
-# ---------------------------------------------------------------- 模拟发送端
+# ---------------------------------------------------------------- Simulate the sender
 
 def phone(a):
     s = socket.create_connection((a.host, a.port), timeout=3)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     s.sendall(HS_C)
     if recv_exact(s, 12) != HS_S:
-        sys.exit("握手失败")
+        sys.exit("handshake failed")
     sid = random.randint(1, 1 << 62)
     lock = threading.Lock()
     w = pb.MessageWrapper(); w.connect.sessionId = sid; w.connect.platform = "android"; w.connect.transport = "tcp" if a.tcp else "both"
     write_frame(s, w, lock)
-    print("[phone] 握手成功 session=%d" % sid, flush=True)
+    print("[phone] handshake ok session=%d" % sid, flush=True)
     st = {"pings": 0, "stats": None, "rtt": -1}
 
     def rd():

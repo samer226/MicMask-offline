@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# MicMask Link v1 纯逻辑单测：kotlinc 独立编译 app/ 里 link/ 的纯 Kotlin 文件 + Concentus，跑 LinkTest.kt。
-# 需要：kotlinc（KOTLINC 指定路径，默认 PATH 里的 kotlinc）与 JDK 17+。Concentus jar 自动从 Maven Central 下载到 .cache/。
+# MicMask Link v1 pure-logic unit tests: compile the pure Kotlin files of link/ under app/ together with Concentus using kotlinc on its own, then run LinkTest.kt.
+# Requires: kotlinc (set its path with KOTLINC, default is kotlinc on PATH) and JDK 17+. The Concentus jar is downloaded automatically from Maven Central into .cache/.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; root="$(cd "$here/../.." && pwd)"
 KC="${KOTLINC:-kotlinc}"

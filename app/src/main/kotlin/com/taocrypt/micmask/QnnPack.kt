@@ -8,18 +8,20 @@ import java.security.MessageDigest
 import java.util.zip.Inflater
 
 /**
- * 骁龙 NPU（QNN HTP）运行库：按需从官方 Maven 仓库下载，不随 App 分发、不由本项目托管。
+ * Snapdragon NPU (QNN HTP) runtime libraries: downloaded on demand from the official Maven repository, not shipped with the App and not hosted by this project.
  *
- * 高通 QNN 库的许可（AI Stack License，随 com.qualcomm.qti:qnn-runtime 发布）只允许并入应用分发，不允许单独分发，
- * 所以 App 只记录官方包的坐标和每个库的 SHA-256，首次使用前让用户同意许可，然后直接从 Maven Central 或其国内镜像
- * 读取官方 AAR 中本机需要的几个 .so（HTTP Range，只下需要的部分），逐个校验后放进 App 外部目录；
- * 注入进程（shell）启动推理时再复制到 /data/local/tmp/micmask-models/ 下加载（外部存储不能直接加载原生库）。
+ * The licence of the Qualcomm QNN libraries (AI Stack License, published with com.qualcomm.qti:qnn-runtime) only allows bundling into an app distribution, not distributing them separately,
+ * so the App only records the official package coordinates and the SHA-256 of each library, has the user accept the licence before first use, and then reads, directly from Maven Central or its mirrors in China,
+ * the few .so files this device needs from the official AAR (HTTP Range, downloading only the needed parts), verifies them one by one and places them in the App external directory;
+ * when the injection process (shell) starts inference they are copied to /data/local/tmp/micmask-models/ and loaded from there (native libraries cannot be loaded directly from external storage).
  */
 object QnnPack {
     const val VERSION = "2.42.0"
+    /** File name of the official package on Maven Central (imported from local storage in the offline build) */
+    const val AAR_NAME = "qnn-runtime-$VERSION.aar"
     const val LICENSE_URL = "https://softwarecenter.qualcomm.com/api/download/software/licenses/ai_model_hub/v1/LICENSE.pdf"
     private const val PATH = "com/qualcomm/qti/qnn-runtime/$VERSION/qnn-runtime-$VERSION.aar"
-    /** 同一个官方 AAR 的几个公开镜像（sha1 一致：ab1009dfc48ead8c096543a72d41a0e8ecd77d32） */
+    /** Several public mirrors of the same official AAR (identical sha1: ab1009dfc48ead8c096543a72d41a0e8ecd77d32) */
     val MIRRORS = listOf(
         "https://maven.aliyun.com/repository/central",
         "https://repo.huaweicloud.com/repository/maven",
@@ -43,21 +45,21 @@ object QnnPack {
         "libQnnHtpV81Skel.so" to "62b289888051553ae9d8d9eb3e37c3db0dc020dffe13e447176d72ec24d134e7",
         "libQnnHtpV81Stub.so" to "2428bc53fe0c1108ab2a0aef784c294755d69caaccbf4f15a7ecedd585a3f62e",
     )
-    /** 压缩后大小（字节，用于显示下载量） */
+    /** Compressed size (bytes, used to show download volume) */
     private val ZSIZE = mapOf(
         "libQnnHtp.so" to 982010L, "libQnnHtpPrepare.so" to 33969994L, "libQnnSystem.so" to 967800L,
         "V68" to 3021828L + 228120L, "V69" to 3430102L + 228119L, "V73" to 3677710L + 230401L,
         "V75" to 3697261L + 230409L, "V79" to 3781239L + 230395L, "V81" to 4078025L + 259335L,
     )
 
-    /** SoC → HTP 架构。只有 V75（骁龙 8 Gen 3）真机验证过，其余为推测 */
-    /** 2.1.4-alpha.1（参考 PR #5）：SoC 型号归一化——trim、大写、去掉「-AB」这类后缀，再去掉结尾 P（SM8650-AB → SM8650） */
+    /** SoC → HTP architecture. Only V75 (Snapdragon 8 Gen 3) was verified on a real device, the rest are guesses */
+    /** 2.1.4-alpha.1 (after PR #5): SoC model normalisation — trim, uppercase, strip suffixes like "-AB", then strip a trailing P (SM8650-AB → SM8650) */
     internal fun socKey(soc: String?): String? = soc?.trim()?.uppercase()?.substringBefore('-')?.trim()?.removeSuffix("P")?.takeIf { it.isNotEmpty() }
     fun archOf(soc: String?): String? = when (socKey(soc)) {
         "SM8350" -> "V68"
         "SM8450", "SM8475" -> "V69"
         "SM8550", "SM7675", "SM7635" -> "V73"
-        // round10 P2：骁龙 7 Gen 3。依据 Google LiteRT supported_soc.csv「Qualcomm,SM7550,v73」；未真机验证，靠试跑失败退回 ORT / NEON
+        // round10 P2: Snapdragon 7 Gen 3. Based on Google LiteRT supported_soc.csv "Qualcomm,SM7550,v73"; not verified on a real device, a failed trial run falls back to ORT / NEON
         "SM7550" -> "V73"
         "SM8650", "SM8635" -> "V75"
         "SM8750", "SM8735" -> "V79"
@@ -73,27 +75,27 @@ object QnnPack {
     fun dirName(arch: String) = "qnn-$VERSION-$arch"
     private const val MARK = "ok.txt"
 
-    /** App 侧目录（外部私有目录，shell 可读） */
+    /** App-side directory (external private directory, readable by the shell) */
     fun appDir(ctx: android.content.Context, arch: String) = File(ctx.getExternalFilesDir(null) ?: File(ctx.filesDir, "ext"), dirName(arch))
 
     /**
-     * 外部目录建不出时的备用目录：App 内部 files/qnn-<版本>-<架构>。
-     * 只有系统权限模式（注入服务就在 App 进程里，同 uid）能读到；Shizuku / ROOT 模式的注入进程是 shell（uid 2000），
-     * 读不了 App 内部目录（0700 + SELinux app_data_file），所以那两种模式不启用备用目录，只给清楚提示。
+     * Fallback directory used when the external directory cannot be created: App internal files/qnn-<version>-<arch>.
+     * Only system-permission mode (the injection service runs inside the App process, same uid) can read it; in Shizuku / ROOT mode the injection process is the shell (uid 2000),
+     * which cannot read the App internal directory (0700 + SELinux app_data_file), so those two modes do not use the fallback directory and just show a clear message.
      */
     fun fallbackDir(filesDir: File, arch: String) = File(filesDir, dirName(arch))
 
-    /** App 侧候选目录（外部优先）；[allowInternal]=当前是系统权限模式 */
+    /** App-side candidate directories (external first); [allowInternal] = currently in system-permission mode */
     fun appDirs(ctx: android.content.Context, arch: String, allowInternal: Boolean): List<File> =
         listOf(appDir(ctx, arch)) + if (allowInternal) listOf(fallbackDir(ctx.filesDir, arch)) else emptyList()
 
-    /** 第一个已装好的目录；都没装返回 null。App 侧和注入侧都用这个查找 */
+    /** The first directory that is fully installed; null if none is. Used for lookup by both the App side and the injection side */
     fun installedDir(dirs: List<File>, arch: String): File? = dirs.firstOrNull { installed(it, arch) }
 
     fun installed(dir: File, arch: String): Boolean =
         File(dir, MARK).isFile && files(arch).all { n -> File(dir, n).let { it.isFile && it.length() > 0 } }
 
-    /** 逐个校验 dir 里的组件（存在 + SHA-256）；全对返回 null，否则返回第一个问题（日志 / 异常用） */
+    /** Verify the components in dir one by one (exists + SHA-256); returns null if all are fine, otherwise the first problem (for logs / exceptions) */
     fun verifyFiles(dir: File, names: List<String>, hashes: Map<String, String?> = SHA256): String? {
         if (!dir.isDirectory) return "目录不存在：${dir.path}"
         for (n in names) {
@@ -105,46 +107,74 @@ object QnnPack {
         return null
     }
 
-    // ------------------------------------------------------------ 下载
+    /**
+     * Offline install: unpack this device's libraries from a locally supplied official AAR ([AAR_NAME]) and check each
+     * against the pinned SHA-256s (a modified or different-version package is rejected). Same directory rules as [download].
+     */
+    fun installFromAar(aar: java.io.InputStream, primary: File, arch: String, fallback: File? = null, recreate: () -> Unit = {}): File {
+        val dir = pickDir(primary, fallback, recreate) { L.w(it) }
+        File(dir, MARK).delete()
+        val want = files(arch)
+        java.util.zip.ZipInputStream(aar.buffered()).use { z ->
+            while (true) {
+                val e = z.nextEntry ?: break
+                val n = e.name.substringAfterLast('/')
+                if (e.isDirectory || !e.name.startsWith("jni/arm64-v8a/") || n !in want) continue
+                val part = File(dir, "$n.part")
+                part.outputStream().use { z.copyTo(it) }
+                val h = sha256(part)
+                if (h != SHA256[n]) { part.delete(); throw SecurityException("$n 校验不符（$h）") }
+                val out = File(dir, n); out.delete()
+                if (!part.renameTo(out)) { part.delete(); throw java.io.IOException("写入 $n 失败") }
+                out.setReadable(true, false)
+            }
+        }
+        verifyFiles(dir, want)?.let { throw IllegalStateException("导入后校验失败：$it（请确认是官方的 $AAR_NAME）") }
+        File(dir, MARK).writeText("qnn-runtime $VERSION $arch\n" + want.joinToString("\n") { "$it ${SHA256[it]}" })
+        L.i("QNN import: installed from local $AAR_NAME to ${dir.path}")
+        return dir
+    }
+
+    // ------------------------------------------------------------ Download
 
     class Progress(val done: Long, val total: Long, val mirror: String, val file: String)
 
     @Volatile var cancel = false
 
     /**
-     * 组件目录建不出来（gone=false）或下载中被外部删掉（gone=true）。属于本机存储问题，换镜像也没用：直接终止下载。
-     * message 是中文原文（日志用）；界面按 [dir] / [gone] 自己出翻译文案。
+     * The component directory cannot be created (gone=false) or was deleted externally during download (gone=true). This is a local storage problem and switching mirrors will not help: abort the download directly.
+     * message is the original Chinese text (for logs); the UI produces its own translated text from [dir] / [gone].
      */
     class DirUnavailable(val dir: File, val gone: Boolean, val why: String? = null) : IllegalStateException(
         if (gone) "NPU 组件目录在下载过程中被删除：${dir.path}（可能被清理软件删除，请重新下载）"
         else "无法创建 NPU 组件目录：${dir.path}（可能被清理软件删除或无权限，请重启 App 再试）")
 
-    /** 目录状态（日志用） */
+    /** Directory state (for logs) */
     fun dirState(dir: File, storageState: String) =
         "目录 ${dir.path} 存在=${dir.isDirectory} 上级存在=${dir.parentFile?.isDirectory} 外部存储=$storageState"
 
     /**
-     * 建目录并拿到真实原因：用 java.nio Files.createDirectories（失败会抛带原因的异常，mkdirs 只返回 false）。
-     * 成功返回 null，失败返回原因文本（异常类名 + 信息）。
+     * Create the directory and get the real reason: uses java.nio Files.createDirectories (failure throws an exception with the cause, whereas mkdirs only returns false).
+     * Returns null on success, the reason text (exception class name + message) on failure.
      */
     fun mkdirsWhy(dir: File): String? = Dirs.mkdirsWhy(dir)
 
     /**
-     * 确保 dir 是目录：先建一次；不行就调一次 [recreate]（如 ctx.getExternalFilesDir(null) 让系统重建
-     * Android/data/<包名>/files）再建；仍不行抛 [DirUnavailable]（带真实原因 why）。纯文件逻辑，便于单测。
+     * Ensure dir is a directory: create it once; if that fails call [recreate] once (e.g. ctx.getExternalFilesDir(null) to make the system rebuild
+     * Android/data/<package name>/files) and create again; if it still fails throw [DirUnavailable] (with the real reason why). Pure file logic, easy to unit test.
      */
     fun ensureDir(dir: File, recreate: () -> Unit, log: (String) -> Unit = {}) {
         val why1 = mkdirsWhy(dir) ?: return
-        log("QNN 下载：建不出目录（$why1），请系统重建外部目录后重试")
-        runCatching { recreate() }.onFailure { log("QNN 下载：重建外部目录出错 $it") }
+        log("QNN download: cannot create directory ($why1), asking the system to rebuild the external directory and retrying")
+        runCatching { recreate() }.onFailure { log("QNN download: error rebuilding the external directory $it") }
         val why2 = mkdirsWhy(dir)
-        if (why2 != null) { log("QNN 下载：重建后仍建不出目录（$why2）"); throw DirUnavailable(dir, gone = false, why = why2) }
-        log("QNN 下载：目录已重建 ${dir.path}")
+        if (why2 != null) { log("QNN download: still cannot create the directory after rebuilding ($why2)"); throw DirUnavailable(dir, gone = false, why = why2) }
+        log("QNN download: directory rebuilt ${dir.path}")
     }
 
     /**
-     * 选下载目录：先确保 [primary]（外部目录）；建不出且给了 [fallback]（系统权限模式下的内部备用目录）就改用它。
-     * 两处都建不出抛 primary 的 [DirUnavailable]。返回实际使用的目录。
+     * Pick the download directory: first ensure [primary] (external directory); if it cannot be created and a [fallback] was given (the internal fallback directory in system-permission mode) use that instead.
+     * If neither can be created, throw primary's [DirUnavailable]. Returns the directory actually used.
      */
     fun pickDir(primary: File, fallback: File?, recreate: () -> Unit, log: (String) -> Unit = {}): File {
         try { ensureDir(primary, recreate, log); return primary }
@@ -158,19 +188,19 @@ object QnnPack {
     }
 
     /**
-     * 下载并安装到 dir。可断点续传（每个库的压缩数据先写 .part）；任一镜像失败自动换下一个（目录类错误除外，直接终止）。
-     * [recreate]：目录建不出时让系统重建外部目录；[storageState]：外部存储状态（日志用）。
+     * Download and install into dir. Resumable (each library's compressed data is first written to .part); if a mirror fails the next one is tried automatically (except directory errors, which abort directly).
+     * [recreate]: makes the system rebuild the external directory when it cannot be created; [storageState]: external storage state (for logs).
      */
     fun download(primary: File, arch: String, fallback: File? = null, recreate: () -> Unit = {}, storageState: () -> String = { "?" }, onProgress: (Progress) -> Unit): File {
         cancel = false
         com.taocrypt.micmask.repo.DownloadNetHint.begin()
-        L.i("QNN 下载：开始，${dirState(primary, runCatching(storageState).getOrDefault("?"))}")
-        val dir = pickDir(primary, fallback, recreate) { L.w("$it；${dirState(primary, runCatching(storageState).getOrDefault("?"))}") }
-        val logDir: (String) -> Unit = { L.w("$it；${dirState(dir, runCatching(storageState).getOrDefault("?"))}") }
+        L.i("QNN download: starting, ${dirState(primary, runCatching(storageState).getOrDefault("?"))}")
+        val dir = pickDir(primary, fallback, recreate) { L.w("$it; ${dirState(primary, runCatching(storageState).getOrDefault("?"))}") }
+        val logDir: (String) -> Unit = { L.w("$it; ${dirState(dir, runCatching(storageState).getOrDefault("?"))}") }
         val reDir: () -> Unit = if (dir == primary) recreate else ({})
         File(dir, MARK).delete()
         val mirrors = rankMirrors()
-        L.i("QNN 下载：镜像顺序 ${mirrors.joinToString { host(it.first) + " " + it.second + "ms" }}")
+        L.i("QNN download: mirror order ${mirrors.joinToString { host(it.first) + " " + it.second + "ms" }}")
         if (mirrors.isEmpty()) throw IllegalStateException("所有镜像都连不上")
         var lastErr: Throwable? = null
         for ((base, _) in mirrors) {
@@ -184,7 +214,7 @@ object QnnPack {
                     val e = entries.getValue(n)
                     val out = File(dir, n)
                     if (out.isFile && out.length() == e.usize && sha256(out) == SHA256[n]) { doneBefore += e.csize; onProgress(Progress(doneBefore, total, host(base), n)); continue }
-                    ensureDir(dir, reDir, logDir)   // 每个文件写 .part 前再确认一次（下载途中可能被清理软件删掉）
+                    ensureDir(dir, reDir, logDir)   // Re-check before writing each file's .part (a cleaner app may delete it mid-download)
                     val part = File(dir, "$n.part")
                     val start = dataStart(url, e)
                     fetchTo(url, start, e.csize, part) { got -> onProgress(Progress(doneBefore + got, total, host(base), n)) }
@@ -194,9 +224,9 @@ object QnnPack {
                     part.delete()
                     out.setReadable(true, false)
                     doneBefore += e.csize
-                    L.i("QNN 下载：$n 完成（${e.usize shr 10} KB，来源 ${host(base)}）")
+                    L.i("QNN download: $n done (${e.usize shr 10} KB, source ${host(base)})")
                 }
-                // 写 ok.txt 前再整体校验一次（下载途中可能被清理软件删掉部分文件）
+                // Verify everything once more before writing ok.txt (a cleaner app may have deleted some files mid-download)
                 verifyFiles(dir, want)?.let { bad ->
                     if (!dir.isDirectory) throw DirUnavailable(dir, gone = true, why = bad)
                     throw IllegalStateException("下载完成后校验失败：$bad")
@@ -207,22 +237,22 @@ object QnnPack {
             } catch (t: Throwable) {
                 if (cancel) throw InterruptedException("已取消")
                 if (t is DirUnavailable) { logDir("QNN 下载：$t"); throw t }
-                // 目录在下载途中没了（写 / 解压时 ENOENT）：换镜像也会一样失败，直接终止并说明
+                // The directory vanished mid-download (ENOENT while writing / extracting): other mirrors would fail the same way, so abort with an explanation
                 if (!dir.isDirectory) { logDir("QNN 下载：目录被删除（$t）"); throw DirUnavailable(dir, gone = true) }
                 lastErr = t
-                L.w("QNN 下载：${host(base)} 失败，换下一个镜像：$t")
+                L.w("QNN download: ${host(base)} failed, switching to the next mirror: $t")
             }
         }
         throw lastErr ?: IllegalStateException("下载失败")
     }
 
     fun delete(dir: File) = dir.deleteRecursively()
-    /** 两处（外部 + 内部备用）都删；全部删干净（或本来就没有）返回 true */
+    /** Delete in both places (external + internal fallback); returns true if everything was removed (or nothing existed) */
     fun deleteAll(dirs: List<File>) = dirs.map { !it.exists() || it.deleteRecursively() }.all { it }
 
     private fun host(u: String) = runCatching { URL(u).host }.getOrDefault(u)
 
-    /** 并发试连每个镜像（取 1 KB），按耗时排序，连不上的剔除 */
+    /** Probe every mirror concurrently (fetch 1 KB), sort by latency, drop the unreachable ones */
     private fun rankMirrors(): List<Pair<String, Long>> {
         val res = java.util.concurrent.ConcurrentHashMap<String, Long>()
         val ts = MIRRORS.map { m ->
@@ -231,7 +261,7 @@ object QnnPack {
                     val t = System.nanoTime()
                     val b = range("$m/$PATH", 0, 1024)
                     if (b.size == 1024) res[m] = (System.nanoTime() - t) / 1_000_000
-                }.onFailure { L.w("QNN 镜像 ${host(m)} 不可用：$it") }
+                }.onFailure { L.w("QNN mirror ${host(m)} unavailable: $it") }
             }.also { it.start() }
         }
         ts.forEach { it.join(12_000) }
@@ -241,7 +271,7 @@ object QnnPack {
     private class Entry(val name: String, val method: Int, val csize: Long, val usize: Long, val lho: Long)
 
     private fun open(url: String, from: Long, to: Long): HttpURLConnection =
-        (URL(url).openConnection() as HttpURLConnection).apply {
+        if (Offline.BUILD) Offline.deny() else (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 10_000; readTimeout = 20_000
             setRequestProperty("Range", "bytes=$from-$to")
             setRequestProperty("User-Agent", "MicMask")
@@ -266,7 +296,7 @@ object QnnPack {
     private fun u16(b: ByteArray, o: Int) = (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
     private fun u32(b: ByteArray, o: Int) = u16(b, o).toLong() or (u16(b, o + 2).toLong() shl 16)
 
-    /** 读 zip 中央目录：文件名（去掉路径）→ 条目 */
+    /** Read the zip central directory: file name (path stripped) → entry */
     private fun centralDir(url: String): Map<String, Entry> {
         val size = totalSize(url)
         val tailLen = minOf(size, 65_557L).toInt()
@@ -294,7 +324,7 @@ object QnnPack {
         return e.lho + 30 + u16(h, 26) + u16(h, 28)
     }
 
-    /** 分块（4 MB）下载 [start, start+len) 到 part，已有部分续传；每块最多重试 3 次 */
+    /** Download [start, start+len) to part in 4 MB chunks, resuming what already exists; each chunk is retried at most 3 times */
     private fun fetchTo(url: String, start: Long, len: Long, part: File, prog: (Long) -> Unit) {
         RandomAccessFile(part, "rw").use { raf ->
             if (raf.length() > len) raf.setLength(0)
@@ -354,21 +384,21 @@ object QnnPack {
         return md.digest().joinToString("") { "%02x".format(it) }
     }
 
-    // ------------------------------------------------------------ shell 侧
+    // ------------------------------------------------------------ shell side
 
     const val SHELL_ROOT = "/data/local/tmp/micmask-models"
 
     /**
-     * 注入侧找 App 下载的组件：外部目录（shell 可读）在前；[appFilesDir] 只在系统权限模式（注入服务在 App 进程里）传入，
-     * 这时也认 App 内部备用目录（与 [fallbackDir] 同一规则）。
+     * Injection side looking for components the App downloaded: the external directory (readable by the shell) comes first; [appFilesDir] is passed only in system-permission mode (the injection service runs inside the App process),
+     * in which case the App internal fallback directory is also accepted (same rule as [fallbackDir]).
      */
     fun shellSources(pkg: String?, arch: String, appFilesDir: File? = null): List<File> =
         listOfNotNull(pkg, "com.taocrypt.micmask").distinct().map { File("/storage/emulated/0/Android/data/$it/files", dirName(arch)) } +
             listOfNotNull(appFilesDir?.let { fallbackDir(it, arch) })
 
     /**
-     * 注入进程用：返回可加载的 QNN 目录（/data/local/tmp/micmask-models/qnn-<版本>-<架构>）。
-     * 没有就从 App 外部目录复制并逐个校验；App 没下载过或本机不是已知骁龙返回 null。
+     * For the injection process: returns the loadable QNN directory (/data/local/tmp/micmask-models/qnn-<version>-<arch>).
+     * If missing, copy from the App external directory and verify one by one; returns null if the App never downloaded it or this device is not a known Snapdragon.
      */
     fun shellDir(pkg: String?, root: String = SHELL_ROOT, appFilesDir: File? = null): File? {
         val arch = deviceArch() ?: return null
@@ -384,8 +414,8 @@ object QnnPack {
                 o.setReadable(true, false)
             }
             File(src, MARK).copyTo(File(dst, MARK), overwrite = true)
-            L.i("QNN 库已从 ${src.path} 复制到 ${dst.path}")
+            L.i("QNN libraries copied from ${src.path} to ${dst.path}")
             dst
-        }.onFailure { L.e("QNN 库复制失败", it); dst.deleteRecursively() }.getOrNull()
+        }.onFailure { L.e("QNN library copy failed", it); dst.deleteRecursively() }.getOrNull()
     }
 }

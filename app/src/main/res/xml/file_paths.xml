@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
-    <!-- 应用内更新下载的安装包 -->
+    <!-- Installer package downloaded by the in-app update -->
     <cache-path name="updates" path="updates/" />
-    <!-- 日志导出分享（设置 › 日志 › 导出） -->
+    <!-- Log export sharing (Settings › Logs › Export) -->
     <cache-path name="logshare" path="logshare/" />
-    <!-- 音色导出分享（AI 变声 › 音色 › 导出） -->
+    <!-- Voice export sharing (AI Voice Changing › Voice › Export) -->
     <cache-path name="voiceshare" path="voiceshare/" />
-    <!-- 文件变声结果分享 -->
+    <!-- File voice-changing result sharing -->
     <external-files-path name="output" path="output/" />
     <files-path name="output_int" path="output/" />
 </paths>

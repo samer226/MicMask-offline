@@ -28,7 +28,7 @@ private fun checkPlayout() {
         if (ring.size() < frame.size) push(frame.size)
         check(read() == frame.size)
     }
-    check(playout.targetSamples == 12)   // 2.1.4-alpha.1：剩 ≤ 3 帧直接归零（以前先减半到 16）
+    check(playout.targetSamples == 12)   // 2.1.4-alpha.1: with ≤ 3 frames left it goes straight to zero (before, it first halved to 16)
     repeat(64) { push(frame.size); check(read() == frame.size) }
     check(playout.targetSamples == 12 && playout.underruns == 1L)
     check(read() == 0)
@@ -158,11 +158,11 @@ class ShortRingTest {
             val q = ShortRing(64)
             q.write(ShortArray(20) { if (it % 2 == 0) 100 else -100 }, 0, 20)
             q.write(ShortArray(10) { 5000 }, 0, 10)
-            check(q.trimQuietPrefix(0, 64, 4, 330) == 20)       // 整帧裁 20 个底噪，停在人声前
-            check(q.trimQuietPrefix(0, 64, 4, 330) == 0)        // 开头是人声，不裁
+            check(q.trimQuietPrefix(0, 64, 4, 330) == 20)       // trim 20 noise-floor samples in whole frames, stopping before the voice
+            check(q.trimQuietPrefix(0, 64, 4, 330) == 0)        // the start is voice, no trim
             val q2 = ShortRing(64); q2.write(ShortArray(30) { 50 }, 0, 30)
-            check(q2.trimQuietPrefix(18, 64, 4, 330) == 12)     // 至少留 keep，只裁整帧
-            check(q2.trimQuietPrefix(0, 5, 4, 330) == 4)        // 上限 maxDrop
+            check(q2.trimQuietPrefix(18, 64, 4, 330) == 12)     // keep at least keep, trim whole frames only
+            check(q2.trimQuietPrefix(0, 5, 4, 330) == 4)        // upper limit maxDrop
             check(q2.size() == 14)
         }
         checkBufferedSpeech()

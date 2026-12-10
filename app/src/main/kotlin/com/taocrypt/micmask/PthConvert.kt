@@ -8,25 +8,51 @@ import java.io.File
 import java.util.zip.ZipInputStream
 
 /**
- * 手机上把 RVC .pth 转成 MicMask 流式模型（标准档 0.35 s + 省电档 0.55 s）。
- * 模板包 assets/pthkit.zip：<v1|v2>_<32|40|48>k_L<35|55>_{f32,qdq}.onnx + .plan，cal.bin 为 8 段校准特征。
- * 只支持带音高（f0=1）的 v1/v2 推理模型；不含 index 检索。
+ * Converts an RVC .pth into a MicMask streaming model on the phone (standard tier 0.35 s + power-saving tier 0.55 s).
+ * Template pack assets/pthkit.zip: <v1|v2>_<32|40|48>k_L<35|55>_{f32,qdq}.onnx + .plan; cal.bin holds 8 segments of calibration features.
+ * Only v1/v2 inference models with pitch (f0=1) are supported; no index retrieval.
  */
 object PthConvert {
 
-    /** @return 音色 id（生成标准档+省电档两个文件） */
+    /** @return voice id (generates two files: standard tier + power-saving tier) */
     fun run(ctx: Context, uri: Uri, displayName: String, progress: (String) -> Unit): String =
-        PthInstall.convertOnce(uri.toString(), displayName) { convert(ctx, uri, displayName, progress) }
+        PthInstall.convertOnce(uri.toString(), displayName) { convert(ctx, listOf(uri to 1f), displayName, progress) }
 
-    private fun convert(ctx: Context, uri: Uri, displayName: String, progress: (String) -> Unit): String {
+    /**
+     * Voice blend ("model fusion"): a new voice whose weights are (1 − [t])·A + [t]·B, a speaker that does not exist.
+     * Both .pth need the same structure (version, sample rate, pitch); indexes are not mixed. Holds both weight sets in memory.
+     */
+    fun blend(ctx: Context, a: Uri, b: Uri, t: Float, displayName: String, progress: (String) -> Unit): String {
+        val w = t.coerceIn(0f, 1f)
+        return PthInstall.convertOnce("$a|$b|$w", displayName) { convert(ctx, listOf(a to 1f - w, b to w), displayName, progress) }
+    }
+
+    /** Weighted sum of weight sets with identical keys and sizes */
+    internal fun mix(sets: List<Map<String, FloatArray>>, k: List<Float>): Map<String, FloatArray> {
+        val out = sets[0]
+        for ((name, a) in out) {
+            val others = sets.drop(1).map { it[name]?.takeIf { b -> b.size == a.size } ?: throw IllegalArgumentException(tr("两个音色结构不同，不能混合")) }
+            for (i in a.indices) { var v = a[i] * k[0]; others.forEachIndexed { j, b -> v += b[i] * k[j + 1] }; a[i] = v }
+        }
+        return out
+    }
+
+    private fun convert(ctx: Context, srcs: List<Pair<Uri, Float>>, displayName: String, progress: (String) -> Unit): String {
         val work = java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(), "pthimport-").toFile()
         try {
             progress(tr("读取 .pth"))
-            val pthFile = File(work, "in.pth")
-            ctx.contentResolver.openInputStream(uri)!!.use { i -> pthFile.outputStream().use { i.copyTo(it, 1 shl 20) } }
-            PthImport.openPth(pthFile).use { p ->
+            val files = srcs.mapIndexed { i, (uri, _) ->
+                File(work, "in$i.pth").also { f -> ctx.contentResolver.openInputStream(uri)!!.use { s -> f.outputStream().use { s.copyTo(it, 1 shl 20) } } }
+            }
+            val pths = files.map { PthImport.openPth(it) }
+            try {
+                val p = pths[0]
                 val inf = PthImport.info(p)
-                L.i("pth 导入 $displayName：version=${inf.version} sr=${inf.sr} f0=${inf.f0} ups=${inf.upsample}")
+                for (q in pths.drop(1)) PthImport.info(q).let { o ->
+                    if (o.version != inf.version || o.sr != inf.sr || o.f0 != inf.f0 || o.upsample != inf.upsample)
+                        throw IllegalArgumentException(tr("两个音色结构不同（{0} 与 {1}），不能混合", "${inf.version} ${inf.sr / 1000}k", "${o.version} ${o.sr / 1000}k"))
+                }
+                L.i("pth import $displayName：version=${inf.version} sr=${inf.sr} f0=${inf.f0} ups=${inf.upsample}")
                 if (inf.f0 != 1) throw IllegalArgumentException(tr("不支持无音高（f0=0）模型"))
                 if (inf.version != "v1" && inf.version != "v2") throw IllegalArgumentException(tr("不支持的版本 {0}", inf.version))
                 if (inf.sr !in listOf(32000, 40000, 48000)) throw IllegalArgumentException(tr("不支持的采样率 {0}", inf.sr))
@@ -48,17 +74,17 @@ object PthConvert {
                     for ((l, suffix) in listOf("L35", "L55").zip(PthInstall.suffixes)) {
                         val tier = if (l == "L35") tr("标准档") else tr("省电档")
                         val plan = PthImport.parsePlan(File(work, "${base}_$l.plan").readText())
-                        val w = PthImport.weights(p, plan)
+                        val w = if (pths.size == 1) PthImport.weights(p, plan) else mix(pths.map { PthImport.weights(it, plan) }, srcs.map { it.second })
                         val dst = File(staged, vid + suffix)
                         val t0 = System.currentTimeMillis()
                         PthImport.build(env, plan, w, File(work, "${base}_${l}_f32.onnx"), File(work, "${base}_${l}_qdq.onnx"), cal, emb,
                             File(work, "tmp_f32.onnx"), dst, threads) { s, _ -> progress("$tier · ${trStep(s)}") }
-                        L.i("pth 导入 → ${dst.name} ${dst.length() shr 20}MB，用时 ${System.currentTimeMillis() - t0}ms")
+                        L.i("pth import -> ${dst.name} ${dst.length() shr 20}MB, took ${System.currentTimeMillis() - t0}ms")
                     }
                     PthInstall.publish(dir, ModelStore.externalDir(ctx), staged, vid)
                     return vid
                 } finally { staged.deleteRecursively() }
-            }
+            } finally { pths.forEach { runCatching { it.close() } } }
         } finally { work.deleteRecursively() }
     }
 
@@ -70,17 +96,17 @@ object PthConvert {
     }
 }
 
-/** RVC .index → <音色>_stream_index.bin */
+/** RVC .index → <voice>_stream_index.bin */
 object IndexConvert {
-    /** AI 页「高级」检索条数上限的取值：1 万（默认，与旧版一致）/ 3 万 / 全部 */
+    /** Upper-limit choices for the AI page "Advanced" retrieval count: 10k (default, same as the old version) / 30k / all */
     const val CAP_KEY = "ai_index_cap"
     const val CAP_DEFAULT = 10000
     val CAPS = intArrayOf(10000, 30000, Int.MAX_VALUE)
     fun cap(ctx: Context): Int = Prefs.main(ctx).getInt(CAP_KEY, CAP_DEFAULT).let { if (it in CAPS) it else CAP_DEFAULT }
 
-    /** 保留向量 kept×d×4 最多占本进程 Java 堆上限的 40%；不压到 1 万以下（旧版默认值，原本就能跑） */
+    /** Kept vectors kept×d×4 take at most 40% of this process's Java heap limit; never squeezed below 10k (the old default, which already worked) */
     fun memBudget(): Long = (Runtime.getRuntime().maxMemory() * 0.4).toLong().coerceAtLeast(CAP_DEFAULT * 768L * 4)
-    /** 按内存估算 v2（768 维）最多能留多少条，给界面提示用 */
+    /** Estimate by memory how many v2 (768-dim) entries can be kept at most, for UI hints */
     fun maxKeepV2(): Int = micmask.core.FaissImport.maxKeep(768, memBudget())
 
     fun run(ctx: Context, uri: Uri, vid: String): micmask.core.FaissImport.Info {
@@ -91,13 +117,13 @@ object IndexConvert {
         writeAtomic(dst) { tmp ->
             inf = ctx.contentResolver.openInputStream(uri)!!.use { micmask.core.FaissImport.convert(it, tmp, cap = cap, maxBytes = budget) }
         }
-        L.i("index 导入 → ${dst.name}：原 ${inf.ntotal} 条，上限 ${if (cap == Int.MAX_VALUE) "全部" else cap}，保留 ${inf.kept} 条 × ${inf.d} 维，" +
-            "${inf.nlist} 簇→${inf.lists} 组，${dst.length() shr 20}MB；堆上限 ${Runtime.getRuntime().maxMemory() shr 20}MB，预算 ${budget shr 20}MB" +
-            if (inf.memCapped) "（按内存降到 ${inf.limit} 条）" else "")
+        L.i("index import -> ${dst.name}: original ${inf.ntotal} entries, cap ${if (cap == Int.MAX_VALUE) "all" else cap}, kept ${inf.kept} entries × ${inf.d} dims, " +
+            "${inf.nlist} clusters→${inf.lists} groups, ${dst.length() shr 20}MB; heap limit ${Runtime.getRuntime().maxMemory() shr 20}MB, budget ${budget shr 20}MB" +
+            if (inf.memCapped) " (reduced to ${inf.limit} entries by memory)" else "")
         return inf
     }
 
-    /** 给 .index 找音色：同批导入的 .pth 只有一个就用它；否则找文件名里包含的音色名（取最长） */
+    /** Find a voice for a .index: if the batch imported only one .pth, use it; otherwise look for a voice name contained in the file name (the longest) */
     fun pickVoice(ctx: Context, fileName: String, batch: List<String>): String? {
         if (batch.size == 1) return batch[0]
         val n = fileName.lowercase()

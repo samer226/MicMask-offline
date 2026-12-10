@@ -11,16 +11,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * qnntest-8：档位压测（shell 进程）。按实时节拍模拟 MicMask 的流式管线：
- *  - 每 B ms 来一块：特征线程跑 hubert_dyn8（1.02 s 窗口 = 16320 点）+ rmvpe_q8（128 帧 mel），
- *    合成线程跑对应块长的流式合成器（ORT 整图）；在途 ≥ 2 时丢块（与 LiveRvc 相同）。
- *  - 预缓冲按 App 的规则取 B + 80 ms；端到端超过预缓冲记为「估计断流」。
- * 合成器用 assets/tier 里随机权重的 L35/L30/L25 模型（只计时，不含音色）；
- * 正式 App 的合成走 NEON/NPU 声码器，比这里的 ORT 整图快，所以合成数据偏保守，主要看特征。
+ * qnntest-8: tier stress test (shell process). Simulates MicMask's streaming pipeline at the real-time cadence:
+ *  - one block arrives every B ms: the feature thread runs hubert_dyn8 (1.02 s window = 16320 samples) + rmvpe_q8 (128 mel frames),
+ *    the synthesis thread runs the streaming synthesizer for that block length (ORT whole graph); blocks are dropped when ≥ 2 are in flight (same as LiveRvc).
+ *  - The prebuffer follows the app's rule, B + 80 ms; an end-to-end latency beyond the prebuffer counts as an "estimated underrun".
+ * The synthesizer uses the random-weight L35/L30/L25 models in assets/tier (timing only, no voice);
+ * the release app's synthesis goes through the NEON/NPU vocoder, which is faster than the ORT whole graph here, so the synthesis numbers are conservative and the features are what matter.
  */
 object TierStress {
     private val env by lazy { OrtEnvironment.getEnvironment() }
-    /** 块长 ms → 合成器帧数（LEN = 块 + 5 帧交叉淡化） */
+    /** block length in ms → synthesizer frame count (LEN = block + 5 frames of crossfade) */
     val TIERS = listOf(300 to 35, 250 to 30, 200 to 25)
 
     private fun opts(th: Int) = OrtSession.SessionOptions().apply {
@@ -33,7 +33,7 @@ object TierStress {
         Probe.header(out, "shell 进程 · 档位压测")
         val hubF = File(modelDir, "hubert_dyn8.onnx"); val rmF = File(modelDir, "rmvpe_q8.onnx")
         if (!hubF.isFile || !rmF.isFile) { out("缺 hubert_dyn8.onnx / rmvpe_q8.onnx：先点 1 从 MicMask 复制模型"); return }
-        out("参数：每档 ${secs}s（另预热 5s） · 特征线程 $featTh · 合成线程 $synTh · 预缓冲 = 块长 + 80ms")
+        out("parameters: ${secs}s per tier (plus 5s warm-up) · feature threads $featTh · synthesis threads $synTh · prebuffer = block length + 80ms")
         val hub = env.createSession(hubF.absolutePath, opts(featTh))
         val rm = env.createSession(rmF.absolutePath, opts(featTh))
         val wav = FloatArray(16320) { ((Math.random() - 0.5) * 0.2).toFloat() }
@@ -97,7 +97,7 @@ object TierStress {
                 if (now - lastReport > 10_000_000_000L && now - t0 > warm) {
                     lastReport = now
                     val f = synchronized(fs) { fs.toList() }
-                    out("  ${(now - t0 - warm) / 1_000_000_000}s：块 ${f.size} · 特征 p50 ${pct(f, .5)} max ${f.maxOrNull() ?: 0}ms · 丢块 ${drops.get()}")
+                    out("  ${(now - t0 - warm) / 1_000_000_000}s: blocks ${f.size} · features p50 ${pct(f, .5)} max ${f.maxOrNull() ?: 0}ms · dropped blocks ${drops.get()}")
                 }
             }
             tick.shutdownNow(); tick.awaitTermination(2, TimeUnit.SECONDS)
@@ -105,16 +105,16 @@ object TierStress {
             val f = fs.toList(); val e = es.toList(); val s = ss.toList()
             val over = f.count { it > block }; val late = e.count { it > pre }
             val n = f.size.coerceAtLeast(1)
-            out("  特征（含排队） p50 ${pct(f, .5)} · p95 ${pct(f, .95)} · p99 ${pct(f, .99)} · max ${f.maxOrNull() ?: 0}ms（hubert p50 ${pct(hs.toList(), .5)} · rmvpe p50 ${pct(rs.toList(), .5)}）")
-            out("  合成（ORT 整图） p50 ${pct(s, .5)} · p95 ${pct(s, .95)} · max ${s.maxOrNull() ?: 0}ms")
-            out("  端到端 p50 ${pct(e, .5)} · p95 ${pct(e, .95)} · max ${e.maxOrNull() ?: 0}ms")
-            out("  节拍 ${ticks.get()} · 完成 ${f.size} · 丢块 ${drops.get()} · 特征超块长 $over（${"%.1f".format(over * 100.0 / n)}%）· 端到端超预缓冲 $late（${"%.1f".format(late * 100.0 / n)}%）")
+            out("  features (incl. queueing) p50 ${pct(f, .5)} · p95 ${pct(f, .95)} · p99 ${pct(f, .99)} · max ${f.maxOrNull() ?: 0}ms (hubert p50 ${pct(hs.toList(), .5)} · rmvpe p50 ${pct(rs.toList(), .5)})")
+            out("  synthesis (ORT whole graph) p50 ${pct(s, .5)} · p95 ${pct(s, .95)} · max ${s.maxOrNull() ?: 0}ms")
+            out("  end-to-end p50 ${pct(e, .5)} · p95 ${pct(e, .95)} · max ${e.maxOrNull() ?: 0}ms")
+            out("  ticks ${ticks.get()} · completed ${f.size} · dropped blocks ${drops.get()} · features over block length $over (${"%.1f".format(over * 100.0 / n)}%) · end-to-end over prebuffer $late (${"%.1f".format(late * 100.0 / n)}%)")
             summary += "TIER|$block|blocks=${f.size}|drop=${drops.get()}|over=${"%.1f".format(over * 100.0 / n)}%|late=${"%.1f".format(late * 100.0 / n)}%|featP95=${pct(f, .95)}|featMax=${f.maxOrNull() ?: 0}|synP50=${pct(s, .5)}|e2eP95=${pct(e, .95)}"
             ins.values.forEach { it.close() }; syn.close()
-            System.gc(); Thread.sleep(2000)   // 档与档之间歇一下，减少发热影响
+            System.gc(); Thread.sleep(2000)   // pause between tiers to reduce the effect of heat
         }
         hub.close(); rm.close()
-        out("== qnntest-8 汇总（块长ms｜完成块｜丢块｜特征超块长｜端到端超预缓冲｜特征p95/max｜合成p50｜端到端p95）==")
+        out("== qnntest-8 summary (block ms|completed blocks|dropped blocks|features over block length|end-to-end over prebuffer|features p95/max|synthesis p50|end-to-end p95)==")
         summary.forEach(out)
     }
 }

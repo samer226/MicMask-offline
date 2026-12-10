@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-"""把 RVC v1/v2（带音高 f0）.pth 转成 MicMask 实时变声用的流式合成器（48 kHz 输出，QDQ int8 量化）。
+"""Convert an RVC v1/v2 (with pitch f0) .pth into the streaming synthesizer used by MicMask real-time voice changing (48 kHz output, QDQ int8 quantization).
 
-用法：
-  python convert_rvc.py 模型.pth <音色id> <显示名> [--rvc RVC-WebUI目录] [--out 仓库根目录]
-输出：
-  <out>/models/<音色id>/<显示名>_stream_qdq.onnx      标准档（0.35 s 块）
-  <out>/models/<音色id>/<显示名>_stream_b50_qdq.onnx  省电档（0.55 s 块）
-  <out>/models/<音色id>/info.json
-依赖：torch、onnx、onnxruntime、numpy；RVC WebUI 源码（https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI）
-校准数据：同目录 calib.npz（54 段真实人声的 hubert 特征与音高）。
+Usage:
+  python convert_rvc.py model.pth <voice id> <display name> [--rvc RVC-WebUI dir] [--out repo root]
+Output:
+  <out>/models/<voice id>/<display name>_stream_qdq.onnx      standard tier (0.35 s blocks)
+  <out>/models/<voice id>/<display name>_stream_b50_qdq.onnx  power-saving tier (0.55 s blocks)
+  <out>/models/<voice id>/info.json
+Dependencies: torch, onnx, onnxruntime, numpy; RVC WebUI source code (https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI)
+Calibration data: calib.npz in the same directory (hubert features and pitch of 54 real voice clips).
 """
 import sys, os, json, argparse
 ap = argparse.ArgumentParser()
@@ -27,14 +27,14 @@ ver=cpt.get('version','v1'); cfg=cpt['config']; cfg[-3]=cpt['weight']['emb_g.wei
 SR=cfg[-1]; hop=math.prod(cfg[12])
 print('version',ver,'sr',SR,'hop',hop)
 Net=SynthesizerTrnMs768NSFsid if ver=='v2' else SynthesizerTrnMs256NSFsid
-EMB=768 if ver=='v2' else 256   # v1 用 hubert 第 9 层 + final_proj（hubert_dual8.onnx 的 feat9 输出）
+EMB=768 if ver=='v2' else 256   # v1 uses hubert layer 9 + final_proj (the feat9 output of hubert_dual8.onnx)
 net=Net(*cfg,is_half=False); del net.enc_q
 print(net.load_state_dict(cpt['weight'],strict=False)); net.eval()
 for m in net.modules():
     if hasattr(m,'remove_weight_norm'):
         try: m.remove_weight_norm()
         except Exception: pass
-# 采样率统一到 48k：多相 FIR（上采 up 倍卷积 + 每 down 取一）
+# Unify the sample rate to 48k: polyphase FIR (upsample by up with a convolution + take every down-th sample)
 g=math.gcd(48000,SR); UP,DN=48000//g,SR//g
 rs=None
 if UP!=DN:
@@ -82,4 +82,4 @@ for L in LS:
     print('done', L)
 json.dump({"name": A.name, "author": A.author, "desc": f"RVC {ver} {SR//1000}k→48k 流式", "license": A.license, "gender": A.gender},
           open(os.path.join(od, 'info.json'), 'w', encoding='utf-8'), ensure_ascii=False)
-print('输出目录', od)
+print('output directory', od)

@@ -1,43 +1,45 @@
 package com.taocrypt.micmask
 
 /**
- * 音色独立配置（2.1.4-alpha.3 草稿）：每个音色单独记住的那几项「音色参数」。
- * 纯逻辑，无 Android 依赖、不调 tr()，JVM 单测见 app/src/test/.../VoiceCfgTest.kt。
+ * Per-voice configuration (2.1.4-alpha.3 draft): the few "voice parameters" remembered separately for each voice.
+ * Pure logic, no Android dependency, no tr() calls; JVM unit tests in app/src/test/.../VoiceCfgTest.kt.
  *
- * 存储（MainViewModel 负责落盘）：主配置 prefs "micmask" 里每音色一个键 [KEY_PREFIX]+音色 id = [encode] 的 JSON；
- * [KEY_ACTIVE] 记「全局 ai_* 当前装的是哪个音色的配置」。全局 ai_* 键仍是运行时读取的那一份（引擎 / shell 传参不变），
- * 切换音色时先把全局值存回旧音色，再把新音色的配置写回全局。
- * 只有这里列出的项按音色存；档位、静音门限、线程、声码器、NPU、降噪、绑核、调度诊断等仍是全局。
+ * Storage (MainViewModel persists it): in the main config prefs "micmask", one key per voice, [KEY_PREFIX]+voice id = the JSON from [encode];
+ * [KEY_ACTIVE] records "which voice's config the global ai_* currently holds". The global ai_* keys remain the copy read at runtime (engine / shell arguments unchanged),
+ * and when switching voice the global values are first saved back to the old voice, then the new voice's config is written to the global ones.
+ * Only the items listed here are stored per voice; tier, silence threshold, threads, vocoder, NPU, noise reduction, core pinning, scheduling diagnostics etc. remain global.
  */
 data class VoiceTune(
-    /** 音高偏移 ai_semis（半音） */
+    /** Pitch shift ai_semis (semitones) */
     val semis: Float = 0f,
-    /** 共振峰 ai_formant */
+    /** Formant ai_formant */
     val formant: Float = 0f,
-    /** 共振峰算法 ai_formant_algo：0 PSOLA 1 包络（实验） */
+    /** Formant algorithm ai_formant_algo: 0 PSOLA, 1 envelope (experimental) */
     val formantAlgo: Int = 0,
-    /** 检索比例 ai_index */
+    /** Retrieval ratio ai_index */
     val index: Float = 0.3f,
-    /** 无声段保护 ai_protect（0.5 = 关） */
+    /** Unvoiced-segment protection ai_protect (0.5 = off) */
     val protect: Float = 0.33f,
-    /** 响度跟随 ai_rms */
+    /** Loudness following ai_rms */
     val rms: Float = 0f,
-    /** 输出增益 ai_gain（dB） */
+    /** Output gain ai_gain (dB) */
     val gain: Float = 0f,
-    /** 音高算法 ai_f0："rmvpe" / "fcpe" */
+    /** Pitch algorithm ai_f0: "rmvpe" / "fcpe" */
     val f0: String = "rmvpe",
-    /** 相位锁定 ai_phase_lock */
+    /** Phase lock ai_phase_lock */
     val phaseLock: Boolean = false,
+    /** Pitch-habit target average pitch ai_f0tgt (Hz) */
+    val f0Tgt: Float = 165f,
 ) {
-    /** 夹到合法范围（导入包 / 旧数据不可信） */
+    /** Clamp to the valid range (imported packages / old data are not trusted) */
     fun sane(): VoiceTune = copy(
         semis = fin(semis, 0f).coerceIn(-24f, 24f), formant = fin(formant, 0f).coerceIn(-6f, 6f), formantAlgo = formantAlgo.coerceIn(0, 1),
         index = fin(index, 0.3f).coerceIn(0f, 1f), protect = fin(protect, 0.33f).coerceIn(0f, 0.5f), rms = fin(rms, 0f).coerceIn(0f, 1f),
-        gain = fin(gain, 0f).coerceIn(-24f, 24f), f0 = if (f0 == "fcpe") "fcpe" else "rmvpe")
+        gain = fin(gain, 0f).coerceIn(-24f, 24f), f0 = if (f0 == "fcpe") "fcpe" else "rmvpe", f0Tgt = fin(f0Tgt, 165f).coerceIn(70f, 400f))
 
-    /** 日志用一行 */
+    /** One line for logs */
     fun logLine(): String = "音高=${semis} 共振峰=${formant} 共振峰算法=${if (formantAlgo == 1) "包络" else "PSOLA"} 检索=$index " +
-        "保护=${if (protect >= 0.5f) "关" else protect.toString()} 响度跟随=$rms 增益=${gain}dB 音高算法=${if (f0 == "fcpe") "FCPE" else "RMVPE"} 相位锁定=$phaseLock"
+        "保护=${if (protect >= 0.5f) "关" else protect.toString()} 响度跟随=$rms 增益=${gain}dB 音高算法=${if (f0 == "fcpe") "FCPE" else "RMVPE"} 相位锁定=$phaseLock 目标音高=${f0Tgt}Hz"
 
     private fun fin(v: Float, d: Float) = if (v.isNaN() || v.isInfinite()) d else v
 }
@@ -46,21 +48,21 @@ object VoiceCfg {
     const val KEY_PREFIX = "vcfg:"
     const val KEY_ACTIVE = "vcfg_active"
     /**
-     * 总开关（2.1.4-alpha.5 草稿）：主配置 prefs "micmask" 里的布尔键，默认 false（升级用户也是关）。
-     * 关：回到音色独立配置之前——所有音色共用全局 ai_* 一套；切换音色不读写每音色配置、不提示；不显示「已配置」；
-     * 导出不附带配置；导入包带的配置本机没有时存下但不应用（本机已有就保留本机、不问）。已存的每音色配置保留不删
-     * （删音色时仍一并删它的配置）。开：行为同 alpha.3/alpha.4。
+     * Master switch (2.1.4-alpha.5 draft): a boolean key in the main config prefs "micmask", default false (also off for upgrading users).
+     * Off: back to the behaviour before per-voice config — all voices share the one global ai_* set; switching voice neither reads nor writes per-voice config and shows no prompt; no "configured" label;
+     * export carries no config; when an imported package brings a config that this device lacks it is stored but not applied (if the device already has one, keep the local one without asking). Already stored per-voice configs are kept
+     * (deleting a voice still deletes its config). On: same behaviour as alpha.3/alpha.4.
      */
     const val KEY_ENABLED = "voice_cfg_enabled"
     const val ENABLED_DEFAULT = false
-    /** 出厂值 */
+    /** Factory defaults */
     val FACTORY = VoiceTune()
 
     fun key(voice: String) = KEY_PREFIX + voice
-    /** prefs 键 → 音色 id；不是音色配置键返回 null */
+    /** prefs key → voice id; returns null if it is not a voice config key */
     fun voiceOfKey(k: String): String? = if (k.startsWith(KEY_PREFIX) && k.length > KEY_PREFIX.length) k.substring(KEY_PREFIX.length) else null
 
-    // ---------------------------------------------------------------- 编解码
+    // ---------------------------------------------------------------- Encoding/decoding
     fun encode(t: VoiceTune): String = buildString {
         append('{')
         append("\"v\":1,")
@@ -72,18 +74,19 @@ object VoiceCfg {
         append("\"rms\":").append(num(t.rms)).append(',')
         append("\"gain\":").append(num(t.gain)).append(',')
         append("\"f0\":").append(str(t.f0)).append(',')
-        append("\"phaseLock\":").append(t.phaseLock)
+        append("\"phaseLock\":").append(t.phaseLock).append(',')
+        append("\"f0Tgt\":").append(num(t.f0Tgt))
         append('}')
     }
 
-    /** 解码一个配置对象（JSON 文本）；缺的字段取 [base]，坏数据返回 null */
+    /** Decode one config object (JSON text); missing fields take [base], bad data returns null */
     fun decode(s: String?, base: VoiceTune = FACTORY): VoiceTune? {
         if (s.isNullOrBlank()) return null
         val m = runCatching { Json.parse(s) }.getOrNull() as? Map<*, *> ?: return null
         return fromMap(m, base)
     }
 
-    /** 合并：缺的字段取 base（部分字段的旧数据 / 新版本加了字段时用） */
+    /** Merge: missing fields take base (for old data with only some fields / when a new version adds fields) */
     fun fromMap(m: Map<*, *>, base: VoiceTune = FACTORY): VoiceTune {
         fun f(k: String, d: Float) = (m[k] as? Number)?.toFloat() ?: d
         return VoiceTune(
@@ -91,29 +94,30 @@ object VoiceCfg {
             formantAlgo = (m["formantAlgo"] as? Number)?.toInt() ?: base.formantAlgo,
             index = f("index", base.index), protect = f("protect", base.protect), rms = f("rms", base.rms), gain = f("gain", base.gain),
             f0 = (m["f0"] as? String) ?: base.f0, phaseLock = (m["phaseLock"] as? Boolean) ?: base.phaseLock,
+            f0Tgt = f("f0Tgt", base.f0Tgt),
         ).sane()
     }
 
-    /** 音色导出包说明文件（micmask-voice.json）里的 config 字段；没有或坏了返回 null。旧版导出包没有该字段 */
+    /** The config field in the voice export package description file (micmask-voice.json); returns null if absent or corrupt. Older export packages lack this field */
     fun configFromManifest(manifest: String): VoiceTune? {
         val m = runCatching { Json.parse(manifest) }.getOrNull() as? Map<*, *> ?: return null
         val c = m["config"] as? Map<*, *> ?: return null
         return fromMap(c)
     }
 
-    // ---------------------------------------------------------------- 切换 / 恢复默认 / 清除
+    // ---------------------------------------------------------------- Switch / reset to defaults / clear
     class Switch(
-        /** 切换后的全部音色配置 */
+        /** All voice configs after switching */
         val store: Map<String, VoiceTune>,
-        /** 要写回全局并套到引擎的值 */
+        /** Values to write back to the globals and apply to the engine */
         val apply: VoiceTune,
-        /** true = 目标音色有单独配置并已加载；false = 沿用上一个音色的值（并已存为目标音色的配置） */
+        /** true = the target voice had its own config and it was loaded; false = the previous voice's values were kept (and saved as the target voice's config) */
         val loaded: Boolean,
     )
 
     /**
-     * 从 [from]（当前全局值 [cur] 属于它；null = 没有 / 已被删除，不存回）切到 [to]：
-     * 先把 cur 存回 from；to 有配置就加载，否则复制 cur 存为 to 的配置。
+     * Switch from [from] (to which the current global values [cur] belong; null = none / already deleted, not saved back) to [to]:
+     * first save cur back to from; if to has a config load it, otherwise copy cur and save it as to's config.
      */
     fun switch(store: Map<String, VoiceTune>, from: String?, cur: VoiceTune, to: String): Switch {
         val s = LinkedHashMap(store)
@@ -123,13 +127,13 @@ object VoiceCfg {
         return if (b != null) Switch(s, b, true) else { s[to] = cur; Switch(s, cur, false) }
     }
 
-    /** 恢复默认后的当前音色参数：共振峰+算法、检索、保护、响度、相位锁定、音高算法回出厂值；音高与增益不动 */
+    /** Current voice parameters after reset to defaults: formant + algorithm, retrieval, protection, loudness, phase lock and pitch algorithm go back to factory values; pitch and gain are untouched */
     fun reset(cur: VoiceTune): VoiceTune = FACTORY.copy(semis = cur.semis, gain = cur.gain)
 
     /**
-     * 高级页「恢复默认」：当前音色 [voice] 的参数按 [reset] 回出厂值并存回它，其他音色不动；
-     * [clearAll] = 同时清除所有音色的单独配置：清空后当前音色立即以同样的恢复默认值（[reset]，音高与增益不动）重新建立单独配置，
-     * 「已配置」标签只留当前音色；没有当前音色（[voice] = null）时全部清空。返回 (新配置表, 要写回全局的值)
+     * Advanced page "Reset to defaults": the current voice [voice]'s parameters go back to factory values per [reset] and are saved back to it; other voices are untouched;
+     * [clearAll] = also clear every voice's own config: after clearing, the current voice immediately re-creates its own config with the same reset values ([reset], pitch and gain untouched),
+     * so the "configured" label remains only on the current voice; with no current voice ([voice] = null) everything is cleared. Returns (new config table, values to write back to the globals)
      */
     fun resetStore(store: Map<String, VoiceTune>, voice: String?, cur: VoiceTune, clearAll: Boolean): Pair<Map<String, VoiceTune>, VoiceTune> {
         val t = reset(cur)
@@ -139,40 +143,40 @@ object VoiceCfg {
         return s to t
     }
 
-    // ---------------------------------------------------------------- 总开关（关时一律不读写每音色配置）
-    /** 切换音色：关 → null（全局值不动、配置表不读不写、不提示）；开 → 同 [switch] */
+    // ---------------------------------------------------------------- Master switch (when off, per-voice configs are never read or written)
+    /** Switch voice: off → null (globals untouched, config table neither read nor written, no prompt); on → same as [switch] */
     fun switchIf(enabled: Boolean, store: Map<String, VoiceTune>, from: String?, cur: VoiceTune, to: String): Switch? =
         if (enabled) switch(store, from, cur, to) else null
 
-    /** 改了某项音色参数后要同步写回的音色（null = 不写）：关 → 不写；开 → 当前音色已有配置才写 */
+    /** The voice to write back to after a voice parameter changes (null = don't write): off → don't write; on → write only if the current voice already has a config */
     fun touchTarget(enabled: Boolean, active: String?, has: (String) -> Boolean): String? =
         if (enabled && active != null && has(active)) active else null
 
-    /** 导出时附带的配置：关 → 不附带 */
+    /** Config attached on export: off → not attached */
     fun exportCfg(enabled: Boolean, cfg: VoiceTune?): VoiceTune? = if (enabled) cfg else null
 
-    /** 导入包的配置要不要立即套到全局（导入的是正在用的音色）：关 → 不套，只存 */
+    /** Whether an imported package's config is applied to the globals immediately (when the imported voice is the one in use): off → not applied, only stored */
     fun importApplies(enabled: Boolean, vid: String, active: String?): Boolean = enabled && vid == active
 
-    /** 恢复默认：关 → 只把全局音色参数按 [reset] 回出厂值，配置表原样（不清除、不存回）；开 → 同 [resetStore] */
+    /** Reset to defaults: off → only the global voice parameters go back to factory values per [reset], the config table stays as is (not cleared, not saved back); on → same as [resetStore] */
     fun resetIf(enabled: Boolean, store: Map<String, VoiceTune>, voice: String?, cur: VoiceTune, clearAll: Boolean): Pair<Map<String, VoiceTune>, VoiceTune> =
         if (enabled) resetStore(store, voice, cur, clearAll) else store to reset(cur)
 
-    /** 打开总开关后要做的事 */
+    /** What to do after the master switch is turned on */
     class Enable(
-        /** 打开后的配置表（当前音色没有配置时补上一份 = 当前全局值） */
+        /** Config table after turning on (if the current voice has no config, one is added = the current global values) */
         val store: Map<String, VoiceTune>,
-        /** 要写回全局的值；null = 全局不变（当前音色没有配置，以当前全局值为准） */
+        /** Values to write back to the globals; null = globals unchanged (the current voice has no config, so the current global values prevail) */
         val apply: VoiceTune?,
-        /** 新的 vcfg_active（全局值属于哪个音色）；null = 没有当前音色 */
+        /** New vcfg_active (which voice the global values belong to); null = no current voice */
         val active: String?,
-        /** true = 加载了当前音色已存的配置 */
+        /** true = the current voice's stored config was loaded */
         val loaded: Boolean,
     )
 
     /**
-     * 打开总开关：当前音色 [voice] 有配置 → 加载它；没有 → 以当前全局值 [cur] 为准并存为它的配置。
-     * 关着期间全局值不属于任何音色，所以这里不会把 cur 存回别的音色
+     * Turn on the master switch: if the current voice [voice] has a config → load it; otherwise take the current global values [cur] and store them as its config.
+     * While it was off the global values belonged to no voice, so cur is not saved back to another voice here
      */
     fun enable(store: Map<String, VoiceTune>, voice: String?, cur: VoiceTune): Enable {
         if (voice == null) return Enable(store, null, null, false)
@@ -180,11 +184,11 @@ object VoiceCfg {
         return if (b != null) Enable(store, b, voice, true) else Enable(store + (voice to cur), null, voice, false)
     }
 
-    /** 删除音色时去掉它的配置 */
+    /** Remove a voice's config when the voice is deleted */
     fun remove(store: Map<String, VoiceTune>, voice: String): Map<String, VoiceTune> = store - voice
 
-    /** 导入包带配置时：本机没有该音色配置 → 直接存；有且不同 → 需要问用户覆盖还是保留；相同 → 不用问 */
-    /** KEEP = 总开关关着、本机已有不同配置：保留本机，不问 */
+    /** When an imported package carries a config: the device has none for that voice → store directly; it has a different one → ask the user to overwrite or keep; identical → no need to ask */
+    /** KEEP = master switch off and the device already has a different config: keep the local one, no asking */
     enum class Import { SAVE, ASK, SAME, KEEP }
     fun importAction(local: VoiceTune?, incoming: VoiceTune, enabled: Boolean = true): Import = when {
         local == null -> Import.SAVE
@@ -193,7 +197,7 @@ object VoiceCfg {
         else -> Import.KEEP
     }
 
-    // ---------------------------------------------------------------- 工具
+    // ---------------------------------------------------------------- Utilities
     private fun num(f: Float): String = if (f.isNaN() || f.isInfinite()) "0" else f.toString()
     private fun str(s: String): String = buildString {
         append('"')
@@ -204,7 +208,7 @@ object VoiceCfg {
         append('"')
     }
 
-    /** 最小 JSON 解析（对象 → Map、数组 → List、数字 → Double、true/false/null、字符串）；只用来读配置与导出包说明文件 */
+    /** Minimal JSON parser (object → Map, array → List, number → Double, true/false/null, string); used only to read configs and the export package description file */
     internal object Json {
         fun parse(s: String): Any? { val p = P(s); p.ws(); val v = p.value(); p.ws(); require(p.i == s.length) { "trailing" }; return v }
         private class P(val s: String) {

@@ -1,29 +1,29 @@
-# MicMask 系统权限模块安装脚本（Magisk / KernelSU / APatch 管理器里刷入时执行）
+# MicMask system permission module install script (run when flashed in the Magisk / KernelSU / APatch manager)
 #
-# 2.0 起同一个模块（id 仍是 micmask_privapp，覆盖升级）还带「进程内供音」：Zygisk loader + 后端，
-# 共享通道 /dev/micmask 由 post-fs-data.sh 建，SELinux 规则见 sepolicy.rule。
+# Since 2.0 the same module (the id is still micmask_privapp, upgraded in place) also carries "in-process audio": the Zygisk loader + backend,
+# the shared channel /dev/micmask is created by post-fs-data.sh, and the SELinux rules are in sepolicy.rule.
 #
-# 做的事：把「当前已安装的 MicMask」的 APK 复制成 /product/priv-app/MicMask（系统特权应用），
-# 再由 etc/permissions 下的 privapp-permissions 授予 MODIFY_AUDIO_ROUTING、CAPTURE_AUDIO_OUTPUT。
-# 模块 zip 里不带 APK：始终复制手机上已装的那一份，保证签名一致（签名不一致开机时系统会清掉 App 数据）。
-# 目录结构参照 VirtuMic systemless-overlay-module（MIT，见仓库 NOTICE.md）。
+# What it does: copy the APK of the currently installed MicMask to /product/priv-app/MicMask (a privileged system app),
+# then grant MODIFY_AUDIO_ROUTING and CAPTURE_AUDIO_OUTPUT through the privapp-permissions under etc/permissions.
+# The module zip does not contain the APK: it always copies the one installed on the phone so the signatures match (on a signature mismatch the system wipes the App data at boot).
+# The directory layout follows the VirtuMic systemless-overlay-module (MIT, see NOTICE.md in the repo).
 
 PKG=com.taocrypt.micmask
 
-ui_print "- MicMask 系统权限模块"
+ui_print "- MicMask system permission module"
 
 if [ "$API" -lt 29 ]; then
-  abort "! 需要 Android 10 及以上（当前 API $API）"
+  abort "! Android 10 or above is required (current API $API)"
 fi
 
 APKS=$(pm path $PKG 2>/dev/null | sed 's/^package://')
 if [ -z "$APKS" ]; then
-  abort "! 没找到已安装的 MicMask：请先正常安装 App，再刷本模块"
+  abort "! Installed MicMask not found: install the App normally first, then flash this module"
 fi
 VER=$(dumpsys package $PKG 2>/dev/null | grep -m1 versionName | sed 's/.*versionName=//')
-ui_print "- 已安装 MicMask $VER"
+ui_print "- MicMask $VER is installed"
 
-# 有独立 /product 分区（或 /system/product）就放 product，否则放 system
+# If there is a separate /product partition (or /system/product), use product, otherwise use system
 if [ -d /product/priv-app ] || [ -d /system/product/priv-app ]; then
   PART=system/product
 else
@@ -40,10 +40,10 @@ for p in $APKS; do
   n=$(basename $p)
   [ "$n" = "base.apk" ] && n=MicMask.apk
   cp -f "$p" "$DIR/$n" || abort "! 复制 $p 失败"
-  ui_print "- 复制 $p → $PART/priv-app/MicMask/$n"
+  ui_print "- Copying $p → $PART/priv-app/MicMask/$n"
 done
 
-# 系统应用不会自动解压原生库：解到 lib/<arch>，仅在「卸载更新」回到这份系统副本时用得上
+# System apps do not extract native libraries automatically: extract them to lib/<arch>, which is only needed when "uninstall updates" falls back to this system copy
 X=$TMPDIR/micmask_lib; rm -rf $X; mkdir -p $X
 for apk in $DIR/*.apk; do unzip -o -q "$apk" 'lib/*' -d $X 2>/dev/null; done
 for pair in arm64-v8a:arm64 armeabi-v7a:arm x86_64:x86_64 x86:x86; do
@@ -52,10 +52,10 @@ for pair in arm64-v8a:arm64 armeabi-v7a:arm x86_64:x86_64 x86:x86; do
 done
 rm -rf $X
 
-# ---- privapp 白名单：按「已装 APK 实际申请的特权权限」生成（2.1.4 起）
-# 申请的权限（dumpsys package 的 requested permissions 段）∩ 系统里保护级别含 privileged 的权限（pm list permissions -f），
-# 再并上原静态 XML 的三项（系统没定义的权限会被忽略，多写无害）。任何一步取不到 → 保留 zip 里的静态 XML。
-# 以后 App 新增特权权限、或系统副本与 XML 不同步，都不会再出现 enforce 违规（ro.control_privapp_permissions=enforce 时会卡开机）。
+# ---- privapp whitelist: generated from "the privileged permissions the installed APK actually requests" (since 2.1.4)
+# requested permissions (the requested permissions section of dumpsys package) ∩ permissions in the system whose protection level includes privileged (pm list permissions -f),
+# then united with the three entries of the original static XML (permissions the system does not define are ignored, so extra ones are harmless). If any step yields nothing -> keep the static XML from the zip.
+# This way, when the App later adds a privileged permission, or the system copy gets out of sync with the XML, there is no enforce violation any more (with ro.control_privapp_permissions=enforce it would hang the boot).
 PXML=$(ls $MODPATH/$PART/etc/permissions/privapp-permissions-com.taocrypt.micmask.xml 2>/dev/null)
 [ -n "$PXML" ] || PXML=$(ls $MODPATH/system/etc/permissions/privapp-permissions-com.taocrypt.micmask.xml 2>/dev/null)
 STATIC_PERMS="android.permission.MODIFY_AUDIO_ROUTING
@@ -83,36 +83,36 @@ if [ -n "$PXML" ] && [ -n "$GEN" ]; then
     echo "$ALL" | sed 's|.*|        <permission name="&"/>|'
     echo '    </privapp-permissions>'
     echo '</permissions>'; } > $PXML.gen && mv -f $PXML.gen $PXML
-  ui_print "- privapp 白名单：按已装 App 申请的特权权限生成，共 $(echo "$ALL" | grep -c .) 项"
+  ui_print "- privapp whitelist: generated from the privileged permissions the installed App requests, $(echo "$ALL" | grep -c .) in total"
   echo "$GEN" | sed 's/^/-   /' | while read -r l; do ui_print "$l"; done
 else
-  ui_print "- privapp 白名单：没取到已装 App 的特权权限，使用内置的静态清单（3 项）"
+  ui_print "- privapp whitelist: could not get the privileged permissions of the installed App, using the built-in static list (3 entries)"
 fi
 ui_print "- ro.control_privapp_permissions=$(getprop ro.control_privapp_permissions)"
 
 set_perm_recursive $MODPATH/system 0 0 0755 0644
 
-# ---- 进程内供音（Zygisk）：只有 arm64 包里带 zygisk/arm64-v8a.so
+# ---- In-process audio (Zygisk): only the arm64 package contains zygisk/arm64-v8a.so
 if [ -f $MODPATH/zygisk/arm64-v8a.so ]; then
   if [ "$ARCH" != "arm64" ]; then
-    ui_print "- 当前 CPU 架构 $ARCH：进程内供音只支持 arm64，已移除 Zygisk 部分（系统权限模式不受影响）"
+    ui_print "- Current CPU architecture $ARCH: in-process audio only supports arm64, the Zygisk part has been removed (system permission mode is not affected)"
     rm -rf $MODPATH/zygisk $MODPATH/lib
   else
     set_perm_recursive $MODPATH/zygisk 0 0 0755 0644
     set_perm_recursive $MODPATH/lib 0 0 0755 0644
     for s in post-fs-data.sh service.sh uninstall.sh; do [ -f $MODPATH/$s ] && set_perm $MODPATH/$s 0 0 0755; done
     mkdir -p /data/adb/micmask
-    # 覆盖升级：保留旧模块目录里的白名单（新装默认空）
+    # Upgrade in place: keep the whitelist from the old module directory (empty by default on a fresh install)
     OLD=/data/adb/modules/micmask_privapp/targets.txt
     [ -f /data/adb/micmask/targets.txt ] || { [ -f $OLD ] && cp -f $OLD /data/adb/micmask/targets.txt; }
     [ -f /data/adb/micmask/targets.txt ] && cp -f /data/adb/micmask/targets.txt $MODPATH/targets.txt
-    ui_print "- 进程内供音（Zygisk）已包含：需要管理器开启 Zygisk（Magisk 的 Zygisk，或 KernelSU / APatch + Zygisk Next 等）"
-    ui_print "- 重启后在 MicMask「设置 → 运行模式」里开启「进程内供音（模块）」并选择目标应用"
-    ui_print "- 注意：进程内供音会把代码加载进所选应用，游戏的反作弊可能检测到，请自行斟酌"
+    ui_print "- In-process audio (Zygisk) is included: Zygisk must be enabled in the manager (Magisk's Zygisk, or KernelSU / APatch + Zygisk Next, etc.)"
+    ui_print "- After rebooting, turn on 'In-process audio (module)' in MicMask under 'Settings → Run mode' and choose the target apps"
+    ui_print "- Note: in-process audio loads code into the selected apps, and game anti-cheat may detect it; decide at your own discretion"
   fi
 fi
 
-# ---- 防卡开机自救与开机诊断（post-fs-data.sh / service.sh / diag-export.sh）：(重)刷 = 回到 normal，保留历史诊断
+# ---- Boot-stuck self-rescue and boot diagnostics (post-fs-data.sh / service.sh / diag-export.sh): (re)flashing = back to normal, historical diagnostics are kept
 mkdir -p /data/adb/micmask/diag
 chmod 0700 /data/adb/micmask /data/adb/micmask/diag
 WDN=$(sed -n 's/^watchdog_reboots=//p' /data/adb/micmask/diag/state 2>/dev/null)
@@ -128,9 +128,9 @@ for s in post-fs-data.sh service.sh uninstall.sh diag-export.sh; do [ -f $MODPAT
   echo "privapp_enforce=$(getprop ro.control_privapp_permissions)"
   echo "fp=$(getprop ro.build.fingerprint)"
 } > /data/adb/micmask/diag/install.txt 2>/dev/null
-ui_print "- 防卡开机：开机没完成（持续 ≥45 秒，或系统进程反复重启）时，下次开机自动关闭本模块的系统权限与进程内供音；"
-ui_print "  再失败一次则整体停用本模块。MicMask App 会提示并可逐项恢复"
+ui_print "- Boot-stuck protection: when a boot does not complete (lasts ≥45 seconds, or system processes keep restarting), the next boot automatically turns off this module's system permission and in-process audio;"
+ui_print "  if it fails once more, the whole module is disabled. The MicMask App will notify you and lets you restore items one by one"
 
-ui_print "- 完成。请重启手机，然后打开 MicMask →「设置 → 运行模式」查看「系统权限模式」"
-ui_print "- 若重启后没有出现，再重启一次（个别系统第二次开机才把权限给到已安装的 App）"
-ui_print "- 以后 App 正常覆盖更新即可，权限会保留；卸载 App 前请先移除本模块"
+ui_print "- Done. Reboot the phone, then open MicMask → 'Settings → Run mode' and check 'System permission mode'"
+ui_print "- If it does not show up after the reboot, reboot once more (on some systems the permissions are only given to the installed App on the second boot)"
+ui_print "- From now on just update the App normally and the permissions are kept; remove this module before uninstalling the App"

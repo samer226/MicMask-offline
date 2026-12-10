@@ -1,4 +1,4 @@
-// MicMask —— 根构建脚本
+// MicMask -- root build script
 // AGP 9.5.0 + Kotlin 2.4.21
 plugins {
     id("com.android.application") version "9.5.0" apply false

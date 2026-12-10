@@ -17,7 +17,7 @@ class LatencyAdvisorTest {
         assertEquals(ChipTier.SD8G3_PLUS, ChipRule.classify(null, "SM8750", null, null))
         assertEquals(ChipTier.SD8G3_PLUS, ChipRule.classify(null, "SM8850", null, null))
         assertEquals(ChipTier.SD8G3_PLUS, ChipRule.classify(null, "SM8735", null, null))
-        assertEquals(ChipTier.SD8G3_PLUS, ChipRule.classify(null, null, "qcom", "sun"))     // API<31 只有代号
+        assertEquals(ChipTier.SD8G3_PLUS, ChipRule.classify(null, null, "qcom", "sun"))     // API<31 has only the code name
         assertEquals(ChipTier.SNAPDRAGON_LOWER, ChipRule.classify(null, "SM8550", null, null)) // 8 Gen 2
         assertEquals(ChipTier.SNAPDRAGON_LOWER, ChipRule.classify(null, "SM8635", null, null)) // 8s Gen 3
         assertEquals(ChipTier.SNAPDRAGON_LOWER, ChipRule.classify(null, "SM7675", null, null))
@@ -40,15 +40,15 @@ class LatencyAdvisorTest {
         val r = LatencyAdvisor.evaluate(live(0.49f))
         assertEquals(LatVerdict.BUFFER_BOUND, r.verdict)
         assertEquals(LatTip.FASTER_TIER, r.tips.first())
-        assertEquals(3, r.fasterTier)                       // 标准 → 高级 0.25s
-        assertFalse(LatTip.CHIP_UPGRADE in r.tips)          // 8 Gen 3 不建议换手机
+        assertEquals(3, r.fasterTier)                       // standard → advanced 0.25s
+        assertFalse(LatTip.CHIP_UPGRADE in r.tips)          // 8 Gen 3 is not advised to change phones
         assertFalse(LatTip.USE_LINK in r.tips)
     }
 
     @Test fun highRtfMeansComputeBoundAndNoFasterTier() {
         val r = LatencyAdvisor.evaluate(live(0.95f, soc = "SM8550"))
         assertEquals(LatVerdict.COMPUTE_BOUND, r.verdict)
-        assertEquals(LatTip.CHIP_UPGRADE, r.tips.first())   // 实时率接近 1：换手机置顶
+        assertEquals(LatTip.CHIP_UPGRADE, r.tips.first())   // real-time rate close to 1: changing phones goes on top
         assertFalse(LatTip.FASTER_TIER in r.tips)
         assertTrue(LatTip.USE_LINK in r.tips)
         assertTrue(LatTip.LIGHT_VOICE in r.tips)
@@ -113,13 +113,13 @@ class LatencyAdvisorTest {
         st.add(0, true, 600, 0.5f, 0, 0)
         st.add(300, true, 700, 0.5f, 0, 0)
         st.add(600, false, 1000, 0.9f, 2, 1)
-        st.add(900, false, 1000, -1f, 3, 1)        // 等待说话：只记增量
+        st.add(900, false, 1000, -1f, 3, 1)        // waiting for speech: record only the increment
         val fg = st.phase(true)!!; val bg = st.phase(false)!!
         assertEquals(2, fg.samples); assertEquals(650, fg.latencyMs)
         assertEquals(1, bg.samples); assertEquals(3, bg.drops); assertEquals(1, bg.under)
         assertEquals(3, st.recentDrops(1000))
         assertEquals(0, st.recentDrops(1000 + LatencyRules.RECENT_WINDOW_MS + 1000))
-        st.add(40_000, false, 1000, 0.9f, 1, 1)   // 计数器回绕
+        st.add(40_000, false, 1000, 0.9f, 1, 1)   // counter wrap-around
         assertEquals(4, st.phase(false)!!.drops)
         st.reset(); assertNull(st.phase(false))
     }

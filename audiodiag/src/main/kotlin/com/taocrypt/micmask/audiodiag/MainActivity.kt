@@ -27,19 +27,19 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * MicMask 音频注入诊断：
- *  1. App 进程（前台 Activity）建一条普通 USAGE_MEDIA AudioTrack 作对照；
- *  2. 通过 Shizuku 以 shell 身份起 app_process 跑 [ShellDiag]，批量测注入轨道的各种组合；
- *  3. 可选：临时关闭 Android 17 音频加固后再测一遍，测完无论成败都恢复 enable；
- *  4. 报告可复制、分享 txt、保存到 Download/MicMask/；报告最前面是「能用的组合」摘要。
+ * MicMask audio injection diagnostics:
+ *  1. The app process (foreground Activity) builds an ordinary USAGE_MEDIA AudioTrack as a baseline;
+ *  2. Via Shizuku, starts app_process with shell identity to run [ShellDiag], batch-testing the various combinations of injection track;
+ *  3. Optional: temporarily disable Android 17 audio hardening and test again; whether it succeeds or not, enable is restored afterwards;
+ *  4. The report can be copied, shared as txt, or saved to Download/MicMask/; the very top of the report is a summary of the "working combinations".
  */
 class MainActivity : Activity() {
     private lateinit var log: TextView
     private lateinit var scroll: ScrollView
     private lateinit var hardenBox: CheckBox
     private val sb = StringBuilder()
-    private val results = ArrayList<Triple<String, String, String>>() // 轮次, 编号, 状态|说明
-    private val descs = LinkedHashMap<String, String>() // 编号 → 分组｜说明
+    private val results = ArrayList<Triple<String, String, String>>() // round, id, status|description
+    private val descs = LinkedHashMap<String, String>() // id → group｜description
     @Volatile private var summary = ""
     @Volatile private var busy = false
     private var savedUri: Uri? = null
@@ -69,8 +69,8 @@ class MainActivity : Activity() {
         scroll = ScrollView(this).apply { addView(log) }
         root.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
         setContentView(root)
-        out("点「开始诊断」。")
-        // 上次诊断中途被杀、加固没恢复：这次进来先补恢复
+        out("Tap 'Start diagnosis'.")
+        // The last diagnosis was killed midway and hardening was not restored: restore it first on entry
         if (prefs.getBoolean("hardeningPending", false)) Thread { restorePending() }.start()
     }
 
@@ -84,15 +84,15 @@ class MainActivity : Activity() {
 
     private fun shizukuOk(): Boolean {
         val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        if (!running) { toast("Shizuku 没有运行"); out("Shizuku 没有运行：请先在 Shizuku App 里启动服务。"); return false }
+        if (!running) { toast("Shizuku 没有运行"); out("Shizuku is not running: start the service in the Shizuku app first."); return false }
         val granted = runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
         if (!granted) {
-            out("正在申请 Shizuku 授权，允许后再点一次「开始诊断」。")
+            out("Requesting Shizuku permission; tap 'Start diagnosis' again once granted.")
             runCatching {
                 Shizuku.addRequestPermissionResultListener(object : Shizuku.OnRequestPermissionResultListener {
                     override fun onRequestPermissionResult(requestCode: Int, grantResult: Int) {
                         Shizuku.removeRequestPermissionResultListener(this)
-                        out(if (grantResult == PackageManager.PERMISSION_GRANTED) "Shizuku 已授权，可以开始诊断。" else "Shizuku 授权被拒绝。")
+                        out(if (grantResult == PackageManager.PERMISSION_GRANTED) "Shizuku permission granted, you can start the diagnosis." else "Shizuku permission denied.")
                     }
                 })
                 Shizuku.requestPermission(17)
@@ -101,7 +101,7 @@ class MainActivity : Activity() {
         return granted
     }
 
-    /** 以 shell 身份跑命令（newProcess 在 Shizuku API 13 是私有的，反射调用），逐行回调，返回退出码 */
+    /** Run a command as shell identity (newProcess is private in Shizuku API 13, called via reflection), callback per line, returns the exit code */
     private fun sh(cmd: String, timeoutMs: Long = 30_000, line: (String) -> Unit): Int {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
@@ -113,7 +113,7 @@ class MainActivity : Activity() {
     }
     private fun shText(cmd: String): String = StringBuilder().also { b -> runCatching { sh(cmd) { b.append(it).append('\n') } }.onFailure { b.append("（失败：$it）") } }.toString().trimEnd()
 
-    // ------------------------------------------------------------------ 流程
+    // ------------------------------------------------------------------ flow
 
     private fun start() {
         if (busy) { toast("还在跑，稍等"); return }
@@ -124,10 +124,10 @@ class MainActivity : Activity() {
         synchronized(results) { results.clear(); descs.clear() }
         summary = ""
         Thread {
-            try { runDiag(harden) } catch (t: Throwable) { out("诊断异常：${android.util.Log.getStackTraceString(t)}") }
+            try { runDiag(harden) } catch (t: Throwable) { out("diagnosis error: ${android.util.Log.getStackTraceString(t)}") }
             finally {
                 summary = runCatching { buildSummary() }.getOrElse { "（生成摘要失败：$it）\n" }
-                out("\n诊断结束。可以「复制」「分享 txt」或「保存到 Download」。")
+                out("\nDiagnosis finished. You can 'Copy', 'Share txt' or 'Save to Download'.")
                 runOnUiThread { log.text = report(); scroll.post { scroll.fullScroll(ScrollView.FOCUS_UP) } }
                 busy = false
                 toast("诊断结束")
@@ -136,55 +136,55 @@ class MainActivity : Activity() {
     }
 
     private fun runDiag(harden: Boolean) {
-        out("MicMask 音频注入诊断报告（audiodiag ${packageManager.getPackageInfo(packageName, 0).versionName}）")
+        out("MicMask audio injection diagnostic report (audiodiag ${packageManager.getPackageInfo(packageName, 0).versionName})")
         out("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())}")
         out("")
-        out("== 设备 ==")
-        out("型号：${Build.MANUFACTURER} ${Build.MODEL}（品牌 ${Build.BRAND}，设备 ${Build.DEVICE}，产品 ${Build.PRODUCT}）")
-        out("SoC：" + (if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else "（API<31）") + "；硬件 ${Build.HARDWARE}；board ${Build.BOARD}")
-        out("Android：${Build.VERSION.RELEASE}（SDK ${Build.VERSION.SDK_INT}，安全补丁 ${Build.VERSION.SECURITY_PATCH}）")
-        out("ro.build.fingerprint：${Build.FINGERPRINT}")
-        out("ro.build.display.id：${Build.DISPLAY}")
+        out("== Device ==")
+        out("Model: ${Build.MANUFACTURER} ${Build.MODEL} (brand ${Build.BRAND}, device ${Build.DEVICE}, product ${Build.PRODUCT})")
+        out("SoC: " + (if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else "（API<31）") + "; hardware ${Build.HARDWARE}; board ${Build.BOARD}")
+        out("Android: ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT}, security patch ${Build.VERSION.SECURITY_PATCH})")
+        out("ro.build.fingerprint: ${Build.FINGERPRINT}")
+        out("ro.build.display.id: ${Build.DISPLAY}")
         out("")
         out("== Shizuku ==")
-        out("运行：${runCatching { Shizuku.pingBinder() }.getOrElse { "异常 $it" }}")
-        out("服务版本：${runCatching { Shizuku.getVersion() }.getOrElse { "取不到 $it" }}；补丁版本：${runCatching { Shizuku.getServerPatchVersion() }.getOrElse { "取不到" }}")
-        out("服务 uid：${runCatching { Shizuku.getUid() }.getOrElse { "取不到 $it" }}（2000=shell，0=root）")
-        out("本 App 已授权：${runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrElse { false }}")
-        out("SELinux 上下文：${runCatching { Shizuku.getSELinuxContext() }.getOrElse { "取不到" }}")
+        out("Running: ${runCatching { Shizuku.pingBinder() }.getOrElse { "error $it" }}")
+        out("Service version: ${runCatching { Shizuku.getVersion() }.getOrElse { "unavailable $it" }}; patch version: ${runCatching { Shizuku.getServerPatchVersion() }.getOrElse { "unavailable" }}")
+        out("Service uid: ${runCatching { Shizuku.getUid() }.getOrElse { "unavailable $it" }} (2000=shell, 0=root)")
+        out("This app authorized: ${runCatching { Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrElse { false }}")
+        out("SELinux context: ${runCatching { Shizuku.getSELinuxContext() }.getOrElse { "unavailable" }}")
         out("")
-        out("== 权限检查（shell 侧，dumpsys package com.android.shell）==")
+        out("== Permission check (shell side, dumpsys package com.android.shell) ==")
         out(shText("dumpsys package com.android.shell | grep -E 'MODIFY_AUDIO_ROUTING|CAPTURE_AUDIO_OUTPUT|RECORD_AUDIO|MODIFY_AUDIO_SETTINGS' | sed 's/^ *//' | sort -u | head -n 20").ifEmpty { "（无匹配）" })
-        out("（shell 进程内的 checkPermission 结果见下方 shell 环境段）")
+        out("(checkPermission results inside the shell process are in the shell environment section below)")
         out("")
 
         val wxUid = runCatching { packageManager.getApplicationInfo("com.tencent.mm", 0).uid }.getOrNull()
         val targetUid = wxUid ?: applicationInfo.uid
-        out("目标 uid：$targetUid（${if (wxUid != null) "com.tencent.mm" else "没找到微信，用本 App 自身 uid"}）")
+        out("Target uid: $targetUid (${if (wxUid != null) "com.tencent.mm" else "没找到微信，用本 App 自身 uid"})")
         out("")
 
-        // App 进程对照
-        out("### [APP-MEDIA] 对照：App 进程（前台 Activity）普通 USAGE_MEDIA AudioTrack")
+        // app process baseline
+        out("### [APP-MEDIA] Baseline: ordinary USAGE_MEDIA AudioTrack in the app process (foreground Activity)")
         val app = appMediaTrack()
         out("  $app")
         record("常规", "APP-MEDIA|$app")
         out("")
 
-        // 第一轮：常规
+        // round 1: normal
         runShell(targetUid, "常规")
 
         if (harden) {
             out("")
-            out("================ 临时关闭音频加固后再测一遍 ================")
-            out("关闭前状态（dumpsys audio | grep -i harden）：")
+            out("================ Test again with audio hardening temporarily disabled ================")
+            out("State before disabling (dumpsys audio | grep -i harden):")
             out(shText("dumpsys audio | grep -i -E 'harden' | head -n 30").ifEmpty { "（无匹配）" })
             prefs.edit().putBoolean("hardeningPending", true).commit()
             try {
                 var rc = -1
                 val o = StringBuilder()
                 runCatching { rc = sh("cmd audio set-enable-hardening disable") { o.append(it).append('\n') } }.onFailure { o.append("异常：$it") }
-                out("执行 cmd audio set-enable-hardening disable → rc=$rc ${o.toString().trim()}")
-                out("关闭后状态：")
+                out("Ran cmd audio set-enable-hardening disable → rc=$rc ${o.toString().trim()}")
+                out("State after disabling:")
                 out(shText("dumpsys audio | grep -i -E 'harden' | head -n 30").ifEmpty { "（无匹配）" })
                 runShell(targetUid, "关加固")
             } finally {
@@ -192,19 +192,19 @@ class MainActivity : Activity() {
             }
         }
 
-        // 汇总
+        // summary
         out("")
-        out("================ 汇总 ================")
+        out("================ Summary ================")
         synchronized(results) {
             for ((round, id, r) in results) out("[$round] $id → ${r.lineSequence().first().take(200)}")
             val ok = results.count { it.third.startsWith("OK") }
             val part = results.count { it.third.startsWith("PART") }
-            out("共 ${results.size} 项，成功 $ok，初始化成功但写入异常 $part，失败/超时 ${results.size - ok - part}")
+            out("Total ${results.size} items, succeeded $ok, initialized but write abnormal $part, failed/timed out ${results.size - ok - part}")
         }
     }
 
     private fun record(round: String, raw: String) {
-        // raw = 编号|状态|说明
+        // raw = id|status|description
         val p = raw.split('|', limit = 3)
         synchronized(results) { results.add(Triple(round, p.getOrElse(0) { "?" }, p.drop(1).joinToString("｜"))) }
     }
@@ -223,9 +223,9 @@ class MainActivity : Activity() {
                 }
                 if (l.contains("结束 ==")) sawEnd = true
             }
-        }.getOrElse { out("拉起 shell 进程失败：${android.util.Log.getStackTraceString(it)}"); -1 }
+        }.getOrElse { out("failed to start the shell process: ${android.util.Log.getStackTraceString(it)}"); -1 }
         if (rc != 0 || !sawEnd) {
-            out("shell 进程退出码 $rc（${if (sawEnd) "正常结束" else "没有正常结束"}）")
+            out("shell process exit code $rc (${if (sawEnd) "ended normally" else "did not end normally"})")
             if (!sawEnd) record(round, "SHELL-EXIT|FAIL|shell 诊断进程异常退出 rc=$rc")
         }
     }
@@ -234,19 +234,19 @@ class MainActivity : Activity() {
         var rc = -1
         val o = StringBuilder()
         runCatching { rc = sh("cmd audio set-enable-hardening enable") { o.append(it).append('\n') } }.onFailure { o.append("异常：$it") }
-        out("恢复：执行 cmd audio set-enable-hardening enable → rc=$rc ${o.toString().trim()}")
-        out("恢复后状态：")
+        out("Restore: ran cmd audio set-enable-hardening enable → rc=$rc ${o.toString().trim()}")
+        out("State after restore:")
         out(shText("dumpsys audio | grep -i -E 'harden' | head -n 30").ifEmpty { "（无匹配）" })
         if (rc == 0) prefs.edit().putBoolean("hardeningPending", false).commit()
-        else out("⚠️ 恢复命令没有返回 0。下次打开本 App 会自动再试；也可以手动在 shell 执行：cmd audio set-enable-hardening enable")
+        else out("⚠️ The restore command did not return 0. The next time this app is opened it will retry automatically; you can also run manually in a shell: cmd audio set-enable-hardening enable")
     }
 
     private fun restorePending() {
         if (!runCatching { Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)) {
-            out("⚠️ 上次诊断临时关闭了音频加固但没来得及恢复。请启动 Shizuku 并授权后重开本 App，会自动恢复。")
+            out("⚠️ The last diagnosis temporarily disabled audio hardening but did not get to restore it. Start Shizuku and grant permission, then reopen this app; it will restore automatically.")
             return
         }
-        out("上次诊断临时关闭的音频加固没有恢复，现在补恢复：")
+        out("The audio hardening temporarily disabled by the last diagnosis was not restored; restoring now:")
         restoreHardening()
     }
 
@@ -268,11 +268,11 @@ class MainActivity : Activity() {
         } finally { runCatching { t?.stop() }; runCatching { t?.release() } }
     }
 
-    // ------------------------------------------------------------------ 导出
+    // ------------------------------------------------------------------ export
 
     private fun report(): String = if (summary.isEmpty()) sb.toString() else summary + "\n" + sb.toString()
 
-    /** 报告最前面的摘要：能用的组合（注入轨道初始化成功且写入正常）、部分成功、usage 对照、各轮统计 */
+    /** Summary at the very top of the report: working combinations (injection track initialized OK and writes fine), partial successes, usage comparison, per-round stats */
     private fun buildSummary(): String {
         val b = StringBuilder()
         val rs = synchronized(results) { ArrayList(results) }
@@ -290,7 +290,7 @@ class MainActivity : Activity() {
         }
         b.append("\n-- usage 对照（只建 AudioAttributes）--\n")
         rs.filter { it.second.startsWith("ATTR-") }.forEach { b.append("  [${it.first}] ${it.second}（${if (it.second == "ATTR-SYS") "反射 setSystemUsage" else "公开 setUsage"}）→ ${it.third.lineSequence().first().take(200)}\n") }
-        // 手建项按 usage 分开统计
+        // hand-built items counted separately by usage
         for ((tok, name) in listOf("-SYS-" to "setSystemUsage", "-USG-" to "setUsage")) {
             val m = rs.filter { it.second.startsWith("MAN-") && it.second.contains(tok) }
             if (m.isNotEmpty()) b.append("  手建项用 $name：${m.size} 项，成功 ${m.count { it.third.startsWith("OK") }}，部分 ${m.count { it.third.startsWith("PART") }}\n")
@@ -313,7 +313,7 @@ class MainActivity : Activity() {
         toast("已复制")
     }
 
-    /** 写到 Download/MicMask/（MediaStore，无需存储权限），返回 content:// uri */
+    /** Write to Download/MicMask/ (MediaStore, no storage permission needed), returns a content:// uri */
     private fun save(): Uri? = runCatching {
         if (busy) { toast("诊断还没结束"); return null }
         val name = "MicMask-audiodiag-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"

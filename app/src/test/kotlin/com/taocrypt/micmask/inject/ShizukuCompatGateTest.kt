@@ -16,7 +16,7 @@ class ShizukuCompatGateTest {
     private val fp = "vivo/PD2196/PD2196:15/AP3A.240905.015.A2_V000L1/compiler11211523:user/release-keys"
     private fun k(mode: String = "shizuku", ver: Int = 181, dev: String = fp, stamp: String = "none") = ShizukuCompatGate.key(dev, mode, ver, stamp)
 
-    // vivo V2196A Android 15 alpha.31 实测日志摘录（callfail-2143）
+    // vivo V2196A Android 15 alpha.31 excerpt of a real-device log (callfail-2143)
     private val stdioTail = """
 android.os.BadParcelableException: ClassNotFoundException when unmarshalling: moe.shizuku.api.BinderContainer
 	at android.os.Parcel.readParcelableCreatorInternal(Parcel.java:5230)
@@ -25,12 +25,12 @@ android.os.BadParcelableException: ClassNotFoundException when unmarshalling: mo
 	at com.adblanhe.cjd.shizukucompat.server.UserServiceStarter.main(r8-map-id-a742374d7f92a3c6fb80fe93b3bb4f2cc735640205cfdda6ffa1a40ac9017a6b:49)
 Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
 """.trimIndent()
-    // pid 未知（死在 TX_GUARD 之前）时只按关键词抓到的 logcat
+    // logcat grabbed by keyword only, when the pid is unknown (died before TX_GUARD)
     private val logcatNoPid = """
 12-03 21:30:59.310 15845 15845 D AndroidRuntime: Calling main entry com.adblanhe.cjd.shizukucompat.server.UserServiceStarter
 12-03 21:30:59.518 15845 15845 I AndroidRuntime: VM exiting with result code 1.
 """.trimIndent()
-    // 只有 ClassNotFoundException 一行（没有 shizukucompat 字样，比如别的兼容版改了包名）
+    // only the ClassNotFoundException line (no "shizukucompat" in it, e.g. another compat build renamed the package)
     private val cnfOnly = "12-03 21:29:30.231 14493 14493 E Parcel  : java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer"
 
     @Test
@@ -41,7 +41,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
         assertTrue(ShizukuCompatGate.isCompatDeath("x ShizukuCompat y"))
         assertFalse(ShizukuCompatGate.isCompatDeath(null))
         assertFalse(ShizukuCompatGate.isCompatDeath(""))
-        // 官方 Shizuku 的正常日志、其他死法不误判
+        // normal logs of official Shizuku and other ways of dying are not misjudged
         assertFalse(ShizukuCompatGate.isCompatDeath("12-03 21:29:32.552 17920 29805 I UserServiceManager: New service record 10304:com.taocrypt.micmask:com.taocrypt.micmask.inject.InjectorService"))
         assertFalse(ShizukuCompatGate.isCompatDeath("lowmemorykiller: Kill 'com.taocrypt.micmask:injector' (14493)"))
         assertFalse(ShizukuCompatGate.isCompatDeath("java.lang.ClassNotFoundException: com.example.Foo\nmoe.shizuku.api.BinderContainer received"))
@@ -54,7 +54,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
         assertEquals("priv", ShizukuCompatGate.mode(priv = true, root = false))
         assertTrue(ShizukuCompatGate.gated("shizuku"))
         assertFalse(ShizukuCompatGate.gated("root") || ShizukuCompatGate.gated("priv"))
-        // ROOT / 系统权限模式下即使有特征也不记
+        // in ROOT / system-permission mode nothing is recorded even with the signature
         val s = Mem()
         assertEquals(ShizukuCompatGate.Check.NONE, ShizukuCompatGate.onCompatDeath(s, k("root")))
         assertEquals(ShizukuCompatGate.Check.NONE, ShizukuCompatGate.onCompatDeath(s, k("priv")))
@@ -67,7 +67,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
         assertEquals(ShizukuCompatGate.Check.NONE, ShizukuCompatGate.check(s, k()))
         assertEquals(ShizukuCompatGate.Check.SELF, ShizukuCompatGate.onCompatDeath(s, k()))
         assertEquals("self:" + k(), s.v)
-        // 再死一次（同一次启动里多个注入进程）不改记录
+        // dying again (several injection processes in the same launch) does not change the record
         val w = s.writes
         assertEquals(ShizukuCompatGate.Check.SELF, ShizukuCompatGate.onCompatDeath(s, k()))
         assertEquals(ShizukuCompatGate.Check.SELF, ShizukuCompatGate.check(s, k()))
@@ -77,17 +77,17 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
     @Test
     fun selfLaunchFailureBlocksAndStaysBlocked() {
         val s = Mem()
-        // 没进 SELF 阶段时自启失败不算（普通的快速自启回退）
+        // a self-start failure before entering the SELF stage does not count (an ordinary quick self-start fallback)
         assertFalse(ShizukuCompatGate.onSelfFailed(s, k()))
         assertNull(s.v)
         ShizukuCompatGate.onCompatDeath(s, k())
         assertTrue(ShizukuCompatGate.onSelfFailed(s, k()))
         assertEquals("block:" + k(), s.v)
-        // 13 次反复点开始：每次都直接拦，不改记录
+        // tapping start 13 times in a row: blocked directly each time, the record is unchanged
         val w = s.writes
         repeat(13) { assertEquals(ShizukuCompatGate.Check.BLOCKED, ShizukuCompatGate.check(s, k())) }
         assertEquals(w, s.writes)
-        // BLOCKED 后再死 / 再自启失败都不回退
+        // after BLOCKED, neither dying again nor a self-start failure falls back
         assertEquals(ShizukuCompatGate.Check.BLOCKED, ShizukuCompatGate.onCompatDeath(s, k()))
         assertFalse(ShizukuCompatGate.onSelfFailed(s, k()))
         assertEquals("block:" + k(), s.v)
@@ -103,7 +103,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
         ShizukuCompatGate.onSelfFailed(s, k())
         assertTrue(ShizukuCompatGate.onSelfOk(s, k()))
         assertEquals(ShizukuCompatGate.Check.SELF, ShizukuCompatGate.check(s, k()))
-        // 别的钥匙下迟到的 binder 不改记录（记录作废清除）
+        // a late binder under a different key does not change the record (the record is invalidated and cleared)
         ShizukuCompatGate.onSelfFailed(s, k())
         assertFalse(ShizukuCompatGate.onSelfOk(s, k(ver = 182)))
         assertNull(s.v)
@@ -124,7 +124,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
     fun keyHasManagerStampAndEscapesSeparator() {
         val key = ShizukuCompatGate.key("a|b", "shizuku", 181, "x|y")
         assertEquals("a_b|shizuku|181|x_y", key)
-        // 指纹里的冒号不影响阶段前缀解析
+        // a colon in the fingerprint does not affect stage-prefix parsing
         val s = Mem()
         ShizukuCompatGate.onCompatDeath(s, k())
         assertTrue(fp.contains(':'))
@@ -138,7 +138,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
         ShizukuCompatGate.clear(s)
         assertNull(s.v)
         assertEquals(ShizukuCompatGate.Check.NONE, ShizukuCompatGate.check(s, k()))
-        // 坏记录（旧格式 / 手改）→ 清除
+        // bad record (old format / hand-edited) → cleared
         s.v = k()
         assertEquals(ShizukuCompatGate.Check.CLEARED, ShizukuCompatGate.check(s, k()))
         assertNull(s.v)
@@ -149,7 +149,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
 
     @Test
     fun independentOfShellRouteGate() {
-        // 两个记忆各用各的 prefs 键，互不清除
+        // the two memories each use their own prefs key and do not clear each other
         assertFalse(ShizukuCompatGate.PREF == ShellRouteGate.PREF)
         assertFalse(ShizukuCompatGate.MANUAL_HEADING == ShellRouteGate.MANUAL_HEADING)
     }

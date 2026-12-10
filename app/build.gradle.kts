@@ -16,24 +16,24 @@ android {
         targetSdk = 34
         versionCode = 197
         versionName = "2.1.4-alpha.5"
-        // Beacon 后台（公告 / 推荐位 / 匿名统计 / 反馈）：CI 从 Secrets 注入，源码与本地构建为空 → SDK 关闭
-        fun env(k: String) = (System.getenv(k) ?: "").replace("\\", "").replace("\"", "")
-        buildConfigField("String", "BEACON_URL", "\"${env("BEACON_URL")}\"")
-        buildConfigField("String", "BEACON_APP_ID", "\"${env("BEACON_APP_ID")}\"")
-        buildConfigField("String", "BEACON_KEY", "\"${env("BEACON_KEY")}\"")
+        // Beacon backend (announcements / anonymous stats / feedback): always empty in this offline build → SDK stays off,
+        // even if CI provides secrets
+        buildConfigField("String", "BEACON_URL", "\"\"")
+        buildConfigField("String", "BEACON_APP_ID", "\"\"")
+        buildConfigField("String", "BEACON_KEY", "\"\"")
         ndk {
-            // 只出 arm64-v8a（ONNX Runtime 与原生声码器 libmicmask_vocoder.so）
+            // Produce arm64-v8a only (ONNX Runtime and the native vocoder libmicmask_vocoder.so)
             abiFilters += listOf("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
-                // libc++ 静态链进 libmicmask_vocoder.so，不额外带 libc++_shared.so
+                // libc++ is statically linked into libmicmask_vocoder.so, libc++_shared.so is not bundled separately
                 arguments += listOf("-DANDROID_STL=c++_static")
             }
         }
     }
 
-    // 原生 NEON fp16 声码器（app/src/main/cpp，内核移植自 nasuiyile/mobile-rvc，MIT）
+    // Native NEON fp16 vocoder (app/src/main/cpp, kernels ported from nasuiyile/mobile-rvc, MIT)
     ndkVersion = "28.2.13676358"
     externalNativeBuild {
         cmake {
@@ -41,7 +41,7 @@ android {
         }
     }
 
-    // 签名：读 -PsigningProps=xxx.properties（storeFile/storePassword/keyAlias/keyPassword）
+    // Signing: reads -PsigningProps=xxx.properties (storeFile/storePassword/keyAlias/keyPassword)
     val signingProps = (project.findProperty("signingProps") as String?)?.let { path ->
         Properties().apply { FileInputStream(path).use { load(it) } }
     }
@@ -62,7 +62,7 @@ android {
     }
 
     lint {
-        // CI 发版不因 lint 中断
+        // CI releases are not interrupted by lint
         checkReleaseBuilds = false
         abortOnError = false
     }
@@ -75,7 +75,7 @@ android {
 
     buildFeatures {
         compose = true
-        // 调试通路（AUTORUN 自动跑）依赖 BuildConfig.DEBUG
+        // The debug path (AUTORUN automatic run) depends on BuildConfig.DEBUG
         buildConfig = true
     }
 
@@ -85,25 +85,25 @@ android {
             excludes += "/META-INF/DEPENDENCIES"
         }
         jniLibs {
-            // 全量包体积已经很大，原生库保持压缩（解包到 lib 目录，不影响加载）
+            // The full package is already very large, so native libs stay compressed (unpacked into the lib directory, loading is unaffected)
             useLegacyPackaging = true
         }
     }
 
-    // 全量包：把 model_assets/{models,tts} 一起打进 APK，用户装完首次启动自动导入。
-    // -PbundleModels=true   → 全量包（约 950 MB，懒人一键）
-    // 不加参数              → 轻量包（约 63 MB，开发调试用，模型自己 adb push）
+    // Full package: bundle model_assets/{models,tts} into the APK so the app imports them automatically on first launch after install.
+    // -PbundleModels=true   → full package (about 950 MB, one-click for the lazy)
+    // no argument           → lite package (about 63 MB, for development and debugging; push models yourself with adb)
     val bundleModels = (project.findProperty("bundleModels") as String?)?.toBoolean() ?: false
     androidResources {
-        // 模型是已压缩过的二进制，再压一遍纯属浪费时间，还会让 openFd() 拿不到长度
+        // Models are already-compressed binaries; compressing again just wastes time and also stops openFd() from getting the length
         noCompress += listOf("onnx", "bin", "data", "refbin")
     }
     if (bundleModels) {
         sourceSets["main"].assets.srcDir("${rootProject.projectDir}/model_assets")
     }
-    // 远程连接（Tailscale，实验，第 5 轮）：插件的 Kotlin 加载器 + 与传音协议的适配层（plugins/tailscale/kotlin，与电脑版共用同一份源码）；
-    // 插件库本身（.so）在线下载、不打包进 APK
-    // AGP 内置 Kotlin 不编译 java 源目录里的 .kt：必须加到 kotlin 源目录（第 5 轮只在 bt 副本里把文件复制进 app/src 编译过，CI 才暴露）
+    // Remote connection (Tailscale, experimental, round 5): the plugin's Kotlin loader + the adapter layer to the Link protocol (plugins/tailscale/kotlin, sharing the same source with the PC version);
+    // the plugin library itself (.so) is downloaded online and not packaged into the APK
+    // AGP built-in Kotlin does not compile .kt in java source directories: it must be added to the kotlin source directory (in round 5 the files were only copied into app/src in the bt copy to compile, and CI exposed it)
     sourceSets["main"].kotlin.srcDir("${rootProject.projectDir}/plugins/tailscale/kotlin")
 }
 
@@ -126,31 +126,31 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
-    // 录音 / 合成两页要用到 Mic、Stop、GraphicEq 这些不在 icons-core 里的图标
+    // The recording / synthesis pages need icons such as Mic, Stop, GraphicEq that are not in icons-core
     implementation("androidx.compose.material:material-icons-extended")
 
-    // Shizuku：以 shell 身份跑「麦克风注入」服务（AudioPolicy MIX_ROLE_INJECTOR）
+    // Shizuku: run the "microphone injection" service with shell identity (AudioPolicy MIX_ROLE_INJECTOR)
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
 
-    // ONNX Runtime Android（带 QNN EP 的版本，只有 arm64-v8a）。
-    // 高通 QNN 运行库（com.qualcomm.qti:qnn-runtime）不随 App 分发：其许可不允许单独分发，且与 GPL 合并分发有冲突；
-    // 用户需要 NPU 时在 App 内同意许可后从官方 Maven 仓库按需下载（QnnPack.kt）。
+    // ONNX Runtime Android (the version with the QNN EP, arm64-v8a only).
+    // The Qualcomm QNN runtime (com.qualcomm.qti:qnn-runtime) is not distributed with the app: its license does not allow separate distribution and conflicts with GPL combined distribution;
+    // when the user needs the NPU, it is downloaded on demand from the official Maven repository after they accept the license in the app (QnnPack.kt).
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") { exclude(group = "com.qualcomm.qti") }
 
-    // 软件回声消除（WebRTC AEC3，可选功能默认关）：Kotlin/JNI 绑定，钉死非滚动版本。
-    // 注意 README 写的 cn.enaium.webrtc:webrtc-aec3-kmp 坐标不存在；AAR 带 4 个 ABI 的 .so，上面 abiFilters 只留 arm64-v8a，
-    // 发布的 .so 带调试段（约 12 MB），靠 CI 装了 NDK 时 AGP 的 strip 降到约 1.5 MB。许可见 NOTICE.md
+    // Software echo cancellation (WebRTC AEC3, optional feature, off by default): Kotlin/JNI binding, pinned to a non-rolling version.
+    // Note that the coordinate cn.enaium.webrtc:webrtc-aec3-kmp written in the README does not exist; the AAR carries .so for 4 ABIs, the abiFilters above keep only arm64-v8a,
+    // the published .so carries debug sections (about 12 MB), and with the NDK installed in CI the AGP strip brings it down to about 1.5 MB. See NOTICE.md for the license
     implementation("cn.enaium.webrtc.aec3:webrtc-aec3-kmp-android:1.0.3")
-    // 传音 MicMask 自有协议的 Opus 编解码：Concentus（libopus 纯 Java 移植，BSD-3-Clause），电脑版共用
+    // Opus codec for Link, MicMask's own protocol: Concentus (a pure Java port of libopus, BSD-3-Clause), shared with the PC version
     implementation("io.github.jaredmdobson:concentus:1.0.2")
 
-    // 声纹聚焦（Alkove Focus，可选功能默认关，Apache-2.0）：钉 0.5.0。AAR 带 arm64-v8a / x86_64 两个 .so，abiFilters 只留 arm64-v8a。
-    // 模型（.alk）不打包，运行时按 AlkoveStore 里钉的 revision 下载；升级 SDK 时同步更新 AlkoveStore.MODELS。许可见 NOTICE.md
+    // Voiceprint focus (Alkove Focus, optional feature, off by default, Apache-2.0): pinned to 0.5.0. The AAR carries two .so for arm64-v8a / x86_64, abiFilters keep only arm64-v8a.
+    // The model (.alk) is not bundled; at runtime it is downloaded by the revision pinned in AlkoveStore; when upgrading the SDK, update AlkoveStore.MODELS in sync. See NOTICE.md for the license
     implementation("ai.alkove:alkove:0.5.0")
 
-    // 传音二维码配对（Apache-2.0）：zxing core 生成 / 解码二维码；zxing-android-embedded 提供扫码界面（Camera1 预览，体积小，不引入 CameraX）。
-    // embedded 4.3.0 默认依赖 core 3.4.1，这里显式钉 3.5.3（同一 API，修复若干解码问题）。许可见 NOTICE.md
+    // Link QR-code pairing (Apache-2.0): zxing core generates / decodes QR codes; zxing-android-embedded provides the scan UI (Camera1 preview, small size, does not pull in CameraX).
+    // embedded 4.3.0 depends on core 3.4.1 by default; 3.5.3 is pinned explicitly here (same API, fixes several decoding problems). See NOTICE.md for the license
     implementation("com.google.zxing:core:3.5.3")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
 
@@ -158,18 +158,21 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
-// 使用教程：构建时把 docs/manual.md 复制成生成的 assets/manual.md（只有一份源文件，App 内置副本永远与仓库一致）
+// User manual: at build time docs/manual.md is copied to the generated assets/manual.md (only one source file, so the in-app copy always matches the repo)
 abstract class CopyManual : DefaultTask() {
     @get:InputFile abstract val src: RegularFileProperty
+    @get:InputFile abstract val srcEn: RegularFileProperty
     @get:OutputDirectory abstract val outDir: DirectoryProperty
     @TaskAction fun run() {
         val d = outDir.get().asFile
         d.mkdirs()
         src.get().asFile.copyTo(File(d, "manual.md"), overwrite = true)
+        srcEn.get().asFile.copyTo(File(d, "manual.en.md"), overwrite = true)
     }
 }
 val copyManual = tasks.register<CopyManual>("copyManual") {
     src.set(rootProject.layout.projectDirectory.file("docs/manual.md"))
+    srcEn.set(rootProject.layout.projectDirectory.file("docs/manual.en.md"))
 }
 androidComponents {
     onVariants { v -> v.sources.assets?.addGeneratedSourceDirectory(copyManual, CopyManual::outDir) }

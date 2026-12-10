@@ -12,15 +12,15 @@ import java.io.OutputStream
 import java.nio.FloatBuffer
 
 /**
- * HuBERT 上骁龙 NPU：基础模型 hubert_dyn8.onnx 是动态量化（DynamicQuantizeLinear + MatMulInteger），QNN 不支持。
- * 在本机把每条 MatMulInteger 链改写成 MatMul(x, DequantizeLinear(int8 权重, 按列 scale/zp))，
- * 权重仍是原来的 int8（文件大小不变，免额外下载），再按固定输入长度交给 QNN HTP fp16 生成上下文缓存。
- * 宿主验证：改写后与 fp32 原模型 cos 0.999（原 dyn8 为 0.989）。
+ * HuBERT on the Snapdragon NPU: the base model hubert_dyn8.onnx is dynamically quantized (DynamicQuantizeLinear + MatMulInteger), which QNN does not support.
+ * On the device, every MatMulInteger chain is rewritten into MatMul(x, DequantizeLinear(int8 weights, per-column scale/zp)),
+ * the weights stay the original int8 (file size unchanged, no extra download), then it is handed to QNN HTP fp16 at a fixed input length to generate a context cache.
+ * Host verification: after rewriting, cos 0.999 against the fp32 original (the original dyn8 is 0.989).
  */
 object QnnHubert {
     const val CHECK_COS = 0.97
 
-    // ---------- 极简 protobuf 读写（只处理用到的字段，其余原样拷贝） ----------
+    // ---------- minimal protobuf read/write (handles only the fields used, copies the rest unchanged) ----------
     private class Field(val num: Int, val wire: Int, val start: Int, val end: Int, val vStart: Int, val vEnd: Int)
 
     private fun varint(b: ByteArray, p0: Int): Pair<Long, Int> {
@@ -66,7 +66,7 @@ object QnnHubert {
         val o = ByteArrayOutputStream(); wb(o, 5, a.toByteArray()); return o.toByteArray()
     }
 
-    /** 改写 dyn8 → 权重 DequantizeLinear 版。返回改写的 MatMul 数 */
+    /** Rewrites dyn8 → the weight-DequantizeLinear version. Returns the number of MatMuls rewritten */
     fun rewrite(src: File, dst: File): Int {
         val b = src.readBytes()
         val top = fields(b, 0, b.size)
@@ -103,13 +103,13 @@ object QnnHubert {
         var list = nodes.flatMap { replace[it] ?: if (it in drop) emptyList() else listOf(it) }
         val gOut = HashSet<String>()
         for (f in gfs) if (f.num == 12 && f.wire == 2) fields(b, f.vStart, f.vEnd).firstOrNull { it.num == 1 }?.let { gOut += str(b, it) }
-        repeat(6) {   // 删悬空节点（DynamicQuantizeLinear 等）
+        repeat(6) {   // remove dangling nodes (DynamicQuantizeLinear etc.)
             val used = HashSet<String>(gOut); list.forEach { used.addAll(it.inputs) }
             list = list.filter { n -> n.outputs.any { it in used } }
         }
         val enc = list.map { it.encode() }
-        // 新 graph：节点放在原第一个节点的位置，其余字段原样
-        val graphParts = ArrayList<Any>()   // ByteArray 片段或 Field
+        // New graph: the nodes go where the original first node was, other fields unchanged
+        val graphParts = ArrayList<Any>()   // ByteArray chunk or Field
         var nodesPlaced = false
         for (f in gfs) {
             if (f.num == 1 && f.wire == 2) { if (!nodesPlaced) { graphParts += "N"; nodesPlaced = true } } else graphParts += f
@@ -127,13 +127,13 @@ object QnnHubert {
     }
 
     /**
-     * 打开 NPU 版 HuBERT。n = 输入采样数（固定），ref = 当前 CPU 版会话（首次校验用）。
-     * 缓存放在 hubert 文件旁：<stem>.qnn<n>_<架构>_<版本>.ctx.onnx / .json
+     * Opens the NPU HuBERT. n = number of input samples (fixed), ref = the current CPU session (used for the first verification).
+     * The cache is placed next to the hubert file: <stem>.qnn<n>_<arch>_<version>.ctx.onnx / .json
      */
-    // ---- round7 N16：NPU HuBERT 在某些机型必失败（vivo V2425A / SM8650 / QNN 2.42.0 V75：每次 QNN graph execute error 6033），
-    // 以前只有「余弦不达标」才落盘，试跑抛异常的不记，每次开变声 / 性能测试都白加载 1–3 s。按 SoC + QNN 版本 + 模型指纹记住，之后直接跳过
+    // ---- round7 N16: NPU HuBERT always fails on some models (vivo V2425A / SM8650 / QNN 2.42.0 V75: QNN graph execute error 6033 every time),
+    // previously only a "cosine below threshold" result was persisted; a trial run that threw was not recorded, so every voice-changing start / benchmark wasted 1–3 s loading it. Remember it by SoC + QNN version + model fingerprint, and skip directly afterwards
     private fun soc(): String = (if (android.os.Build.VERSION.SDK_INT >= 31) android.os.Build.SOC_MODEL else android.os.Build.HARDWARE).orEmpty().ifEmpty { android.os.Build.HARDWARE }
-    /** 模型指纹：大小 + 头尾各 64 KB 的 CRC32（不整读） */
+    /** Model fingerprint: size + CRC32 of the first and last 64 KB (not a full read) */
     private fun fingerprint(f: File): String = runCatching {
         val crc = java.util.zip.CRC32(); val buf = ByteArray(64 * 1024)
         java.io.RandomAccessFile(f, "r").use { r ->
@@ -142,17 +142,17 @@ object QnnHubert {
         "${f.length()}-${java.lang.Long.toHexString(crc.value)}"
     }.getOrDefault("${f.length()}")
     private fun badFile(src: File) = File(src.parentFile, ".qnn_hubert_bad_" + "${soc()}_${QnnPack.VERSION}_${fingerprint(src)}".replace(Regex("[^0-9A-Za-z._-]"), "_") + ".json")
-    /** 本机（这块 SoC + 这版 QNN + 这个模型）已判定 NPU HuBERT 不可用时返回原因，否则 null */
+    /** Returns the reason if this device (this SoC + this QNN version + this model) has been judged unable to use NPU HuBERT, else null */
     fun knownBad(src: File): String? = badFile(src).takeIf { it.isFile }?.let { f -> runCatching { org.json.JSONObject(f.readText()).optString("why") }.getOrDefault("?") }
-    /** 记住不可用（试跑 / 校验抛异常） */
+    /** Remember it as unusable (trial run / verification threw) */
     fun markBad(src: File, why: String) {
         runCatching { badFile(src).writeText(org.json.JSONObject().put("ok", false).put("why", why.take(200)).put("soc", soc()).put("qnn", QnnPack.VERSION).toString()) }
-        L.w("NPU HuBERT：记住本机不可用（SoC ${soc()}，QNN ${QnnPack.VERSION}）：$why；之后不再尝试，删模型目录下 .qnn_hubert_bad_* 可重试")
+        L.w("NPU HuBERT: remembered as unusable on this device (SoC ${soc()}, QNN ${QnnPack.VERSION}): $why; will not try again, delete .qnn_hubert_bad_* in the model directory to retry")
     }
 
     /**
-     * round16：QNN 错误码说明（QnnGraph.h，QAIRT 文档）。6031 = QNN_GRAPH_ERROR_ABORTED（被 QnnSignal 中止），
-     * 6033 = QNN_GRAPH_ERROR_TIMED_OUT（执行超时被中止）。vivo V2425A 的 NPU HuBERT 每次在第 46–49 个 QNN 分区报 6033。
+     * round16: QNN error code notes (QnnGraph.h, QAIRT docs). 6031 = QNN_GRAPH_ERROR_ABORTED (aborted by QnnSignal),
+     * 6033 = QNN_GRAPH_ERROR_TIMED_OUT (execution timed out and was aborted). On vivo V2425A, NPU HuBERT reports 6033 at the 46th-49th QNN partition every time.
      */
     fun qnnErrName(msg: String?): String {
         val c = Regex("Error code: (\\d+)").find(msg ?: return "")?.groupValues?.get(1)?.toIntOrNull() ?: return ""
@@ -169,8 +169,8 @@ object QnnHubert {
     }
 
     /**
-     * round16：读生成的上下文模型（ep.context_embed_mode=1）里有几个 EPContext（= QNN 分区）、几个留在 CPU 的节点及其算子，
-     * 记一行日志。分区很多说明有算子没上 NPU（每个分区之间来回拷贝，慢且容易超时），定位 6033 用。
+     * round16: reads the generated context model (ep.context_embed_mode=1) for how many EPContexts (= QNN partitions) it has, how many nodes stayed on the CPU and their ops,
+     * and logs one line. Many partitions mean some ops did not go onto the NPU (copying back and forth between partitions is slow and times out easily); used to locate 6033.
      */
     private fun ctxSummary(f: File): String = runCatching {
         val b = f.readBytes()
@@ -186,14 +186,14 @@ object QnnHubert {
 
     fun open(env: OrtEnvironment, dir: File, src: File, n: Int, ref: OrtSession, outName: String): OrtSession? {
         val arch = QnnPack.deviceArch() ?: return null
-        knownBad(src)?.let { L.w("NPU HuBERT：本机不支持（之前判定：$it），跳过，用 CPU"); return null }
+        knownBad(src)?.let { L.w("NPU HuBERT: not supported on this device (judged earlier: $it), skipping, using CPU"); return null }
         val base = File(src.parentFile, src.name.removeSuffix(".onnx") + ".qnn${n}_${arch}_${QnnPack.VERSION}")
         val ctx = File(base.path + ".ctx.onnx"); val meta = File(base.path + ".json")
         if (meta.isFile && runCatching { !org.json.JSONObject(meta.readText()).optBoolean("ok", true) }.getOrDefault(false)) {
-            L.w("NPU HuBERT：之前判定不可用（${runCatching { org.json.JSONObject(meta.readText()).optString("why") }.getOrNull()}）"); return null
+            L.w("NPU HuBERT: judged unusable earlier (${runCatching { org.json.JSONObject(meta.readText()).optString("why") }.getOrNull()}）"); return null
         }
         fun fail(why: String, e: Throwable? = null): OrtSession? {
-            if (e != null) L.e("NPU HuBERT：$why", e) else L.w("NPU HuBERT：$why")
+            if (e != null) L.e("NPU HuBERT: $why", e) else L.w("NPU HuBERT: $why")
             runCatching { meta.writeText(org.json.JSONObject().put("ok", false).put("why", why + (e?.message?.take(160)?.let { "：$it" } ?: "")).toString()) }
             return null
         }
@@ -202,17 +202,17 @@ object QnnHubert {
             val g = File(base.path + ".dq.onnx")
             try {
                 val c = rewrite(src, g)
-                L.i("NPU HuBERT：已改写 $c 个动态量化矩阵乘（${g.length() shr 20} MB，${(System.nanoTime() - t0) / 1_000_000}ms）")
+                L.i("NPU HuBERT: rewrote $c dynamically quantized matmuls (${g.length() shr 20} MB，${(System.nanoTime() - t0) / 1_000_000}ms）")
                 env.createSession(g.absolutePath, opts(dir, ctx, n)).close()
             } catch (e: Throwable) { ctx.delete(); return fail("生成 QNN 上下文失败", e) } finally { g.delete() }
             genMs = (System.nanoTime() - t0) / 1_000_000
-            L.i("NPU HuBERT：已生成 QNN 上下文 ${ctx.name}（${ctx.length() shr 10} KB，${genMs}ms）；${ctxSummary(ctx)}")
+            L.i("NPU HuBERT: generated QNN context ${ctx.name} (${ctx.length() shr 10} KB, ${genMs}ms); ${ctxSummary(ctx)}")
         }
         val t1 = System.nanoTime()
         val s = try { env.createSession(ctx.absolutePath, opts(dir, null, n)) } catch (e: Throwable) {
-            L.e("NPU HuBERT：从缓存加载失败，删缓存下次重建", e); ctx.delete(); return null
+            L.e("NPU HuBERT: loading from cache failed, deleting the cache to rebuild next time", e); ctx.delete(); return null
         }
-        L.i("NPU HuBERT：加载 ${(System.nanoTime() - t1) / 1_000_000}ms${if (genMs > 0) " · 首次编译 ${genMs}ms" else ""}")
+        L.i("NPU HuBERT: loaded in ${(System.nanoTime() - t1) / 1_000_000}ms${if (genMs > 0) " · first compile ${genMs}ms" else ""}")
         if (!meta.isFile) {
             val cos = runCatching {
                 val x = FloatArray(n) { i -> (kotlin.math.sin(i * 0.031) * 0.3 + kotlin.math.sin(i * 0.0071) * 0.2 + (Math.random() - 0.5) * 0.05).toFloat() }
@@ -224,11 +224,11 @@ object QnnHubert {
                     sum += ab / kotlin.math.sqrt(aa * b2 + 1e-30); m++
                 }
                 sum / maxOf(m, 1)
-            }.onFailure { L.e("NPU HuBERT 校验出错 ${qnnErrName(it.message)}", it); markBad(src, "校验出错：${qnnErrName(it.message).ifEmpty { it.message ?: it.javaClass.simpleName }}") }.getOrNull()
+            }.onFailure { L.e("NPU HuBERT verification error ${qnnErrName(it.message)}", it); markBad(src, "校验出错：${qnnErrName(it.message).ifEmpty { it.message ?: it.javaClass.simpleName }}") }.getOrNull()
             if (cos == null || cos.isNaN()) { s.close(); return null }
             val ok = cos >= CHECK_COS
             val why = "与 CPU 版平均余弦相似度 ${"%.4f".format(cos)}（阈值 $CHECK_COS）"
-            L.i("NPU HuBERT 校验：$why → ${if (ok) "通过" else "不通过"}")
+            L.i("NPU HuBERT verification: $why → ${if (ok) "passed" else "failed"}")
             meta.writeText(org.json.JSONObject().put("ok", ok).put("why", why).toString())
             if (!ok) { s.close(); ctx.delete(); return null }
         }
@@ -259,7 +259,7 @@ object QnnHubert {
             "enable_htp_fp16_precision" to "1",
             "htp_graph_finalization_optimization_mode" to "3",
         ))
-        // 个别算子 HTP 不支持时允许留在 CPU（生成的上下文模型里会是 EPContext + CPU 节点）
+        // Allow a few ops that HTP does not support to stay on the CPU (the generated context model then has EPContext + CPU nodes)
         if (gen != null) {
             addConfigEntry("ep.context_enable", "1")
             addConfigEntry("ep.context_file_path", gen.absolutePath)

@@ -7,46 +7,46 @@ import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 
 /**
- * 端侧中文文本前端（G2P）—— GPT-SoVITS 的 `clean_text(zh)` 移植版。
+ * On-device Chinese text front end (G2P) — a port of GPT-SoVITS `clean_text(zh)`.
  *
- * ## 为什么需要它
+ * ## Why it is needed
  *
- * PC 管线里 `clean_text` 依赖 pypinyin / jieba / g2pw / cn2an 四个 Python 包，
- * 端侧一个都带不动（g2pw 是个 RoBERTa 模型）。这里用**纯查表 + 规则**复刻，
- * 精度实测 **96.27%**（音素级），且端到端指标与官方**逐位一致**（见 tools/gsv_g2p_e2e.txt）。
+ * In the PC pipeline `clean_text` depends on four Python packages, pypinyin / jieba / g2pw / cn2an,
+ * and none of them can run on the device (g2pw is a RoBERTa model). Here it is reproduced with **pure table lookup + rules**,
+ * with a measured accuracy of **96.27%** (phoneme level) and end-to-end metrics **bit-for-bit identical** to the official ones (see tools/gsv_g2p_e2e.txt).
  *
- * ## 资源（tools/tts_assets/，合计约 3.3 MB）
+ * ## Resources (tools/tts_assets/, about 3.3 MB in total)
  *
- * | 文件 | 内容 | 体积 |
+ * | File | Content | Size |
  * |---|---|---|
- * | `symbols.txt`  | 732 个符号，行号=id | 8 KB |
- * | `syl.txt`      | 音节 → `声母\|韵母调`（tone3） | 40 KB |
- * | `charmap.txt`  | 单字 → 候选读音（tone3，逗号分隔） | 620 KB |
- * | `poly.txt`     | **g2pw 消歧后的多音词**（45046 条） | 1.15 MB |
- * | `phrases.txt`  | pypinyin 词组读音（补充） | 1.3 MB |
- * | `p2s.txt`      | 拼音+调 → 2 个符号（opencpop-strict） | 60 KB |
+ * | `symbols.txt`  | 732 symbols, line number = id | 8 KB |
+ * | `syl.txt`      | syllable → `initial\|final+tone` (tone3) | 40 KB |
+ * | `charmap.txt`  | single character → candidate readings (tone3, comma-separated) | 620 KB |
+ * | `poly.txt`     | **polyphonic words disambiguated by g2pw** (45046 entries) | 1.15 MB |
+ * | `phrases.txt`  | pypinyin phrase readings (supplementary) | 1.3 MB |
+ * | `p2s.txt`      | pinyin + tone → 2 symbols (opencpop-strict) | 60 KB |
  *
- * `poly.txt` 是精度的**主要来源**：它是 g2pw（RoBERTa 上下文推理）消歧后的结果，
- * 已把「银行→yin2,hang2」「重新→chong2,xin1」这类多音字定死。
+ * `poly.txt` is the **main source of accuracy**: it is the result of disambiguation by g2pw (RoBERTa contextual inference),
+ * which fixes polyphonic characters such as "银行→yin2,hang2" and "重新→chong2,xin1".
  *
- * ## 与官方不同的三处（都是有意为之）
+ * ## Three differences from the official version (all intentional)
  *
- * 1. **分词**：官方用 jieba 的 `cut_for_search`（会产出重叠子词，再靠
- *    `pre_merge_for_modify` 去重）。这里用**最长正向匹配**（FMM）直接扫 `poly.txt`，
- *    不会过度切分，实测比"官方分词+我的规则"更接近官方最终输出。
- * 2. **词性**：官方变调规则依赖 jieba 的 POS 标注（`pos in {n,v,a}` 才轻声）。
- *    端侧没有 POS，用启发式近似（叠字、词尾字、白名单）。
- * 3. **数字/英文**：官方用 cn2an 把「123」转成「一百二十三」。这里**不做**，
- *    非汉字直接丢弃 —— 建议在 UI 层提示用户输入汉字。
+ * 1. **Word segmentation**: the official version uses jieba's `cut_for_search` (which yields overlapping sub-words, then relies on
+ *    `pre_merge_for_modify` to de-duplicate). Here **forward maximum matching** (FMM) scans `poly.txt` directly,
+ *    which does not over-split and in testing is closer to the official final output than "official segmentation + my rules".
+ * 2. **Part of speech**: the official tone-sandhi rules depend on jieba's POS tags (neutral tone only for `pos in {n,v,a}`).
+ *    There is no POS on the device, so a heuristic approximation is used (reduplication, word-final characters, whitelist).
+ * 3. **Digits/English**: the official version uses cn2an to turn "123" into "一百二十三". This is **not done** here;
+ *    non-Chinese characters are simply dropped — the UI layer is advised to prompt the user to enter Chinese characters.
  *
- * ## 数据表格式（都是 UTF-8 文本，逐行解析）
+ * ## Data table format (all UTF-8 text, parsed line by line)
  *
  * ```
- * syl.txt       ni3\t n|i3          // 音节 tone3 -> 声母|韵母(带调)
- * charmap.txt   你\t ni3,ni2        // 单字 -> 候选读音（取第一个）
- * poly.txt      银行\t yin2,hang2   // 词 -> 逐字读音
- * p2s.txt       n i3\t n i3         // 拼音 -> 符号对
- * symbols.txt   (每行一个符号，行号即 id)
+ * syl.txt       ni3\t n|i3          // syllable tone3 -> initial|final (with tone)
+ * charmap.txt   你\t ni3,ni2        // single character -> candidate readings (the first is taken)
+ * poly.txt      银行\t yin2,hang2   // word -> per-character readings
+ * p2s.txt       n i3\t n i3         // pinyin -> symbol pair
+ * symbols.txt   (one symbol per line, the line number is the id)
  * ```
  */
 class TextFrontend(private val assets: File) {
@@ -54,17 +54,17 @@ class TextFrontend(private val assets: File) {
     private val symbols = ArrayList<String>()
     private val symId = HashMap<String, Int>()
 
-    /** 音节 tone3 -> (声母, 韵母带调号+调数字) */
+    /** Syllable tone3 -> (initial, final with tone mark + tone digit) */
     private val syl = HashMap<String, Pair<String, String>>()
 
-    /** 单字 -> 候选读音（tone3） */
+    /** Single character -> candidate readings (tone3) */
     private val charMap = HashMap<Char, List<String>>()
 
-    /** 多音词 / 词组 -> 逐字读音（tone3） */
+    /** Polyphonic word / phrase -> per-character readings (tone3) */
     private val poly = HashMap<String, List<String>>()
     private val phrases = HashMap<String, List<String>>()
 
-    /** 拼音+调 -> (声母符, 韵母符) */
+    /** Pinyin + tone -> (initial symbol, final symbol) */
     private val p2s = HashMap<String, Pair<String, String>>()
 
     private var maxWordLen = 2
@@ -122,7 +122,7 @@ class TextFrontend(private val assets: File) {
             val p = l.trimEnd('\r').split('\t')
             if (p.size != 2 || p[0].isEmpty()) continue
             val v = p[1].split(',')
-            // 只收「字数==读音数」的自洽条目，防止越界
+            // Only keep self-consistent entries where "character count == reading count", to prevent out-of-bounds access
             if (v.size != p[0].length) continue
             dst[p[0]] = v
             if (p[0].length > maxWordLen) maxWordLen = p[0].length
@@ -144,7 +144,7 @@ class TextFrontend(private val assets: File) {
         return p2s.isNotEmpty()
     }
 
-    // ------------------------------------------------------------------ 归一化
+    // ------------------------------------------------------------------ Normalisation
 
     private val repMap = mapOf(
         '：' to ",", '；' to ",", '，' to ",", '。' to ".", '！' to "!", '？' to "?",
@@ -152,7 +152,7 @@ class TextFrontend(private val assets: File) {
         '~' to "…", '～' to "…",
     )
 
-    /** 标点集合（与官方 `symbols.punctuation` 对齐；也是切句依据） */
+    /** Punctuation set (aligned with the official `symbols.punctuation`; also the basis for sentence splitting) */
     private val punct = "!?…,.-"
 
     private fun normalize(text: String): String {
@@ -169,11 +169,11 @@ class TextFrontend(private val assets: File) {
                 rep != null -> sb.append(rep)
                 isHan(c) -> sb.append(c)
                 c in punct -> sb.append(c)
-                // 其余（数字/英文/其他符号）丢弃
+                // everything else (digits/English/other symbols) is dropped
             }
             i++
         }
-        // 连续标点折叠
+        // collapse consecutive punctuation
         val out = StringBuilder()
         for (c in sb) {
             if (c in punct && out.isNotEmpty() && out.last() in punct && out.last() == c) continue
@@ -187,16 +187,16 @@ class TextFrontend(private val assets: File) {
 
     private fun isHan(c: Char) = c.code in 0x4e00..0x9fa5
 
-    // ------------------------------------------------------------------ 分词
+    // ------------------------------------------------------------------ Word segmentation
 
-    /** 词典命中：poly 优先于 phrases */
+    /** Dictionary hit: poly takes priority over phrases */
     private fun lookup(w: String): List<String>? = poly[w] ?: phrases[w]
 
     private class Seg(val word: String, val syls: List<String>)
 
     /**
-     * 最长正向匹配。命中多音词/词组则整词取其读音，否则单字取首选读音；
-     * 标点自成一段（读音 = 它自己）。
+     * Forward maximum matching. A hit on a polyphonic word/phrase takes the reading of the whole word, otherwise each single character takes its first-choice reading;
+     * punctuation forms its own segment (reading = itself).
      */
     private fun segment(text: String): List<Seg> {
         val out = ArrayList<Seg>()
@@ -225,7 +225,7 @@ class TextFrontend(private val assets: File) {
         return out
     }
 
-    /** 合并「不」「一」到后词；合并相邻同词（叠词） */
+    /** Merge "不" and "一" into the following word; merge adjacent identical words (reduplication) */
     private fun preMerge(segs: List<Seg>): List<Seg> {
         val step1 = ArrayList<Seg>()
         for (s in segs) {
@@ -248,14 +248,14 @@ class TextFrontend(private val assets: File) {
         return step2
     }
 
-    // ------------------------------------------------------------------ 变调
+    // ------------------------------------------------------------------ Tone sandhi
 
     private fun toneOf(s: String): Char = if (s.isEmpty()) '5' else s.last()
 
     private fun setTone(s: String, t: Char): String =
         if (s.isEmpty()) "" else s.dropLast(1) + t
 
-    /** 「不」变调：后字 4 声 -> 不读 2 声；「不」夹在三字中间 -> 轻声 */
+    /** Sandhi of "不": followed by a 4th-tone character -> read as 2nd tone; "不" in the middle of a three-character word -> neutral tone */
     private fun buSandhi(w: String, f: MutableList<String>): MutableList<String> {
         if (w.length == 3 && w[1] == '不') {
             f[1] = setTone(f[1], '5')
@@ -269,7 +269,7 @@ class TextFrontend(private val assets: File) {
         return f
     }
 
-    /** 「一」变调：后字 4 声 -> 2 声；后字非 4 声且非标点 -> 4 声 */
+    /** Sandhi of "一": followed by a 4th-tone character -> 2nd tone; followed by a non-4th-tone, non-punctuation character -> 4th tone */
     private fun yiSandhi(w: String, f: MutableList<String>): MutableList<String> {
         if (w.contains('一') && w.filter { it != '一' }.all { it.isDigit() }) return f
         if (w.length == 3 && w[1] == '一' && w[0] == w[2]) {
@@ -296,7 +296,7 @@ class TextFrontend(private val assets: File) {
         "人人", "区区",
     )
 
-    /** 轻声：叠字 / 词尾虚词 / 量词「个」 */
+    /** Neutral tone: reduplicated characters / word-final particles / the measure word "个" */
     private fun neuralSandhi(w: String, f: MutableList<String>): MutableList<String> {
         if (w !in mustNotNeural) {
             for (j in 1 until w.length) {
@@ -324,12 +324,12 @@ class TextFrontend(private val assets: File) {
         return f
     }
 
-    /** 三声连读：两字全三声 -> 前字变 2 声 */
+    /** Third-tone sandhi: two consecutive 3rd-tone characters -> the first becomes 2nd tone */
     private fun threeSandhi(w: String, f: MutableList<String>): MutableList<String> {
         if (w.length == 2 && f.all { toneOf(it) == '3' }) {
             f[0] = setTone(f[0], '2')
         } else if (w.length == 3 && f.all { toneOf(it) == '3' }) {
-            // 2+1 或 1+2 切分
+            // 2+1 or 1+2 split
             val first2IsWord = lookup(w.substring(0, 2)) != null
             if (first2IsWord) {
                 f[0] = setTone(f[0], '2'); f[1] = setTone(f[1], '2')
@@ -360,8 +360,8 @@ class TextFrontend(private val assets: File) {
         "花儿", "鸟儿", "虫儿", "马儿", "狗儿", "猫儿", "猪儿", "少儿")
 
     /**
-     * 儿化：词尾「儿」读作 `er` + 前字声调（如 院儿 → `er4`）。
-     * 官方 `_merge_erhua` 还要看 POS，这里只按词表排除「女儿」这类真·儿字词。
+     * Erhua: a word-final "儿" is read as `er` + the tone of the preceding character (e.g. 院儿 → `er4`).
+     * The official `_merge_erhua` also looks at POS; here only a word list is used to exclude genuine "儿" words such as "女儿".
      */
     private fun erhua(w: String, ini: List<String>, fin: List<String>):
         Pair<List<String>, List<String>> {
@@ -372,23 +372,23 @@ class TextFrontend(private val assets: File) {
         return ini to nf
     }
 
-    // ------------------------------------------------------------------ 主入口
+    // ------------------------------------------------------------------ Main entry
 
     class Result(val phones: IntArray, val word2ph: IntArray, val norm: String)
 
     /**
-     * 文本 → phone id 序列 + word2ph。
+     * Text → phone id sequence + word2ph.
      *
-     * - `phones` 直接是 `symbols.txt` 的行号，可直接喂 ONNX
-     * - `word2ph[i]` 表示第 i 个字占几个 phone（中文=2，标点=1），
-     *   BERT 侧要用它把 `[1,L,1024]` 展开成 `[sum(word2ph),1024]`
+     * - `phones` are directly the line numbers of `symbols.txt` and can be fed to ONNX as is
+     * - `word2ph[i]` is the number of phones taken by the i-th character (Chinese = 2, punctuation = 1),
+     *   which the BERT side uses to expand `[1,L,1024]` into `[sum(word2ph),1024]`
      */
     fun g2p(text: String): Result {
         val norm = normalize(text)
         val phones = ArrayList<Int>()
         val word2ph = ArrayList<Int>()
 
-        // 按标点切句（官方 g2p 的 split 模式：(?<=[punct])\s*）
+        // Split sentences by punctuation (the split mode of the official g2p: (?<=[punct])\s*)
         val sents = ArrayList<String>()
         var cur = StringBuilder()
         for (c in norm) {
@@ -460,6 +460,6 @@ class TextFrontend(private val assets: File) {
         return Result(phones.toIntArray(), word2ph.toIntArray(), norm)
     }
 
-    /** BERT 用的字→id 表（中文 RoBERTa 是字级词表，无需 WordPiece） */
+    /** Character → id table for BERT (Chinese RoBERTa has a character-level vocabulary, no WordPiece needed) */
     fun symbolCount(): Int = symbols.size
 }

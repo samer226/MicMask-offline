@@ -1,6 +1,6 @@
 pluginManagement {
     repositories {
-        // 本机访问不到 dl.google.com / mavenCentral，全部走阿里云镜像
+        // This machine cannot reach dl.google.com / mavenCentral; everything goes through the Aliyun mirror
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -12,7 +12,7 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
-        // Alkove 端侧声纹聚焦 SDK（Apache-2.0）：只从这里取 ai.alkove，其它依赖不查这个仓库
+        // Alkove on-device voiceprint focus SDK (Apache-2.0): ai.alkove is fetched only from here; other dependencies do not query this repository
         maven("https://maven.alkove.ai") { content { includeGroup("ai.alkove") } }
     }
 }

@@ -10,7 +10,7 @@ import org.junit.Test
 import java.io.File
 import java.nio.file.Files
 
-/** NPU 组件目录：真实原因、内部备用目录（仅系统权限模式）、下载完成前整体校验、两处都认 / 都删 */
+/** NPU component directory: the real reason, internal fallback directory (system-permission mode only), overall verification before download completes, both locations recognized / both deleted */
 class QnnPackFallbackTest {
     private fun blocked(root: File): File = File(root, "files").apply { writeText("挡路的文件") }
 
@@ -18,7 +18,7 @@ class QnnPackFallbackTest {
         val root = Files.createTempDirectory("qnn").toFile()
         val why = Dirs.mkdirsWhy(File(blocked(root), "qnn-2.42.0-V81"))
         assertNotNull(why)
-        assertTrue(why!!, why.contains("Exception"))   // 异常类名 + 信息，不再是 mkdirs 的 false
+        assertTrue(why!!, why.contains("Exception"))   // exception class name + message, no longer mkdirs' false
         assertNull(Dirs.mkdirsWhy(File(root, "ok/a/b")))
         root.deleteRecursively()
     }
@@ -42,7 +42,7 @@ class QnnPackFallbackTest {
         assertTrue(logs.any { it.contains("备用目录") })
         try { QnnPack.pickDir(primary, null, recreate = {}); fail("没有备用目录应直接报错") } catch (e: QnnPack.DirUnavailable) { assertEquals(primary, e.dir) }
         val ok = File(root, "ext/qnn-2.42.0-V81")
-        assertEquals(ok, QnnPack.pickDir(ok, fb, recreate = {}))   // 外部能建就用外部
+        assertEquals(ok, QnnPack.pickDir(ok, fb, recreate = {}))   // if external can be created, use external
         root.deleteRecursively()
     }
 

@@ -1,6 +1,6 @@
 #!/sbin/sh
-# Magisk / KernelSU / APatch 模块安装入口。
-# 改编自 VirtuMic systemless-overlay-module（MIT，Copyright (c) 2026 IndiTheo and IndiDevs，见 NOTICE.md）。
+# Magisk / KernelSU / APatch module installation entry point.
+# Adapted from the VirtuMic systemless-overlay-module (MIT, Copyright (c) 2026 IndiTheo and IndiDevs, see NOTICE.md).
 umask 022
 
 OUTFD=$2
@@ -25,7 +25,7 @@ if [ -f /data/adb/magisk/util_functions.sh ]; then
   . /data/adb/magisk/util_functions.sh
 else
   ui_print "! Please install from Magisk, KernelSU, or APatch app"
-  ui_print "! 请在 Magisk / KernelSU / APatch 管理器里安装本模块"
+  ui_print "! Please install this module from the Magisk / KernelSU / APatch manager"
   exit 1
 fi
 

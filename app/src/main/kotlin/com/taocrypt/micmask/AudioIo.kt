@@ -19,11 +19,11 @@ import kotlin.math.abs
 import kotlin.math.max
 
 /**
- * 音频输入输出。
+ * Audio input and output.
  *
- * 输入：WAV 直接解析；mp3/m4a/aac/flac/ogg 走 MediaExtractor + MediaCodec 解码成 PCM。
- *       解码后统一下混为单声道，并重采样到 16k（HuBERT / RMVPE 的输入采样率）。
- * 输出：40k 单声道 WAV；优先落到系统「音乐/MicMask」，失败则落到应用外部私有目录。
+ * Input: WAV is parsed directly; mp3/m4a/aac/flac/ogg are decoded to PCM via MediaExtractor + MediaCodec.
+ *       After decoding, everything is downmixed to mono and resampled to 16k (the input sample rate of HuBERT / RMVPE).
+ * Output: 40k mono WAV; saved to the system "Music/MicMask" first, falling back to the app's external private directory on failure.
  */
 object AudioIo {
 
@@ -42,13 +42,13 @@ object AudioIo {
         return uri.lastPathSegment ?: "audio"
     }
 
-    /** 解码任意可被系统解出的音频，返回 16k 单声道浮点 */
+    /** Decode any audio the system can decode; returns 16k mono float */
     fun decodeTo16k(ctx: Context, uri: Uri): Decoded {
         val name = displayName(ctx, uri)
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException(tr("无法读取所选文件"))
 
-        // 1) WAV 自己解，采样率原样保留
+        // 1) WAV is parsed by ourselves, the sample rate is kept as is
         val isWav = bytes.size > 12 &&
             String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
             String(bytes, 8, 4, Charsets.US_ASCII) == "WAVE"
@@ -76,15 +76,15 @@ object AudioIo {
     }
 
     /**
-     * 管线前端统一预处理：去直流 + 峰值归一化到 0.95。
+     * Unified preprocessing at the front of the pipeline: DC removal + peak normalization to 0.95.
      *
-     * 录音和文件解码必须走同一套处理，否则同一个人「录进来」和「选文件进来」
-     * 会得到不同幅度的特征，变声结果对不上。
+     * Recording and file decoding must go through the same processing; otherwise the same person "recorded in" and "picked from a file"
+     * would get features of different amplitude, and the voice-changing results would not match.
      *
-     * @param inPlace true 时直接改写传入数组（音频来自本地变量时省一次拷贝）
-     * @param maxGain 增益上限。归一化本身是无脑放大到 0.95，遇到「几乎全是底噪」的
-     *   录音（用户没出声、麦克风被静音）会把噪声拉满，再喂给 RVC 就是一段纯噪声。
-     *   录音路径传一个上限（约 +30dB）把这种情况压住；文件路径不限制。
+     * @param inPlace when true, rewrites the passed array directly (saves a copy when the audio comes from a local variable)
+     * @param maxGain gain cap. Normalization itself blindly amplifies to 0.95; a recording that is "almost all noise floor"
+     *   (the user said nothing, the mic was muted) would get its noise pushed to full scale, and feeding that to RVC yields pure noise.
+     *   The recording path passes a cap (about +30dB) to hold this in check; the file path has no limit.
      */
     fun preprocess16k(
         samples: FloatArray,
@@ -106,7 +106,7 @@ object AudioIo {
         return out
     }
 
-    /** MediaExtractor + MediaCodec 解出 PCM16 后转单声道 float */
+    /** After MediaExtractor + MediaCodec decodes PCM16, convert to mono float */
     private fun decodeWithCodec(file: File): Pair<FloatArray, Int> {
         val extractor = MediaExtractor()
         extractor.setDataSource(file.absolutePath)
@@ -182,15 +182,15 @@ object AudioIo {
         return mono to sampleRate
     }
 
-    /** 录音落盘目录：外部私有目录/recordings（外部不可用时退回内部） */
+    /** Recording directory: external private directory/recordings (falls back to internal when external is unavailable) */
     fun recordingsDir(ctx: Context): File =
         File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "recordings").also { it.mkdirs() }
 
     /**
-     * 只写 App 私有目录的 WAV（不进系统媒体库）。
+     * Writes a WAV only into the app's private directory (not into the system media library).
      *
-     * 用于录音这类「中间素材」：用户不需要在系统音乐 App 里看到几十条试录片段，
-     * 但要能在应用内回放和再次作为输入。
+     * For "intermediate material" such as recordings: the user does not need to see dozens of test recording clips in the system music app,
+     * but must be able to play them back in the app and use them as input again.
      */
     fun saveLocalWav(
         ctx: Context,
@@ -204,14 +204,14 @@ object AudioIo {
         val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, subDir).also { it.mkdirs() }
         val f = File(dir, "$baseName.wav")
         val data = if (normalize) preprocess16k(samples.copyOf(), inPlace = true, maxGain = maxGain) else samples
-        // 传 peak = 实际峰值，避免 Wav.write 内部再做一次归一化把 maxGain 的限制抹掉
+        // Pass peak = the actual peak, so that Wav.write does not normalize again internally and erase the maxGain limit
         var mx = 1e-9f
         for (s in data) if (abs(s) > mx) mx = abs(s)
         Wav.write(f, data, sampleRate, peak = minOf(0.95f, mx))
         return f
     }
 
-    /** 列出某个 App 子目录里的 wav，按修改时间倒序（新录的排前面） */
+    /** List the wavs in an app subdirectory, sorted by modified time descending (newest recordings first) */
     fun listWavs(ctx: Context, subDir: String): List<File> {
         val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, subDir)
         return dir.listFiles()
@@ -222,7 +222,7 @@ object AudioIo {
 
     class SaveResult(val file: File, val displayPath: String, val mediaUri: Uri?)
 
-    /** 保存 40k 单声道 WAV。总是先落本地文件（用于播放/分享），再尝试复制进系统「音乐/MicMask」。 */
+    /** Save a 40k mono WAV. Always saved to a local file first (for playback/sharing), then try copying it into the system "Music/MicMask". */
     fun saveWav(ctx: Context, samples: FloatArray, sampleRate: Int, baseName: String): SaveResult {
         val bytes = buildWav(samples, sampleRate, 0.95f)
         val fileName = "$baseName.wav"
@@ -273,9 +273,9 @@ object AudioIo {
         return bb.array()
     }
 
-    // ---------------------------------------------------------------- 文件变声体验（P3）
+    // ---------------------------------------------------------------- file voice-changing experience (P3)
 
-    /** 不解码，先读时长（秒）；读不到返回 null。用来在解码前拦截超长音频 */
+    /** Read the duration (seconds) without decoding; returns null if unreadable. Used to block overlong audio before decoding */
     fun probeDurationSec(ctx: Context, uri: Uri): Float? = runCatching {
         val r = android.media.MediaMetadataRetriever()
         try {
@@ -284,7 +284,7 @@ object AudioIo {
         } finally { runCatching { r.release() } }
     }.getOrNull()
 
-    /** 输入波形缩略图：分 [bins] 段取峰值（0..1） */
+    /** Input waveform thumbnail: take the peak of each of [bins] segments (0..1) */
     fun waveOf(x: FloatArray, bins: Int = 160): FloatArray {
         if (x.isEmpty()) return FloatArray(0)
         val out = FloatArray(bins); var mx = 1e-6f
@@ -299,12 +299,12 @@ object AudioIo {
 
     fun outputDir(ctx: Context): File = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "output").also { it.mkdirs() }
 
-    /** 结果历史：output/ 里的 wav/m4a，新→旧 */
+    /** Result history: wav/m4a in output/, new -> old */
     fun listOutputs(ctx: Context): List<File> = outputDir(ctx).listFiles()
         ?.filter { it.isFile && it.extension.lowercase() in setOf("wav", "m4a") && !it.name.startsWith("autorun") }
         ?.sortedByDescending { it.lastModified() } ?: emptyList()
 
-    /** LRU：只留最近 [keep] 条（App 内副本；已存进「音乐/MicMask」的不动） */
+    /** LRU: keep only the latest [keep] entries (in-app copies; those already saved into "Music/MicMask" are left alone) */
     fun pruneOutputs(ctx: Context, keep: Int = 30): Int {
         val old = listOutputs(ctx).drop(keep)
         old.forEach { it.delete() }
@@ -312,8 +312,8 @@ object AudioIo {
     }
 
     /**
-     * WAV → M4A（AAC-LC 单声道 128 kbps），用系统 MediaCodec + MediaMuxer，不引第三方编码库。
-     * AAC 不支持 40 kHz，先重采样到 48 kHz。
+     * WAV -> M4A (AAC-LC mono 128 kbps), using the system MediaCodec + MediaMuxer, no third-party encoder library.
+     * AAC does not support 40 kHz, so resample to 48 kHz first.
      */
     fun encodeM4a(src: File, dst: File, bitRate: Int = 128_000) {
         val w = Wav.read(src)
@@ -364,7 +364,7 @@ object AudioIo {
         }
     }
 
-    /** 把 App 内文件复制进系统「音乐/MicMask」，返回显示路径（Android 10 以下返回 null） */
+    /** Copy an in-app file into the system "Music/MicMask", returning the display path (returns null below Android 10) */
     fun copyToMusic(ctx: Context, f: File, mime: String): String? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         return runCatching {

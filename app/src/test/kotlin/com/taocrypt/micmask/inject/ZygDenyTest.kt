@@ -7,7 +7,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
 
-/** 2.1.4：进程内供音关键系统进程硬拒绝名单（与模块 loader.cpp 一致） */
+/** 2.1.4: hard-deny list of critical system processes for in-process audio supply (consistent with the module's loader.cpp) */
 class ZygDenyTest {
     @Test fun criticalExactAndProcesses() {
         for (p in listOf("com.android.systemui", "com.android.settings", "com.android.phone", "com.miui.home",
@@ -40,7 +40,7 @@ class ZygDenyTest {
         assertNull(ZygDeny.reason("com.tencent.mm", emptySet()))
     }
 
-    /** App 名单与 loader.cpp 的 kDenyExact / kDenyPrefix 一字不差（找不到源码时跳过） */
+    /** The app's list matches kDenyExact / kDenyPrefix in loader.cpp word for word (skipped when the source cannot be found) */
     @Test fun matchesLoader() {
         val f = listOf("../tools/magisk-module/native/loader.cpp", "tools/magisk-module/native/loader.cpp").map(::File).firstOrNull { it.isFile } ?: return
         val src = f.readText()

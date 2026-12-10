@@ -3,22 +3,22 @@ package com.taocrypt.micmask.inject
 import kotlin.math.floor
 
 /**
- * round7 N6：传音接收注入的连续追速（自适应重采样）。
+ * round7 N6: continuous rate tracking (adaptive resampling) for the Link receive injection.
  *
- * 打 QQ 电话日志（小米 25102RKBEC，仅接收）：电脑按实时发包，手机注入通道的实际消费比墙钟慢约 6.5%，
- * 接收缓冲每秒多出 60–70 ms，只能靠「每秒裁一刀」+ 断流补静音维持，QQ 的 AGC 跟着抽动（忽大忽小）。
- * 这里按输出缓冲近 1 s 谷底相对目标的偏差，用 PI 控制连续改读取速率（±[MAX]，默认 ±8%），线性插值重采样：
- * 正常设备时钟差 < 0.1%，速率几乎恒为 1（插值位置为整数时输出与输入逐样本相同）；持续偏慢时速率平滑升到 1.0x，不再硬裁。
- * 只在 InjectorService 的 liveLoop 线程里用（单线程）。
+ * Seen in a QQ call log (Xiaomi 25102RKBEC, receive only): the PC sends packets in real time, but the phone injection channel actually consumes about 6.5% slower than the wall clock,
+ * the receive buffer grows 60–70 ms per second, kept in check only by "trim once per second" + silence fill after dropouts, and QQ's AGC twitches along (volume going up and down).
+ * Here the deviation of the output buffer's valley over the last 1 s from the target drives a PI controller that continuously adjusts the read rate (±[MAX], default ±8%), with linear-interpolation resampling:
+ * on a normal device the clock difference is < 0.1% and the rate stays almost exactly 1 (when the interpolation position is an integer the output equals the input sample by sample); when persistently slow the rate rises smoothly to 1.0x and no more hard trimming.
+ * Used only on InjectorService's liveLoop thread (single thread).
  */
 class RxRateTracker(private val src: ShortRing, private val sr: Int = 48000) {
     companion object {
         const val MAX = 0.08
-        /** 比例项：谷底高出目标 100 ms → 速率 +3% */
+        /** Proportional term: valley 100 ms above target → rate +3% */
         const val KP = 0.3
-        /** 积分项：谷底持续高出 100 ms，每秒速率再 +1.5%（吸收恒定的速率差） */
+        /** Integral term: valley stays 100 ms above target, rate rises another +1.5% per second (absorbs a constant rate difference) */
         const val KI = 0.15
-        /** 每帧（10 ms）速率最多变 0.1%，避免音高抖动 */
+        /** The rate changes by at most 0.1% per frame (10 ms), to avoid pitch jitter */
         const val SLEW = 0.001
     }
 
@@ -29,29 +29,29 @@ class RxRateTracker(private val src: ShortRing, private val sr: Int = 48000) {
     @Volatile var ratio = 1.0; private set
     private var target = 1.0
     private var integ = 0.0
-    // 统计（日志用，取走后清零）
+    // Statistics (for logging, cleared once taken)
     private var sumR = 0.0; private var nR = 0; private var minR = 9.0; private var maxR = 0.0
     var consumedIn = 0L; private set
     var produced = 0L; private set
 
-    /** 还没吐出去的输入样本（算进缓冲水位） */
+    /** Input samples not yet emitted (counted into the buffer level) */
     fun buffered(): Int = (have - floor(pos).toInt()).coerceAtLeast(0)
 
-    /** 断流 / 重新预缓冲 / 换会话时调；[keepDrift] = 保留已学到的速率差（积分项） */
+    /** Call on dropout / re-prebuffering / session change; [keepDrift] = keep the learned rate difference (integral term) */
     fun reset(keepDrift: Boolean) {
         have = 0; pos = 0.0
         if (!keepDrift) integ = 0.0
         target = (1.0 + integ).coerceIn(1 - MAX, 1 + MAX); ratio = target
     }
 
-    /** 每秒一次：[valley] 近 1 s 输出缓冲谷底（样本），[want] 目标水位（样本） */
+    /** Once per second: [valley] = output buffer valley over the last 1 s (samples), [want] = target level (samples) */
     fun update(valley: Int, want: Int) {
         val e = (valley - want).toDouble() / sr
         integ = (integ + e * KI).coerceIn(-MAX, MAX)
         target = (1.0 + integ + e * KP).coerceIn(1 - MAX, 1 + MAX)
     }
 
-    /** 读 [n] 个输出样本到 [out]，返回实际个数（< n = 输入不够，断流） */
+    /** Reads [n] output samples into [out], returns the actual count (< n = not enough input, dropout) */
     fun read(out: ShortArray, n: Int): Int {
         ratio += (target - ratio).coerceIn(-SLEW, SLEW)
         val r = ratio
@@ -79,7 +79,7 @@ class RxRateTracker(private val src: ShortRing, private val sr: Int = 48000) {
         return o
     }
 
-    /** 取走统计：平均 / 最小 / 最大速率；没有数据返回 null */
+    /** Takes the statistics: average / min / max rate; returns null when there is no data */
     fun takeStats(): Triple<Double, Double, Double>? {
         if (nR == 0) return null
         val t = Triple(sumR / nR, minR, maxR)

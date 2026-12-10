@@ -1,1218 +1,1218 @@
-# 更新日志
+# Changelog
 
-本文件记录 MicMask 各版本的变化。发布时 CI 会把对应版本的小节作为 GitHub Release 说明，并写进 update.json 供 App 内检查更新使用。
-格式：每个版本一个 `## [版本号] - YYYY-MM-DD` 小节，版本号与 `app/build.gradle.kts` 的 `versionName` 一致，标签为 `v版本号`。
-强制更新：在小节中单独写一行 `最低支持版本: x`，低于该版本的应用必须更新（该行不会出现在发布说明中）。
+This file records the changes in each MicMask version. On release, CI uses the matching version's section as the GitHub Release notes and writes it into update.json for the in-app update check.
+Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
+Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
 ## [2.1.4-alpha.5] - 2026-12-08
 
-测试版，未真机验证。
+Test build, not verified on a real device.
 
-- 修复：本地音色列表里音色名旁的「已配置」标签挤占宽度，音色名被省略号截断看不全。现在「已配置」并入名称下方的副信息行（与「兼容模式 · 已置顶 · 使用中 · 大小」同一行），名称独占整行、过长时换行（最多 3 行）。手册 manual-rev 2026120151（未真机）
-- 修复：.pth 导入两档转换都成功后仍失败、提示「缺少已转换的模型 X_stream_qdq.onnx」，换任何音色导入都一样，且每次启动都提示「待完成的音色安装」。原因是 2.1.4-alpha.3 导入失败时留下的待完成安装（models/.pth-ready）里的文件已缺，每次导入前先处理它时就失败。现在残留的待完成安装不完整（某档在待完成目录和内部目录都没有，或只剩一档、标记缺失）时记一行日志「pth 安装：残留的待完成安装不完整，已丢弃（voice=… 缺少 …）」并整个删掉，不再影响之后的导入和启动；被丢弃的那个音色需要重新导入。附 JVM 单测 PthStaleReadyTest（未真机）
-- 新增：「音色独立配置」总开关（AI → 高级，「恢复默认」上方），默认关闭，升级用户也关闭。关闭时回到有这个功能之前：所有音色共用一套音高、增益、共振峰、检索等设置，换音色不读写每个音色的配置、不弹配置提示，不显示「已配置」，导出不附带配置，导入包带的配置只存不套用（本机已有不同配置时保留本机、不再询问），「恢复默认」只恢复共用这一套、不提供清除全部；已存的每音色配置保留不删。打开时行为与 alpha.3/alpha.4 相同，即时生效：当前音色有配置就加载，没有就以当前设置为准存为它的配置；关闭时保持此刻这套值（关之前当前音色的设置）供所有音色共用。日志「音色配置：总开关 → 开 / 关 …」。纯逻辑附 JVM 单测 VoiceCfgSwitchTest。手册 manual-rev 2026120152（未真机）
-- 导出音色时「附带该音色的配置」改为默认关闭（不勾选），总开关开着也一样，手动打开才附带；总开关关闭时这一项不显示、不附带。手册 manual-rev 2026120153
-- 「AI → 高级 → 实验功能」里「首句缓冲保护（实验）」（仅骁龙显示）挪到「NEON 合并计算（实验）」之前，只调顺序
-- 模块（构建 3 → 4，版本名 2.1.4-alpha.5，需与本版 App 一起重刷）防卡开机自救（未真机，状态机只在沙箱模拟过）：
-  - 上一次开机没完成（没到开机完成，且从模块开机脚本起持续 ≥45 秒、或看门狗主动重启过、或 system_server / zygote 重启 ≥2 次）→ 下次开机自动「软禁用」：不挂系统特权应用（系统权限模式）、不加载进程内供音的 Zygisk 部分，诊断照跑；Magisk 上同一次开机生效，赶在 Magisk 自己第 3 次开机停用全部模块之前。软禁用后再失败一次 → 写 disable 整体停用
-  - 开机看门狗：开机完成前 system_server 或 zygote 重启 3 次 → 主动重启手机，下次开机按失败处理；1 小时内最多 2 次。完全卡住不动不主动重启（可能是首次开机优化），需用户强制重启一次
-  - 开机诊断：每次开机记录阶段时间戳（含 Zygisk 各阶段）、后台限时抓 logcat / dmesg，滚动保留最近 4 次，自救时打事故快照；摘要与日志包交到 App 私有目录，完整诊断在 /data/adb/micmask/diag
-  - App：启动时弹「上次开机异常，模块已自动降级」（时间、原因猜测），可「导出日志反馈 / 只恢复系统权限 / 只恢复进程内供音 / 全部恢复 / 保持关闭」（恢复需 ROOT，重启后生效）；之后可在「设置 → 运行模式 → 模块自救」再打开。「导出日志」打包模块诊断（module-diag/，有 ROOT 时附完整诊断）
-  - 进程内供音不再加载进关键系统进程（SystemUI、桌面、Google Play 服务及其进程、GSF、Play 商店、电话、通话管理、设置、权限控制器、网络栈、蓝牙、NFC、系统内容提供者等）：模块直接跳过，目标应用列表不再列出，已选中的标红提示取消。名单附 JVM 单测 ZygDenyTest（与模块源码核对一致）
-  - 刷入时按已装 App 实际申请的特权权限生成 privapp 白名单（取不到时用内置清单），以后 App 新增特权权限不会因白名单缺项卡开机
-  - 模块支持在 Magisk / KernelSU / APatch 里一键更新（updateJson；测试版、正式版分通道）。请先更新 App 再更新模块
-  - 手册 manual-rev 2026120154；日志见 docs/lag-prompt.md「2.1.4-alpha.5 新日志」。纯逻辑附 JVM 单测 ModuleRescueTest
+- Fix: in the local voice list, the "Configured" tag next to the voice name took up width, so the name was truncated with an ellipsis. "Configured" is now merged into the secondary info line under the name (the same line as "Compatibility mode · Pinned · In use · Size"); the name gets the whole line and wraps if too long (up to 3 lines). Manual manual-rev 2026120151 (not verified on a real device)
+- Fix: after both tiers of a .pth import converted successfully, it still failed with "Missing converted model X_stream_qdq.onnx", the same for any voice imported, and every launch showed "Pending voice installation". Cause: files in the pending installation (models/.pth-ready) left over from a failed import in 2.1.4-alpha.3 were missing, so handling it before each import failed. Now, when a leftover pending installation is incomplete (a tier is in neither the pending directory nor the internal directory, or only one tier remains and the marker is missing), one log line is written, "pth install: leftover pending installation incomplete, discarded (voice=... missing ...)", and the whole thing is deleted, no longer affecting later imports and launches; the discarded voice needs to be imported again. Includes JVM unit test PthStaleReadyTest (not verified on a real device)
+- New: "Per-voice settings" master switch (AI → Advanced, above "Restore defaults"), off by default, also off for upgrading users. When off, behavior returns to what it was before this feature: all voices share one set of pitch, gain, formant, retrieval, etc. settings; switching voices does not read or write per-voice settings and shows no settings prompt; "Configured" is not shown; export does not include settings; settings carried by an imported package are stored but not applied (if the device already has different settings, the local ones are kept and no question is asked); "Restore defaults" only restores the shared set and does not offer clear-all; the per-voice settings already stored are kept, not deleted. When on, behavior is the same as alpha.3/alpha.4 and takes effect immediately: if the current voice has settings they are loaded, otherwise the current settings are saved as its settings; when turned off, the values at that moment (the current voice's settings before turning off) are kept and shared by all voices. Log: "Voice settings: master switch → on / off ...". Pure logic comes with JVM unit test VoiceCfgSwitchTest. Manual manual-rev 2026120152 (not verified on a real device)
+- When exporting a voice, "Include this voice's settings" now defaults to off (unchecked), even when the master switch is on; it is included only if turned on manually; when the master switch is off this option is not shown and nothing is included. Manual manual-rev 2026120153
+- In "AI → Advanced → Experimental features", "First-sentence buffer protection (experimental)" (shown on Snapdragon only) is moved before "NEON merged compute (experimental)"; order change only
+- Module (build 3 → 4, version name 2.1.4-alpha.5, must be reflashed together with this version of the app) boot-hang self-rescue (not verified on a real device; the state machine was only simulated in a sandbox):
+  - If the previous boot did not complete (boot-completed was not reached and ≥45 seconds passed since the module's boot script, or the watchdog actively rebooted, or system_server / zygote restarted ≥2 times) → the next boot automatically enters "soft disable": the system privileged app is not mounted (System Permission mode) and the in-process audio-feeding Zygisk part is not loaded, while diagnostics still run; on Magisk this takes effect on the same boot, ahead of Magisk's own disabling of all modules on the 3rd boot. If it fails once more after soft disable → write disable to disable the module entirely
+  - Boot watchdog: if system_server or zygote restarts 3 times before boot completes → actively reboot the phone, and the next boot is treated as a failure; at most 2 times per hour. A complete hang with no activity does not trigger an active reboot (it may be first-boot optimization); the user needs to force a reboot once
+  - Boot diagnostics: each boot records stage timestamps (including the Zygisk stages), captures logcat / dmesg in the background with a time limit, keeps the most recent 4 on a rolling basis, and takes an incident snapshot on rescue; the summary and log bundle are handed to the app's private directory, and full diagnostics are in /data/adb/micmask/diag
+  - App: on launch it shows "Last boot was abnormal, module automatically downgraded" (time, suspected cause), with options "Export logs and report / Restore system permissions only / Restore in-process audio feeding only / Restore all / Keep disabled" (restoring needs ROOT and takes effect after reboot); afterwards it can be re-enabled in "Settings → Run mode → Module rescue". "Export logs" bundles module diagnostics (module-diag/, with full diagnostics when ROOT is available)
+  - In-process audio feeding is no longer loaded into critical system processes (SystemUI, launcher, Google Play services and their processes, GSF, Play Store, phone, call management, settings, permission controller, network stack, Bluetooth, NFC, system content providers, etc.): the module skips them directly, the target app list no longer lists them, and any already selected are highlighted in red with a prompt to deselect. The list comes with JVM unit test ZygDenyTest (checked consistent with the module source)
+  - When flashing, a privapp allowlist is generated from the privileged permissions the installed app actually requests (a built-in list is used if they cannot be obtained), so new privileged permissions added in future app versions will not hang boot due to a missing allowlist entry
+  - The module supports one-tap update in Magisk / KernelSU / APatch (updateJson; separate channels for test and stable builds). Please update the app before updating the module
+  - Manual manual-rev 2026120154; for logs see docs/lag-prompt.md "2.1.4-alpha.5 new logs". Pure logic comes with JVM unit test ModuleRescueTest
 
 ## [2.1.4-alpha.4] - 2026-12-08
 
-测试版，未真机验证。
+Test build, not verified on a real device.
 
-- 传音页加密状态改用图标显示，不再用表情符号
-- 修复：App 外部数据目录（Android/data/com.taocrypt.micmask）不可写时（清除数据 / 重装后属主错乱等），导入 .pth 音色在转换成功后因删不掉外部旧副本而整个失败，且每次启动都提示「待完成的音色安装」。现在删不掉只记一行日志、安装照常完成，查找该音色文件时优先用内部目录的新文件；启动时检测到外部目录不可写会提示一次（用文件管理器或 root 删除该目录后重启 App）。日志「pth 安装：外部旧副本删不掉…」「外部数据目录不可写：…」。手册 manual-rev 2026120149（未真机）
-- 修复：送麦时「送麦时外放」和「实时耳返」同时打开，本机听不到音效。耳返自 2.0-alpha.58 起只有人声、不含音效，但送麦时只要耳返开着就跳过了本机外放，结果两头都没有。现在耳返开着也照常外放（App 媒体流，音量跟随媒体音量），不会重复播放；送给对方的声音不变。日志每次送麦一行「送麦 X：送麦时外放=… 耳返=…（耳返不含音效）→ 本机听音效：…」。手册 manual-rev 2026120150（未真机）
+- The Link page now shows encryption status with an icon instead of an emoji
+- Fix: when the app's external data directory (Android/data/com.taocrypt.micmask) is not writable (e.g. wrong ownership after clearing data / reinstalling), importing a .pth voice failed entirely after a successful conversion because the old external copy could not be deleted, and every launch showed "Pending voice installation". Now if it cannot be deleted, only one log line is written and the installation completes as usual; when looking up that voice's files, the new file in the internal directory is preferred; on launch, if the external directory is detected as not writable, a one-time prompt is shown (delete that directory with a file manager or root, then restart the app). Logs: "pth install: old external copy could not be deleted ...", "External data directory not writable: ...". Manual manual-rev 2026120149 (not verified on a real device)
+- Fix: when sending to the mic, with both "Play locally while sending to mic" and "Live ear monitor" on, the sound effects could not be heard on this device. Since 2.0-alpha.58 the ear monitor carries only the voice, not sound effects, but while sending to the mic local playback was skipped whenever the ear monitor was on, so neither side had it. Now local playback happens even when the ear monitor is on (app media stream, volume follows media volume) without playing twice; the sound sent to the other side is unchanged. Log: one line per send, "Send to mic X: play locally while sending=... ear monitor=... (ear monitor excludes sound effects) → hear sound effects locally: ...". Manual manual-rev 2026120150 (not verified on a real device)
 
 ## [2.1.4-alpha.3] - 2026-12-08
 
-测试版，未真机验证。
+Test build, not verified on a real device.
 
-- 修复：USB 连电脑版时手机「接收」一直提示「端口 47310 被占用」、电脑传不到手机。原因是电脑版 USB 映射（adb reverse）让手机上的 adb 占住了 47310。现在接收端口被占用时先检查是不是 USB 映射：是的话改为「USB 接收」——不再监听，手机「发送」连 127.0.0.1 后，电脑回传的声音在同一条连接上接收并注入（发送不会自动开麦，没连时卡片提示去连 127.0.0.1）；拔掉 USB 后自动改回普通接收。需要配合同日更新的电脑版（去掉了不可能成功的 forward 47311）。日志「USB 接收 …」
-- 接收端口被其他程序占用时，提示改为「可能是电脑版的 USB 映射，或本机其他程序 / 另一个 MicMask」；自动重试退避 5、10、30、60 秒，最多 10 次后停止并提示，日志重试计数改为「第 n/10 次」（以前一直显示第 1 次、无上限）
-- 手册（manual-rev 2026120144）与「使用说明」补充 USB 双向的用法
-- 「编码偏好」说明改清楚：它决定别人发给本机用什么编码；本机发送时按接收方的设置（如电脑版新增的「接收编码」）。以前手机选 PCM 发给电脑仍是 Opus，是因为电脑版接收端固定要 Opus，需配合同日更新的电脑版（新增「接收编码」）。发送日志新增一行「传音：发送编码 → … 按对方接收偏好用 X」，写明实际编码的来由。协议和默认行为不变；手册 manual-rev 2026120145
-- 新增（实验）：「AI → 高级 → 实验功能 → 共振峰」下多了「共振峰算法」：PSOLA（默认，原来的做法）/ 包络（实验）。包络算法用流式 STFT（48 kHz 下 40 ms 窗、10 ms 帧移、精确窗平方分母）+ 真包络（倒谱低通 1 ms、迭代 20 轮）把共振峰按 2^(半音/12) 搬动，相位与谐波原样保留：音高不变，清辅音也跟着变；往下搬时只在会越界的高频段用升余弦收回，不把齿音冻住。多约 30 ms 延迟（计入「延迟约」），更耗 CPU（JVM 上约 18 ms / 0.3 s 块，真机待测）；共振峰为 0 时完全直通、不耗 CPU。参考 RVC 增强功能包的算法思路与参数，Kotlin 独立实现（core FormantEnvShifter，附纯 JVM 单测）。日志「音色参数」行带共振峰算法，「live 汇总(20块)」带包络每块耗时。手册 manual-rev 2026120146
-- 新增：音色独立配置。每个音色单独记住音高偏移、音量增益、共振峰（含共振峰算法）、检索比例、无声段保护、响度跟随、音高算法、相位锁定；档位、静音门限、线程、声码器、NPU、降噪、绑核、调度诊断等仍是全局。切换音色时先把当前值存回旧音色，新音色有配置就加载（提示「已自动加载该音色的配置」），没有就沿用上一个音色的当前值并存为它的配置（提示「该音色暂无单独配置，已沿用上一个音色的设置」）；变声中热切换时，新音色出声后再把它的值推给注入进程（shell 模式同样生效）。升级后首次启动只为当前音色用当前设置建立配置。删除音色时一并删除它的配置。日志「音色配置：A → B 加载该音色配置 / 无单独配置，沿用上一个音色：音高=… 共振峰=…」
-- 本地音色列表：已有单独配置的音色名称旁显示「已配置」标签
-- 高级页「恢复默认」改为先弹确认框：全局项照旧恢复；当前音色的共振峰（含算法）、检索、保护、响度、相位锁定、音高算法回出厂值并存回当前音色，其他音色不动，音高和增益不动。可勾选「同时清除所有音色的单独配置」（默认不勾）；勾选后当前音色立即以恢复默认后的值（音高、增益不变）重新建立单独配置，之后调滑块照常记入，「已配置」只留当前音色，其他音色之后切到时按「沿用」重建
-- 骁龙：实时变声启动过程补齐分段日志（RVC_STARTUP 加 path，RVC_START_FLUSH 加 gen / loadEngineMs / atMs，新增 RVC_START_PCM、RVC_START_PLAYOUT），便于对齐「开始变声到出声」各段耗时；只加日志，行为不变。感谢 zugsj666（PR #8）
-- 新增（实验，仅骁龙，默认关）：「AI → 高级 → 实验功能 → 首句缓冲保护（实验）」：静音期间输出缓冲多留「特征 + 合成 + 70 ms」（最多一个块长），减少静音后开口第一句被吞；代价是开口延迟略增加，最多约一个块长。「恢复默认」会关掉，所有音色共用。原 PR 为骁龙默认启用，本版改为开关、默认关，待同机对照与接收端录音验证。日志「音色参数」行带「首句缓冲保护=」、骁龙 RVC_START_FLUSH 带 firstSpeechGuard=。手册 manual-rev 2026120148。感谢 zugsj666（PR #9）
-- 导出音色新增「附带该音色的配置」（默认开，音色无单独配置时置灰），写进导出包 micmask-voice.json 的 config 字段（format 不变，旧版忽略）；导入带配置的包时存为该音色的配置，本机已有不同配置时弹框「覆盖 / 保留本机」。纯逻辑 VoiceCfg（附 JVM 单测 VoiceCfgTest）。手册 manual-rev 2026120147
+- Fix: with the USB-connected PC version, the phone's "Receive" kept showing "Port 47310 is in use" and the PC could not send to the phone. Cause: the PC version's USB mapping (adb reverse) made adb on the phone occupy 47310. Now when the receive port is in use, it first checks whether it is a USB mapping: if so it switches to "USB receive" - no longer listening; after the phone's "Send" connects to 127.0.0.1, the sound returned by the PC is received on the same connection and injected (sending does not open the mic automatically; when not connected, the card prompts to connect to 127.0.0.1); after USB is unplugged it switches back to normal receive automatically. Requires the PC version updated the same day (which removes the forward 47311 that could never succeed). Log: "USB receive ..."
+- When the receive port is occupied by another program, the prompt now reads "May be the PC version's USB mapping, or another program on this device / another MicMask"; automatic retry backs off 5, 10, 30, 60 seconds, stops after at most 10 attempts with a prompt, and the log retry count now reads "attempt n/10" (previously it always showed attempt 1, with no limit)
+- Manual (manual-rev 2026120144) and "User guide" now cover bidirectional USB usage
+- "Codec preference" description clarified: it determines what codec others use when sending to this device; when this device sends, it follows the receiver's setting (such as the PC version's new "Receive codec"). Previously the phone chose PCM to send to the PC but it was still Opus, because the PC version's receiver was fixed to Opus; this needs the PC version updated the same day (adds "Receive codec"). The send log gains a line "Link: send codec → ... using X per the peer's receive preference", stating why the actual codec was used. Protocol and default behavior unchanged; manual manual-rev 2026120145
+- New (experimental): under "AI → Advanced → Experimental features → Formant" there is now "Formant algorithm": PSOLA (default, the previous approach) / Envelope (experimental). The envelope algorithm uses a streaming STFT (40 ms window at 48 kHz, 10 ms hop, exact window-squared denominator) + true envelope (cepstral low-pass 1 ms, 20 iterations) to shift formants by 2^(semitones/12), keeping phase and harmonics as is: pitch is unchanged, and unvoiced consonants change too; when shifting down, a raised cosine pulls back only in the high-frequency bands that would go out of range, so sibilants are not frozen. About 30 ms extra latency (counted in "Latency about"), more CPU (about 18 ms per 0.3 s block on JVM, real-device test pending); with formant at 0 it is fully pass-through and uses no CPU. The algorithm idea and parameters follow the RVC enhancement pack, implemented independently in Kotlin (core FormantEnvShifter, with pure JVM unit tests). The "Voice parameters" log line includes the formant algorithm, and "live summary (20 blocks)" includes per-block envelope time. Manual manual-rev 2026120146
+- New: per-voice settings. Each voice separately remembers pitch shift, volume gain, formant (including formant algorithm), retrieval ratio, unvoiced protection, loudness follow, pitch algorithm, phase lock; tier, silence threshold, threads, vocoder, NPU, noise reduction, core binding, scheduling diagnostics, etc. remain global. When switching voices, the current values are first saved back to the old voice; if the new voice has settings they are loaded (prompt "This voice's settings were loaded automatically"), otherwise the previous voice's current values are carried over and saved as its settings (prompt "This voice has no separate settings; the previous voice's settings were carried over"); during hot switching while voice changing, the new voice's values are pushed to the injection process after it starts producing sound (also effective in shell mode). On the first launch after upgrading, settings are created only for the current voice from the current settings. Deleting a voice deletes its settings too. Log: "Voice settings: A → B loaded this voice's settings / no separate settings, carried over from the previous voice: pitch=... formant=..."
+- Local voice list: voices that have separate settings show a "Configured" tag next to the name
+- The Advanced page "Restore defaults" now first shows a confirmation dialog: global items are restored as before; the current voice's formant (including algorithm), retrieval, protection, loudness, phase lock, and pitch algorithm return to factory values and are saved back to the current voice, other voices are untouched, and pitch and gain are untouched. You can check "Also clear all voices' separate settings" (unchecked by default); when checked, the current voice immediately re-creates its separate settings with the restored values (pitch and gain unchanged), after which slider changes are recorded as usual, "Configured" remains only on the current voice, and other voices are rebuilt by "carry over" when switched to later
+- Snapdragon: the real-time voice-changing startup now has complete staged logs (RVC_STARTUP gains path, RVC_START_FLUSH gains gen / loadEngineMs / atMs, new RVC_START_PCM and RVC_START_PLAYOUT), to align the time of each stage from "start voice changing" to "sound output"; logs only, behavior unchanged. Thanks to zugsj666 (PR #8)
+- New (experimental, Snapdragon only, off by default): "AI → Advanced → Experimental features → First-sentence buffer protection (experimental)": during silence the output buffer keeps extra "features + synthesis + 70 ms" (at most one block length), reducing the first sentence being swallowed after silence; the cost is slightly higher onset latency, up to about one block length. "Restore defaults" turns it off, shared by all voices. The original PR enabled it by default on Snapdragon; this version makes it a switch, off by default, pending same-device comparison and receiver-side recording verification. The "Voice parameters" log line includes "first-sentence buffer protection=", and Snapdragon RVC_START_FLUSH includes firstSpeechGuard=. Manual manual-rev 2026120148. Thanks to zugsj666 (PR #9)
+- Exporting a voice gains "Include this voice's settings" (on by default, greyed out when the voice has no separate settings), written to the config field of micmask-voice.json in the export package (format unchanged, ignored by older versions); when importing a package with settings they are stored as that voice's settings, and if the device already has different settings a dialog asks "Overwrite / Keep local". Pure logic VoiceCfg (with JVM unit test VoiceCfgTest). Manual manual-rev 2026120147
 
 ## [2.1.4-alpha.2] - 2026-12-06
 
-测试版，未真机验证。
+Test build, not verified on a real device.
 
-- 第三方应用（微信、QQ 等）开麦后约 2 秒才有声音：目标开麦后 2 秒内 MicMask 的录音被系统静音时，立即重新接管（改无障碍录音 / 重建录音，顺序和原来一样），不再等满 2 秒；其他时候照旧。日志「目标开麦即被静音，立即重建」
-- 目标开麦时裁旧积压更积极：开麦前 1 秒全是静音输出时，把输出积压的谷底拉到预缓冲的一半（至少 150 ms），以前是「预缓冲 + 余量」；裁完 2 秒内断流就本次变声改回原口径（弱机保护）。日志「目标开麦：裁掉旧积压 …（积极口径 / 原口径 …）」
-- 输入通道选「蓝牙耳机」时，设置里和第一次选择时说明：蓝牙麦会让耳机进入通话模式，期间视频 / 音乐变单声道、音质下降，建议用机身麦（可一键改用机身麦）
-- 新增「按需占用」（选了蓝牙耳机才显示，默认关）：只在目标应用录音时占用蓝牙通话链路，停录 3 秒后释放（视频 / 音乐恢复立体声）；开麦时先用机身麦顶上，链路建好（约 0.5–1.5 秒）再切到蓝牙麦。日志「按需占用：…」
-- 修复：输入通道选了蓝牙耳机但没找到蓝牙耳机麦、回退自动时，没有撤掉之前为蓝牙打开的通话链路，耳机一直停在通话模式
-- 每次目标应用停止录音写一行「目标窗口小结」（丢块、块耗时中位、大核频率、前台应用、调度方式）；某个应用录音时丢块多（≥ 20%）且大核被限到峰值一半以下，状态行提示「X 录音时被限频」，「延迟太高？」第一条建议调度改自动、积压 3 块、开性能模式（可一键改调度和积压）
-- 27 版调度下状态行实时率会低估过载（丢掉的块不计入、剩下的块反而跑得快）：最近 30 次放行里有在途满丢块时，实时率至少按「需求 ÷ 处理了的」计
+- With third-party apps (WeChat, QQ, etc.), sound only came about 2 seconds after the mic was opened: when MicMask's recording is muted by the system within 2 seconds after the target opens the mic, it now takes over again immediately (switching to accessibility recording / rebuilding the recording, in the same order as before) instead of waiting the full 2 seconds; otherwise unchanged. Log: "Target mic opened and immediately muted, rebuilding now"
+- Trimming the old backlog when the target opens the mic is more aggressive: when the 1 second before the mic opened was all silent output, the output backlog's trough is pulled down to half of the prebuffer (at least 150 ms), where before it was "prebuffer + margin"; if a dropout occurs within 2 seconds after trimming, this voice-changing session reverts to the original criterion (weak-device protection). Log: "Target mic opened: trimmed old backlog ... (aggressive criterion / original criterion ...)"
+- When the input channel is set to "Bluetooth headset", settings and the first selection explain that the Bluetooth mic puts the headset into call mode, during which video / music becomes mono and quality drops, and recommend using the built-in mic (can be switched to the built-in mic in one tap)
+- New "On-demand hold" (shown only when Bluetooth headset is selected, off by default): holds the Bluetooth call link only while the target app is recording, and releases it 3 seconds after recording stops (video / music returns to stereo); when the mic opens, the built-in mic fills in first, and once the link is established (about 0.5-1.5 seconds) it switches to the Bluetooth mic. Log: "On-demand hold: ..."
+- Fix: when the input channel was set to Bluetooth headset but no Bluetooth headset mic was found and it fell back to automatic, the call link previously opened for Bluetooth was not torn down, leaving the headset stuck in call mode
+- Each time the target app stops recording, a "Target window summary" line is written (dropped blocks, median block time, big-core frequency, foreground app, scheduling mode); when an app's recording has many dropped blocks (≥ 20%) and the big cores are capped below half of peak, the status line shows "X was throttled while recording", and the first suggestion in "Latency too high?" is to set scheduling to automatic, backlog to 3 blocks, and turn on performance mode (scheduling and backlog can be changed in one tap)
+- Under 27-version scheduling, the status line's real-time rate underestimates overload (dropped blocks are not counted, and the remaining blocks actually run faster): when there are in-flight full-drop blocks among the last 30 admissions, the real-time rate is at least "demand ÷ processed"
 
 ## [2.1.4-alpha.1] - 2026-12-05
 
-测试版，未真机验证。
+Test build, not verified on a real device.
 
-- AI 实时变声断流后，输出播放目标回落更快：稳定一段时间（300 ms 档 5 s、500 ms 档 8 s）无断流就减半一次，剩 30 ms 以内直接回到基线。以前要 32 块才减半，500 ms 档从「基线 + 一块」回到基线要近 2 分钟，期间偶发断流又重新计数，延迟谷底长期偏高（推断，未真机）。日志「RVC_OUT_TARGET」记录每次目标变化
-- 天玑：只有持续过载（近 2 分钟原档的块一半以上超预算，或断流多且超预算不少，或录音积压持续增长）才从 300 ms 换更长块；一阵卡顿造成的几次断流不再去加载更长块。日志「live 换长块暂缓」
-- 「RVC_START_FLUSH」日志每次引擎启动都写，带会话号、首次 / 重载、加载耗时、丢弃时长和块长；丢弃加载期间录音的行为不变（首次和重载都丢）
-- 骁龙：SoC 型号带后缀（如 SM8650-AB）时也能正确识别 NPU 架构
-- 骁龙：HuBERT 输入的 48k→16k 抽取改用原生 NEON（参考 PR #5 @zugsj666），首次使用前与 Kotlin 逐位比对，一致才用，否则退回 Kotlin
-- 「延迟太高？」自检：系统温控偏高、温控余量接近上限或变声时 CPU 温度很高时，建议第一条提示「手机发热降频」，建议降温、关后台；检测结果里显示温控余量和 CPU 温度
+- After a dropout in AI real-time voice changing, the output playback target falls back faster: after a stable period without dropouts (5 s for the 300 ms tier, 8 s for the 500 ms tier) it halves once, and returns straight to baseline once within 30 ms. Previously it took 32 blocks to halve, so the 500 ms tier took nearly 2 minutes to go from "baseline + one block" back to baseline, during which occasional dropouts restarted the count, keeping the latency trough high for a long time (inferred, not verified on a real device). Log "RVC_OUT_TARGET" records each target change
+- Dimensity: a switch from 300 ms to a longer block happens only under sustained overload (in the last 2 minutes more than half of the blocks at the current tier exceeded budget, or many dropouts with substantial over-budget, or recording backlog keeps growing); a few dropouts caused by a brief stutter no longer trigger loading a longer block. Log "live long-block switch deferred"
+- The "RVC_START_FLUSH" log is written on every engine start, with session number, first / reload, load time, discarded duration and block length; the behavior of discarding recording made during loading is unchanged (both first start and reload discard)
+- Snapdragon: the NPU architecture is now recognized correctly when the SoC model has a suffix (such as SM8650-AB)
+- Snapdragon: the 48k→16k decimation for HuBERT input now uses native NEON (following PR #5 @zugsj666); before first use it is compared bit by bit with Kotlin and used only if identical, otherwise it falls back to Kotlin
+- "Latency too high?" self-check: when system thermal is high, thermal headroom is near its limit, or CPU temperature is very high while voice changing, the first suggestion is "Phone is overheating and throttling", recommending cooling down and closing background apps; the check result shows thermal headroom and CPU temperature
 
 ## [2.1.3] - 2026-12-05
 
-2.1.2 之后的正式版，包含 2.1.3-alpha.1 的全部改动（逐条说明见下方测试版小节）及以下新增。
+Stable release after 2.1.2, including all changes of 2.1.3-alpha.1 (see the test-build section below for item-by-item notes) plus the following additions.
 
-**2.1.2 以来的要点**
+**Highlights since 2.1.2**
 
-- AI 变声状态行新增「延迟太高？」自检：检测芯片、温度、电量/省电、内存、档位与实时率、蓝牙，以及在 MicMask 内和切到其他应用后的延迟对比，给出去重建议，部分可一键处理；也可改为只显示「流畅 / 偏慢」
-- 下载模型、音色持续很慢或中断时，弹一次网络说明和三种办法（换备用仓库、换网络、去腾讯频道手动下载）
-- 导出日志新增「问题类型」，选了之后文件名前加「【类型】」（如「【延迟高】标题.zip」），收到日志时一眼能分类
-- 「这台手机不能用 Shizuku 注入」弹窗新增「下载模块」，打开官网模块下载页
-- 模型仓库：可分享 / 复制，「添加仓库」自动识别剪贴板；添加官方仓库时说明音色由社区维护、仅供试用，添加非官方仓库前需确认风险；获取完成醒目提示去 AI 变声页查看，并拦截反复刷新
+- New "Latency too high?" self-check on the AI Voice status line: checks chip, temperature, battery / power saving, memory, tier and real-time rate, Bluetooth, and compares latency inside MicMask versus after switching to other apps, gives de-duplicated suggestions, some with one-tap fixes; it can also be changed to show only "Smooth / Slow"
+- When downloading models or voices is persistently slow or interrupted, a network explanation with three options is shown once (switch to a backup repository, switch network, or download manually from the Tencent channel)
+- Log export gains "Problem type"; once chosen, the file name is prefixed with "[type]" (such as "[High latency] title.zip"), so received logs can be categorized at a glance
+- The "This phone cannot use Shizuku injection" dialog gains "Download module", which opens the official site's module download page
+- Model repository: can be shared / copied, "Add repository" auto-detects the clipboard; adding the official repository explains that voices are community-maintained and for trial only, and adding an unofficial repository requires confirming the risk; when fetching completes, a prominent prompt points to the AI Voice page, and repeated refreshing is blocked
 
-**本次新增（2.1.3-alpha.1 之后）**
+**New in this release (after 2.1.3-alpha.1)**
 
-- 添加官方模型仓库（地址含 Taocrypt/MicMask）时弹一次说明：音色由社区维护、仅供试用、不保证效果；本项目不提供额外音色（尤其是未授权或有版权的模型），有授权音色可到仓库 PR 投稿或自建仓库；MicMask 开源免费，免责声明见仓库 README
-- 设置 → 模型仓库：获取成功后醒目提示拿到几个音色，可一键去 AI 变声页查看；获取中不重复刷新，刚刷新完 10 秒内再点只提示
-- 模型仓库可分享 / 复制给别人；「添加仓库」自动识别剪贴板里的分享文字或仓库链接并填好（已添加过的只提示）
-- 添加或改成非官方仓库前弹风险确认，确认后才保存
+- Adding the official model repository (address contains Taocrypt/MicMask) shows a one-time notice: voices are community-maintained, for trial only, with no guaranteed results; this project provides no additional voices (especially unauthorized or copyrighted models); authorized voices can be contributed by PR to the repository or hosted in your own repository; MicMask is open source and free, see the repository README for the disclaimer
+- Settings → Model repository: after a successful fetch, a prominent prompt says how many voices were obtained and can take you to the AI Voice page in one tap; no repeated refresh while fetching, and tapping again within 10 seconds of a refresh only shows a prompt
+- A model repository can be shared / copied to others; "Add repository" auto-detects shared text or a repository link on the clipboard and fills it in (already added ones only show a prompt)
+- Adding or changing to an unofficial repository shows a risk confirmation first, and it is saved only after confirming
 
 ## [2.1.3-alpha.1] - 2026-12-05
 
-- AI 变声状态行新增「延迟太高？」：列出常见因素并检测本机芯片、温度、电量/省电、内存、CPU、档位与实时率、蓝牙耳机，以及「在 MicMask 内 / 切到其他应用后」的延迟对比，给出去重后的建议（换更快档位、换性能更强的手机、用传音、关省电、关电池优化等），部分可一键处理；结果附进导出日志
-- 「还是觉得高」：状态行可改为只显示「流畅 / 偏慢」（长按看数字），AI 高级设置「显示延迟数值」可恢复；日志照常记录数字
-- 模型 / 音色 / NPU 等下载持续很慢（连续 15 秒平均 < 100 KB/s）或网络中断重试、失败时，弹一次说明：通常是网络问题，可换备用仓库、换网络（如移动数据）或去腾讯频道「素材分享」手动下载；同一次下载只弹一次，失败提示也带上这句
-- 导出日志新增「问题类型」（延迟高 / 下载慢或中断 / 断音卡顿 / 对方听不到 / 其他），写进日志；选「延迟高」可先做延迟自检，选「下载慢或中断」先看网络说明
-- 「这台手机不能用 Shizuku 注入」弹窗新增「下载模块」，打开官网模块下载页（需完整阅读免责声明并等待倒计时，含冲突与卡开机处理）
+- New "Latency too high?" on the AI Voice status line: lists common factors and checks this device's chip, temperature, battery / power saving, memory, CPU, tier and real-time rate, Bluetooth headset, and compares latency "inside MicMask / after switching to other apps", giving de-duplicated suggestions (switch to a faster tier, use a more powerful phone, use Link, turn off power saving, turn off battery optimization, etc.), some with one-tap fixes; the result is attached to the exported log
+- "Still feels high": the status line can be changed to show only "Smooth / Slow" (long-press to see numbers), and AI advanced setting "Show latency values" restores it; logs still record the numbers
+- When downloads of models / voices / NPU etc. are persistently slow (average < 100 KB/s for 15 consecutive seconds) or retried / failed due to network interruption, an explanation is shown once: usually a network problem; you can switch to a backup repository, switch network (such as mobile data), or download manually from "Sound sharing" in the Tencent channel; shown only once per download, and the failure message also carries this sentence
+- Log export gains "Problem type" (High latency / Slow or interrupted download / Audio cutting or stutter / Other side cannot hear / Other), written into the log; choosing "High latency" runs the latency self-check first, and choosing "Slow or interrupted download" shows the network explanation first
+- The "This phone cannot use Shizuku injection" dialog gains "Download module", which opens the official site's module download page (requires reading the full disclaimer and waiting for the countdown, including conflict and boot-hang handling)
 
 ## [2.1.2] - 2026-12-05
 
-2.1.1 之后的正式版，包含 2.1.2-alpha.1～alpha.7 测试版的全部改动（逐条说明见下方各测试版小节）。
+Stable release after 2.1.1, including all changes of test builds 2.1.2-alpha.1 to alpha.7 (see the test-build sections below for item-by-item notes).
 
-**2.1.1 以来的要点**
+**Highlights since 2.1.1**
 
-- AI 变声新增「后期效果」（无 / 普通变声 / 虚拟声卡），可在 AI 结果上再套普通变声音色或声卡旋钮，悬浮窗一键循环切换
-- 模型仓库：音色试听（男声 / 女声原素材对比）、缺文件「补全」、添加仓库时检查清单并自动修正地址
-- 新增「设置 › 其他 › 备份与恢复」：设置、预设、仓库、声纹、常用语音等打包成本地 zip
-- AI 实时变声延迟：开始时丢弃加载期间的录音、输出缓冲自动收回、预缓冲自适应、底噪段可裁，开局和长时间运行延迟更低更一致；丢块补静音改为按顺序淡入淡出，减少电音；自动降档在跟不上时保留省电档
-- 状态行「延迟约」修正：以前开麦后把块长和处理时间算了两遍、显示偏高几百毫秒（热切换后才正常），现在统一口径；实际声音延迟不受影响
-- 声纹门限「建议放行阈值」；传音耳返音量与接收电平日志
-- 变声页顶部三段改为只翻页、悬浮窗按钮可左右滑动并按宽度自适应；底栏双击回顶；日志快捷导出改长按；修复导出音色 0 B
+- AI Voice gains "Post effect" (None / Basic Voice / Virtual Sound Card), which applies a Basic Voice voice or sound card knobs on top of the AI result, with one-tap cycling in the floating window
+- Model repository: voice preview (male / female source sound comparison), "Complete" for missing files, and manifest check with automatic address correction when adding a repository
+- New "Settings › Other › Backup and restore": settings, presets, repositories, voiceprints, frequently used voice lines, etc. packed into a local zip
+- AI real-time voice-changing latency: recording made during loading is discarded at start, output buffer is reclaimed automatically, prebuffer is adaptive, noise-floor segments can be trimmed, giving lower and more consistent latency at start and over long runs; filling silence for dropped blocks now fades out and in in sequence, reducing electronic artifacts; auto tier-down keeps the power-saving tier when it cannot keep up
+- Status line "Latency about" corrected: previously after the mic opened, block length and processing time were counted twice, showing several hundred ms too high (normal only after hot switching); now unified; actual sound latency is unaffected
+- Voiceprint threshold "Suggested pass threshold"; Link ear-monitor volume and receive-level logs
+- The top three segments of the voice-changing page now only turn pages, and floating-window buttons can be swiped left and right and adapt to width; double-tap on the bottom bar returns to top; quick log export changed to long-press; fixed exported voice being 0 B
 
 ## [2.1.2-alpha.7] - 2026-12-05
 
-- 修正状态行「延迟约」口径：开麦后显示的值把块长和处理时间算了两遍（vivo 实测显示约 1100 ms），热切换音色后才换回正确口径，看起来像「热切换降延迟」。现在冷启动和热切换统一按「块长 + 块就绪至推送 + 输出缓冲」显示；实际声音延迟没有变化。
+- Corrected the status line "Latency about" basis: after the mic opened, the displayed value counted block length and processing time twice (about 1100 ms measured on vivo), and only after hot-switching a voice did it return to the correct basis, which looked like "hot switching reduces latency". Now cold start and hot switch both display "block length + block-ready to push + output buffer"; actual sound latency did not change.
 
 ## [2.1.2-alpha.6] - 2026-12-05
 
-- 开始变声时加载期间的录音改为全部丢弃（alpha.5 留了约 1 s「上下文」，结果原样变成多 1 s 延迟，一直说话时要十来秒才裁掉；不重载模型的重开没有这段，所以「停了再开 / 换几次模型」反而更低）（推断，未真机）。
-- 输出缓冲收回加快：目标谷底 200 → 150 ms，每 1 s 最多收 80 ms（原每 3 s 60 ms，且受「不低于预缓冲」限制），开关一次几秒内就能收齐，每次开启延迟更接近（alpha.5 实测一场 6–8 s 只收回 60–120 ms）（推断，未真机）。
+- At the start of voice changing, all recording made during loading is now discarded (alpha.5 kept about 1 s of "context", which turned into 1 s extra latency as-is and took ten-odd seconds to trim when speaking continuously; a restart without reloading the model has no such part, so "stop and start again / switch models a few times" was actually lower) (inferred, not verified on a real device).
+- Output buffer reclaim is faster: target trough 200 → 150 ms, at most 80 ms reclaimed per 1 s (previously 60 ms per 3 s, limited by "not below prebuffer"), so one on/off cycle reclaims everything within a few seconds and each start's latency is closer (alpha.5 measured only 60-120 ms reclaimed in a 6-8 s session) (inferred, not verified on a real device).
 
 ## [2.1.2-alpha.5] - 2026-12-05
 
-- AI 实时变声开始时，加载模型那几秒里录到的声音不再排队送去变声，只保留最近约 1 s 作上下文。以前慢机开局就积压满 3 s，整场延迟都被往后拖；快机开头也要十来秒才追平（推断，未真机）。代价：加载期间说的话不会出声。日志「RVC_START_FLUSH」。
-- 每次开启变声的延迟更一致：以前开局时机不巧会多挂一整块（300 ms 档约多 200 ms）且一直保持，现在没人声时把输出缓冲谷底慢慢收回到约 200 ms（每 3 s 最多 60 ms）（推断，未真机）。日志「输出缓冲收回」。
+- When AI real-time voice changing starts, sound recorded during the few seconds of model loading is no longer queued for conversion; only the most recent ~1 s is kept as context. Previously slow devices piled up a full 3 s at the start, delaying the whole session; fast devices also took ten-odd seconds at the start to catch up (inferred, not verified on a real device). Cost: speech during loading produces no sound. Log "RVC_START_FLUSH".
+- Latency is more consistent each time voice changing is started: previously, unlucky timing at the start left a whole extra block (about 200 ms more on the 300 ms tier) that stayed forever; now, with no speech, the output buffer trough is slowly reclaimed to about 200 ms (at most 60 ms per 3 s) (inferred, not verified on a real device). Log "Output buffer reclaim".
 
 ## [2.1.2-alpha.4] - 2026-12-05
 
-- 修复导出音色「保存到文件」得到 0 B 的 zip（选完保存位置后导出没有开始）。
-- AI 实时变声（27 版调度）算力跟不上丢块时，补的静音改为按顺序跟在还没送出的块后面，并淡出淡入；以前会插到前面的说话中间、两头硬切，听起来像电音。
-- 修复底栏双击回顶在悬浮玻璃底栏（Android 13 及以上）不生效：当前栏被选中指示器盖住，点击收不到；现在点指示器（不拖动）也算点当前栏。双击间隔放宽到 400 ms。
+- Fixed exporting a voice via "Save to file" producing a 0 B zip (after choosing the save location the export did not start).
+- When AI real-time voice changing (27-version scheduling) drops blocks because compute cannot keep up, the filler silence is now placed after the not-yet-sent blocks in order, with fade out and fade in; previously it was inserted in the middle of earlier speech with hard cuts at both ends, sounding like electronic noise.
+- Fixed double-tap-to-top on the bottom bar not working on the floating glass bottom bar (Android 13 and above): the current bar was covered by the selection indicator and could not receive clicks; now tapping the indicator (without dragging) also counts as tapping the current bar. Double-tap interval relaxed to 400 ms.
 
 ## [2.1.2-alpha.3] - 2026-12-04
 
-- 变声页顶部三段改为只翻页：运行中点另一段不再直接切换模式（以前 AI 与普通/声卡互切要停再开，注入进程没停完时会被当成停止而关掉变声）；该页提示「X 正在运行，先回到那一页停止」，开始按钮灰掉；正在运行的那一段标题前加小圆点。悬浮窗里的模式按钮仍可运行中直接热切换，且 AI 与普通/声卡互切改为等注入进程停完（最多 3 s）再开，不再偶发被关掉。
-- 悬浮窗：默认宽度（未手动拖过，或双击「⤡」恢复默认）按整行模式按钮实际宽度计算，加了「后期」按钮后不再被挤压。
-- 模型仓库：添加 / 修改仓库点保存时先检查清单。打不开、返回网页、不是合法 JSON、缺必填字段、清单为空、重复添加会标红；音色 id 重复、音色没有 files、文件缺 sha256 / size 会标黄；有问题时按钮变「仍然添加」。保存前自动修正地址：去掉多余空格，中文冒号 / 句号 / 斜杠改半角，协议头写错（htps、https//、大写、重复）改正，没写协议头补 https://。
-- 传音：新增「耳返音量」（原样 / +6 / +12 / +18 dB，软限幅），只影响耳返。
-- 传音：接收统计日志增加收到声音的电平（峰值 / 均值 / 有声段 dBFS），用来分辨「对方发来就小」还是本机变小。
-- 底栏：双击当前所在栏回到页面顶部，并收起本页临时展开的内容（恢复默认状态，设置里记住的折叠分组不变）。
-- 悬浮窗：第一排模式按钮可以左右滑动，窗口拖窄时不再挤压按钮；默认宽度和双击恢复仍按整排按钮的宽度。
-- 悬浮窗：AI 模式开了「后期」（普通 / 声卡）时，音色下面多一行对应模式的预设，点了即时生效。手册同步（manual-rev 2026120129）。
+- The top three segments of the voice-changing page now only turn pages: while running, tapping another segment no longer switches mode directly (previously switching between AI and Basic/Sound Card required stopping and restarting, and if the injection process had not fully stopped it was treated as a stop and voice changing was shut off); that page shows "X is running, go back to that page to stop", the start button is greyed out; the running segment gets a small dot before its title. Mode buttons in the floating window can still hot-switch while running, and switching between AI and Basic/Sound Card now waits for the injection process to stop (up to 3 s) before starting, no longer occasionally being shut off.
+- Floating window: the default width (never dragged manually, or after double-tapping "⤡" to restore default) is computed from the actual width of the full row of mode buttons, so it is no longer squeezed after the "Post" button was added.
+- Model repository: when saving after adding / editing a repository, the manifest is checked first. Cannot open, returns a web page, not valid JSON, missing required fields, empty manifest, and duplicate additions are marked red; duplicate voice id, voice without files, and files missing sha256 / size are marked yellow; when there are problems the button becomes "Add anyway". The address is auto-corrected before saving: extra spaces removed, Chinese colon / full stop / slash changed to half-width, wrong protocol prefix (htps, https//, uppercase, repeated) fixed, and https:// added when no protocol is written.
+- Link: new "Ear monitor volume" (As is / +6 / +12 / +18 dB, soft limiter), affecting only the ear monitor.
+- Link: receive statistics log now includes the level of received sound (peak / mean / voiced-segment dBFS), to tell "the other side sends it quiet" from "it got quieter on this device".
+- Bottom bar: double-tapping the current bar returns to the top of the page and collapses temporarily expanded content on this page (restores default state; collapsed groups remembered in settings are unchanged).
+- Floating window: the first row of mode buttons can be swiped left and right, so buttons are no longer squeezed when the window is dragged narrower; the default width and double-tap restore still follow the width of the whole row of buttons.
+- Floating window: when AI mode has "Post" (Basic / Sound Card) on, an extra row under the voice shows the presets of the corresponding mode, taking effect immediately when tapped. Manual updated accordingly (manual-rev 2026120129).
 
 ## [2.1.2-alpha.2] - 2026-12-04
 
-- AI 实时变声（27 版调度路径）输出预缓冲自适应：连续 20 s 无断流就收 60 ms，断流一次放回 120 ms，下限为 max(220 ms, 块长×0.6)；天玑 0.5 s 档预缓冲可从 580 ms 逐步降到 300 ms，端到端约少 0.2–0.3 s（推断，未真机）。日志「预缓冲自适应」。
-- 模型仓库：已装音色缺部分合成器文件（如只下到 0.5 s 档、缺标准档 0.3 s）时，卡片显示「缺 N 个文件」，按钮改为「补全」，只下载缺的文件；原来只要有任一文件就算已安装，缺的不会再补。
-- AI 变声「后期效果」三个选项改名为「无 / 普通变声 / 虚拟声卡」（原「普通变声音色 / 声卡」），与变声页顶部的叫法一致。
-- 悬浮窗 AI 模式的「后期」按钮改为点一下循环切换：后期（无）→ 普通 → 声卡 → 后期，按钮文字即当前选项（原为关 ↔ 上次来源）。
-- AI › 高级 › 实验功能「输入积压处理」的「3 块（仅静音优先）」按钮缩短为「3 块」，避免窄屏显示不全（日志里的叫法不变）。
-- 「后期效果」和模型仓库「试听素材」下方的说明文字精简。
-- 修复 AI 变声输出积压（1–1.5 s）裁不下来：静音块输出的是底噪而不是纯 0，以前只裁纯 0，日志反复刷「丢掉 0ms」；现在也裁 -40 dBFS 以下的底噪段（整 10 ms 帧，接缝平滑），裁不动时 5 s 只记一条。游戏短时开麦（如和平精英）时延迟更低。
-- 手动选了标准档/高级 0.25s，但当前音色缺 0.3 s 合成器（只能按 0.5 s 跑、延迟高约 0.5 s）时，变声状态行会提示「此音色缺标准档模型…可重新下载该音色」；选省电档却缺 0.5 s 模型同理。
+- AI real-time voice changing (27-version scheduling path) output prebuffer is adaptive: 20 s in a row without dropouts reclaims 60 ms, one dropout puts back 120 ms, with a floor of max(220 ms, block length × 0.6); the Dimensity 0.5 s tier prebuffer can step down from 580 ms to 300 ms, cutting about 0.2-0.3 s end to end (inferred, not verified on a real device). Log "Prebuffer adaptive".
+- Model repository: when an installed voice is missing some synthesizer files (e.g. only the 0.5 s tier was downloaded, missing the standard-tier 0.3 s), the card shows "Missing N files" and the button becomes "Complete", downloading only the missing files; previously having any one file counted as installed, and the missing ones were never fetched.
+- The three options of AI Voice "Post effect" are renamed "None / Basic Voice / Virtual Sound Card" (previously "Basic Voice voice / Sound card"), consistent with the names at the top of the voice-changing page.
+- The floating window AI mode "Post" button now cycles on each tap: Post (None) → Basic → Sound Card → Post, with the button text showing the current option (previously off ↔ last used source).
+- In AI › Advanced › Experimental features "Input backlog handling", the "3 blocks (silence first only)" button is shortened to "3 blocks" so it is not cut off on narrow screens (the name in logs is unchanged).
+- The description text under "Post effect" and under model repository "Preview sounds" is trimmed.
+- Fixed AI Voice output backlog (1-1.5 s) not being trimmed: silent blocks output a noise floor rather than pure 0, and previously only pure 0 was trimmed, so the log kept repeating "dropped 0ms"; now noise-floor segments below -40 dBFS are also trimmed (whole 10 ms frames, with smoothed seams), and when it cannot trim, only one entry is logged per 5 s. Latency is lower when games open the mic briefly (such as PUBG Mobile).
+- When standard tier / Advanced 0.25s is chosen manually but the current voice lacks the 0.3 s synthesizer (can only run at 0.5 s, with about 0.5 s higher latency), the voice-changing status line shows "This voice is missing the standard-tier model ... you can re-download this voice"; the same applies when the power-saving tier is chosen but the 0.5 s model is missing.
 
 ## [2.1.2-alpha.1] - 2026-12-04
 
-- 日志页「导出」的快捷导出由双击改为长按（双击在部分机型上没有反应）；单击仍是填写后导出。
-- 「关于 › 参考项目」和 README 致谢补上 Alkove（声纹聚焦，Apache-2.0）。
-- 新增「设置 › 其他 › 备份与恢复」（电池白名单下面）：把设置、用户预设、模型仓库地址、音色别名 / 排序、自己添加的音效、声纹录入、常用语音备份成一个本地 zip（SAF 选位置，不联网），可从文件恢复（先显示摘要再确认覆盖，完成后重启 App；变声中会先停止）。不含模型 / 音色文件、日志、录音、输出、插件，以及测速结果、设备标识等本机状态。
-- AI 实时变声自动降档：降到省电 0.5s 档后的试用如果因为「试用期间连续说话不够、比不出来」要切回原档，先看原档在试用前是否已持续跟不上（最近 ≤30 个、120 s 内的原档推理块 ≥8 个，且超过块长的块占 ≥50%；或近 60 s 断流 / 丢块 ≥3 次且超块长的块占 ≥25%），是就保留 0.5s 档不再切回（日志 RVC_TIER_TRIAL action=KEEP reason=insufficient-speech-standard-overloaded，TRY 行附原档快照）。比出来更慢、没收益或断流变多时仍照常切回。修复天玑机型夜间停在跟不上的 0.3s 档、断流不断的情况
-- 同一次变声里已降档成功的，在「高级」里改参数需要重新加载模型时直接沿用降后的块长，不再从 0.3s 重新开始（日志 RVC_TIER_SESSION / RVC_TIER_RESUME）；停止变声或换音色后恢复按测速结果选档，选档缓存不受影响
-- 声纹门限新增「建议放行阈值」：录入声纹后开着声纹门限正常说话，攒够 20 次本人语音的相似度后，按其第 10 百分位减 0.05（按 0.05 向下取整，范围 0.25–0.70）给出建议值，声纹设置里点「采用」一键改用；不会自动改已设的阈值。日志每到 20 / 60 / 120 次记一条「声纹 建议阈值」
-- AI 变声新增「后期效果」（AI 页「音量增益」下面）：无（默认）/ 普通变声音色 / 声卡。不另设参数，直接套用普通变声页当前的音色（只用音色，不含音调与普通变声的音量增益）或虚拟声卡当前的旋钮推子，再叠加 AI 页的音量增益；选中后显示正在套用的预设名，点「去调参 ›」跳到对应页。变声中切换选项或在对应页改参数即时生效，不重载模型；所选来源开着噪声门时提示可能切字尾。悬浮窗 AI 模式加「后期」开关（关 ↔ 上次选的来源）。设置随备份与恢复一起备份；日志「音色参数」行加「后期=」，并新增「后期效果（AI）→」行。普通模式（录一句放一句）和传音「为对方变声」不使用后期效果。手册「三种变声方式」改写为「同一时间只用一种」并加后期效果说明
-- 模型仓库新增「音色试听」（仓库清单带 preview / previewSource 时显示，旧仓库不受影响）：选「男声原素材 / 女声原素材」（记住上次选择），音色卡片上点「▶ 试听」播该素材经此音色转换后的版本，并标出生成时用的音调（如「男声原素材 +12」）；「▶ 原声」播转换前的录音对比。按需下载到缓存目录（cache/previews/<音色>/），校验 sha256 与大小后才播，已缓存直接播，失败删文件并提示；多仓库时同 sha 的试听按仓库顺序回退。用 MediaPlayer 走媒体音量本机播放，不进变声链路、不送麦，变声中也能听；同一时间只播一段，显示进度，再点停止，离开 AI 变声页 / 退到后台自动停。说明试听为按 App 默认参数离线生成，与真机实时效果可能略有差别。手册「下载音色与模型仓库」加试听说明
+- The quick export of the log page's "Export" is changed from double-tap to long-press (double-tap did nothing on some devices); a single tap is still fill-in-then-export.
+- "About › Reference projects" and the README acknowledgments add Alkove (voiceprint focus, Apache-2.0).
+- New "Settings › Other › Backup and restore" (below the battery allowlist): backs up settings, user presets, model repository addresses, voice aliases / order, sound effects you added, voiceprint enrollments, and frequently used voice lines into one local zip (location chosen via SAF, no network), and can be restored from a file (a summary is shown first, then confirm overwrite; the app restarts after completion; if voice changing is running it is stopped first). It excludes model / voice files, logs, recordings, outputs, plugins, and device-local state such as benchmark results and device identifiers.
+- AI real-time voice changing auto tier-down: when the trial after dropping to the power-saving 0.5s tier would switch back to the original tier because "not enough continuous speech during the trial to compare", it first checks whether the original tier was already persistently unable to keep up before the trial (at least 8 of the original tier's inference blocks within the last ≤30 / 120 s, with ≥50% over block length; or ≥3 dropouts / dropped blocks in the last 60 s with ≥25% of blocks over block length); if so it keeps the 0.5s tier and does not switch back (log RVC_TIER_TRIAL action=KEEP reason=insufficient-speech-standard-overloaded, the TRY line carries a snapshot of the original tier). If it turns out slower, brings no benefit, or causes more dropouts, it still switches back as usual. Fixes Dimensity devices staying overnight on a 0.3s tier that could not keep up, with dropouts that never stopped
+- In the same voice-changing session, once a tier-down has succeeded, changing parameters in "Advanced" that require reloading the model now reuses the lowered block length directly instead of restarting from 0.3s (log RVC_TIER_SESSION / RVC_TIER_RESUME); after stopping voice changing or switching voice, tier selection returns to following benchmark results, and the tier-selection cache is unaffected
+- Voiceprint threshold gains "Suggested pass threshold": after enrolling a voiceprint, speak normally with the voiceprint threshold on; once the similarity of 20 of your own utterances has been collected, a suggested value is given as its 10th percentile minus 0.05 (rounded down to 0.05, range 0.25-0.70), and tapping "Adopt" in voiceprint settings applies it in one tap; it never changes an already set threshold automatically. The log records one "Voiceprint suggested threshold" entry at 20 / 60 / 120 utterances
+- AI Voice gains "Post effect" (on the AI page below "Volume gain"): None (default) / Basic Voice voice / Sound card. It has no parameters of its own, and directly applies the voice currently set on the Basic Voice page (voice only, excluding pitch and Basic Voice's volume gain) or the knobs and faders currently set on the Virtual Sound Card, then stacks the AI page's volume gain on top; once selected, the preset name being applied is shown, and tapping "Go tune ›" jumps to the corresponding page. Switching the option while voice changing, or changing parameters on the corresponding page, takes effect immediately without reloading the model; if the chosen source has the noise gate on, a prompt warns it may cut word endings. The floating window AI mode gains a "Post" switch (off ↔ last selected source). The setting is backed up together with backup and restore; the "Voice parameters" log line gains "post=", and a new "Post effect (AI) →" line is added. Normal mode (record a sentence and play it) and Link "voice changing for the other side" do not use the post effect. The manual's "Three voice-changing methods" is rewritten as "only one used at a time" with a post effect explanation added
+- Model repository gains "Voice preview" (shown when the repository manifest carries preview / previewSource; old repositories are unaffected): choose "Male source sound / Female source sound" (last choice remembered); tapping "▶ Preview" on a voice card plays that source converted by this voice, and marks the pitch used at generation (such as "Male source sound +12"); "▶ Original" plays the recording before conversion for comparison. Downloaded on demand to the cache directory (cache/previews/<voice>/), played only after sha256 and size are verified, played directly when already cached, and on failure the file is deleted and a prompt shown; with multiple repositories, previews with the same sha fall back in repository order. Played locally via MediaPlayer on the media volume, not entering the voice-changing chain and not sent to the mic, so it can be heard while voice changing; only one clip plays at a time, with progress shown, tap again to stop, and it stops automatically on leaving the AI Voice page / going to the background. The notes say previews are generated offline with the app's default parameters and may differ slightly from the real-time effect on a device. The manual's "Downloading voices and model repository" gains a preview explanation
 
 ## [2.1.1] - 2026-12-03
 
-2.1.0 之后的第一个正式版，包含 2.1.1-alpha.1～alpha.31 测试版的全部改动（逐条说明见下方各测试版小节）以及 alpha.31 之后的修正。
+First stable release after 2.1.0, including all changes of test builds 2.1.1-alpha.1 to alpha.31 (see the test-build sections below for item-by-item notes) and fixes after alpha.31.
 
-**2.1.0 以来的要点**
+**Highlights since 2.1.0**
 
-- 新增「传音」：两台手机 / 手机与电脑之间互传声音（发送变声、接收注入、请对方代为变声），扫码配对、自动连接，支持局域网与 EasyTier / Tailscale / ZeroTier 组网，远程连接插件（实验）、性能悬浮窗、耳返
-- AI 实时变声：合并 PR #3（感谢 @zugsj666）的 CPU / NEON 联合测速与天玑调度；按平台分流调度（骁龙等回到 alpha.27 调度，天玑走 PR #3 调度 + 过载保护）；输入积压「静音优先」；可选 FCPE 音高算法、无声段保护；变声中换音色热切换更少断流；发热降频时表现改善
-- 回声消除（AEC3）修复并改进，外放回音互传处理；声纹识别 / 声纹聚焦（实验）；输入通道可选蓝牙耳机麦克风
-- 系统权限模式（ROOT，实验）与 MicMask 模块 2.0（Zygisk 进程内供音，请刷入本版附带的模块）
-- vivo / iQOO 等机型录音无声、原声、被系统静音的一系列修复；通话接管、按住说话开头更快进声
-- AI 页「高级」重新排版；音色导出 / 分享导入；本地音色折叠；日志导出必填标题与问题描述、可附系统日志与选填 QQ
-- NPU 组件下载、模型导入校验、注入进程异常结束诊断更稳；使用教程重写为面向新手
+- New "Link": send sound between two phones / a phone and a PC (send voice-changed sound, receive and inject, ask the other side to change the voice for you), QR pairing, automatic connection, supports LAN and EasyTier / Tailscale / ZeroTier networking, remote connection plugin (experimental), performance floating window, ear monitor
+- AI real-time voice changing: merged PR #3 (thanks @zugsj666) with CPU / NEON joint benchmark and Dimensity scheduling; scheduling split by platform (Snapdragon etc. return to alpha.27 scheduling, Dimensity uses PR #3 scheduling + overload protection); input backlog "silence first"; optional FCPE pitch algorithm, unvoiced protection; fewer dropouts when hot-switching voices while voice changing; better behavior under thermal throttling
+- Echo cancellation (AEC3) fixed and improved, handles loudspeaker echo looping between devices; voiceprint recognition / voiceprint focus (experimental); input channel can be a Bluetooth headset microphone
+- System permission mode (ROOT, experimental) and MicMask module 2.0 (Zygisk in-process audio feeding; please flash the module bundled with this version)
+- A series of fixes for silent recording, original sound, and system muting on vivo / iQOO and similar devices; call takeover and push-to-talk sound start faster
+- AI page "Advanced" re-laid out; voice export / share import; local voice folding; log export requires a title and problem description, can attach system logs and optional QQ
+- NPU component download, model import validation, and injection-process abnormal-exit diagnostics are more robust; user tutorial rewritten for beginners
 
-**alpha.31 之后的改动**
+**Changes after alpha.31**
 
-- 「当前 ROM 的 shell 没有 MODIFY_AUDIO_ROUTING 权限」（部分华为 Android 12 等，系统不允许 Shizuku / adb 注入麦克风）不再让人反复点开始：第一次遇到时弹出说明（这台手机要 ROOT 后刷 MicMask 模块用系统权限模式；单开 ROOT 模式通常也不行，没有 ROOT 可用普通模式或传音），按钮「知道了」「查看说明」（跳到手册对应小节）；并按「设备 + 运行模式 + App 版本」记住，之后同一模式下点开始直接弹这条说明、不再启动注入进程，日志只记一行。切换运行模式、开关进程内供音、升级 App、系统升级或「设置 → 其他 → 重置换源」后重新检测；手册「常见问题」补一节
-- 第三方 Shizuku 兼容版（如 vivo Android 15 上见到的 shizukucompat）启动注入进程后立即退出（ClassNotFoundException moe.shizuku.api.BinderContainer，界面「传模型失败：调用失败」）：注入进程意外结束时从 shell 侧 logcat / stdout-stderr 尾部识别出兼容版，提示「请再点一次开始」并改用自启注入进程绕开兼容版的用户服务；自启也不行就弹「当前 Shizuku 不是官方版」（请卸载兼容版、安装 RikkaApps 官方 Shizuku 并重新授权），按钮「知道了」「查看说明」（跳手册小节），并按「设备 + 运行模式 + App 版本 + 官方 Shizuku 安装戳」记住，之后点开始直接弹说明、不再启动注入，日志只记一行。重新授权 Shizuku、换装官方版、切换运行模式、升级 App 或「重置换源」后重新检测；绑定时日志记一行 Shizuku 服务端信息（版本 / patch / uid / SELinux / 官方管理器）；手册「常见问题」补一节
-- 性能测试（骁龙等非天玑机型，以及天玑改用 27 版调度时）不再「测完半天才弹」：声码器 / HuBERT 测完立即弹出结果，线程寻优（最多 9 组）改在后台继续，按钮显示「试线程中…」、状态行显示正在试的线程；寻优结束后自动采用最快的一组，结果窗口还开着就原地更新，已关掉就弹一条提示，不再二次弹窗。寻优期间点「开始」会等当前这组测完、结束寻优后自动开始变声（按已测的最快一组采用），寻优中不能再点测速或换音色；寻优期间手动改了线程则保留手动设置。寻优用的试验线程只对那一次测速生效，不会写进变声参数。天玑 PR #3 调度下的联合测速本来就是测完即弹，不变；手册同步
+- "The current ROM's shell has no MODIFY_AUDIO_ROUTING permission" (some Huawei Android 12 devices etc., where the system does not let Shizuku / adb inject the microphone) no longer makes people tap start repeatedly: the first time it is encountered an explanation is shown (this phone needs ROOT and then the MicMask module in System Permission mode; ROOT mode alone usually does not work either; without ROOT, use Basic mode or Link), with buttons "Got it" and "View instructions" (jumps to the relevant manual section); and it is remembered by "device + run mode + app version", so afterwards tapping start in the same mode shows this explanation directly without starting the injection process, with only one log line. It is re-detected after switching run mode, toggling in-process audio feeding, upgrading the app, a system upgrade, or "Settings → Other → Reset source switch"; the manual's "FAQ" gains a section
+- Third-party Shizuku compatibility builds (such as shizukucompat seen on vivo Android 15) exit immediately after starting the injection process (ClassNotFoundException moe.shizuku.api.BinderContainer, UI shows "Failed to send model: call failed"): when the injection process ends unexpectedly, the compatibility build is recognized from the tail of the shell-side logcat / stdout-stderr, with the prompt "Please tap start again", and it switches to a self-started injection process to bypass the compatibility build's user service; if self-start also fails, a "Current Shizuku is not the official version" dialog is shown (please uninstall the compatibility build, install the official RikkaApps Shizuku and re-authorize), with buttons "Got it" and "View instructions" (jumps to the manual section), and it is remembered by "device + run mode + app version + official Shizuku install stamp", so afterwards tapping start shows the explanation directly without starting injection, with only one log line. It is re-detected after re-authorizing Shizuku, installing the official version, switching run mode, upgrading the app, or "Reset source switch"; on binding, the log records one line of Shizuku server info (version / patch / uid / SELinux / official manager); the manual's "FAQ" gains a section
+- Benchmark (non-Dimensity devices such as Snapdragon, and Dimensity when using 27-version scheduling) no longer "pops up only after a long wait": the result pops up immediately after the vocoder / HuBERT are measured, and thread search (up to 9 groups) continues in the background, with the button showing "Trying threads..." and the status line showing the thread count being tried; when the search ends the fastest group is adopted automatically, the result window is updated in place if still open, or a prompt is shown if closed, with no second dialog. Tapping "Start" during the search waits for the current group to finish, ends the search and starts voice changing automatically (adopting the fastest group measured so far); during the search you cannot tap benchmark again or switch voice; if you manually change threads during the search the manual setting is kept. The trial threads used in the search apply only to that benchmark and are not written into voice-changing parameters. The joint benchmark under Dimensity PR #3 scheduling already popped up when done and is unchanged; the manual is updated accordingly
 
 ## [2.1.1-alpha.31] - 2026-12-03
 
-- 关于页、反馈页「加入频道」说明文字改为「群满请加入频道MicMask001」
-- 「加入频道」（关于页、反馈页）改为先直接唤起 QQ 打开频道（与 QQ 网页「加入频道」按钮相同的方式，不再用会白屏的 mqqguild），没装 QQ 或唤起失败时用浏览器打开频道网页；频道网页换成新的分享链接。公告等远程下发的频道 / 语音房链接同样先唤起 QQ
-- 修复 NPU 组件下载报「open failed: ENOENT」：下载开始和写每个文件前都确认组件目录存在，建不出来时让系统重建一次，仍不行直接提示「无法创建 NPU 组件目录」（不再在每个镜像上重复失败）；下载途中或下载完目录被清理软件删掉时明确提示；下载进行中点删除会先取消下载、等它停下再删
-- AI 页「高级」重新排版：按功能分成「性能与延迟」「音质与音色」「推理后端」三组（各带小标题和一行说明，常用的在前），响度跟随、共振峰、相位锁定、NEON 合并计算和 CPU／NEON 实验测速收进默认收起的「实验功能」（有改动时收起状态也显示「已自定义」）；各项的默认值、设置和生效方式都没变，手册同步
-- NPU 组件下载更稳：建目录失败时日志记下系统给出的真实原因（以前只知道「建不出」），界面提示里也带上；系统权限模式下外部目录建不出时改装到 App 内部备用目录（注入服务在 App 进程里能读到），Shizuku / ROOT 模式的注入进程读不了 App 内部目录，所以仍只用外部目录并说明原因；下载完、写完成标记前再把每个文件的存在和 SHA-256 校验一遍；回到 App 时重新检查组件，被清理软件删掉后显示「未下载」而不是等加载时报错；删除组件时两处目录都删
-- TTS 资源和内置模型的外部目录建不出时改用 App 内部目录（这两处本来就会在内部目录里找），并在日志里记下原因
-- 使用说明：静音门限默认值改为 -60（与 App 一致）；档位表补上「高级 0.25s」；补充「输入降噪 / 输出降噪」的说明
-- 导出日志：「原因」改回「遇到的具体问题」（对话框标签、提示、日志标记行、report.txt 字段统一）；输入框上方加一行说明，请尽量详细描述情况或复现步骤并建议留 QQ 号；新增选填「QQ 号」（5–12 位数字，留空不拦，填错会提示），填了写进 report.txt 和日志标记行（字段名「QQ」）；必填、20 个有效字、防重复凑字的规则不变
-- AI 实时变声按平台分流调度（alpha.30 用户反馈骁龙变声效果、咬字变差，延迟从 alpha.27 的约 800 ms 涨到约 1400 ms；天玑日志「不断流」是靠丢音频换来的）：
-  - 新增「调度方式」：自动 / 27 版调度 / PR #3 调度。自动 = 骁龙等非天玑机型回到 alpha.27 的调度（绑大核、按 alpha.27 规则分配线程、处理跟不上时丢这一块补静音而不是排队、不使用测速配置、注入侧不做 PR #3 的录音静音裁剪和起播缓冲、ADPF 目标整块、不做 NPU 灰区退 NEON），天玑继续走 PR #3 调度 + 过载保护
-  - 输入积压处理改为「静音优先」，新增设置「输入积压处理」：关 / 1.5 块 / 3 块（仅静音优先）。积压超过 1.5 块先压缩积压里的句间停顿（只删低于静音门限、长于 0.2 秒的停顿，两头各留 60 ms），超过上限才丢最旧的说话段（单独计数并记日志）。骁龙默认「关」（与 alpha.27 一样不丢积压），天玑默认「3 块（仅静音优先）」；取代 alpha.30 固定的「超过 1.5 块就丢最旧一整块」
-  - 上面两项和「推理绑大核」「性能提示收紧目标（ADPF）」「NPU 校验不够时退 NEON」集中到「AI → 高级 → 实验功能 → 调度诊断」，默认值按实际生效的调度方式（骁龙 / 天玑不同），改过的项收起时显示「已自定义」，「恢复默认」一并还原
-  - 日志：开始变声时一行 RVC_SCHED 记下实际生效的调度方式、积压处理、ADPF、绑核、NPU 退回开关、块长、平台；20 块汇总分开记「静音压缩」与「说话段丢弃」（含说话段丢弃样本数），27 版调度另记在途满丢块；新增 RVC_BACKLOG_SILENCE 行；lag-prompt 同步
-  - 同机对比天玑（vivo iPA2556）上 alpha.29 比 PR 作者 R8 慢 2–3 倍的反馈：逐项对比了线程 / 绑核、NEON 合并计算位、ORT 会话选项、测速配置和 alpha.29 的副作用修正，天玑路径上没有找到会让推理变慢的代码差异，这次没有改动；两份日志里慢的时段全部 CPU 核心被系统限在 900 MHz（目标应用在前台、MicMask 不在电池白名单），并且 alpha.29 那次线程是手动设的 5/3（R8 那次是 4/4）
-- 修复传音打开 App 时反复闪退（ForegroundServiceDidNotStartInTimeException，Android 14+ 较常见）：自动连接已保存设备失败很快时，前台服务还没来得及进前台就被停掉。现在前台服务创建和每次启动的第一件事就是进前台（类型依次尝试 媒体播放+麦克风 → 媒体播放 → 数据同步，都被拒就记日志并停止服务，不闪退）；服务还没进前台时不再停止它，等进前台后自己停；已在前台时只刷新通知，不再重复启动；连续很快停止时按 1 秒、2 秒…最多 30 秒退避再启动
+- The "Join channel" description text on the About and Feedback pages is changed to "If the group is full, please join the channel MicMask001"
+- "Join channel" (About and Feedback pages) now first launches QQ directly to open the channel (the same way as the "Join channel" button on the QQ web page, no longer using mqqguild which showed a blank screen), and when QQ is not installed or launching fails it opens the channel web page in a browser; the channel web page is changed to a new share link. Channel / voice room links delivered remotely such as announcements also launch QQ first
+- Fixed NPU component download reporting "open failed: ENOENT": before the download starts and before writing each file, it is confirmed that the component directory exists; if it cannot be created, the system is asked to rebuild it once, and if that still fails it directly shows "Unable to create NPU component directory" (no longer failing repeatedly on every mirror); it clearly prompts when the directory is deleted by a cleaner during or after the download; tapping delete during a download first cancels the download and waits for it to stop before deleting
+- AI page "Advanced" re-laid out: grouped by function into "Performance and latency", "Sound quality and voice", "Inference backend" (each with a small heading and a one-line description, common ones first); loudness follow, formant, phase lock, NEON merged compute and CPU / NEON experimental benchmark are put into the default-collapsed "Experimental features" (when changed, the collapsed state also shows "Customized"); the default values, settings, and how they take effect are unchanged for every item, and the manual is updated accordingly
+- NPU component download is more robust: when directory creation fails, the log records the real reason given by the system (previously only "cannot create"), and the UI message includes it too; in System Permission mode, when the external directory cannot be created it installs into the app's internal fallback directory (the injection service can read it in the app process), while the injection process in Shizuku / ROOT mode cannot read the app's internal directory, so it still uses only the external directory and explains why; after the download completes, before writing the completion marker, each file's existence and SHA-256 are verified again; when returning to the app the components are re-checked, and after being deleted by a cleaner it shows "Not downloaded" instead of failing at load time; deleting a component deletes both directories
+- When the external directory for TTS resources and built-in models cannot be created, the app's internal directory is used instead (these two places already look in the internal directory), and the reason is recorded in the log
+- User guide: the silence threshold default is changed to -60 (consistent with the app); the tier table adds "Advanced 0.25s"; an explanation of "Input noise reduction / Output noise reduction" is added
+- Log export: "Reason" is changed back to "Specific problem encountered" (dialog label, prompt, log marker line, and report.txt field unified); a line above the input box asks you to describe the situation or reproduction steps in as much detail as possible and suggests leaving a QQ number; new optional "QQ number" (5-12 digits, blank is not blocked, a wrong entry shows a prompt), written to report.txt and the log marker line when filled in (field name "QQ"); the rules of required, 20 valid characters, and anti-repeat padding are unchanged
+- AI real-time voice changing scheduling split by platform (alpha.30 user feedback: Snapdragon voice-changing quality and articulation got worse, latency rose from about 800 ms in alpha.27 to about 1400 ms; Dimensity logs showing "no dropouts" were achieved by dropping audio):
+  - New "Scheduling mode": Auto / 27-version scheduling / PR #3 scheduling. Auto = non-Dimensity devices such as Snapdragon return to alpha.27 scheduling (bind to big cores, allocate threads by alpha.27 rules, when processing cannot keep up drop that block and fill silence instead of queueing, do not use the benchmark profile, injection side does not do PR #3's recording silence trimming and start-of-playback buffering, ADPF target is the whole block, no NPU gray-zone fallback to NEON), and Dimensity continues with PR #3 scheduling + overload protection
+  - Input backlog handling is changed to "silence first", with a new setting "Input backlog handling": Off / 1.5 blocks / 3 blocks (silence first only). When the backlog exceeds 1.5 blocks it first compresses the inter-sentence pauses in the backlog (only deleting pauses below the silence threshold and longer than 0.2 seconds, keeping 60 ms on each side), and drops the oldest speech segments only when exceeding the limit (counted separately and logged). Snapdragon defaults to "Off" (does not drop backlog, same as alpha.27), Dimensity defaults to "3 blocks (silence first only)"; replaces alpha.30's fixed "drop the whole oldest block once over 1.5 blocks"
+  - The two items above together with "Bind inference to big cores", "Performance hint tightened target (ADPF)", and "Fall back to NEON when NPU validation is insufficient" are gathered in "AI → Advanced → Experimental features → Scheduling diagnostics", with defaults following the scheduling mode actually in effect (differs between Snapdragon / Dimensity), changed items show "Customized" when collapsed, and "Restore defaults" restores them together
+  - Logs: at the start of voice changing one RVC_SCHED line records the scheduling mode actually in effect, backlog handling, ADPF, core binding, NPU fallback switch, block length, platform; the 20-block summary records "silence compression" and "speech segment drop" separately (including speech segment drop sample count), 27-version scheduling also records in-flight full-drop blocks; new RVC_BACKLOG_SILENCE line; lag-prompt updated accordingly
+  - Feedback that on a Dimensity device (vivo iPA2556) alpha.29 was 2-3 times slower than the PR author's R8: threads / core binding, the NEON merged compute bit, ORT session options, benchmark profile, and alpha.29's side-effect fixes were compared item by item, and no code difference that would slow inference was found on the Dimensity path, so nothing is changed this time; in both logs the slow periods had all CPU cores capped at 900 MHz by the system (target app in foreground, MicMask not on the battery allowlist), and the alpha.29 run had threads set manually to 5/3 (the R8 run used 4/4)
+- Fixed repeated crashes on launch with Link (ForegroundServiceDidNotStartInTimeException, common on Android 14+): when auto-connecting to a saved device failed very quickly, the foreground service was stopped before it could enter the foreground. Now creating the foreground service and every start does going-foreground first (types tried in order: media playback + microphone → media playback → data sync; if all are rejected, log and stop the service without crashing); the service is not stopped while it has not yet entered the foreground, and stops itself after entering; when already in the foreground only the notification is refreshed, with no repeated start; when stopped in rapid succession, restart backs off 1 second, 2 seconds ... up to 30 seconds
 
 ## [2.1.1-alpha.30] - 2026-12-03
 
-- 导出日志：必须填写标题和原因，原因至少 20 字（只数文字和数字，标点、空格不算），用重复的字、重复的片段或整句复制凑字数不算数，不满足时对话框里直接说明还差什么；日志标记行和 report.txt 里的字段改叫「原因」
-- 「加入频道」（关于页、反馈页）改为直接打开腾讯频道网页链接，不再先唤起 QQ（mqqguild 唤起在 QQ 里会白屏）；公告等远程下发的频道 / 语音房 mqqguild 链接也换成对应网页链接打开
-- 参考项目顺序调整：mobile-rvc 移到 RVC-Android 前面，FCPE 移到 GPT-SoVITS 后面（关于页、参考项目页、README）；README 补上 FCPE，新增英文版 README.en.md
-- 本地音色超过 8 个时自动折叠，只显示前 6 个（当前选中的音色总会显示）+「展开全部 / 收起」
-- 性能测试 / 测速与恢复的「默认绑大核」对齐：
-  - 非天玑「性能测试」比较线程组合时，串行的按特征 + 合成两段之和算每块耗时（默认 3/4 在大核少的机型上是串行跑的，以前按并行算会把它算快），大核数与平时绑大核用同一套判定
-  - 「CPU／NEON 实验测速」（非天玑、开关开）把「没有测速配置时平时的绑大核」作为候选一起比较，测出的配置至少不比平时差；天玑联合测速不变（天玑平时不绑核）
-  - 测速配置身份去掉 App 安装时间：以前每次升级 App 实际都会让测速配置失效（与「升级不再重测」的说明不符），现已改正；本版升级后旧配置失效一次（平时绑大核的机型同时换了测速口径），App 启动时提示一次并清掉旧的测速摘要
-- 外放回音（两人都外放、同时开麦时，对方的声音被你这边变声后又传回去，而且越来越尖）：
-  - 检测到「外放 + 目标应用一直在录音 + 有其他应用在播放」时提示一次，说明原因和解决办法（戴耳机，或关闭耳返、调高静音门限），可选「不再提示」；App 内弹窗，悬浮窗 / 后台时用 Toast。戴耳机时不提示
-  - 修复：录音源 7（通话）的系统回声消除没有建成（部分 vivo Android 16 创建失败）时，软件回声消除不再按「已有系统回声消除」旁路，日志记「系统回声消除未生效，改用软件回声消除」
-  - 日志记录输出设备（扬声器 / 听筒 / 有线 / 蓝牙 / USB），开始变声时和变化时各一行
-  - 外放时自动增益上限从 +30 dB 降到 +6 dB，避免把回声一起放大；耳机不受影响
-  - 外放时声纹聚焦多次因算力不足退回「就近人声」：已录好声纹门限的声纹时，本次自动改用声纹门限（不像本人的声音压低 20 dB），不再外放后恢复；没录声纹不改
-  - 没戴耳机时打开耳返先确认（App 内弹窗；悬浮窗 4 秒内再点一次）
-  - 「回声消除」开关说明写明：消不掉 QQ 等应用外放的对方声音
-- 恢复骁龙等机型的推理绑大核（alpha.28/29 中未生效）：非天玑机型没有测速配置时，「允许测速比较核心分配」（原「推理绑大核」）开着就把特征 / 合成线程及其辅助线程固定在大核上，线程数按 alpha.27 的规则（默认 3/4 超过「大核数 + 1」时串行）；关掉则交给系统调度。天玑机型和有测速配置时行为不变
-- AI 实时变声界面：结合 alpha.27 和 PR #3 两版的长处，减少老用户的不适应
-  - 性能状态行第一行改回通俗的「延迟约 X ms · 实时率 Y」（超过 0.9 带 ⚠），用新口径计算：延迟约 = 块长 + 块就绪至推送 + 至混音器待播，实时率 = 阶段负载 ÷ 块长；「至混音器待播 · 阶段负载（×块长）」挪到点开后的明细第一行，明细末尾写明算法。日志字段名不变
-  - 特征 / 合成线程说明合并两版：显示系统报告的可用核心数，并写明「默认 3 / 4 会自动调小，一般不用改；手动改时两段加起来别超过大核数」
-  - 「允许测速比较核心分配」注明就是原来的「推理绑大核」（同一设置项，开关状态沿用），说明写清两件事：平时开着就把推理固定在大核（和以前一样），测速时允许比较几种核心分配
-  - 实验区（CPU／NEON 联合测速、NEON 合并计算）文案统一为大白话，标明「实验」「默认不需要」；天玑主界面的「清除当前测速配置」保留
-  - 提示用语：测速中断后的继续入口按机型写对（天玑「性能测试」，其他机型「CPU／NEON 实验测速」）；旧版注入服务不支持人声测速时提示去「停止注入」后再测；模型下载长度不符提示重新下载；试听只回放部分时建议再录一次
-- AI 实时变声跟不上时（手机发热降频）的表现改善（小米 14 日志分析后的 6 项修复）：
-  - 输入排队设上限：录音积压超过 1.5 块（标准档 450 ms、省电档 750 ms）就从最旧处整块丢掉，接缝两边各 10 ms 淡出 / 淡入，计入「丢块」；不再一路排队到 1.5–3 s、最后录音缓冲被覆盖随机吞掉约 300 ms 原声。开始后 2 秒内不丢；测速回放不受影响
-  - 自动降档修复：用 NPU 声码器时，过载后会给省电档（0.5 s）的合成器也准备 NPU 声码器再比较，能真正降到省电档；以前只拿 CPU 声码器去比，总是「保留当前档位」，日志还误写成「本音色没有可用的更大块长」
-  - NPU 声码器校验落在 15–20 dB（灰区）没通过时，先试 NEON fp16，测得跟得上就用 NEON（音质接近原模型），跟不上才用 ORT 整图；界面上提示一行（ORT 时写明「音质可能下降」）。低于 15 dB 时不变
-  - 变声中换音色（声码器设为 NPU 时）：先在后台给新音色准备好 NPU 声码器，期间旧音色继续出声，再连同声码器一起换上，不再先用 ORT 整图过渡（以前 1–36 秒发糙）；最多等 20 秒，超时或准备失败按原来的方式
-  - 高级里新增「性能提示收紧目标（ADPF）」（默认开）：系统性能提示的目标从整块（300 ms）改为块长的 60%，减少系统看到余量后主动降频；关掉恢复旧行为
-  - 日志：每 20 块汇总加上声码器实际后端（NPU / NEON fp16 / ORT int8 整图 / ORT 整图）、大核当前 / 上限频率、输入排队（p50 / p95 / 最大）、上限丢弃块数和毫秒、含输入排队的延迟、ADPF 目标；新增 RVC_INPUT_CAP、RVC_NPU_GREY 行
+- Log export: a title and reason are required, and the reason must be at least 20 characters (only letters and digits count, punctuation and spaces do not), padding with repeated characters, repeated fragments, or whole-sentence copies does not count, and when not satisfied the dialog says directly what is still missing; the field in the log marker line and report.txt is renamed "Reason"
+- "Join channel" (About and Feedback pages) now opens the Tencent channel web link directly instead of launching QQ first (mqqguild launching showed a blank screen in QQ); channel / voice room mqqguild links delivered remotely such as announcements are also replaced with the corresponding web link
+- Reference project order adjusted: mobile-rvc moved before RVC-Android, FCPE moved after GPT-SoVITS (About page, Reference projects page, README); README adds FCPE, and an English README.en.md is added
+- When there are more than 8 local voices they fold automatically, showing only the first 6 (the currently selected voice is always shown) + "Expand all / Collapse"
+- Benchmark / benchmark and restore "default bind to big cores" aligned:
+  - When non-Dimensity "Benchmark" compares thread combinations, serial ones compute per-block time as the sum of the feature + synthesis stages (default 3/4 runs serially on devices with few big cores, and previously computing it as parallel made it look faster), and the big-core count uses the same determination as normal big-core binding
+  - "CPU/NEON experimental benchmark" (non-Dimensity, switch on) includes "normal big-core binding when there is no benchmark profile" as a candidate in the comparison, so the measured profile is at least no worse than normal; the Dimensity joint benchmark is unchanged (Dimensity normally does not bind cores)
+  - The benchmark profile identity drops the app install time: previously every app upgrade effectively invalidated the benchmark profile (inconsistent with the "upgrade no longer re-benchmarks" description), now corrected; after upgrading to this version the old profile is invalidated once (devices that normally bind big cores also changed their benchmark basis), the app shows a one-time prompt on launch and clears the old benchmark summary
+- Loudspeaker echo (when both people use loudspeakers and open mics at the same time, the other person's voice is voice-changed on your side and sent back, getting sharper and sharper):
+  - When "loudspeaker + target app recording continuously + another app playing" is detected, a one-time prompt explains the cause and fixes (wear headphones, or turn off the ear monitor and raise the silence threshold), with an optional "Don't show again"; an in-app dialog, and a Toast when in the floating window / background. No prompt when wearing headphones
+  - Fix: when the system echo cancellation for recording source 7 (call) was not built (creation fails on some vivo Android 16), software echo cancellation is no longer bypassed as "system echo cancellation already present", and the log records "System echo cancellation not effective, using software echo cancellation"
+  - The log records the output device (speaker / earpiece / wired / Bluetooth / USB), one line at the start of voice changing and one on each change
+  - The auto gain cap on loudspeaker is lowered from +30 dB to +6 dB to avoid amplifying the echo too; headphones are unaffected
+  - When voiceprint focus on loudspeaker fell back to "nearest voice" several times due to insufficient compute: if a voiceprint is enrolled for the voiceprint threshold, this time it automatically switches to the voiceprint threshold (sounds that do not resemble you are lowered by 20 dB) and does not restore after loudspeaker use; no change if no voiceprint is enrolled
+  - Turning on the ear monitor without headphones asks for confirmation first (in-app dialog; in the floating window, tap again within 4 seconds)
+  - The "Echo cancellation" switch description states that it cannot cancel the other party's voice played on the loudspeaker by apps such as QQ
+- Restored inference big-core binding on Snapdragon and similar devices (did not take effect in alpha.28/29): on non-Dimensity devices without a benchmark profile, with "Allow benchmark to compare core assignment" (formerly "Bind inference to big cores") on, the feature / synthesis threads and their helper threads are pinned to the big cores, with the thread count following alpha.27's rule (default 3/4 runs serially when exceeding "big cores + 1"); when off it is left to the system scheduler. Dimensity devices and cases with a benchmark profile are unchanged
+- AI real-time voice changing UI: combining the strengths of alpha.27 and PR #3 to reduce discomfort for existing users
+  - The first line of the performance status line is back to the plain "Latency about X ms · Real-time rate Y" (⚠ if over 0.9), computed with the new basis: latency about = block length + block-ready to push + to mixer pending playback, real-time rate = stage load ÷ block length; "To mixer pending playback · stage load (× block length)" moves to the first line of the details after expanding, and the algorithm is stated at the end of the details. Log field names unchanged
+  - Feature / synthesis thread description merges both versions: shows the number of available cores reported by the system, and states "default 3 / 4 is automatically reduced and generally needs no change; when changing manually, keep the sum of the two within the big-core count"
+  - "Allow benchmark to compare core assignment" notes that it is the former "Bind inference to big cores" (the same setting, the switch state is kept), and the description makes two things clear: when on normally it pins inference to big cores (as before), and during benchmark it allows comparing several core assignments
+  - Experimental area (CPU/NEON joint benchmark, NEON merged compute) wording unified in plain language, marked "Experimental" and "Not needed by default"; the Dimensity main-screen "Clear current benchmark profile" is kept
+  - Prompt wording: the entry to continue after a benchmark interruption is correct per device (Dimensity "Benchmark", other devices "CPU/NEON experimental benchmark"); when the old injection service does not support voice benchmark, a prompt says to "Stop injection" and then benchmark; a model download length mismatch prompts re-download; if the preview plays back only part, it suggests recording again
+- Improved behavior when AI real-time voice changing cannot keep up (phone thermal throttling) (6 fixes after analyzing Xiaomi 14 logs):
+  - Input queue now has a cap: when recording backlog exceeds 1.5 blocks (standard tier 450 ms, power-saving tier 750 ms), whole blocks are dropped from the oldest, with a 10 ms fade-out / fade-in on each side of the seam, counted in "dropped blocks"; no longer queuing up to 1.5-3 s and finally having the recording buffer overwritten and randomly swallowing about 300 ms of original sound. No drops within 2 seconds after start; benchmark playback is unaffected
+  - Auto tier-down fix: when using the NPU vocoder, after overload the power-saving tier (0.5 s) synthesizer also gets an NPU vocoder prepared before comparing, so it can actually drop to the power-saving tier; previously only the CPU vocoder was used for comparison, always "keep current tier", and the log wrongly said "this voice has no larger block length available"
+  - When NPU vocoder validation falls in 15-20 dB (gray zone) and fails, NEON fp16 is tried first, and if measured to keep up, NEON is used (sound quality close to the original model), and the ORT whole graph is used only if it cannot keep up; the UI shows a line (ORT says "sound quality may drop"). Below 15 dB unchanged
+  - Switching voice while voice changing (with vocoder set to NPU): the new voice's NPU vocoder is first prepared in the background while the old voice keeps producing sound, then switched in together with the vocoder, no longer passing through the ORT whole graph first (previously 1-36 seconds of roughness); waits at most 20 seconds, and on timeout or preparation failure behaves as before
+  - New "Performance hint tightened target (ADPF)" in Advanced (default on): the system performance hint target changes from the whole block (300 ms) to 60% of the block length, reducing the system proactively throttling after seeing headroom; turning it off restores the old behavior
+  - Logs: each 20-block summary adds the vocoder's actual backend (NPU / NEON fp16 / ORT int8 whole graph / ORT whole graph), big-core current / max frequency, input queue (p50 / p95 / max), cap-dropped block count and milliseconds, latency including input queue, ADPF target; new RVC_INPUT_CAP and RVC_NPU_GREY lines
 
 ## [2.1.1-alpha.29] - 2026-12-02
 
-- AI 实时变声（减少 PR #3 带来的副作用）：
-  - 有测速配置时，变声中换音色也无缝热切换：新音色没有自己的测速配置就沿用当前配置；有配置且与当前不同才停下按新配置重载
-  - 测速配置只跟档位、线程、核心分配、声码器 / HuBERT NPU / 合并计算、检索开关和模型版本有关；静音门限、检索比例、响度跟随、共振峰、相位锁定、降噪、声纹、回声消除、录音源在变声中直接生效，不再作废配置、不再重建引擎（断流）
-  - 升级 App 不再让测速结果和选档缓存失效（键里去掉版本号，保留系统指纹和 ONNX Runtime 版本）；本版升级后需要重测一次
-  - 下载模型、导入 `.index` 等原子写入改用固定名「文件名.part」，进程被杀后不再在模型目录留下随机名临时文件；启动时清理 alpha.28 留下的 `profile-*.tmp`
-  - RVC v1 音色：HuBERT feat9 派生模型校验结果会记住，之后不再每次启动都对约 220 MB 文件算校验；生成失败或空间不足时用完整 HuBERT，同一个基础模型不再反复生成
-  - 非天玑机型：「CPU／NEON 实验测速」移到 AI「高级 → 实验」，主界面只保留「性能测试」
+- AI real-time voice changing (reducing side effects brought by PR #3):
+  - When there is a benchmark profile, switching voices while voice changing is also a seamless hot switch: if the new voice has no benchmark profile of its own it reuses the current profile; only when it has a profile that differs from the current one does it stop and reload with the new profile
+  - The benchmark profile depends only on tier, threads, core assignment, vocoder / HuBERT NPU / merged compute, retrieval switch, and model version; silence threshold, retrieval ratio, loudness follow, formant, phase lock, noise reduction, voiceprint, echo cancellation, and recording source take effect directly while voice changing, no longer invalidating the profile or rebuilding the engine (dropout)
+  - Upgrading the app no longer invalidates benchmark results and the tier-selection cache (the version number is removed from the key, keeping the system fingerprint and ONNX Runtime version); a re-benchmark is needed once after upgrading to this version
+  - Atomic writes for downloading models, importing `.index`, etc. now use the fixed name "filename.part", so after a process is killed no randomly named temp files are left in the model directory; on launch the `profile-*.tmp` left by alpha.28 is cleaned up
+  - RVC v1 voices: the validation result of the HuBERT feat9 derived model is remembered, so the roughly 220 MB file is no longer checksummed at every launch; on generation failure or insufficient space the full HuBERT is used, and the same base model is not generated repeatedly
+  - Non-Dimensity devices: "CPU/NEON experimental benchmark" moved to AI "Advanced → Experimental", with only "Benchmark" kept on the main screen
 
 ## [2.1.1-alpha.28] - 2026-12-02
 
-- FCPE 音高模型改为和 HuBERT / RMVPE 基础模型一样，只从「设置 → 模型仓库」里添加的仓库下载（官方 CNB / 魔搭仓库已提供，多个仓库按顺序优先、依次回退，仍校验 sha256），App 里不再写死下载地址（含 GitHub 附件）；还没添加仓库或仓库里没有 FCPE 时，选 FCPE 会提示先去添加官方模型仓库，仍用 RMVPE。已下载的 FCPE 模型照常可用
-- 模型仓库清单新增可选的 `pitch` 段（音高模型，按需下载，不随音色自动下载）；旧版本会忽略这一段
-- 合并 PR #3（感谢 @zugsj666）：AI 实时变声的 CPU / NEON 调度与音频连续性优化，主要改动：
-  - 天玑（联发科）机型默认行为有变化：加载时联合试跑档位与后端、新的 CPU 调度与线程组，注入侧输出积压改为裁掉静音前缀，并加入谷底观测和自适应输入缓冲
-  - 「性能测试」改为联合测速：回放约 6 秒人声、比较多组配置后选出档位；中断后 30 分钟内可继续测；可清除当前测速配置
-  - 新增「NEON 合并计算（实验）」，默认关；声音校验不通过自动退回原方式
-  - 新增「CPU／NEON 实验测速」按钮（所有机型可见，手动点才运行）
-  - 实时主循环：新的人声门限、增量抽取与增量 mel，过载时自动降负；性能状态行改为「至混音器待播 · 阶段负载（×块长）」，块日志「端到端」改名「就绪到推送」，新增若干 RVC_* 诊断日志
-  - 模型下载：分片断点重试一次、原子写入、长度与 sha256 校验；`.index` 读取校验更严格（旧导出的照常能读）
-  - v1 音色 HuBERT 首次使用会派生一份 feat9 模型（多占约 100 MB 缓存）；崩溃日志附带本应用的退出历史
-  - 合并时调整：FCPE 音高热切换和无声段保护接入新流程，有测速配置时切换音高也不重建引擎
+- The FCPE pitch model is now, like the HuBERT / RMVPE base models, downloaded only from repositories added in "Settings → Model repository" (the official CNB / ModelScope repositories already provide it; with multiple repositories, earlier ones take priority and the rest are fallbacks in order, sha256 still verified), and the app no longer hard-codes download addresses (including GitHub attachments); when no repository has been added yet or the repository has no FCPE, choosing FCPE prompts you to add the official model repository first and still uses RMVPE. An already downloaded FCPE model still works as usual
+- The model repository manifest gains an optional `pitch` section (pitch models, downloaded on demand, not downloaded automatically with voices); older versions ignore this section
+- Merged PR #3 (thanks @zugsj666): CPU / NEON scheduling and audio continuity optimization for AI real-time voice changing, main changes:
+  - Behavior changes by default on Dimensity (MediaTek) devices: tier and backend are jointly trial-run at load, new CPU scheduling and thread groups, the injection-side output backlog is changed to trim the silent prefix, and trough observation and adaptive input buffering are added
+  - "Benchmark" becomes a joint benchmark: plays back about 6 seconds of voice, compares multiple configurations and then picks a tier; can continue within 30 minutes after an interruption; the current benchmark profile can be cleared
+  - New "NEON merged compute (experimental)", off by default; automatically falls back to the original approach if sound validation fails
+  - New "CPU/NEON experimental benchmark" button (visible on all devices, runs only when tapped manually)
+  - Real-time main loop: new voice threshold, incremental decimation and incremental mel, automatic load shedding on overload; the performance status line becomes "To mixer pending playback · stage load (× block length)", the block log "end-to-end" is renamed "ready to push", and several RVC_* diagnostic logs are added
+  - Model download: chunked resume retry once, atomic writes, length and sha256 verification; `.index` reading validation is stricter (old exports still read fine)
+  - For v1 voices, first use of HuBERT derives a feat9 model (about 100 MB more cache); crash logs carry this app's exit history
+  - Adjustments on merge: FCPE pitch hot switching and unvoiced protection are wired into the new flow, and with a benchmark profile switching pitch does not rebuild the engine
 
 ## [2.1.1-alpha.27] - 2026-12-02
 
-- AI 变声「高级」新增「音高算法」：RMVPE（默认，不变）/ FCPE。FCPE 提取音高更快（主机实测约为 RMVPE 的 1/4）、模型约 15 MB、冷启动更快，但和 RMVPE 有少量音高差别，个别音色听起来可能略有不同。首次选择时下载模型（CNB 托管，sha256 校验，只存本机），变声中切换即时生效、不停流；模型缺失或加载失败自动用 RMVPE。文件变声仍用 RMVPE。FCPE（CNChTu/FCPE，MIT）由 MicMask 转成 ONNX 并量化，许可见 NOTICE
-- AI 实时变声新增「无声段保护」（AI 页「高级」，0–0.5，默认 0.33，0.5 为关闭）：检索开启时，没有音高的字头、辅音和呼吸声少用检索特征，减少咬字发糊、气声被唱出音调；与文件变声的同名设置口径一致、各自独立保存，拖动松手即生效
-- 日志「高级参数」行增加无声段保护和音高算法；修复开着「HuBERT 用 NPU」时这一行的声码器显示成「?」
-- 分享导入：从微信 / QQ / 文件管理器把音频分享到「导入到 MicMask」时，弹窗新增「导入本地音频」（可多选，先拷到 App 私有目录再解码，名字取原文件名；SILK 语音、空文件等会提示原因）
-- 悬浮窗：音效包全部关闭时，控制窗里整个「音效包」栏隐藏，不再留标题和「去 App 开启」占位；打开任意一个包恢复显示
-- 交流反馈：关于页、反馈页和官网新增腾讯频道「MicMask唯一」（频道号 MicMask001），QQ 群满了可以加频道
-- 注入进程异常结束诊断：注入进程崩溃 / 被系统或 Shizuku 结束后，下次启动或 App 连上、导出日志时，自动把它的 shell 侧 logcat（tombstone、lmkd 查杀等）、stdout/stderr 尾部和 Java 未捕获异常导入 App 日志；注入服务意外断开时记录最后一次调用和断开前后的系统日志，便于排查「通话中变声突然停止」
-- 统计口径：渠道统一记为 android（原为 github）；系统字段带平台名（基础统计 `Android`，完整统计 `Android <版本>`），与电脑版、官网的统计区分开
-- 官网：接入匿名访问统计（渠道 web，只记打开页面和点下载按钮，不设 cookie、不采集个人信息，浏览器开了「请勿跟踪」时不统计），隐私一节同步说明
-- AI 变声：导入 RVC `.index` 时的检索条数上限可在 AI 页「高级」选 1 万（默认）/ 3 万 / 全部，越多越像原音色、占内存越多（v2 约每 1 万条 30 MB）；「全部」按本机内存自动限制，导入完成提示显示实际保留条数。改后需重新导入 `.index`。检索索引加载改为分块读取，加载时内存峰值约减半
+- AI Voice "Advanced" gains "Pitch algorithm": RMVPE (default, unchanged) / FCPE. FCPE extracts pitch faster (measured about 1/4 of RMVPE on a host machine), the model is about 15 MB, cold start is faster, but there are small pitch differences from RMVPE, and some voices may sound slightly different. The model is downloaded on first selection (hosted on CNB, sha256 verified, stored only locally), switching while voice changing takes effect immediately without stopping the stream; if the model is missing or fails to load, RMVPE is used automatically. File voice changing still uses RMVPE. FCPE (CNChTu/FCPE, MIT) is converted to ONNX and quantized by MicMask, see NOTICE for the license
+- AI real-time voice changing gains "Unvoiced protection" (AI page "Advanced", 0-0.5, default 0.33, 0.5 is off): when retrieval is on, unpitched word onsets, consonants, and breath sounds use less of the retrieval features, reducing muffled articulation and breathy sounds being sung with pitch; consistent with the same-named setting for file voice changing, saved independently of each other, taking effect when the slider is released
+- The "Advanced parameters" log line adds unvoiced protection and pitch algorithm; fixed the vocoder showing as "?" on this line when "HuBERT uses NPU" is on
+- Share import: when audio is shared from WeChat / QQ / a file manager to "Import to MicMask", the dialog gains "Import local audio" (multi-select; copied to the app's private directory first and then decoded, named after the original file; SILK voice messages, empty files, etc. give a reason)
+- Floating window: when all sound effect packs are off, the whole "Sound effect packs" bar in the control window is hidden, no longer leaving the title and the "Enable in app" placeholder; turning on any pack shows it again
+- Feedback: the About page, Feedback page, and official site gain the Tencent channel "MicMask唯一" (channel number MicMask001); you can join the channel when the QQ group is full
+- Injection process abnormal-exit diagnostics: after the injection process crashes / is killed by the system or Shizuku, on the next launch or when the app connects, or when exporting logs, its shell-side logcat (tombstone, lmkd kills, etc.), stdout/stderr tail, and uncaught Java exceptions are automatically imported into the app log; when the injection service disconnects unexpectedly, the last call and the system logs before and after the disconnect are recorded, to help diagnose "voice changing suddenly stops during a call"
+- Statistics basis: the channel is unified as android (formerly github); the system field carries the platform name (basic statistics `Android`, full statistics `Android <version>`), distinguishing it from the PC version and the official site statistics
+- Official site: anonymous visit statistics added (channel web, only recording page opens and download button clicks, no cookies, no personal information collected, not counted when the browser has "Do Not Track" on), with the Privacy section updated accordingly
+- AI Voice: the retrieval count cap when importing an RVC `.index` can be chosen on the AI page "Advanced" as 10k (default) / 30k / all; more means closer to the original voice and more memory (about 30 MB per 10k entries for v2); "All" is limited automatically by this device's memory, and the import completion prompt shows the number actually kept. The `.index` needs to be re-imported after changing. Retrieval index loading now reads in chunks, roughly halving peak memory during loading
 
 ## [2.1.1-alpha.26] - 2026-12-01
 
-- vivo / iQOO：修复抖音进入通话模式后的第一条语音整条是原声（后面几条正常）。本机通话录音和抖音共用一路输入时，换掉本机录音源之后再重新注册一次注入，让抖音重新接到变声通道
-- 回声消除（实验）：外放时如果回声消除一直不收敛、估计延迟长期在 100 ms 以上（vivo 外放常见），自动把参考信号往后推（最多 300 ms），其他机型行为不变；耳返刚打开时等播放开始后再预填，减少开头的排队抖动
-- 变声中换音色更少断流：正在自动换档时等换档结束再热切换；开着 NPU HuBERT 换到特征维度不同的音色（v1 ↔ v2）时改用 CPU HuBERT 热切换，不再停下重载
-- 目标应用被系统静音、换录音方式都无效时，停本机麦 1 秒做一次诊断，日志记录是不是本机录音导致的（每个应用每次变声只做一次，通话中不做）
-- NPU HuBERT 出错时日志写明 QNN 错误含义（如 6033 = 执行超时），首次编译时记录分区情况，便于排查
-- 统计：上报前合并同类事件、定时上报改为 5 分钟一次（切后台、积满 50 条时仍立即上报），减少流量和服务端写入；队列改为原子写入
-- 传音：电脑上 Windows 虚拟隧道网卡（iftype53，如 Wintun / TAP）没有可识别的显示名时也算隧道，「隧道内不加密」可以生效
-- 官网：结构化数据（JSON-LD）的版本号由构建时按最新正式版自动填写，不再手写
+- vivo / iQOO: fixed the first voice message after entering call mode in Douyin being entirely the original voice (later ones were fine). When the phone's call recording and Douyin share one input, injection is now re-registered after the phone's recording source is switched, so Douyin is reconnected to the voice-changing channel
+- Echo cancellation (experimental): when playing through the speaker, if echo cancellation never converges and the estimated delay stays above 100 ms (common with vivo speakers), the reference signal is automatically shifted later (up to 300 ms); other devices behave as before. When the ear monitor has just been turned on, pre-fill now waits until playback starts, reducing queue jitter at the beginning
+- Fewer dropouts when changing voice during voice changing: when a tier switch is in progress, the hot switch waits until it finishes; when NPU HuBERT is on and you switch to a voice with a different feature dimension (v1 ↔ v2), CPU HuBERT is used for the hot switch instead of stopping and reloading
+- When the target app is muted by the system and switching the recording method has no effect, the phone's mic is stopped for 1 second to run a diagnosis, and the log records whether the phone's recording was the cause (once per app per voice-changing session, not during calls)
+- When NPU HuBERT fails, the log states the meaning of the QNN error (e.g. 6033 = execution timeout), and records the partitioning on the first compile, to ease troubleshooting
+- Statistics: events of the same kind are merged before reporting, scheduled reporting is now once every 5 minutes (still reported immediately when moved to the background or when 50 entries have accumulated), reducing traffic and server writes; the queue is now written atomically
+- Link: on a PC, a Windows virtual tunnel adapter (iftype53, e.g. Wintun / TAP) with no recognizable display name is also treated as a tunnel, so "No encryption inside tunnel" can take effect
+- Website: the version number in the structured data (JSON-LD) is now filled in automatically at build time from the latest stable release instead of being written by hand
 
 ## [2.1.1-alpha.25] - 2026-12-01
 
-- 传音页回到「发送」「接收」两张卡片，两张可以同时开（去掉 alpha.19 起的「四选一模式」）。升级时自动换算旧设置：发送变声 → 发送；接收注入 → 接收；请对方代为变声 → 发送 + 接收；为对方变声 → 只开「为对方变声」
-- 发送的内容自动选：接收正在注入时发真麦克风（不会把收到的声音发回去）；否则本机在变声就发变声后的声音；没变声时发原声。恢复 alpha.17 的用法：手机原声发到电脑上的变声软件（RVC 等），处理后传回手机注入目标应用
-- 接收注入时自动连接也会同时发送，不再暂停（去掉 alpha.15 起「自动连接的发送在接收注入时暂停」）
-- 「为对方变声」移到传音「高级」里，与「接收」独立：只帮对方变声，不会把对方的声音注入本机。和本机变声同时开时提示会抢算力（不再拒绝）
-- 代为变声改为自动：本机「接收」开着、连上的设备开着「为对方变声」时自动请它代为变声；对方关掉 / 忙 / 失败时改为普通发送（原来是自动切回「发送变声」模式）。「高级」新增「自动请对方变声」开关（默认开）
-- 修复耳返听错路：接收注入时耳返放收到并注入的声音（例如电脑变声软件传回的），不再是手机自己的变声；只发送时仍是本机变声结果
-- 传音协议共享代码：按网卡显示名识别 EasyTier / ZeroTier / WireGuard / Wintun 等虚拟网卡和点对点接口为隧道（Windows 上这些网卡名是 ethN，以前认不出，「隧道内不加密」不生效）。线格式不变
-- 使用教程「传音」一节重写：按「两台设备 × 麦克风在哪台」写清 8 种用法和耳返规则
+- The Link page is back to two cards, "Send" and "Receive", which can be on at the same time (the "pick one of four modes" introduced in alpha.19 is removed). Old settings are converted automatically on upgrade: Send voice changing → Send; Receive injection → Receive; Ask peer to change voice → Send + Receive; Change voice for peer → only "Change voice for peer" on
+- What is sent is chosen automatically: while Receive is injecting, the real mic is sent (so received sound is not sent back); otherwise, if the phone is changing voice, the changed voice is sent; if not, the original voice is sent. This restores the alpha.17 usage: send the phone's original voice to voice-changing software on the PC (RVC etc.), then send the processed result back to the phone and inject it into the target app
+- Auto-connect now also sends while Receive is injecting, instead of pausing (removes the alpha.15 behavior "auto-connect's sending pauses while Receive is injecting")
+- "Change voice for peer" moved into Link "Advanced" and is independent of "Receive": it only changes voice for the peer and does not inject the peer's voice into this phone. When it is on together with local voice changing, a notice says they compete for compute (no longer refused)
+- Asking the peer to change voice is now automatic: when this phone's "Receive" is on and the connected device has "Change voice for peer" on, it is automatically asked to change voice; if the peer turns it off / is busy / fails, plain sending is used instead (previously it automatically switched back to "Send voice changing" mode). "Advanced" gains an "Auto-ask peer to change voice" switch (on by default)
+- Fixed ear monitor listening to the wrong path: while Receive is injecting, the ear monitor plays the received and injected sound (e.g. sent back from voice-changing software on a PC) rather than the phone's own voice changing; when only sending, it is still the local voice-changing result
+- Link protocol shared code: virtual adapters such as EasyTier / ZeroTier / WireGuard / Wintun and point-to-point interfaces are identified as tunnels by adapter display name (on Windows these adapters are named ethN and were not recognized before, so "No encryption inside tunnel" did not take effect). Wire format unchanged
+- The "Link" section of the user guide was rewritten: it describes 8 usages by "two devices x which one has the microphone" and the ear monitor rules
 
 ## [2.1.1-alpha.24] - 2026-12-01
 
-- 设置 › 其他「清除换源记录」改名为「重置换源」，说明改为「某个应用一直没声音时点这里重试」，点后先弹出确认框再执行
+- Settings › Other: "Clear source-switch records" renamed to "Reset source switching", with the description changed to "Tap here to retry when an app has no sound for a long time"; a confirmation dialog now appears before it runs
 
 ## [2.1.1-alpha.23] - 2026-12-01
 
-- 看门狗：看不到 MicMask 进程信息的手机（如 OPPO）上，App 长时间无响应不再撤掉变声，只记日志；旧版 App 或没拿到连接令牌时也不再 20 秒后撤掉。App 被清理 / 强行停止、连接断开或主动停止时仍立即还原真麦克风
-- 设置「强制停止注入进程」改名为「停止注入」，说明改为「变声停不下来时点这里」
-- 蓝牙耳机麦：选了「蓝牙耳机」却连续 3 秒录到全 0（系统没建立通话链路）时，先换通话录音方式重建一次，仍无声就本次改用手机麦，并在状态行提示
-- MicMask 模块升级到构建 3（请重新刷入本版附带的模块 zip 并重启）：App 发现手机上的模块与 App 版本不一致时提示重新刷入；旧模块的供音统计不再把包名显示成乱码
-- 传音页「高级」里的「协议」改名为「传输协议」
-- 修复 App 内「使用教程」一直显示旧版：镜像可能返回缓存的旧手册，现在按手册修订号只接受不比内置 / 当前更旧的版本，多个来源取最新；教程同步补充本版改动
-- 设置 › 其他 新增「清除换源记录」：某个应用一直提示「被系统静音 / 请用传音」或通话开麦用不了通话录音方式，而情况已经变了（换了耳机、升级了系统）时，清掉记录重新判定
-- 进程内供音：升级后不再对已经接入的目标应用误提示「需重启」，只提示新加入且还没接入的应用
-- 英文界面补齐日志导出、远程连接插件等处缺的翻译
-- 导出日志：有 Shizuku / Root 时附带过滤后的系统日志（崩溃、模块、音频、蓝牙和进程内供音目标应用相关），便于排查
+- Watchdog: on phones where the MicMask process info is not visible (e.g. OPPO), the voice changing is no longer removed when the app is unresponsive for a long time, only logged; it is also no longer removed after 20 seconds with an old app version or when no connection token was obtained. The real mic is still restored immediately when the app is cleared / force-stopped, the connection is lost, or it is stopped manually
+- Setting "Force-stop injection process" renamed to "Stop injection", with the description changed to "Tap here when voice changing will not stop"
+- Bluetooth headset mic: when "Bluetooth headset" is selected but 3 consecutive seconds of all-zero audio are recorded (the system did not set up a call link), the call recording method is switched once to rebuild it; if there is still no sound, the phone's mic is used for this session and a notice is shown in the status line
+- MicMask module upgraded to build 3 (please re-flash the module zip bundled with this version and reboot): the app prompts to re-flash when it finds the module on the phone does not match the app version; the old module's sound-feeding statistics no longer show package names as garbled text
+- "Protocol" in Link "Advanced" renamed to "Transport protocol"
+- Fixed the in-app "User guide" always showing an old version: mirrors may return a cached old manual; now only versions no older than the built-in / current one are accepted, based on the manual revision number, and the newest across sources is used; the guide is also updated for this version's changes
+- Settings › Other adds "Clear source-switch records": when an app keeps showing "muted by the system / use Link", or the call mic cannot use the call recording method, and the situation has since changed (changed headset, upgraded the system), clear the records to re-evaluate
+- In-process sound feeding: after an upgrade, apps that are already connected no longer get a false "restart required" prompt; only newly added apps that are not yet connected are flagged
+- Added missing English translations for log export, the remote connection plugin, etc.
+- Log export: with Shizuku / Root, a filtered system log is attached (crashes, module, audio, Bluetooth, and logs related to in-process sound-feeding target apps) to ease troubleshooting
 
 ## [2.1.1-alpha.22] - 2026-12-01
 
-- 修复（alpha.19 起的回归）：vivo、小米等手机切到其他应用约 20 秒后变声自己停止。MicMask 在后台被系统冻结时，注入进程不再误判为「App 不管了」而撤掉变声：只要 App 进程还在就继续注入，只记日志；App 被清理 / 强行停止 / 崩溃时仍立即还原真麦克风，App 长时间卡死（30 分钟无响应且 10 分钟没有目标录音）时也会还原。补充了冻结状态的检测
-- 修复：外放打游戏开麦时，本机录音被切到和游戏同一种「通话」录音方式、被游戏挤成静音，开头 2–3 秒对方听不到、游戏麦克风图标不闪（一加等）。确认过冲突的手机上不再切回通话录音方式（会记住）；游戏按键说话时减少来回切换
-- vivo / iQOO：目标停录无法判定时，不再一律避开通话录音方式，只有确认会冲突才避开，微信 / QQ 通话保留系统回声消除
-- 性能测试选线程时两段合计不超过大核数（4 大核的骁龙 7 Gen 3 等以前会选成 4/4，实际互相抢核、卡顿）；手动线程超过大核数时自动降低并在日志提示。骁龙 7 Gen 3 开始尝试 NPU 声码器（未真机验证，失败自动退回）
-- 进程内供音（模块）：勾选目标应用后检测哪些已在运行、需重启才生效，并可一键重启；变声中有应用在录音却没接入时，状态行点名该应用
-- 分享 / 打开方式合并为一项「导入到 MicMask」：音效包（.mim3）导入音效包，模型文件导入模型，普通音频弹窗选择「文件变声」或「加入音效包」，无法识别的文件会提示
-- 本地音色列表的「编辑 / 分享 / 删除」图标统一为同一套样式（大小、颜色一致，同一行对齐；删除为红色）
-- 传音页「远程连接（Tailscale，实验）」标题改为「远程连接」
-- 传音页「高级」里的条目按 自动连接 → 本机名称 → 协议 → 编码偏好 → 传音耳返 → 性能悬浮窗 → 隧道内不加密 排列；「高级」「远程连接」每次进入页面都默认收起
-- 传音页模式顺序改为 发送变声 → 接收注入 → 为对方变声 → 请对方代为变声
-- 使用教程（App 内与官网）重写为面向新手：开头「三步上手」和「我该选哪个」场景对照表；每种运行模式、变声方式和传音模式都写明适合场景、需要什么、怎么操作、常见问题；补充 MicMask 模块（进程内供音勾选后需重启目标应用）、远程连接、「导入到 MicMask」分享入口、vivo 系统录音机限制、后台与电池白名单。传音页「使用说明」同步更新
+- Fixed (regression since alpha.19): on vivo, Xiaomi and similar phones, voice changing stopped by itself about 20 seconds after switching to another app. When MicMask is frozen by the system in the background, the injection process no longer wrongly concludes that "the app has abandoned it" and removes voice changing: as long as the app process still exists, injection continues and only a log is written; when the app is cleared / force-stopped / crashes, the real mic is still restored immediately, and it is also restored when the app is stuck for a long time (30 minutes unresponsive and 10 minutes without target recording). Detection of the frozen state was added
+- Fixed: when gaming with speaker output and the mic on, the phone's recording was switched to the same "call" recording method as the game and squeezed to silence by the game, so the peer heard nothing for the first 2-3 seconds and the game's mic icon did not blink (OnePlus etc.). On phones where the conflict is confirmed, it no longer switches back to the call recording method (remembered); switching back and forth is reduced during push-to-talk in games
+- vivo / iQOO: when the target stopping recording cannot be determined, the call recording method is no longer always avoided; it is avoided only when a conflict is confirmed, so WeChat / QQ calls keep the system echo cancellation
+- When the benchmark picks threads, the two stages together do not exceed the number of big cores (e.g. Snapdragon 7 Gen 3 with 4 big cores used to pick 4/4, which actually fought over cores and stuttered); when manual threads exceed the number of big cores, they are lowered automatically and noted in the log. Snapdragon 7 Gen 3 now tries the NPU vocoder (not verified on a real device; falls back automatically on failure)
+- In-process sound feeding (module): after ticking target apps, it detects which are already running and need a restart to take effect, with a one-tap restart; when an app is recording during voice changing but is not connected, the status line names that app
+- Share / open-with merged into one entry "Import to MicMask": a sound effect pack (.mim3) is imported as a sound effect pack, a model file is imported as a model, ordinary audio shows a dialog to choose "File voice changing" or "Add to sound effect pack", and unrecognized files show a notice
+- The "Edit / Share / Delete" icons in the local voice list now use one unified style (same size and color, aligned in the same row; delete is red)
+- The Link page title "Remote connection (Tailscale, experimental)" changed to "Remote connection"
+- Items in Link "Advanced" are now ordered Auto-connect → Device name → Protocol → Encoding preference → Link ear monitor → Performance floating window → No encryption inside tunnel; "Advanced" and "Remote connection" are collapsed by default each time the page is entered
+- Link page mode order changed to Send voice changing → Receive injection → Change voice for peer → Ask peer to change voice
+- The user guide (in-app and on the website) was rewritten for beginners: it starts with "Three steps to get started" and an "Which one should I choose" scenario table; each run mode, voice-changing method and Link mode states the suitable scenario, requirements, how to operate it and common problems; added the MicMask module (target apps must be restarted after ticking in-process sound feeding), remote connection, the "Import to MicMask" share entry, the vivo system recorder limitation, and background and battery whitelist. The Link page "Instructions" is updated accordingly
 
 ## [2.1.1-alpha.21] - 2026-12-01
 
-- vivo / iQOO：系统录音机在变声开麦时被系统静音的情况，不再反复换录音方式（这台手机的系统只要 MicMask 在录音就会静音系统录音机，换任何录音方式都解除不了，以前每次录音会重建 4–5 次录音、断流几次）。现在直接保持当前录音方式，并在状态里提示改用传音：电脑发送变声、手机只接收注入（手机不开麦时系统录音机正常）。其他应用如果所有录音方式都试过仍被静音，也按应用和系统版本记住，下次不再白试；之后它在变声中不再被静音时自动移出记录，系统升级后重新判定
-- vivo / iQOO：修复刚用完系统录音机就开抖音时，开头约半秒漏原声、延迟大。目标停录、录音方式无法判定时不再停在临时换的录音方式，退回原来的录音方式（原来是通话录音则改用避开通话录音的方式），并撤掉无障碍登记；换源方案不再使用会和录音机、抖音共用输入的原始麦克风
-- vivo / iQOO：改用未处理录音（源 9）时自动增益起点从 +12 dB 提高到 +20 dB，目标音量至少按正常通话录音的水平，轻声不再被当成静音跳过
-- 其他品牌手机行为不变
+- vivo / iQOO: when the system recorder is muted by the system while voice changing has the mic open, the recording method is no longer switched repeatedly (on this phone, the system mutes the system recorder whenever MicMask is recording, and no recording method can lift that; previously every recording rebuilt the recording 4-5 times and caused several dropouts). It now keeps the current recording method and prompts in the status to use Link instead: the PC sends the changed voice and the phone only receives and injects (when the phone does not open the mic, the system recorder works normally). If another app is still muted after all recording methods have been tried, this is also remembered per app and system version so it is not tried in vain next time; afterwards, when it is no longer muted during voice changing, it is removed from the records automatically, and re-evaluated after a system upgrade
+- vivo / iQOO: fixed original voice leaking for about half a second at the start and large latency when opening Douyin right after using the system recorder. When the target stops recording and the recording method cannot be determined, it no longer stays on the temporarily switched recording method but goes back to the original one (if the original was call recording, a method that avoids call recording is used), and the accessibility registration is withdrawn; the source-switching scheme no longer uses the raw mic, which shares the input with the recorder and Douyin
+- vivo / iQOO: when switching to unprocessed recording (source 9), the auto gain starting point is raised from +12 dB to +20 dB, so the target volume is at least at the level of normal call recording, and soft speech is no longer skipped as silence
+- Behavior on other brands is unchanged
 
 ## [2.1.1-alpha.20] - 2026-12-01
 
-- vivo / iQOO：修复变声中系统录音机、抖音无声或录到原声（alpha.18 起的回归）。非通话录音（录音机、抖音按住说话等）恢复 2.1.0 的处理：目标被系统静音时先按 2.1.0 的方式改一次无障碍录音，只有这一步无效、目标仍被静音才进入换源方案表；方案改为先试和目标不同的录音源（未处理录音、语音识别），不再先用会和目标共用输入的原始麦克风。网络通话（微信 / QQ 等）仍按原来的换源与接管。其他品牌手机行为不变
-- vivo / iQOO：只换本机录音源后 2 秒内目标被系统挪到真麦，立即重新接管注入（以前只在通话中才接管，抖音会录到原声）；避开通话录音源时改用未处理录音或语音识别源并自动增益，不再换成和抖音 / 录音机一样的原始麦克风
-- vivo / iQOO：「换源全部无效」只对当时被静音的应用生效，换应用或全部停录后重新判定（以前整次变声都不再处理，换到抖音也照样无声）；已知本机通话源会和目标共用输入时，全部无效后不再退回通话源
-- 换录音源、重建录音后 1.5 秒内的断流不再触发自动降档；原来用 NPU 声码器时先测速，降档后更慢就不降；自动降档只在那次变声有效，下次开始恢复原档位；换源造成的录音重建不计入「麦克风反复失效」上限
-- 日志：每块的声码器名如实写 NPU / NEON
-- 传音：选「请对方代为变声」却连上电脑或不支持代为变声的设备（含手动填 IP）时，自动切回「发送变声」并在模式卡下说明原因；自动连接在代为变声模式下不再连没开「为对方变声」的设备。协议不变
-- 悬浮窗权限：小米 / HyperOS 等系统已允许仍提示要权限的问题——判断改为系统设置、应用权限状态与实际添加悬浮窗三路任一通过即可；从系统授权页返回后自动重新检查并打开；每次检查都写日志
+- vivo / iQOO: fixed the system recorder and Douyin being silent or recording the original voice during voice changing (regression since alpha.18). Non-call recording (recorder, Douyin push-to-talk, etc.) restores the 2.1.0 handling: when the target is muted by the system, accessibility recording is first changed once the 2.1.0 way, and only if this step has no effect and the target is still muted does it enter the source-switching scheme table; the scheme now first tries recording sources different from the target's (unprocessed recording, voice recognition) instead of first using the raw mic that shares the input with the target. Network calls (WeChat / QQ etc.) still use the original source switching and takeover. Behavior on other brands is unchanged
+- vivo / iQOO: when the target is moved to the real mic by the system within 2 seconds after only the phone's recording source was switched, injection is re-taken immediately (previously only taken over during calls, so Douyin recorded the original voice); when avoiding the call recording source, unprocessed recording or the voice recognition source is used with auto gain, instead of the raw mic that is the same as Douyin / the recorder
+- vivo / iQOO: "all source switches ineffective" now applies only to the app that was muted at that time, and is re-evaluated after switching apps or after all recording stops (previously the whole voice-changing session stopped processing, so switching to Douyin was still silent); when it is known that the phone's call source shares the input with the target, it no longer falls back to the call source after all schemes fail
+- Dropouts within 1.5 seconds after switching the recording source or rebuilding the recording no longer trigger automatic tier reduction; when the NPU vocoder was in use, a benchmark is run first and the tier is not reduced if it would be slower; automatic tier reduction only takes effect for that voice-changing session and the original tier is restored next time; recording rebuilds caused by source switching do not count toward the "mic repeatedly failing" limit
+- Log: the vocoder name of each block is now truthfully written as NPU / NEON
+- Link: when "Ask peer to change voice" is selected but the connection is to a PC or a device that does not support voice changing on behalf of others (including a manually entered IP), it automatically switches back to "Send voice changing" and explains the reason under the mode card; in ask-peer mode, auto-connect no longer connects to devices without "Change voice for peer" on. Protocol unchanged
+- Floating window permission: fixed Xiaomi / HyperOS etc. still asking for the permission although it is already allowed. The check now passes if any one of system settings, the app permission state, or actually adding a floating window succeeds; after returning from the system authorization page it re-checks and opens automatically; every check is logged
 
 ## [2.1.1-alpha.19] - 2026-12-01
 
-- 修复：部分手机退出 App（或被一键清理）后仍在变声、停不下来，只能重启手机。注入进程（shell / root 身份，不随 App 被清理）现在同一时刻只保留一个：新进程启动前先让旧进程注销注入后退出，超时强制结束；注入进程自带看门狗，App 进程消失、被强行停止或 20 秒没有任何联系时自动撤掉注入、还原真麦克风（必要时退出），不再用可能卡住的 System.exit；打开 App 时检查并清理残留注入进程；按「停止」会同时结束多余的注入进程，没连上注入服务时结束全部；连续拖动高级参数时模型重载改为串行，不再在加载中途关闭模型（推断为注入进程意外退出的原因）；新注入进程的日志不再丢失。设置 › 其他 新增「强制停止注入进程」兜底入口。每次清理都在日志里记录 pid 与原因
-- 桌面图标长按快捷方式的文字精简为「导出日志」「安全模式」
-- 修复：变声中连续调档位 / 线程后推理卡死、之后一直无声。高级参数改为松手 800 ms 后才推送（连点只按最后一次重载）；模型加载持锁 30 秒没有进展时记录调用栈并标记「推理加载卡住」，App 自动重启注入进程并重新开始变声（每次只自动重来一次）
-- 修复：部分手机导入多个音色、跑性能测试后注入进程内存不足，变声静默停止。模型改为内存映射读取（不占 Java 堆），换索引时先释放旧的，性能测试与推理加载串行；内存吃紧时自动丢掉检索索引继续变声；主循环内存不足时先释放推理缓存重开，仍不行就停止变声并提示用「强制停止注入进程」后重来，不再无声卡住
-- 游戏接管后注入恢复更快：卡住时不再在注入线程里同步重建轨道（以前会阻塞约 9 秒），直接重新注册注入
-- 小米等机型开局用无障碍录音时音量太低、说话被当静音跳过：开局几秒内检测到电平偏低自动打开自动增益
-- vivo 等：本机录音（非通话录音源）和目标共用输入、被一起路由进注入通道时，也能识别并只换本机录音源
-- 传音「仅接收」：按实测消费速率连续微调读取速度追回积压，取代每秒裁一刀；只在突发积压时裁剪；断流时补轻微舒适噪声而不是纯静音，减少对方语音 App 的自动增益抽动；日志每秒记追速 / 起拍 / 写不进，每分钟记一次注入写入与墙钟之比
-- 天玑 9300/9400、骁龙 8 Elite 等全是性能核的芯片不再被当成「4 大 4 小」只用 4 个核串行推理：大小核改按 CPU 微架构判断
-- 运营商电话（非网络通话）中不再做通话接管、不来回切换录音源（以前会干扰小米录音机录电话），界面提示运营商电话不支持变声；通话录音不再被当成目标
-- 传音收发时修改「输入麦克风」（含蓝牙耳机）立即生效：注入进程在跑时同步下发；App 自己录音的传音发送也按所选输入设备开麦
-- 音色检索索引支持导入 IVF-SQ（IwSq）格式（8/4 bit、fp16 等反量化后导入）；6 bit 等暂不支持的格式给出清晰提示，可以不导入索引继续用
-- 修复：目标选了系统电话等系统应用时，开始变声后 App 闪退。前台服务启动顺序修正，启动失败给出可读提示；目标应用列表不再列出系统电话这类不能变声的系统应用
-- 游戏按键说话松开后（目标没在录音），日志不再每秒「注入写出卡住 → 重建注入轨道」，也不再白白重建轨道
-- 普通变声 / 虚拟声卡新增每秒诊断日志；半音为 0 且没开音效时开局提示「当前是原声」
-- 基础模型等手动导入时校验文件完整性；模型文件损坏时给出可读提示并引导重新下载，不再反复加载坏文件
-- 手动目标模式下，输入法等非目标应用的录音不再被算作「目标在录」
-- NPU HuBERT 在本机必失败时记住（按芯片、QNN 版本和模型），之后不再每次白试，性能测试摘要里注明
-- 传音性能悬浮窗重做：默认水平居中、紧贴状态栏 / 刘海下沿（不再压在状态栏上，修复长按拖不动、单击不切换）；长按后拖动，松手记住位置，拖动不算单击；单击切换完整 / 精简（精简只显示延迟）；旋转屏幕后没拖过的自动重新居中、拖过的按比例换算；字更细更小、背景更透明、单行窄胶囊
-- 传音页改为四选一模式：发送变声、接收注入、请对方代为变声、为对方变声，每项一句说明；选中自动打开对应通道（为对方变声自动开接收，代为变声自动开发送和接收），不再提示「需要先开接收」；代为变声时设备列表只列选了「为对方变声」的手机（新版接收端在局域网广播里带上能力位）。协议不变；旧版的开关设置自动迁移到对应模式
+- Fixed: on some phones, voice changing continued after exiting the app (or one-tap cleanup) and could not be stopped except by rebooting. The injection process (shell / root identity, not cleaned up with the app) is now kept to one at a time: before a new process starts, the old one is asked to unregister injection and exit, forcibly killed on timeout; the injection process has its own watchdog: when the app process disappears, is force-stopped, or there is no contact for 20 seconds, it automatically removes injection and restores the real mic (exiting if necessary), no longer using System.exit, which can hang; opening the app checks for and cleans up leftover injection processes; pressing "Stop" also ends extra injection processes, and ends all of them when not connected to the injection service; when advanced parameters are dragged continuously, model reloads are now serialized, and the model is no longer closed midway through loading (inferred to be the cause of the injection process exiting unexpectedly); logs of the new injection process are no longer lost. Settings › Other adds a fallback entry "Force-stop injection process". Every cleanup records the pid and reason in the log
+- The text of the home screen icon long-press shortcuts is simplified to "Export logs" and "Safe mode"
+- Fixed: after changing tier / threads repeatedly during voice changing, inference froze and there was no sound afterwards. Advanced parameters are now pushed only 800 ms after release (rapid taps reload only for the last one); when model loading holds the lock for 30 seconds without progress, the call stack is logged and it is marked "inference loading stuck", and the app automatically restarts the injection process and starts voice changing again (automatically retried only once each time)
+- Fixed: on some phones, after importing multiple voices and running the benchmark, the injection process ran out of memory and voice changing stopped silently. Models are now read through memory mapping (not taking Java heap), the old one is released before switching indexes, and the benchmark and inference loading are serialized; when memory is tight, the retrieval index is dropped automatically and voice changing continues; when the main loop runs out of memory, the inference cache is released and it reopens first, and if that still fails, voice changing stops with a prompt to use "Force-stop injection process" and start again, instead of being stuck silently
+- Injection recovers faster after a game takeover: when stuck, the track is no longer rebuilt synchronously in the injection thread (which used to block for about 9 seconds), and injection is simply re-registered
+- On Xiaomi and similar models, accessibility recording at the start was too quiet and speech was skipped as silence: if a low level is detected within the first few seconds, auto gain is turned on automatically
+- vivo etc.: when the phone's recording (non-call recording source) and the target share the input and are routed into the injection channel together, this is now recognized and only the phone's recording source is switched
+- Link "receive only": the read speed is continuously fine-tuned according to the measured consumption rate to catch up with the backlog, replacing a trim every second; trimming happens only for sudden backlogs; during dropouts, light comfort noise is filled in instead of pure silence, reducing the auto gain pumping of the peer's voice app; the log records catch-up rate / start beat / unwritable every second, and the ratio of injection writes to wall clock once a minute
+- Chips whose cores are all performance cores, such as Dimensity 9300/9400 and Snapdragon 8 Elite, are no longer treated as "4 big + 4 small" and made to run inference serially on only 4 cores: big / small cores are now determined by CPU microarchitecture
+- During carrier phone calls (non-network calls), call takeover is no longer done and the recording source is no longer switched back and forth (previously this interfered with the Xiaomi recorder recording phone calls), and the UI says carrier phone calls do not support voice changing; call recording is no longer treated as a target
+- Changing "Input mic" (including Bluetooth headset) while Link is sending / receiving takes effect immediately: it is pushed down while the injection process is running; Link sending where the app itself records also opens the mic according to the selected input device
+- The voice retrieval index now supports importing IVF-SQ (IwSq) format (8/4 bit, fp16, etc. are dequantized on import); unsupported formats such as 6 bit give a clear notice, and you can continue without importing an index
+- Fixed: the app crashed after starting voice changing when the target was a system app such as the system phone app. The foreground service startup order was corrected and startup failures give a readable notice; the target app list no longer lists system apps such as the system phone app that cannot be voice-changed
+- After push-to-talk in games is released (the target is not recording), the log no longer says "injection write stuck → rebuild injection track" every second, and the track is no longer rebuilt needlessly
+- Basic Voice / Virtual Sound Card gain a per-second diagnostic log; when the semitone is 0 and no sound effect is on, a start-of-session notice says "currently original voice"
+- File integrity is verified when base models etc. are imported manually; when a model file is corrupted, a readable notice guides re-downloading, and the broken file is no longer loaded repeatedly
+- In manual target mode, recordings by non-target apps such as input methods no longer count as "target is recording"
+- When NPU HuBERT is bound to fail on this device, it is remembered (by chip, QNN version and model) and not tried in vain every time; noted in the benchmark summary
+- The Link performance floating window was redone: horizontally centered by default and snug against the lower edge of the status bar / notch (no longer overlapping the status bar; fixed long-press drag not working and single tap not toggling); drag after a long press, the position is remembered on release, and dragging does not count as a tap; a single tap toggles full / compact (compact shows only latency); after screen rotation, one that was never dragged is re-centered automatically and one that was dragged is converted proportionally; thinner and smaller text, more transparent background, a single-line narrow capsule
+- The Link page became a pick-one-of-four mode: Send voice changing, Receive injection, Ask peer to change voice, Change voice for peer, each with a one-line description; selecting one automatically turns on the corresponding channels (Change voice for peer automatically turns on Receive, Ask peer to change voice automatically turns on Send and Receive), and the "Receive must be turned on first" prompt no longer appears; in ask-peer mode the device list only lists phones with "Change voice for peer" selected (the new receiver carries a capability bit in the LAN broadcast). Protocol unchanged; the old version's switch settings are migrated automatically to the corresponding mode
 
 ## [2.1.1-alpha.18] - 2026-11-30
 
-- 修复（vivo 等）：变声时系统录音机、抖音录到无声或只剩一小段——目标应用被系统静音时，按「原始麦克风 + 无障碍登记 → 无障碍录音 → 未处理录音 → 原始麦克风」逐个试，看目标是否解除静音，有效的方案会记住、下次直接用；换到增益低的录音方式时自动增益补回音量，不再因为音量小退回原方式；本机录到纯静音时立即换录音方式，不再一直送静音；本机录音和抖音一起被路由进注入通道时只换本机录音源（不再每 1.5 秒重新接管注入，抖音录音不再被截短）；重建录音期间注入不中断。界面提示「目标被系统静音，已切换方案：…」，日志记录每次换源的原因、两边静音状态和音频模式
-- 传音 · 请对方代为变声：按块打点实测端到端延迟（上行 / 凑块 / 推理 / 回传缓冲 / 下行），界面显示当前端到端，日志每 10 s 汇总 p50/p95；需双方都是本版本
-- 传音 · 为对方变声：推理前沿用本机的输入降噪、静音门限（对方没说话的块不推理、直接回静音），并可用对方发来的声纹过滤旁人，三项都可在开关下调；作为节点时另持唤醒锁与 Wi-Fi 锁、通知显示「正在为 X 变声」，对方断开或 60 秒没发声音自动结束并释放
-- 传音耳返（修复远程时听不到耳返）：代为变声时播放对方传回的变声结果；普通发送且本机没变声时请对方回传一路低码率监听流；都没有时可用「本地原声耳返」兜底（界面标明是原声）；传音页显示耳返来源与延迟。在传音页「高级 › 传音耳返」里选，默认跟随实时耳返开关
-- 传音：隧道内不加密（实验，默认关）——经 Tailscale / WireGuard / ZeroTier / EasyTier 等 VPN 隧道的连接可让音频不再二次加密，双方都打开才生效；局域网 / 公网直连始终加密；连接状态显示「已加密 / 未加密（隧道内）」
-- 传音：性能悬浮窗（默认关）——屏幕顶部一个半透明小胶囊，显示端到端延迟（颜色分级）、抖动 / 缓冲、丢包、码率、对方推理耗时、CPU；不挡触摸，可左右拖动，单击切换精简
-- 音效包：从别的 App 分享或「打开方式」选「导入到 MicMask 音效包」即可导入 mp3 等音频（加进「我的音效」分组）或 .mim3 音效包，导入后自动跳到音效包页；.mim3 从任何入口分享进来都导入音效包
-- 「送音时同时外放」改名为「送麦时外放」；设置里的「远程连接」跳转删除，只在传音页
-- 修复：Tailscale 插件每次启动都崩溃（日志「no safe place found to store log state」）——启动插件前为它准备好日志 / 缓存目录与工作目录；插件同步更新到 0.1.1（自己补齐目录环境，崩溃输出写入插件日志），开启远程连接时自动下载；插件再崩溃时界面显示具体原因
-- 进程内供音模块：AAudio 独占 / 低延迟（MMAP）录音核对覆盖，挂钩不全时自动降级为共享并记日志；读取端在开始 / 停止供音、追赶积压、欠载时做 5–8 ms 交叉淡化与相似段拼接，减少咔嗒声
-- 音高 / 音调 / 增益范围扩大：AI 音高偏移、普通变声音调、文件变调都改为 ±24 半音、精度 0.1（超过 ±12 时界面提示可能失真；普通音调升调超过 +12 自动加抗混叠低通，当怪声特效用）；音量增益改为 −24 ~ +24 dB、步长 0.5；点数值可直接输入。输出改为平滑软限幅 + 快速起音峰值限幅，高增益时不再在临界处跳变出咔嗒。旧版文件变调设置（整数）自动迁移
+- Fixed (vivo etc.): the system recorder and Douyin recorded silence or only a short fragment during voice changing. When the target app is muted by the system, it tries "raw mic + accessibility registration → accessibility recording → unprocessed recording → raw mic" one by one to see whether the target is unmuted; an effective scheme is remembered and used directly next time; when switching to a recording method with low gain, auto gain restores the volume, and it no longer goes back to the original method because of low volume; when the phone records pure silence, the recording method is switched immediately instead of continuing to send silence; when the phone's recording and Douyin are routed into the injection channel together, only the phone's recording source is switched (injection is no longer re-taken every 1.5 seconds, and Douyin recording is no longer truncated); injection is not interrupted while the recording is rebuilt. The UI shows "Target muted by the system, switched scheme: ...", and the log records the reason for each source switch, the mute state of both sides and the audio mode
+- Link · Ask peer to change voice: end-to-end latency is measured per block with timestamps (uplink / block assembly / inference / return buffer / downlink), the UI shows the current end-to-end latency, and the log summarizes p50/p95 every 10 s; both sides must be this version
+- Link · Change voice for peer: before inference it reuses this phone's input noise reduction and silence gate (blocks where the peer is not speaking are not inferred and silence is returned directly), and can use the voiceprint sent by the peer to filter out bystanders; all three can be adjusted under the switch; when acting as a node it also holds a wake lock and a Wi-Fi lock, the notification shows "Changing voice for X", and it ends and releases automatically when the peer disconnects or sends no sound for 60 seconds
+- Link ear monitor (fixed not hearing the ear monitor when remote): when changing voice on behalf of the peer, the changed result returned by the peer is played; for ordinary sending when this phone is not changing voice, the peer is asked to return a low-bitrate monitor stream; when neither is available, "Local original-voice ear monitor" can be used as a fallback (the UI states it is the original voice); the Link page shows the ear monitor source and latency. Choose it in Link "Advanced › Link ear monitor"; it follows the real-time ear monitor switch by default
+- Link: no encryption inside tunnel (experimental, off by default): connections through a VPN tunnel such as Tailscale / WireGuard / ZeroTier / EasyTier can skip a second layer of audio encryption, effective only when both sides turn it on; LAN / direct public connections are always encrypted; the connection status shows "Encrypted / Unencrypted (inside tunnel)"
+- Link: performance floating window (off by default): a semi-transparent small capsule at the top of the screen showing end-to-end latency (color-graded), jitter / buffer, packet loss, bitrate, the peer's inference time, and CPU; it does not block touches, can be dragged left and right, and a single tap toggles compact
+- Sound effect packs: sharing from another app or choosing "Import to MicMask sound effect pack" in "Open with" imports mp3 and other audio (added to the "My sound effects" group) or .mim3 sound effect packs, and jumps to the sound effect pack page after import; .mim3 shared in from any entry is imported as a sound effect pack
+- "Play through speaker while sending sound" renamed to "Play through speaker while sending to mic"; the "Remote connection" jump in settings was removed and it exists only on the Link page
+- Fixed: the Tailscale plugin crashed on every start (log "no safe place found to store log state"): the log / cache directories and working directory are now prepared before the plugin starts; the plugin is updated to 0.1.1 (it fills in the directory environment itself and writes crash output to the plugin log) and is downloaded automatically when remote connection is turned on; when the plugin crashes again, the UI shows the specific reason
+- In-process sound feeding module: AAudio exclusive / low-latency (MMAP) recording paths are now covered, and when hooks are incomplete it automatically downgrades to shared and logs it; the reader does 5-8 ms crossfades with similar-segment splicing when starting / stopping feeding, catching up with backlog, and underrun, reducing clicks
+- Pitch / tone / gain ranges expanded: AI pitch shift, Basic Voice tone and file pitch change are all ±24 semitones with 0.1 precision (the UI warns of possible distortion beyond ±12; when Basic Voice tone is raised beyond +12, an anti-aliasing low-pass is added automatically, usable as a weird-voice effect); volume gain is now −24 ~ +24 dB with 0.5 step; tap the value to type it directly. Output now uses smooth soft limiting + fast-attack peak limiting, so high gain no longer jumps at the threshold and clicks. The old file pitch-change setting (integer) is migrated automatically
 
 ## [2.1.1-alpha.17] - 2026-11-30
 
-- 修复：装好 Tailscale 插件后每次打开 App 都闪退。插件改在独立进程里运行，插件崩溃不再带走 App；上次加载中崩溃会自动停用并提示；升级后第一次打开不会自动加载插件，无需清除数据
-- 启动崩溃提示：上次启动崩溃时弹窗说明原因，可导出日志或以安全模式启动（不加载插件、不恢复悬浮窗、传音不自动连接）；连续 2 次启动崩溃自动进入安全模式；崩溃报告同时保存到「下载/MicMask」（Android 10+ 文件管理器可直接查看）；桌面长按图标可选「导出日志」「安全模式」
-- 音效包、本地音频：新增「送音时同时外放」开关（默认关），送音时本机也能听到；外放可能被麦克风收进去，建议戴耳机
-- 「远程连接（Tailscale，实验）」入口移到传音页「高级」下，设置里保留跳转
+- Fixed: after installing the Tailscale plugin, the app crashed every time it was opened. The plugin now runs in a separate process, so a plugin crash no longer takes the app down; if the last load crashed, the plugin is disabled automatically with a notice; the plugin is not loaded automatically on the first open after an upgrade, so there is no need to clear data
+- Startup crash notice: when the last startup crashed, a dialog explains the cause and lets you export logs or start in safe mode (no plugin loading, no floating window restoration, Link does not auto-connect); 2 consecutive startup crashes enter safe mode automatically; crash reports are also saved to "Download/MicMask" (viewable directly in the Android 10+ file manager); long-pressing the home screen icon offers "Export logs" and "Safe mode"
+- Sound effect packs, local audio: adds a "Play through speaker while sending sound" switch (off by default), so the phone can also hear the sound while sending; the speaker output may be picked up by the mic, so wearing headphones is recommended
+- The "Remote connection (Tailscale, experimental)" entry moved under Link "Advanced", with a jump kept in settings
 
 ## [2.1.1-alpha.16] - 2026-11-30
 
-- 刷入模块 2.0（ROOT，Magisk / KernelSU / APatch + Zygisk）：新增「进程内供音」，在你选择的目标 App 进程内直接提供变声后的声音，不再和目标 App 抢麦克风，解决系统并发录音仲裁导致目标被静音、抢麦等问题；目标应用需在设置里勾选（默认不作用于任何 App，游戏可能触发反作弊，请谨慎）；改白名单后需重启目标 App；Zygisk 未生效或不可用时自动回退原来的注入方式。参考并署名 GlassMic（GPL-3.0）
-- 传音：接收缓冲在连续声音（音乐）下也能平滑追赶时钟漂移，不再越积越多（模拟：最高约 390 ms → 90 ms）
-- 传音：远程连接（Tailscale，实验）——设置里开启后在线下载插件、浏览器登录，tailnet 地址并入本机地址与二维码，发送端可选 tailnet 设备
-- 传音：推理节点（实验）——弱机可「请对方代为变声」，强机「为对方变声」用自己的音色推理后回传注入；需双方都是本版本
-- 官网：手机页提供模块下载；电脑访问自动切到电脑版下载与手册
+- Flashing module 2.0 (ROOT, Magisk / KernelSU / APatch + Zygisk): adds "in-process sound feeding", which provides the changed voice directly inside the selected target app's process, no longer competing with the target app for the mic, solving problems such as the target being muted or mic contention caused by the system's concurrent recording arbitration; target apps must be ticked in settings (no app is affected by default; games may trigger anti-cheat, so use caution); the target app must be restarted after changing the whitelist; when Zygisk is not active or unavailable, it falls back to the original injection method automatically. Based on GlassMic (GPL-3.0), with credit
+- Link: the receive buffer can smoothly catch up with clock drift even with continuous sound (music) and no longer grows ever larger (simulated: from up to about 390 ms down to 90 ms)
+- Link: remote connection (Tailscale, experimental): after enabling it in settings, the plugin is downloaded online and you log in via browser; the tailnet address is added to the phone's addresses and QR code, and the sender can choose tailnet devices
+- Link: inference node (experimental): a weak phone can "Ask peer to change voice", and a strong phone "Change voice for peer" runs inference with its own voice and sends it back for injection; both sides must be this version
+- Website: the phone page offers the module download; visiting from a PC automatically switches to the PC download and manual
 
 ## [2.1.1-alpha.15] - 2026-11-29
 
-- 传音：手机正在接收注入时，自动连接不再顺带向同一台电脑发送（之前每次都变成双向、打开本机麦，导致录音机等目标 App 被系统静音）；只有手动点发送才双向，双向时界面提示「双向会开本机麦，部分 App 可能被系统静音」
-- 抖音等按住说话的 App：目标开始录音后每 200 ms 检查录音路由，发现目标与注入串道就重新注册注入策略（先建新再撤旧，交接期间只有静音，不放原声）；会自己开麦的 App（内置抖音，运行中自动学习）进入通话模式后不再先撤注入，最多等 5 s；「通话接管」撤注入的等待收紧，漏原声更短
-- 性能测试：NPU 出错时正确关闭会话，试跑失败只保持「自动」，不再把声码器写死为 ORT；偶发卡顿时多容 1 块排队，减少「补静音」断音。之前被写成 ORT 的用户请在声码器里改回「自动」或重跑性能测试
-- 传音收发时持有 CPU 唤醒锁，减少切后台后断开；启动时记录上次进程退出原因（原因码、前后台、内存、时间）；日志导出的 logcat 在系统关闭日志时改用其他方式抓取，抓不到会写明原因和打开方法
-- 设置 › 其他 › 设备名称 入口移除（传音页「高级 › 本机名称」保留）
-- 音色导出：每个音色可「导出」为可再导入的包（模型、检索索引、显示名，可选附带基础模型），保存到文件或系统分享；导出前提示勿传播未经授权的角色/真人音色。导入 zip 现在也会保留检索索引和显示名
-- 输入通道新增「蓝牙耳机」：使用蓝牙耳机麦克风（需要蓝牙权限），蓝牙断开时回退「自动」并提示，重连后自动切回
+- Link: when the phone is receiving injection, auto-connect no longer also sends to the same PC (previously it always became two-way and opened the phone's mic, causing target apps such as the recorder to be muted by the system); only a manual tap on Send makes it two-way, and when two-way the UI shows "Two-way opens the phone's mic, some apps may be muted by the system"
+- Push-to-talk apps such as Douyin: after the target starts recording, the recording route is checked every 200 ms, and when the target and injection are found crossed, the injection policy is re-registered (new one first, then the old one is withdrawn; only silence during the handoff, no original voice); apps that open the mic themselves (built-in Douyin, learned automatically while running) no longer withdraw injection first after entering call mode, waiting at most 5 s; the wait before "call takeover" withdraws injection is tightened, so original-voice leakage is shorter
+- Benchmark: when the NPU errors, the session is closed correctly, and a failed trial run only keeps "Auto" instead of hard-setting the vocoder to ORT; when occasional stutters occur, one more block of queue is tolerated, reducing "silence filling" dropouts. Users who were previously set to ORT should change the vocoder back to "Auto" or rerun the benchmark
+- While Link is sending / receiving, a CPU wake lock is held to reduce disconnects after moving to the background; at startup the reason for the last process exit is logged (reason code, foreground / background, memory, time); when the system has logging turned off, the logcat in the log export is captured another way, and if it cannot be captured, the reason and how to enable it are written
+- Settings › Other › Device name entry removed (Link page "Advanced › Device name" remains)
+- Voice export: each voice can be "exported" as a re-importable package (model, retrieval index, display name, optionally with the base model), saved to a file or shared through the system; before export, a notice says not to spread unauthorized character / real-person voices. Importing a zip now also keeps the retrieval index and display name
+- The input channel adds "Bluetooth headset": uses the Bluetooth headset mic (requires Bluetooth permission); when Bluetooth disconnects, it falls back to "Auto" with a notice and switches back automatically after reconnecting
 
 ## [2.1.1-alpha.14] - 2026-11-29
 
-- 修复传音「接收」时目标 App（如系统录音机、聊天软件）收不到声音：只接收不发送时，注入服务不再打开本机麦克风（之前会触发系统并发录音仲裁，把目标 App 静音），改用单调时钟驱动注入；同时收发时才开本机麦并保留无障碍兜底，目标 App 连续被静音 5 秒会在日志中提示。每秒统计行新增「本机麦=关（仅接收）」
-- 日志导出：导出前可填写标题（作为文件名）和遇到的问题，内容写入压缩包内的 report.txt，并在日志末尾留标记；导出后保存到「下载/MicMask」并唤起系统分享菜单
-- 传音页「本机地址」改为每个地址一个分块（网卡类型与名称、IP:端口、复制按钮），更清晰
-- 修复「使用说明」弹窗正文过长时「知道了」按钮被挤出屏幕：正文改为可滚动区域，按钮固定在底部
-- 传音二维码精简并美化：只编码地址与配对码（默认端口省略，设备 ID 和名称以握手为准），内容从约 215 字符缩到约 54 字符，更容易扫；圆角码点、留白、中间加 MicMask 图标（H 级纠错）。旧版手机与电脑版都能识别新码
+- Fixed target apps (e.g. system recorder, chat apps) receiving no sound during Link "Receive": when only receiving and not sending, the injection service no longer opens the phone's mic (previously this triggered the system's concurrent recording arbitration and muted the target app), and a monotonic clock drives injection instead; the phone's mic is opened only when sending and receiving at the same time, with the accessibility fallback kept, and when the target app is muted for 5 consecutive seconds, a notice is logged. The per-second statistics line adds "phone mic = off (receive only)"
+- Log export: before exporting you can fill in a title (used as the file name) and the problem encountered; the content is written to report.txt inside the archive and a marker is left at the end of the log; after export it is saved to "Download/MicMask" and the system share menu is opened
+- Link page "This device's address" is now one block per address (adapter type and name, IP:port, copy button), which is clearer
+- Fixed the "Got it" button being pushed off screen when the body of the "Instructions" dialog is too long: the body is now a scrollable area and the button is fixed at the bottom
+- The Link QR code is slimmed down and polished: it encodes only the address and pairing code (default port omitted, device ID and name taken from the handshake), shrinking the content from about 215 characters to about 54, so it is easier to scan; rounded dots, margins, and a MicMask icon in the middle (H-level error correction). Both old phone versions and the PC version can recognize the new code
 
 ## [2.1.1-alpha.13] - 2026-11-28
 
-- 传音扫码配对：接收端「传音」页显示二维码（含本机全部网卡地址、端口、配对码、设备 ID 与名称），发送端点「扫码」扫一下就连上并记住设备，不用手填 IP 和配对码；相机权限只在点「扫码」时申请，拒绝时提示手填。扫码库用 zxing（Apache-2.0），APK 约增加 0.3 MB
-- 传音同时收发：手机可以同时开「发送」和「接收」。接收注入时，发送改取注入服务录到的真麦，不会把收到的声音再发回去（之前有一瞬间可能取到注入的声音）；变声运行时接收的声音改为外放，不再「什么都听不到」；外放时界面提示戴耳机防回声。发送连接在「接收」开着时同时声明「也想收」，对端（电脑版）可直接在同一条连接上回传
-- 传音跨网络（EasyTier / Tailscale）更稳：
-  - 修复经 EasyTier 等组网时 UDP 始终不通、全程走 TCP：接收端不再要求 UDP 来源地址与 TCP 对端一致（组网软件代理 TCP 时两者不同），改为只认加密认证
-  - 接收缓冲随抖动和传输方式自动调整：走 TCP 时目标提高到 100–200 ms，断流后自动加大、稳定后慢慢回落，减少断流
-  - 心跳超时随网络延迟自适应（最少 5 秒，走 TCP 时至少 10 秒，最多 20 秒），隧道里偶发的延迟尖峰不再断线；断线后照常自动重连
-  - 网络卡住时只保留最近 200 ms 待发的声音，恢复后不再把积压的几秒一次性送过去变成延迟
-- 传音接收的漂移处理：缓冲持续偏高时在没人声的 10 ms 段上平滑丢掉，持续偏低时在没人声处补一点静音，断流时淡出 / 恢复时淡入（外放路径有简单的丢包补偿），减少「越听越慢」和爆音
-- 传音编码改为「接收方的偏好优先」：「高级 › 编码偏好」决定别人发给本机用什么编码；本机发送时跟随对方的偏好（对方是旧版时用本机设置）。协议线格式不变，新旧版本互通
-- 协议（MicMask Link v1，线格式不变）：CAPS 新增能力位 CAP_PREF_RX、CAPS 可在会话中重发（同一条会话双向）、写清 STATS.bufMs 含义（近 1 秒待播放谷底）、新增 Tailscale 插件预留接口；docs/link-protocol.md 同步，tools/linktest 新增编码跟随、单会话双向、二维码、心跳 / 缓冲目标、漂移裁剪与 PLC 测试
-- 传音页重新排版：分「发送 / 接收 / 高级」三组，正文字号与设置页一致、间距加大；状态用彩色状态行 + 标签显示（未连接 / 连接中 / 已连接 · UDP/TCP · 编码 · 延迟 · 丢包），连接中、重连中有进度提示；配对码大字号显示，点一下或长按即可复制；主按钮全宽，按不了时在下方说明原因；协议、发送编码和长说明收进「高级」（「使用说明」弹窗）
-- 传音设备管理：
-  - 附近设备点一下直接连接，没记住配对码时才弹出输入框（自动识别剪贴板里的 6 位码，也可点「粘贴」），连上后记住这台设备
-  - 新增「已保存设备」列表：按协议里的设备 ID 认设备，换了 IP 也认得；可重命名、删除；在线的设备标「在线」
-  - 新增「自动连接」（「高级」里，默认开）：打开 App 时恢复接收、自动连上配对过的设备（先试上次地址，同时局域网搜索按设备 ID 认出新地址）；发送中断线后自动重连（1–30 秒退避），对方主动停止、配对码错或版本不符时不重连。日志记录「传音：自动连接 …」事件
-  - 本机设备名可自定义（设置 › 其他 › 设备名称，或传音页「高级 › 本机名称」），默认「MicMask-机型」，用于局域网广播与连接时显示；最多 24 个字，自动去掉不支持的符号
-- 传音远程连接（EasyTier / Tailscale / ZeroTier 组网）更稳：
-  - 接收页「本机地址」列出所有网卡地址（含 VPN / 虚拟网卡，标注接口名与类型），点地址可复制；接收端监听所有网卡
-  - 手填地址支持 `IP:端口`、IPv6；隧道地址连接与握手超时放宽
-  - 连接失败给出明确原因并写日志：连接超时 / 被拒绝 / 无法到达 / 已连上但对方不回应 / 配对码不对 / 版本不兼容 / 对方不是 MicMask
-  - UDP 1.5 秒不通即说明并保持走 TCP（声音不中断），通了自动切到 UDP；UDP 中途断了 3.5 秒内切回 TCP，恢复后再切回；UDP 数据报上限 1200 字节，适配隧道 MTU
-  - 局域网搜索没找到设备时提示「跨网段请手填对方 IP」
-  - 协议线格式不变（MicMask Link v1），与旧版手机 / 电脑版互通；docs/link-protocol.md 补充跨网段、UDP 回退与自动连接说明，tools/linktest 新增地址解析、连接失败分类、UDP 回退等单测
+- Link QR pairing: the receiver's "Link" page shows a QR code (containing all of this device's adapter addresses, port, pairing code, device ID and name), and the sender taps "Scan" to connect and remember the device, with no need to type the IP and pairing code; the camera permission is requested only when "Scan" is tapped, and a notice to type manually is shown when refused. The scan library is zxing (Apache-2.0), increasing the APK by about 0.3 MB
+- Link simultaneous send and receive: the phone can turn on "Send" and "Receive" at the same time. While Receive is injecting, Send takes the real mic recorded by the injection service, so the received sound is not sent back (previously the injected sound could be picked up for a moment); while voice changing is running, the received sound is now played through the speaker instead of "hearing nothing"; when playing through the speaker, the UI prompts to wear headphones to prevent echo. When "Receive" is on, the send connection also declares "want to receive too", so the peer (PC version) can send back directly on the same connection
+- Link across networks (EasyTier / Tailscale) is more stable:
+  - Fixed UDP never working and everything going through TCP when networked through EasyTier etc.: the receiver no longer requires the UDP source address to match the TCP peer (they differ when networking software proxies TCP), and relies only on encrypted authentication
+  - The receive buffer adjusts automatically with jitter and transport: on TCP the target is raised to 100-200 ms, increased automatically after a dropout and slowly decreased once stable, reducing dropouts
+  - The heartbeat timeout adapts to network latency (at least 5 seconds, at least 10 seconds on TCP, at most 20 seconds), so occasional latency spikes inside tunnels no longer disconnect; after disconnection it still reconnects automatically
+  - When the network is stuck, only the latest 200 ms of pending sound is kept, so after recovery the backlog of several seconds is no longer sent all at once and turned into latency
+- Link receive drift handling: when the buffer stays high, it is smoothly dropped on 10 ms segments without voice; when it stays low, a bit of silence is added where there is no voice; on dropout it fades out / on recovery it fades in (the speaker path has simple packet loss compensation), reducing "gets slower the longer you listen" and pops
+- Link encoding is now "receiver's preference first": "Advanced › Encoding preference" decides what encoding others use when sending to this phone; when this phone sends, it follows the peer's preference (the phone's own setting is used if the peer is an old version). The protocol wire format is unchanged, and old and new versions interoperate
+- Protocol (MicMask Link v1, wire format unchanged): CAPS adds the capability bit CAP_PREF_RX, CAPS can be resent during a session (bidirectional on the same session), the meaning of STATS.bufMs is clarified (the trough of pending playback over the last 1 second), and a reserved interface for the Tailscale plugin is added; docs/link-protocol.md is updated accordingly, and tools/linktest adds tests for encoding following, single-session bidirectional, QR code, heartbeat / buffer targets, drift trimming and PLC
+- The Link page was re-laid out: split into three groups "Send / Receive / Advanced", body text size matches the settings page, with larger spacing; status is shown with a colored status line + labels (Disconnected / Connecting / Connected · UDP/TCP · encoding · latency · packet loss), with progress indication while connecting or reconnecting; the pairing code is shown in a large font and can be copied with a tap or long press; the main button is full width, and when it cannot be pressed the reason is explained below it; protocol, send encoding and long descriptions are moved into "Advanced" (the "Instructions" dialog)
+- Link device management:
+  - Tapping a nearby device connects directly, and the input dialog appears only when the pairing code is not remembered (a 6-digit code in the clipboard is recognized automatically, or tap "Paste"); the device is remembered after connecting
+  - Adds a "Saved devices" list: devices are identified by the device ID in the protocol, so they are recognized even if the IP changes; they can be renamed and deleted; online devices are marked "Online"
+  - Adds "Auto-connect" (in "Advanced", on by default): when the app is opened, Receive is restored and previously paired devices are connected automatically (the last address is tried first, while a LAN search recognizes the new address by device ID); after a disconnect while sending, it reconnects automatically (1-30 second backoff), and does not reconnect when the peer stopped it deliberately, the pairing code is wrong, or the version does not match. The log records "Link: auto-connect ..." events
+  - The device name of this phone can be customized (Settings › Other › Device name, or Link page "Advanced › Device name"), defaulting to "MicMask-model", used for LAN broadcast and shown when connecting; at most 24 characters, and unsupported symbols are removed automatically
+- Link remote connection (EasyTier / Tailscale / ZeroTier networking) is more stable:
+  - The receive page's "This device's address" lists all adapter addresses (including VPN / virtual adapters, labeled with interface name and type), and tapping an address copies it; the receiver listens on all adapters
+  - Manually entered addresses support `IP:port` and IPv6; connection and handshake timeouts for tunnel addresses are relaxed
+  - Connection failures give a clear reason and are logged: connection timeout / refused / unreachable / connected but peer does not respond / wrong pairing code / version incompatible / peer is not MicMask
+  - If UDP does not work within 1.5 seconds, this is stated and TCP is kept (sound is not interrupted), and it switches to UDP automatically once it works; if UDP breaks midway, it switches back to TCP within 3.5 seconds and switches back again after recovery; the UDP datagram limit is 1200 bytes, fitting the tunnel MTU
+  - When the LAN search finds no device, a notice says "For different subnets, enter the peer's IP manually"
+  - Protocol wire format unchanged (MicMask Link v1), interoperating with old phone / PC versions; docs/link-protocol.md adds notes on cross-subnet, UDP fallback and auto-connect, and tools/linktest adds unit tests for address parsing, connection failure classification, UDP fallback, etc.
 
 ## [2.1.1-alpha.12] - 2026-11-28
 
-- 传音新增「MicMask 自有」协议（MicMask Link v1，默认）：与 MicMask 电脑版或另一台 MicMask 互传，页面顶部「协议」可切回「兼容 MicYou」（原有兼容路径不变）
-  - 加密：接收端显示 6 位配对码（可「换一个」），发送端输入一次后按设备记住；配对用 SPAKE2（RFC 9382），声音和控制消息用 AES-128-GCM，配对码连续错 5 次锁 60 秒
-  - 编码可选 Opus（默认，约 45 kbps，丢包时用带内 FEC / PLC 补回）或 PCM（约 800 kbps，USB / 热点直连）；端口 47310（TCP/UDP 同号），局域网发现 `_micmask._tcp`；UDP 不通（或 USB adb reverse）时自动改走 TCP
-  - 协议双向：一条会话两端都能发也能收（手机端目前发送、接收各用一条会话；电脑版可以把电脑上的声音发到开着「接收」的手机）
-  - 协议规范见 docs/link-protocol.md；纯逻辑单测 tools/linktest（kotlinc 独立运行）
-- 日志：传音统计行注明协议与编码（自有协议 Opus/PCM 或 MicYou PCM），接收行增加「FEC补 / PLC补」帧数
+- Link adds the "MicMask native" protocol (MicMask Link v1, default): for transfers with the MicMask PC version or another MicMask; the "Protocol" at the top of the page can switch back to "MicYou compatible" (the existing compatible path is unchanged)
+  - Encryption: the receiver shows a 6-digit pairing code (can be "changed"), and the sender enters it once and it is remembered per device; pairing uses SPAKE2 (RFC 9382), sound and control messages use AES-128-GCM, and 5 consecutive wrong pairing codes lock it for 60 seconds
+  - Encoding can be Opus (default, about 45 kbps, with in-band FEC / PLC compensating for packet loss) or PCM (about 800 kbps, for USB / hotspot direct connection); port 47310 (same number for TCP/UDP), LAN discovery `_micmask._tcp`; when UDP does not work (or USB adb reverse), it switches to TCP automatically
+  - The protocol is bidirectional: both ends of one session can send and receive (the phone currently uses one session each for sending and receiving; the PC version can send the PC's sound to a phone with "Receive" on)
+  - Protocol spec in docs/link-protocol.md; pure-logic unit tests in tools/linktest (standalone run with kotlinc)
+- Log: Link statistics lines note the protocol and encoding (native protocol Opus/PCM or MicYou PCM), and receive lines add the "FEC-filled / PLC-filled" frame counts
 
 ## [2.1.1-alpha.11] - 2026-11-28
 
-- 新增「传音」栏（底栏第 2 栏，英文 Link，测试功能，默认全关）：兼容 MicYou 协议的局域网音频收发
-  - 发送：把对方实际听到的声音发到电脑上的 MicYou 电脑端或另一台开着「接收」的 MicMask。开着变声（AI / 普通 / 声卡）时取注入前的最终输出（含效果链和语音包），没开变声时发原始麦克风。支持局域网自动搜索（mDNS `_micyou._tcp`，点「搜索」后 20 秒）和手动输入 IP；Wi-Fi 下 TCP 8554 控制 + UDP 8555 音频，USB 连接（电脑执行 `adb reverse tcp:8554 tcp:8554`，手机填 127.0.0.1）时纯 TCP；48 kHz 单声道 PCM，10 ms 一包（约 800 kbps）
-  - 接收：本机当接收端（监听 TCP 8554 / UDP 8555 并在局域网广播），收到的声音替代麦克风注入目标应用（目标应用与录音源沿用变声设置，需要 Shizuku / ROOT / 系统权限模式）；普通模式只能外放播放。只在有音频时接管麦克风，发送端断开或 3 秒没有音频就停止注入、还原真麦，音频恢复后自动重新接管。接收缓冲目标 80 ms，偏高时裁掉多余部分（时钟漂移 / Wi-Fi 突发），读空时重新攒够再放
-  - 不加密，只适合自己的 Wi-Fi 或热点；暂不支持电脑 → 手机（MicYou 电脑端只收不发）；接收只支持 PCM，MicYou 安卓端（Opus）暂不能当发送端
-  - 运行时启用前台服务（通知栏可停止）和 Wi-Fi 低延迟锁；接收注入期间不能同时开变声
-- 「效果」栏（虚拟声卡）移到「变声」页顶部，成为「AI 变声 / 普通变声 / 虚拟声卡」第 3 段；运行中可在三段之间直接切换。悬浮窗、通知不变
-- 日志：传音新增「传音：发送 → …」「传音：接收 ← …」统计行（开始后 5 秒一行，之后每 10 秒：包数、丢包、乱序、抖动、缓冲、RTT、延迟估计）及「传音：接收缓冲偏高（漂移/突发）」
-- 新增 `tools/micyou_sim.py`：模拟 MicYou 电脑端 / 发送端，用于本机回环测试传音协议
+- Adds a "Link" tab (2nd tab of the bottom bar, English name Link, beta feature, all off by default): LAN audio send / receive compatible with the MicYou protocol
+  - Send: sends the sound the peer actually hears to MicYou on a PC or to another MicMask with "Receive" on. When voice changing is on (AI / Basic / Sound Card), the final output before injection (including effect chain and voice pack) is taken; when voice changing is off, the raw mic is sent. Supports automatic LAN search (mDNS `_micyou._tcp`, 20 seconds after tapping "Search") and manual IP entry; over Wi-Fi, TCP 8554 control + UDP 8555 audio; over a USB connection (run `adb reverse tcp:8554 tcp:8554` on the PC, enter 127.0.0.1 on the phone), pure TCP; 48 kHz mono PCM, one packet per 10 ms (about 800 kbps)
+  - Receive: this phone acts as the receiver (listens on TCP 8554 / UDP 8555 and broadcasts on the LAN), and the received sound replaces the mic injected into the target app (target app and recording source follow the voice-changing settings, requiring Shizuku / ROOT / system permission mode); in normal mode it can only play through the speaker. The mic is taken over only when there is audio; injection stops and the real mic is restored when the sender disconnects or there is no audio for 3 seconds, and it takes over again automatically when audio resumes. The receive buffer target is 80 ms; when it is too high, the excess is trimmed (clock drift / Wi-Fi bursts), and when it runs empty it re-accumulates before playing
+  - Not encrypted, suitable only for your own Wi-Fi or hotspot; PC → phone is not supported yet (MicYou on PC only receives and does not send); receive supports PCM only, and the MicYou Android version (Opus) cannot be a sender for now
+  - A foreground service (stoppable from the notification bar) and a Wi-Fi low-latency lock are enabled at runtime; voice changing cannot be on at the same time during receive injection
+- The "Effects" tab (Virtual Sound Card) moved to the top of the "Voice changing" page and became the 3rd segment of "AI Voice / Basic Voice / Virtual Sound Card"; you can switch among the three segments directly while running. Floating window and notification unchanged
+- Log: Link adds "Link: send → ..." and "Link: receive ← ..." statistics lines (one line 5 seconds after starting, then every 10 seconds: packets, loss, reordering, jitter, buffer, RTT, latency estimate) and "Link: receive buffer high (drift/burst)"
+- Adds `tools/micyou_sim.py`: simulates the MicYou PC / sender, for local loopback testing of the Link protocol
 
 ## [2.1.1-alpha.10] - 2026-11-27
 
-- 修复变声中切换音色时断流：以前先停掉推理再加载新音色，停的这段输出缓冲被读空（断流、爆音），新音色首次用 NPU 声码器时要等编译 4–9 秒才出声。现在旧音色一直出声，新合成器在后台加载好后在块边界换上，与旧音色尾巴 50 ms 交叉淡化；先用 ORT 整图出声，NEON/NPU 声码器（含首次编译）在后台准备好再换上。热切换做不了时（如推理没在跑、开了 NPU HuBERT 又切到不同特征维度的音色）退回停下重载
-- 实时变声输出断流时不再硬切成静音：从最后一个样本 5 ms 淡出，恢复出声的第一个 10 ms 淡入，去掉断流和恢复时的「咔」声
-- 日志：换音色新增「live 热切换：…」「热切换音色：新音色已出声」「热切换音色不可用（原因），改为停下重载」等行；热切换后台测速的声码器测速行注明「与推理并行测」
-- 按住说话（微信/QQ 语音消息）开头更快进声：目标应用从不在录音变为开始录音时，把输出缓冲里按下之前的旧积压一次性裁掉，下限与静音段裁剪相同（近 1 s 谷底拉回预缓冲，且至少留「预缓冲 + 余量」），不低于它，所以不增加断流风险；缓冲本就在下限时不裁。裁剪处 5 ms 平滑衔接。不改默认预缓冲和档位。日志新增「目标开麦：裁掉旧积压 N ms，剩 M ms（…）」，不裁时写明原因
-- 「通话时自动重新接管」改名「通话接管」，描述缩短为一行
-- 通话时重新接管的等待改回 2 秒（2.1.1-alpha.9 曾加长到 5 秒、前台为目标或手动目标时 10 秒，会让 vivo 先开变声再打微信时开头无声变长）；「每通只撤一次」「通话模式短暂离开不算新的一通」「重新注册失败重试」和「通话时自动重新接管」开关保留
+- Fixed dropouts when switching voices during voice changing: previously inference was stopped before loading the new voice, the output buffer was drained during that stop (dropout, pop), and the first use of the NPU vocoder for the new voice had to wait 4-9 seconds for compilation before any sound. Now the old voice keeps sounding, the new synthesizer is loaded in the background and swapped in at a block boundary, crossfaded with the tail of the old voice over 50 ms; the ORT full graph produces sound first, and the NEON/NPU vocoder (including first compile) is prepared in the background before being swapped in. When a hot switch cannot be done (e.g. inference is not running, or NPU HuBERT is on and the voice has a different feature dimension), it falls back to stop and reload
+- When real-time voice changing output drops out, it is no longer hard-cut to silence: it fades out over 5 ms from the last sample, and the first 10 ms when sound resumes fades in, removing the click at dropout and recovery
+- Log: switching voices adds lines such as "live hot switch: ...", "hot-switched voice: new voice is sounding", "hot switch unavailable (reason), falling back to stop and reload"; the vocoder benchmark line of the background benchmark after a hot switch notes "measured in parallel with inference"
+- Push-to-talk (WeChat/QQ voice messages) gets sound faster at the start: when the target app goes from not recording to recording, the old backlog in the output buffer from before the press is trimmed in one go, with the lower bound the same as silence-segment trimming (pull the near-1-s trough back to the pre-buffer, and keep at least "pre-buffer + margin"), never below it, so dropout risk does not increase; no trimming when the buffer is already at the lower bound. The trim point is smoothed over 5 ms. The default pre-buffer and tiers are unchanged. The log adds "target mic opened: trimmed old backlog N ms, M ms left (...)", and states the reason when nothing is trimmed
+- "Auto re-takeover during calls" renamed "Call takeover", with the description shortened to one line
+- The wait for re-takeover during calls is back to 2 seconds (2.1.1-alpha.9 lengthened it to 5 seconds, and 10 seconds when the target is in the foreground or is a manual target, which made the silent start longer on vivo when voice changing is turned on first and then WeChat is called); "withdraw only once per call", "briefly leaving call mode does not count as a new call", "retry on re-registration failure" and the "Auto re-takeover during calls" switch are kept
 
 ## [2.1.1-alpha.9] - 2026-11-27
 
-- 通话时自动重新接管更稳：进入通话后等目标应用开麦的时间从 2 秒加长到 5 秒；前台就是目标应用、或手动指定了目标应用时等 10 秒才撤注入（QQ 外放去电在响铃时就进入通话模式，接通后 2~3 秒才开麦，以前 2 秒就撤，接通时模式闪一下又撤一次）。每通电话只撤一次，通话模式短暂离开（少于 3 秒）不再算新的一通；撤掉后重新注册失败会间隔 0.3 秒再试 2 次，不再直接停止变声
-- 设置 › 变声设置新增「通话时自动重新接管」开关（默认开）。关掉后通话中不撤注入，先开变声再打电话对方听不到时可在通话中关掉再打开变声
-- 修复实时变声在静音段裁输出积压后马上断流：以前一超标就裁到刚好预缓冲，下一块到来前只剩约 70 ms；现在只在整秒的缓冲谷底都高于「预缓冲 + 余量（至少 120 ms 或半块）」时才裁，且只把谷底拉回预缓冲
-- 每 10 秒的后台诊断改到单独线程，不再让读麦停顿约 0.1 秒（这一停顿会引起输出缓冲骤降、耳返排队忽高忽低）；诊断行末尾增加「诊断耗时」
-- 后台诊断温度只认有效传感器：排除名称含 trip/lvl/limit/crit/ibat/vbat/ocp/bcl/thresh/shutdown/cdev 的阈值/档位节点，只认 −20~120 °C，长时间不变的 90 °C 以上读数当常量排除，CPU/SoC 传感器优先；读不到有效值显示 ?，并写明来源传感器名（如 LENOVO TB323FU 以前在 105.0°C(cpu-hw-trip-0) 和 146.0°C(pmih010x-ibat-lvl1) 之间跳）
-- 日志：通话模式变化记一行「音频模式 x → y」；重新接管行写明等待上限及原因（手动目标 / 前台为目标 / 自动识别）；积压裁剪行写明谷底、余量、丢掉和剩余的时长
-- 实时变声：换音色、重新开始或长时间闲置（如进游戏）后，先预热特征模型再开始；开始后 2 秒内放宽在途上限，首块不再因冷启动慢而丢块、吞掉首句
-- NPU 声码器：可用性校验改为固定样本多组比对，加入滞回（≥20 dB 启用，<15 dB 禁用），结论落盘、同一会话内不重判；旧版在 15–20 dB 判为不可用的音色会自动重判一次，首次需重新编译约 5–9 秒
+- Auto re-takeover during calls is more stable: the wait for the target app to open the mic after entering a call is lengthened from 2 seconds to 5 seconds; when the foreground app is the target app, or a target app was specified manually, it waits 10 seconds before withdrawing injection (QQ speaker-out calls enter call mode while ringing and open the mic only 2-3 seconds after being answered; previously it withdrew at 2 seconds, and the mode flickered on answer and withdrew again). Withdraw only once per call, and briefly leaving call mode (less than 3 seconds) no longer counts as a new call; after withdrawal, a failed re-registration retries 2 more times at 0.3-second intervals instead of stopping voice changing directly
+- Settings › Voice changing settings adds an "Auto re-takeover during calls" switch (on by default). When it is off, injection is not withdrawn during calls; if the peer cannot hear you after turning on voice changing first and then calling, you can turn voice changing off and on again during the call
+- Fixed real-time voice changing dropping out right after trimming the output backlog in silence segments: previously it trimmed to exactly the pre-buffer as soon as the limit was exceeded, leaving only about 70 ms before the next block arrived; now it trims only when the buffer trough over a whole second is above "pre-buffer + margin (at least 120 ms or half a block)", and only pulls the trough back to the pre-buffer
+- The background diagnostic every 10 seconds moved to a separate thread, no longer stalling mic reading for about 0.1 seconds (this stall caused sudden drops in the output buffer and the ear monitor queue fluctuating); the "diagnostic time" is added at the end of the diagnostic line
+- Background diagnostic temperature now accepts only valid sensors: threshold / level nodes whose names contain trip/lvl/limit/crit/ibat/vbat/ocp/bcl/thresh/shutdown/cdev are excluded, only −20~120 °C is accepted, readings above 90 °C that stay unchanged for a long time are treated as constants and excluded, and CPU/SoC sensors take priority; when no valid value can be read it shows ?, and the source sensor name is stated (e.g. LENOVO TB323FU used to jump between 105.0°C(cpu-hw-trip-0) and 146.0°C(pmih010x-ibat-lvl1))
+- Log: call mode changes record a line "audio mode x → y"; the re-takeover line states the wait limit and the reason (manual target / foreground is target / auto-detected); the backlog trim line states the trough, margin, dropped and remaining durations
+- Real-time voice changing: after changing voice, restarting, or a long idle period (e.g. entering a game), the feature model is warmed up before starting; the in-flight limit is relaxed for 2 seconds after starting, so the first block is no longer dropped due to slow cold start and the first sentence is no longer swallowed
+- NPU vocoder: the availability check now compares multiple groups of fixed samples with hysteresis (enabled at ≥20 dB, disabled at <15 dB), the result is saved to disk and not re-judged within the same session; voices judged unavailable by the old version at 15-20 dB are re-judged once automatically, requiring a recompile of about 5-9 seconds the first time
 
 ## [2.1.1-alpha.8] - 2026-11-27
 
-- 回声消除兜底改温和，不再吞本人尾音：触发条件不变（参考有声时 ERLE 持续 2 秒低于 3 dB），但触发后不再「本机一出声就压 15~25 dB」，而是只在麦克风电平明显跟着外放走（回声主导）时才压，最多压 8 dB（原 15~25 dB）、慢压快放（回声主导结束后约 60 ms 开始放开）；你说话（麦克风比预期回声响 5 dB 以上）时立即放开，并在之后 0.4 秒内不压，保住尾音
-- 回声消除的参考改用耳返 AudioTrack.getTimestamp()（含 HAL/DSP 出声延迟）按麦克风的录音时刻（AudioRecord.getTimestamp）对齐，取不到时间戳再退回播放头；耳返欠载时参考补上同样长的静音，不再靠一次 3 ms 的小步慢慢追（每跳一次 AEC3 都当回声路径变了）。外放耳返时 AEC 估计延迟应从约 200 ms 回到几十 ms
-- AEC 统计行增加：出声位置来源（时间戳/播放头）、getTimestamp 出声延迟（平均/最小/最大，及比播放头多出的延迟）、录音时刻来源、补静音时长；兜底段增加压低量（平均/最深/上限）、近端判定次数、未压时长和兜底估计的回声延迟/相关/耦合
+- The echo cancellation fallback is gentler and no longer swallows the speaker's trailing sounds: the trigger condition is unchanged (ERLE stays below 3 dB for 2 seconds while the reference has sound), but after triggering it no longer "suppresses 15~25 dB as soon as the phone makes sound"; it suppresses only when the mic level clearly follows the speaker output (echo-dominated), by at most 8 dB (formerly 15~25 dB), slow to suppress and fast to release (starting to release about 60 ms after echo dominance ends); when you speak (the mic is more than 5 dB louder than the expected echo) it releases immediately and does not suppress for the next 0.4 seconds, preserving trailing sounds
+- The echo cancellation reference now uses the ear monitor AudioTrack.getTimestamp() (including HAL/DSP output delay), aligned to the mic's recording instant (AudioRecord.getTimestamp), and falls back to the playback head when no timestamp is available; when the ear monitor underruns, the reference is padded with the same length of silence instead of slowly chasing with a 3 ms step (AEC3 treated each jump as a change of the echo path). With speaker ear monitor, the AEC estimated delay should go from about 200 ms back to tens of ms
+- AEC statistics line adds: output position source (timestamp / playback head), getTimestamp output delay (average / min / max, and the extra delay compared with the playback head), recording instant source, padded silence duration; the fallback section adds suppression amount (average / deepest / limit), near-end decision count, unsuppressed duration, and the fallback-estimated echo delay / correlation / coupling
 
 ## [2.1.1-alpha.7] - 2026-11-27
 
-- 修复软件回声消除（AEC3）完全不起作用：所用的 webrtc-aec3-kmp 1.0.3 在 48 kHz 下没有分频带，AEC3 实际收不到参考、永远不收敛、输出原样返回（alpha.6 真机日志一直是 ERL=-30.0 ERLE=0.2 估计延迟=12 ms）。现改为在 16 kHz 跑 AEC3，处理完的低频带升回 48 kHz，高频带按低频带的压低比例同步压低；开 AEC 时麦克风多约 10 ms 延迟
-- 回声消除的参考改为按耳返实际播放位置取「刚播出去的声音」，不再是「刚写进耳返的声音」，耳返排队长短变化时参考不再忽早忽晚
-- 耳返更稳：开始时先垫 40 ms 静音、欠载后补回，长时间积压过多时少写几毫秒拉回；耳返缓冲上限 60 → 100 ms（实际排队仍约 40 ms），减少外放耳返断续
-- 回声消除兜底（仅 AEC 开且外放时）：参考有声时 ERLE 持续 2 秒低于 3 dB，就在本机外放出声的时候把麦克风压低 15~25 dB（半双工，参考越响压得越多，停了约 0.3 秒内放开），避免回声被反复变声、越滚越响；ERLE 回升或改戴耳机后自动解除，触发/解除写日志
-- AEC 统计行改为：ERL/ERLE、AEC 估计延迟、内部采样率、高频带增益，参考对齐的排队补偿（平均/最小~最大）、微调/重同步次数、播放头是否可用，耳返排队（平均/最小/最大、目标）、预填/削减、欠载、丢写，兜底状态（未触发/压低中/不适用、压低时长和深度），以及输出积压；去掉「参考积压」「参考不足补零」「参考溢出」
+- Fixed software echo cancellation (AEC3) not working at all: the webrtc-aec3-kmp 1.0.3 in use has no band splitting at 48 kHz, so AEC3 effectively received no reference, never converged, and returned the output unchanged (the real-device log of alpha.6 always showed ERL=-30.0 ERLE=0.2 estimated delay=12 ms). It now runs AEC3 at 16 kHz, brings the processed low band back up to 48 kHz, and suppresses the high band in step with the suppression ratio of the low band; the mic has about 10 ms more latency when AEC is on
+- The echo cancellation reference now takes "the sound just played out" according to the ear monitor's actual playback position instead of "the sound just written into the ear monitor", so the reference is no longer sometimes early and sometimes late when the ear monitor queue length changes
+- The ear monitor is steadier: 40 ms of silence is padded at the start and refilled after an underrun, and when too much backlog builds up over a long time, a few milliseconds fewer are written to pull it back; the ear monitor buffer limit 60 → 100 ms (actual queue is still about 40 ms), reducing stuttering in speaker ear monitor
+- Echo cancellation fallback (only when AEC is on and playing through the speaker): when ERLE stays below 3 dB for 2 seconds while the reference has sound, the mic is suppressed by 15~25 dB while the phone is producing speaker sound (half duplex; the louder the reference, the more suppression, released within about 0.3 seconds after it stops), preventing echo from being repeatedly voice-changed and growing louder; it is released automatically when ERLE recovers or headphones are worn, and triggering / release are logged
+- The AEC statistics line is now: ERL/ERLE, AEC estimated delay, internal sample rate, high-band gain, the queue compensation of reference alignment (average / min~max), count of fine adjustments / resyncs, whether the playback head is available, ear monitor queue (average / min / max, target), prefill / trim, underruns, dropped writes, fallback status (not triggered / suppressing / not applicable, suppression duration and depth), and output backlog; "reference backlog", "reference shortfall zero fill" and "reference overflow" are removed
 
 ## [2.1.1-alpha.6] - 2026-11-27
 
-- 修复进游戏后变声整段卡死（alpha.4 实测注入写出卡了 39 秒）：实时变声写注入通道改为不阻塞、单次最多等 0.4 秒；卡住超过 1 秒记录音频模式、正在播放的声音和前台应用，并重建注入通道，仍不行就重新接管；卡住期间不再误报「没有麦克风数据」、也不再反复重建录音
-- 后台诊断（每 10 秒）补上温度（系统温度服务 / 电池温度等，读不到才显示 ?）、温控状态、App 是否在电池白名单和前台应用
-- 「电池白名单」说明改为：只影响 App 进程（界面、悬浮窗），不影响 shell 注入进程里的变声推理
-- 声纹门限改进：
-  - 变声中也能录入声纹，直接取实时链路的声音（与打分同一录音源和系统处理），分数更准；未变声时仍可在 App 内录入
-  - 判定改为近两次分数平滑 + 双阈值：高于放行阈值算本人，低于「放行 − 0.07」才算旁人，之间保持上一判定；本人说完再放行 0.7 秒（原 0.5 秒）
-  - 默认放行阈值仍为 0.35（压低阈值 0.28）；设置里的阈值即放行阈值，压低阈值自动取「阈值 − 0.07」，手动改过的保留原值
-  - 打分和录入都先截掉静音，只用有声部分，两边都要求至少 0.8 秒有声
-  - 判为旁人时不再整段静音，而是变声后压低 20 dB（渐变），误判本人时不至于完全丢字
-  - 每次打分的相似度、有声时长和电平写进详细日志
-- 声纹聚焦改进：处理移到独立线程，不再拖慢取音；处理超时的那一小段直接用原始声音；跟不上时先从「已注册」降为「就近人声」、再降为旁路，负载回落后自动恢复（有防抖），状态行提示「本机性能不足」；10 秒汇总加上输入增益和休眠占比
-- 默认线程（3/4）且未绑大核时按大核数自动调整特征/合成线程（如 4 大核的机型改为 2/3），手动设置过线程的不受影响；日志写明选择
-- 推理线程接入 Android PerformanceHint（API 31+），按块长上报耗时，让系统按需提频；不支持的系统只记一行日志后跳过
-- 回声消除：耳返写不进去的样本不再算进参考信号（以前外放缓冲满时参考与实际外放逐渐错位）；统计改为开始后 30 秒内每 3 秒一次、之后每 10 秒、停止时再记一次，并增加参考电平、处理前后麦克风电平、耳返欠载/丢写和参考补零/溢出次数；启动时记录 AEC3 默认延迟配置（不修改）
-- 相位锁定不再尝试改写检索索引等非 .onnx 文件（以前每次启动报一次 wire 6 错误）
+- Fixed voice changing freezing completely after entering a game (alpha.4 measured an injection write stuck for 39 seconds): real-time voice changing writes to the injection channel non-blockingly, waiting at most 0.4 seconds each time; when stuck for more than 1 second, the audio mode, the sound being played and the foreground app are logged and the injection channel is rebuilt, and if that still does not help, takeover is redone; while stuck, "no mic data" is no longer falsely reported and the recording is no longer rebuilt repeatedly
+- Background diagnostic (every 10 seconds) adds temperature (system thermal service / battery temperature etc., shown as ? only when unreadable), thermal state, whether the app is on the battery whitelist, and the foreground app
+- The "Battery whitelist" description is changed to: it only affects the app process (UI, floating window), not voice-changing inference in the shell injection process
+- Voiceprint gate improvements:
+  - A voiceprint can also be enrolled during voice changing, taking the sound directly from the real-time chain (same recording source and system processing as the scoring), giving more accurate scores; it can still be enrolled inside the app when not changing voice
+  - The decision now uses smoothing over the last two scores + dual thresholds: above the pass threshold counts as the user, below "pass − 0.07" counts as someone else, and in between the previous decision is kept; after the user finishes speaking it keeps passing for another 0.7 seconds (formerly 0.5 seconds)
+  - The default pass threshold is still 0.35 (suppress threshold 0.28); the threshold in settings is the pass threshold, the suppress threshold automatically takes "threshold − 0.07", and manually changed values keep their original value
+  - Both scoring and enrollment cut silence first and use only the voiced part, and both require at least 0.8 seconds of voiced audio
+  - When judged as someone else, it is no longer silenced entirely but attenuated by 20 dB (gradually) after voice changing, so a misjudgment of the user does not drop words completely
+  - The similarity, voiced duration and level of each scoring are written to the detailed log
+- Voiceprint focus improvements: processing moved to a separate thread and no longer slows down audio capture; a small segment whose processing times out uses the original sound directly; when it cannot keep up it first drops from "enrolled" to "nearest voice", then to bypass, and recovers automatically after the load falls (with debounce), and the status line shows "This device's performance is insufficient"; the 10-second summary adds input gain and sleep ratio
+- With default threads (3/4) and no big-core binding, the feature / synthesis threads are adjusted automatically by the number of big cores (e.g. models with 4 big cores change to 2/3); manually set threads are unaffected; the choice is logged
+- Inference threads are connected to Android PerformanceHint (API 31+), reporting the time per block length so the system can raise frequency as needed; on unsupported systems, one log line is written and it is skipped
+- Echo cancellation: samples that the ear monitor cannot write are no longer counted into the reference signal (previously the reference gradually drifted from the actual speaker output when the speaker buffer was full); statistics are now logged every 3 seconds within 30 seconds after starting, every 10 seconds afterwards, and once more on stop, and add reference level, mic level before / after processing, ear monitor underruns / dropped writes, and reference zero-fill / overflow counts; the AEC3 default delay configuration is logged at startup (not modified)
+- Phase locking no longer tries to rewrite non-.onnx files such as the retrieval index (previously a wire 6 error was reported on every startup)
 
 ## [2.1.1-alpha.5] - 2026-11-27
 
-- 新增「系统权限模式」（实验功能，需 ROOT）：为 shell 没有音频路由权限、Shizuku 实时变声失败的机型准备。用 Magisk/KernelSU/APatch 刷入 `tools/magisk-module` 生成的模块并重启后，App 自身获得路由权限，直接在 App 内注入；未刷模块时不显示，Shizuku、ROOT、普通模式不受影响（参考 VirtuMic，MIT）
-- 音色文件损坏或格式不对时，提示「音色文件损坏或格式不对，请删除该音色后重新下载或导入」，不再误报缺少模型
-- 「软件回声消除（实验）」改名「回声消除」，移到「降噪模式」下方，实验说明写在描述里
-- 「声纹」设置分组改名「声纹识别」
+- Adds "System permission mode" (experimental, requires ROOT): for devices where the shell has no audio routing permission and Shizuku real-time voice changing fails. After flashing the module generated by `tools/magisk-module` with Magisk/KernelSU/APatch and rebooting, the app itself gets routing permission and injects directly within the app; it is not shown when the module is not flashed, and Shizuku, ROOT and normal mode are unaffected (based on VirtuMic, MIT)
+- When a voice file is corrupted or in the wrong format, the notice says "Voice file is corrupted or in the wrong format, please delete this voice and download or import it again", instead of wrongly reporting a missing model
+- "Software echo cancellation (experimental)" renamed "Echo cancellation" and moved below "Noise reduction mode", with the experimental note in the description
+- The "Voiceprint" settings group renamed "Voiceprint recognition"
 
 ## [2.1.1-alpha.4] - 2026-11-27
 
-- 「设置 › 其他」新增「电池白名单」：通过 Shizuku 一键加入系统电池优化白名单，失败时弹出系统授权窗口；vivo/iQOO 另提示手动开启后台耗电权限。切到后台卡顿时可以试试
-- 实时变声日志每 10 秒记录一次后台诊断（进程分组、大核频率、温度），只记录，不改变行为，方便排查切后台卡顿
-- 新增「声纹模式」（实验功能，默认关，仅 AI 实时变声）：
-  - 声纹门限：录约 10 秒本人声音注册，不是本人在说话时不送进模型（说话人模型 3D-Speaker CAM++，Apache-2.0，首次使用时下载约 27 MB）
-  - 声纹聚焦：从人声里只保留本人的声音，旁人同时说话也能压低（Alkove Focus，Apache-2.0，首次使用时下载约 4.5 MB；参考了用户提交的接入提案）；未注册时保留离麦克风最近的人声
-- 「变声设置」新增「软件回声消除（实验）」，默认关：消除实时耳返和录制预览外放后又被麦克风录进去的声音（WebRTC AEC3）；用通话录音源（系统自带回声消除）时自动跳过；暂时消不掉对方外放的声音
-- 匿名统计上报真实版本名
+- "Settings › Other" adds "Battery whitelist": one tap via Shizuku to add to the system battery optimization whitelist, with a system authorization dialog shown on failure; vivo/iQOO also get a prompt to manually enable background power consumption permission. Try it if things stutter when moved to the background
+- Real-time voice changing logs a background diagnostic every 10 seconds (process groups, big core frequency, temperature), log only, no behavior change, to help troubleshoot stutter after moving to the background
+- Adds "Voiceprint mode" (experimental, off by default, AI real-time voice changing only):
+  - Voiceprint gate: record about 10 seconds of the user's voice to enroll; when someone other than the user is speaking, it is not fed into the model (speaker model 3D-Speaker CAM++, Apache-2.0, about 27 MB downloaded on first use)
+  - Voiceprint focus: keeps only the user's voice from the vocals and can also suppress others speaking at the same time (Alkove Focus, Apache-2.0, about 4.5 MB downloaded on first use; based on an integration proposal submitted by a user); when not enrolled, the voice closest to the mic is kept
+- "Voice changing settings" adds "Software echo cancellation (experimental)", off by default: removes sound that is picked up again by the mic after the real-time ear monitor and recording preview are played through the speaker (WebRTC AEC3); automatically skipped when the call recording source (system built-in echo cancellation) is used; it cannot yet cancel sound played by the other party through a speaker
+- Anonymous statistics report the real version name
 
 ## [2.1.1-alpha.3] - 2026-11-27
 
-- 先开变声再打微信/QQ 语音时，若进入通话 2 秒仍没看到对方应用开麦（vivo V2415A 实测会这样，对面无声），自动撤掉注入、等对方开麦后重新接管，相当于自动做一次「通话中再开变声」；正常机型不触发
+- When voice changing is turned on first and then a WeChat/QQ voice call is made, if the other party's app is still not seen opening the mic 2 seconds after entering the call (observed on vivo V2415A, leaving the other side silent), injection is withdrawn automatically and taken over again after the other party opens the mic, equivalent to automatically doing "turn on voice changing during a call"; not triggered on normal models
 
 ## [2.1.1-alpha.2] - 2026-11-26
 
-- 大核只有 4 个的机型（默认线程、绑大核时）改为串行推理：特征和合成轮流跑、各用满全部大核，替代 2.1.1-alpha.1 的 2/2 并行；手动改过线程的仍按原设置并行
+- On models with only 4 big cores (default threads, bound to big cores), inference is now serial: feature and synthesis run in turn, each using all big cores, replacing the 2/2 parallel of 2.1.1-alpha.1; manually changed threads still run in parallel as set
 
 ## [2.1.1-alpha.1] - 2026-11-26
 
-- 修复手动导入基础模型：浏览器重复下载改名的文件（如 `hubert_dyn8 (1).onnx`、`rmvpe_q8-1.onnx`）现在能正确识别，不再被当成音色模型拒绝
-- 模型仓库地址支持直接填魔搭（ModelScope）模型页，如 `https://modelscope.cn/models/<用户>/<仓库>`
-- 修复大核只有 4 个的机型实时变声卡顿：默认线程 3/4 时特征与合成会抢大核，现在按大核数自动收到 2/2；手动改过线程的不受影响
-- 共振峰去掉 −/+ 微调按钮，只留滑块（仍按 0.1 取整）
-- 「设置 › 变声设置」新增「输入通道」下拉菜单：自动 / 机身麦 / 耳机麦（USB/有线），下次开始变声生效；变声中插拔 USB/有线耳机约 1 秒内自动切换输入设备
+- Fixed manual import of base models: files renamed by repeated browser downloads (e.g. `hubert_dyn8 (1).onnx`, `rmvpe_q8-1.onnx`) are now recognized correctly and no longer rejected as voice models
+- The model repository address supports entering a ModelScope model page directly, e.g. `https://modelscope.cn/models/<user>/<repo>`
+- Fixed real-time voice changing stutter on models with only 4 big cores: with default threads 3/4, feature and synthesis fought over the big cores; they are now reduced automatically to 2/2 according to the number of big cores; manually changed threads are unaffected
+- Formant removes the −/+ fine-tuning buttons and keeps only the slider (still rounded to 0.1)
+- "Settings › Voice changing settings" adds an "Input channel" dropdown: Auto / Phone mic / Headset mic (USB/wired), effective next time voice changing starts; plugging or unplugging a USB/wired headset during voice changing switches the input device automatically within about 1 second
 
 ## [2.1.0] - 2026-11-26
 
-2.1 正式版，汇总 2.1-alpha.1 ～ alpha.9 的改动，并新增「高级 0.25s」档位。
+2.1 stable release. Rolls up the changes from 2.1-alpha.1 to alpha.9 and adds the "Advanced 0.25s" tier.
 
-### 新增
-- AI 高级设置新增档位「高级 0.25s」：仍用标准档模型，每 0.25 秒推理一次，比标准档快约 0.1 秒，算力多约 20%；只建议高端旗舰，跟不上会自动退回标准 0.3s（本次运行有效）
-- 运行模式新增「ROOT 模式」：不需要 Shizuku，用 su 拉起注入服务并降为 shell 身份；已在 KernelSU 上验证，Magisk / APatch 未测
-- 输入降噪、输出降噪（实验功能，默认关）：谱门限降噪，参考 TorchGate（MIT），噪声谱持续跟踪
-- 骁龙 NPU 加速（需联网下载高通运行库，首次需同意许可）：声码器与 HuBERT 可分别开启；原生 NEON fp16 声码器；性能测试自动采用最快配置
-- 响度跟随、共振峰偏移、相位锁定（实验功能，参考 mobile-rvc，MIT）
-- 下载模型时显示常驻进度通知，切到后台不再中断
-- 共振峰支持 0.1 精度调节，旁边加 −/+ 微调按钮
-- 效果页旋钮、推子的分级触觉；本地音色和模型仓库改为长按 ⋮⋮ 震动后拖动排序
-- 只导入了自己的音色、缺少基础模型（HuBERT / RMVPE）时，弹窗说明先添加官方模型仓库
+### Added
+- New AI advanced setting tier "Advanced 0.25s": still uses the standard tier model but runs inference every 0.25 s, about 0.1 s faster than the standard tier at about 20% more compute; recommended for high-end flagships only, and automatically falls back to standard 0.3s if it can't keep up (for the current run only)
+- New run mode "ROOT mode": no Shizuku needed; launches the injection service via su and drops it to the shell identity; verified on KernelSU, Magisk / APatch untested
+- Input noise reduction and output noise reduction (experimental, off by default): spectral-gate noise reduction based on TorchGate (MIT), with continuous noise spectrum tracking
+- Snapdragon NPU acceleration (requires downloading the Qualcomm runtime online; license consent needed the first time): the vocoder and HuBERT can be enabled separately; native NEON fp16 vocoder; the benchmark automatically picks the fastest configuration
+- Loudness follow, formant shift, phase lock (experimental, based on mobile-rvc, MIT)
+- A persistent progress notification is shown while downloading models; switching to the background no longer interrupts it
+- Formant supports 0.1 precision adjustment, with −/+ fine-tune buttons beside it
+- Tiered haptics for knobs and faders on the effects page; local voices and the model repository are now reordered by long-pressing ⋮⋮ until it vibrates, then dragging
+- If you have only imported your own voices and lack the base models (HuBERT / RMVPE), a dialog explains that you should first add the official model repository
 
-### 修复与改进
-- 录音源按场景选择：戴耳机或不在通话时一开始就用无障碍录音；外放通话时保留带回声消除的录音源，被系统静音后再切换
-- 微信等应用抢麦时改用无障碍录音通道，不再反抢麦克风
-- 说话较轻时后半句被吞：静音判定按 20 ms 分段，并在有人声后多推理 2 块；静音门限默认 -60 dB，最高 -40 dB
-- 麦克风只录到数字静音时（部分 vivo 机型）自动换录音源
-- 输出积压裁剪阈值降到「预缓冲 + 一块」
-- Android 17 上注入通道无法建立（Cannot create AudioTrack）
-- 赞赏墙分「赞助者」「贡献者」；长留言双行显示
-- 性能测试在 Shizuku 没运行或未授权时立即提示原因，不再等 90 秒后报「传模型超时」
-- 其他界面与稳定性修复，详见各 alpha 版本说明
+### Fixes and improvements
+- Recording source is chosen per scenario: with headphones or when not on a call, accessibility recording is used from the start; on a speakerphone call, the recording source with echo cancellation is kept and switched only after the system mutes it
+- When apps such as WeChat grab the mic, the accessibility recording channel is used instead of fighting back for the microphone
+- The second half of a sentence was swallowed when speaking softly: silence detection now works in 20 ms segments and runs 2 extra blocks of inference after voice is detected; silence threshold defaults to -60 dB, with a maximum of -40 dB
+- Automatically switch recording source when the microphone only records digital silence (some vivo models)
+- The output backlog trimming threshold is lowered to "pre-buffer + one block"
+- Fixed the injection channel failing to be established on Android 17 (Cannot create AudioTrack)
+- The appreciation wall is split into "Sponsors" and "Contributors"; long messages display on two lines
+- The benchmark immediately shows the reason when Shizuku is not running or not authorized, instead of reporting "model transfer timeout" after 90 seconds
+- Other UI and stability fixes; see the individual alpha release notes for details
 
-### 已知限制
-- 降噪、ROOT 模式、高级 0.25s 档位、触觉反馈未在开发者设备上完整回归
-- 非 vivo 机型开局使用无障碍录音时没有系统回声消除，外放可能有回声
+### Known limitations
+- Noise reduction, ROOT mode, the Advanced 0.25s tier and haptic feedback have not been fully regression-tested on the developer's devices
+- On non-vivo devices that start with accessibility recording, there is no system echo cancellation, so speaker playback may produce echo
 
 ## [2.1-alpha.9] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 效果页的旋钮和推子加了触觉：每走 1% 轻震一下，过整 10% 和默认值时重一点，顶到头或双击复位时一下清脆的「哒」；Android 14 以上用系统的滑块刻度触感，Android 11–13 的线性马达用振动原语，其他机器只在整刻度震
-- 本地音色和模型仓库的拖动排序改为长按 ⋮⋮ 震一下再拖，每换一个位置轻震一下
-- 「还缺基础模型」提示卡和音色卡之间加了间距；下载完基础模型后提示会自动消失
+- Haptics for knobs and faders on the effects page: a light tick for every 1%, a heavier one at every whole 10% and at the default value, and a crisp "click" when hitting the end or double-tapping to reset; Android 14 and above use the system slider tick haptics, Android 11–13 linear motors use vibration primitives, and other devices vibrate only at whole ticks
+- Drag-to-reorder for local voices and the model repository now requires long-pressing ⋮⋮ until it vibrates, then dragging, with a light tick each time it moves to a new position
+- Added spacing between the "base model missing" hint card and the voice card; the hint disappears automatically once the base models finish downloading
 
 ## [2.1-alpha.8] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 运行模式新增「ROOT 模式」（在 Shizuku 模式后面）：不需要 Shizuku，用 su 拉起注入服务并降为 shell 身份（uid 0 录音会让目标应用被系统静音）；降权失败时改用 root 身份启动并记日志。支持 Magisk / KernelSU / APatch，实验功能，未在 Magisk 上测过
+- New run mode "ROOT mode" (after Shizuku mode): no Shizuku needed; launches the injection service via su and drops it to the shell identity (recording as uid 0 makes the system mute the target app); if dropping privileges fails, it starts as root instead and logs it. Supports Magisk / KernelSU / APatch; experimental, not tested on Magisk
 
 ## [2.1-alpha.7] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 下载音色模型、句级模型和 TTS 模型时显示常驻进度通知，切到后台下载不再中断
-- 新增输入降噪、输出降噪（AI 高级，实验功能，默认关）：谱门限降噪，参考 TorchGate，噪声谱持续跟踪；输入降噪可弥补无障碍录音没有系统降噪
-- 只导入了自己的音色、还没有基础模型（HuBERT / RMVPE）时，导入后和开始 AI 变声时都会弹窗说明：先添加官方模型仓库并下载任意一个音色
-- 按场景选录音源：戴耳机或没在通话时（如微信按住说话）一开始就用无障碍录音；外放且正在通话时保留带回声消除的录音源，被系统静音再切换，通话结束或戴上耳机后自动换回
+- A persistent progress notification is shown while downloading voice models, sentence-level models and TTS models; switching to the background no longer interrupts the download
+- New input noise reduction and output noise reduction (AI advanced, experimental, off by default): spectral-gate noise reduction based on TorchGate, with continuous noise spectrum tracking; input noise reduction makes up for accessibility recording having no system noise reduction
+- If you have only imported your own voices and don't have base models yet (HuBERT / RMVPE), a dialog appears after import and when starting AI Voice, explaining that you should first add the official model repository and download any voice
+- Recording source is chosen per scenario: with headphones or when not on a call (e.g. WeChat hold-to-talk), accessibility recording is used from the start; on a speakerphone call, the recording source with echo cancellation is kept and switched after the system mutes it, and switches back automatically when the call ends or headphones are connected
 
 ## [2.1-alpha.6] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 修复说话较轻时后半句被吞：静音判定改为按 20 ms 分段取最大音量，并在有人声后多推理 2 块
-- AI 静音门限默认值从 -50 dB 改为 -60 dB，最高只能调到 -40 dB；旧的默认值 -50 会自动迁移，高于 -40 的设置会压到 -40
-- 麦克风一直只录到平的数字静音时（部分 vivo 机型），自动依次改用原始麦克风、语音识别、默认录音源；都不行就提示检查麦克风权限
-- 非 vivo 机型开始变声时就改用无障碍录音（录音源 6），微信短语音不再因为切换太慢而没声音
-- 无障碍录音的有效性判定只在目标应用仍在录音时进行，减少误判后退回；目标应用被系统静音的状态变化会写进日志
-- 输出缓冲积压的裁剪阈值从「预缓冲 + 1 秒」降到「预缓冲 + 一块」，省电档延迟最多可少约 0.5 秒
+- Fixed the second half of a sentence being swallowed when speaking softly: silence detection now takes the maximum volume over 20 ms segments and runs 2 extra blocks of inference after voice is detected
+- AI silence threshold default changed from -50 dB to -60 dB, and it can only be raised to -40 dB at most; the old default of -50 is migrated automatically, and settings above -40 are clamped to -40
+- When the microphone keeps recording only flat digital silence (some vivo models), it automatically tries the raw microphone, voice recognition and the default recording source in turn; if none work, it prompts you to check the microphone permission
+- On non-vivo devices, accessibility recording (recording source 6) is used as soon as voice changing starts, so short WeChat voice messages no longer come out silent because switching was too slow
+- The validity check for accessibility recording runs only while the target app is still recording, reducing false positives that cause a fallback; state changes where the target app is muted by the system are written to the log
+- The output buffer backlog trimming threshold is lowered from "pre-buffer + 1 second" to "pre-buffer + one block", cutting up to about 0.5 s of latency in the power-saving tier
 
 ## [2.1-alpha.5] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 修复 AI 高级设置「恢复默认」不重置响度跟随、共振峰、相位锁定、推理绑大核，以及重置后界面不刷新的问题
+- Fixed AI advanced settings "Restore defaults" not resetting loudness follow, formant, phase lock and pinning inference to big cores, and the UI not refreshing after a reset
 
 ## [2.1-alpha.4] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 赞赏墙弹幕留言较长（超过 12 字）时改为双行显示，所在轨道自动加高
+- Longer scrolling messages on the appreciation wall (over 12 characters) now display on two lines, and their lane is made taller automatically
 
 ## [2.1-alpha.3] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 微信等应用抢麦时改用无障碍录音通道，不再反抢麦克风（修复「其他应用占麦」与通话回音）
-- 赞赏墙分「赞助者」「贡献者」两个标签：贡献者来自 GitHub 仓库与后台添加，不显示金额和到期
-- 赞助者支持留言与 QQ 头像；弹幕条数少时拉开间距
-- 赞助名单、订单号绑定、赞助验签改用 Beacon SDK 接口
+- When apps such as WeChat grab the mic, the accessibility recording channel is used instead of fighting back for the microphone (fixes "mic occupied by another app" and call echo)
+- The appreciation wall is split into two tabs, "Sponsors" and "Contributors": contributors come from the GitHub repository and backend additions, and no amount or expiry is shown
+- Sponsors support messages and QQ avatars; spacing is widened when there are few scrolling messages
+- The sponsor list, order number binding and sponsor signature verification now use the Beacon SDK interface
 
 ## [2.1-alpha.2] - 2026-11-26
 
-测试版，未在开发者设备上完整回归。
+Test build, not fully regression-tested on the developer's devices.
 
-- 新增 AI 实时「响度跟随」：变声后的音量起伏跟着原声走（实验，默认关）
-- 新增「共振峰」偏移：音高不变只改厚薄，±6，拖动即时生效（实验，默认 0）
-- 新增「相位锁定」：相邻合成块的正弦激励相位连续，减轻块边界的嗒嗒声（实验，默认关，切换会重新加载）
-- 性能测试：除档位、声码器、HuBERT 后端外，还会试几组特征 / 合成线程数并自动采用最优一组
-- 性能测试切换线程时会按新线程数重建特征模型，测出的线程耗时才准确
-- 性能测试结束弹窗显示调优结果
-- 以上三项参数参考 mobile-rvc（MIT）
-- README 与使用手册补充 NPU 加速、性能测试和新参数说明
+- New AI real-time "loudness follow": the volume fluctuations after voice changing follow the original voice (experimental, off by default)
+- New "formant" shift: changes thickness without changing pitch, ±6, takes effect instantly while dragging (experimental, default 0)
+- New "phase lock": the sinusoidal excitation phase is continuous across adjacent synthesized blocks, reducing clicking at block boundaries (experimental, off by default, toggling reloads the model)
+- Benchmark: besides tier, vocoder and HuBERT backend, it also tries several combinations of feature / synthesis thread counts and automatically adopts the best one
+- When the benchmark switches thread counts, it rebuilds the feature model with the new thread count so the measured per-thread timings are accurate
+- The dialog at the end of the benchmark shows the tuning result
+- The three parameters above are based on mobile-rvc (MIT)
+- README and user manual now cover NPU acceleration, the benchmark and the new parameters
 
 ## [2.1-alpha.1] - 2026-11-26
 
-测试版（未在开发者设备上完整回归，欢迎反馈日志）。
+Test build (not fully regression-tested on the developer's devices; logs welcome as feedback).
 
-### 新增
-- NPU 加速（骁龙，需联网下载高通运行库，首次需同意许可）：声码器与特征提取（HuBERT）可分别开启
-- 原生 NEON fp16 声码器；性能测试会自动采用最快配置
-- 赞赏弹窗显示设备 ID，可一键复制
+### Added
+- NPU acceleration (Snapdragon, requires downloading the Qualcomm runtime online; license consent needed the first time): the vocoder and feature extraction (HuBERT) can be enabled separately
+- Native NEON fp16 vocoder; the benchmark automatically picks the fastest configuration
+- The appreciation dialog shows the device ID, with one-tap copy
 
-### 修复与改进
-- Android 17 上注入通道无法建立（Cannot create AudioTrack）
-- 目标应用（如 QQ、TT 语音）与变声抢麦克风导致一方被系统静音：被静音时自动重建，必要时改用不参与抢麦的录音方式，无效会自动退回
-- Root 设备：注入服务自动降为 shell 身份运行
-- 录音优先指定真实麦克风（耳机优先），避免录到注入通道
-- 大核绑定规则修正（无小核的 SoC）
+### Fixes and improvements
+- Fixed the injection channel failing to be established on Android 17 (Cannot create AudioTrack)
+- When the target app (e.g. QQ, TT Voice) and voice changing fight over the microphone and one side gets muted by the system: it rebuilds automatically when muted, switches to a recording method that doesn't compete for the mic if needed, and falls back automatically if that doesn't work
+- Rooted devices: the injection service automatically drops to the shell identity
+- Recording now prefers specifying the real microphone (headphones first), to avoid recording the injection channel
+- Fixed the big-core pinning rule (for SoCs without little cores)
 
 ## [2.0.0] - 2026-11-24
 
-MicMask 首个正式版。安卓端原生实时 AI 变声：无需 Root、不用虚拟机或双开容器，AI 推理全部在手机本地完成。
+The first stable release of MicMask. Native real-time AI voice changing on Android: no Root, no virtual machine or dual-app container needed, and all AI inference runs locally on the phone.
 
-### 主要功能
-- AI 实时变声：Shizuku 以 shell 身份注入麦克风，直接送进 QQ、微信、游戏；标准 0.3 秒 / 省电 0.5 秒两档，骁龙 8 Gen 3 实测端到端约 300 ms
-- 导入音色：社区模型仓库一键下载；手机直接导入 RVC .pth + .index（本机转换与量化）；兼容 w-okada 导出的 ONNX
-- 普通变声与预设分享码、虚拟声卡、音效包送麦（.mim3 制作/导入/导出）、文件变声、文字转语音、悬浮窗
-- 没有 Shizuku 时可用普通模式（扬声器外放录播）
-- 应用内更新（稳定版 / 测试版通道，国内自动选下载镜像）
+### Main features
+- AI real-time voice changing: Shizuku injects into the microphone with the shell identity, feeding directly into QQ, WeChat and games; two tiers, standard 0.3 s / power-saving 0.5 s; measured end-to-end about 300 ms on Snapdragon 8 Gen 3
+- Import voices: one-tap download from the community model repository; import RVC .pth + .index directly on the phone (converted and quantized on-device); compatible with ONNX exported by w-okada
+- Basic Voice with preset share codes, Virtual Sound Card, sound-effect pack mic injection (.mim3 create/import/export), file voice changing, text-to-speech, floating window
+- Basic mode is available without Shizuku (speaker playback with record-and-play)
+- In-app updates (stable / test channels; a download mirror is chosen automatically in China)
 
-### 自 alpha 以来的亮点
-- 生效范围「自动识别」：任何应用开始录音就变声，不用逐个选应用
-- 变声中热切换音色；自动测速选档，跟不上时自动降档
-- 检索（index）支持与「检索比例」；推理绑大核，减少卡顿
-- 麦克风自恢复、兼容录音，适配更多机型
-- 状态行性能摘要（延迟 / 推理 / 实时率），点开看特征、合成、端到端明细
-- 分享 / 打开方式导入音频与模型；文件变声长音频自动分段
-- 一键「音频还原」、日志导出与 adb 自检、App 内反馈
+### Highlights since alpha
+- Scope "Auto-detect": voice changing starts whenever any app starts recording, with no need to pick apps one by one
+- Hot-switch voices while voice changing; automatic benchmark picks the tier and drops a tier automatically if it can't keep up
+- Retrieval (index) support with a "retrieval ratio"; inference pinned to big cores to reduce stutter
+- Microphone self-recovery and compatible recording, supporting more device models
+- Status line performance summary (latency / inference / real-time factor); tap to see feature, synthesis and end-to-end details
+- Import audio and models via Share / Open with; long audio in file voice changing is segmented automatically
+- One-tap "audio restore", log export with adb self-check, in-app feedback
 
-### 新增
-- 设置 → 其他 新增「使用教程」：内置完整中文使用手册，联网时自动获取最新版（GitHub 直连不通会走下载镜像）
-- 全新的项目主页 README 与使用手册 docs/manual.md
+### Added
+- Settings → Other gets a new "Tutorial": a complete built-in Chinese user manual, automatically fetching the latest version when online (falls back to a download mirror if direct GitHub access fails)
+- A brand-new project homepage README and user manual docs/manual.md
 
 ## [2.0-alpha.111] - 2026-11-24
 
-- 修复：手机导入 .pth 报「不是新版 PyTorch 格式」（安卓系统 zip 读取器不兼容 PyTorch 保存的文件，改用自带读取器，支持 ZIP64）
-- 修复：.pth 导入失败时，同时选中的 .index 不再误挂到其他音色，错误信息合并显示
+- Fix: importing .pth on the phone reported "not the new PyTorch format" (the Android system zip reader is incompatible with files saved by PyTorch; switched to a bundled reader, with ZIP64 support)
+- Fix: when a .pth import fails, a .index selected at the same time is no longer wrongly attached to another voice, and the error messages are merged
 
 ## [2.0-alpha.110] - 2026-11-24
-- index 检索提速：RVC 索引常有 1000~3000 个聚类中心，导入时合并成 128 组，每块检索耗时降到约 1/8（电脑上 50 帧 57ms → 7ms），结果与不合并时基本一致
-- 已用 RVC 官方示例音色（kikiV1 v1 40k、zhanzhanv2-xi v2 40k）在电脑上走通 .pth 与 .index 转换；未真机测试
+- index retrieval speedup: RVC indexes often have 1000~3000 cluster centers; they are merged into 128 groups on import, cutting per-block retrieval time to about 1/8 (50 frames 57ms → 7ms on a PC), with results basically the same as without merging
+- .pth and .index conversion has been run through on a PC with the official RVC sample voices (kikiV1 v1 40k, zhanzhanv2-xi v2 40k); not tested on a real device
 
 ## [2.0-alpha.109] - 2026-11-24
-- 新增 index 检索：导入模型时把 RVC 的 .index 和 .pth 一起选上（或单独导入文件名含音色名的 .index），手机上转成精简索引（最多保留 1 万条）
-- 实时变声和录播会用检索混合（文件变声仍用它自己的模型）；AI 页「高级」新增「检索比例」（默认 0.3，0 为关闭），日志里 hubert 后显示检索耗时
-- 未真机测试；检索在手机上的耗时待测
+- New index retrieval: when importing a model, select the RVC .index together with the .pth (or import separately an .index whose file name contains the voice name), and the phone converts it into a compact index (keeping at most 10,000 entries)
+- Real-time voice changing and record-and-play use retrieval blending (file voice changing still uses its own model); AI page "Advanced" gets a new "retrieval ratio" (default 0.3, 0 turns it off), and the log shows retrieval time after hubert
+- Not tested on a real device; retrieval time on the phone remains to be measured
 
 ## [2.0-alpha.108] - 2026-11-24
-- 新增：手机直接导入 RVC .pth（v1/v2，32k/40k/48k，需带音高 f0）。在「导入模型」或分享/打开方式选 .pth，App 会在本机生成标准档与省电档两个实时音色，约需几十秒到一两分钟。
-- 原理：内置不含权重的模型模板，读 .pth 权重填入后，用内置人声特征校准量化；PC 上对比音质与电脑端转换相当。
-- 限制：不含 index 检索；无音高模型、非常规结构（自定义上采样率等）会提示不支持；旧版（非 zip）.pth 需先在电脑上用新版 torch 重新保存。
+- New: import RVC .pth directly on the phone (v1/v2, 32k/40k/48k, must include pitch f0). Select the .pth in "Import model" or via Share / Open with, and the app generates two real-time voices on the device, a standard tier and a power-saving tier, taking tens of seconds to a minute or two.
+- How it works: a built-in weightless model template is filled with the weights read from the .pth, then quantization is calibrated using built-in vocal features; on PC, the audio quality compared with PC-side conversion is on par.
+- Limitations: no index retrieval; models without pitch or with unusual structures (custom upsampling rate, etc.) are reported as unsupported; legacy (non-zip) .pth must first be re-saved on a PC with a recent torch.
 
 ## [2.0-alpha.107] - 2026-11-24
-- 版本号改为 2.0-alpha.N 写法（GitHub Release 列表按版本正确排序，旧版本标签已一并改名）
-- 「超预算」告警改按吞吐判断：特征或合成单段超过块长才提示（会积压/断音）；端到端延迟超过 2 倍块长才提示偏高；5 秒内最多一条
-- 关于→参考项目新增 RVC-Android、mobile-rvc
+- Version numbering changed to the 2.0-alpha.N format (GitHub Release list now sorts versions correctly; old version tags have been renamed too)
+- The "over budget" warning is now judged by throughput: it only appears when a single feature or synthesis segment exceeds the block length (backlog / audio breakup); end-to-end latency above 2x the block length is flagged as high; at most one per 5 seconds
+- About → Reference projects adds RVC-Android and mobile-rvc
 
 ## [2.0-alpha.106] - 2026-11-24
-- 变声中状态行改为性能摘要：估计延迟 / 推理耗时 / 实时率，点一下展开特征、合成、端到端的中位与 p95、超预算块、丢块、输出缓冲等明细（借鉴 mobile-rvc）
-- 设置页「变声设置 / 运行模式 / 模型仓库」可折叠，折叠后标题旁显示当前值摘要
-- 支持从 QQ/微信/文件管理器「分享」或「打开方式」导入：音频直接进文件变声，.onnx/.zip 导入模型；.pth 给出转换提示
-- 文件变声：长音频约每 30 秒在最安静处切段（两侧带 0.5 秒上下文），分段显示进度；通知栏前台进度，可随时取消；识别 QQ/微信 SILK 语音并提示先转码
-- 日志页新增「自检」：不需要 Shizuku 的 adb 自检命令，一键复制
+- While voice changing, the status line becomes a performance summary: estimated latency / inference time / real-time factor; tap to expand details such as the median and p95 for feature, synthesis and end-to-end, over-budget blocks, dropped blocks and output buffer (inspired by mobile-rvc)
+- The settings page sections "Voice changing settings / Run mode / Model repository" are collapsible, and a summary of the current value appears next to the title when collapsed
+- Supports importing via "Share" or "Open with" from QQ/WeChat/file manager: audio goes straight to file voice changing, .onnx/.zip import as models; .pth shows a conversion hint
+- File voice changing: long audio is split roughly every 30 seconds at the quietest point (with 0.5 s of context on each side), with per-segment progress; foreground progress in the notification bar, cancellable at any time; QQ/WeChat SILK voice messages are detected with a hint to transcode first
+- The log page gets a new "Self-check": an adb self-check command that doesn't need Shizuku, copied in one tap
 
 ## [2.0-alpha.105] - 2026-11-24
-- 修复 AI 高级设置选「标准档」仍用省电档（500ms）的问题
+- Fixed AI advanced settings still using the power-saving tier (500ms) when "standard tier" was selected
 
 ## [2.0-alpha.104] - 2026-11-24
-- 修复 AI 实时变声「说到一半被吞」：静音块按真实推理延迟送出，开口时输出不再断流后积压
-- 输出积压只在静音段裁剪，不再裁掉人声
+- Fixed AI real-time voice changing swallowing speech "halfway through a sentence": silence blocks are now sent out at the real inference latency, so output no longer drops out and then backs up when you start speaking
+- Output backlog is now trimmed only during silence, no longer cutting into voice
 
 ## [2.0-alpha.103] - 2026-11-24
 
-- 修复降噪模式下不说话时误报「采集到的是纯静音」；原始麦克风改为连续 3 秒全零才提示
-- 状态行「目标在录」不再把 MicMask 自己的录音算进去
-- AI 高级设置新增「推理绑大核」（默认开）：注入进程的线程固定在大核上，减少被调度到小核导致的合成变慢和断音
+- Fixed the false "captured pure silence" warning when not speaking in noise reduction mode; the raw microphone now warns only after 3 continuous seconds of all zeros
+- The status line "target recording" no longer counts MicMask's own recording
+- AI advanced settings gets a new "Pin inference to big cores" (on by default): the injection process threads are pinned to big cores, reducing slow synthesis and audio breakup from being scheduled onto little cores
 
 ## [2.0-alpha.102] - 2026-11-24
 
-- 变声设置新增「生效范围」：自动识别（任何应用用麦克风、通话、语音识别等录音时都会变声，不用选应用）/ 手动选择（只对目标应用）
-- 新装默认自动识别；已选过目标应用的老用户保持手动
-- 自动识别会排除 MicMask 自己的录音；系统不支持排除时改用 VOICE_PERFORMANCE 录真麦，避免把变声后的声音录回来
+- Voice changing settings gets a new "Scope": Auto-detect (voice changing happens whenever any app records with the microphone, in calls, voice recognition, etc., with no need to pick apps) / Manual selection (target apps only)
+- New installs default to Auto-detect; existing users who already picked target apps stay on Manual
+- Auto-detect excludes MicMask's own recording; when the system doesn't support exclusion, VOICE_PERFORMANCE is used to record the real mic, avoiding recording the changed voice back
 
 ## [2.0-alpha.101] - 2026-11-24
 
-- 实时变声麦克风自恢复：0.6 秒收不到麦克风数据或录音出错时自动重建录音（1 分钟内最多 5 次），不再直接停止变声
-- 注入通道失效时自动重建一次再继续
-- 状态行新增麦克风提示：没有收到麦克风数据、采集到纯静音、麦克风被系统静音
+- Real-time voice changing microphone self-recovery: when no microphone data arrives for 0.6 seconds or recording errors out, the recording is rebuilt automatically (at most 5 times per minute) instead of stopping voice changing outright
+- When the injection channel fails, it is rebuilt automatically once and then continues
+- The status line gets new microphone hints: no microphone data received, pure silence captured, microphone muted by the system
 
 ## [2.0-alpha.100] - 2026-11-24
 
-- 赞助状态改为服务端签名、App 验签，无法通过伪造接口返回来关闭推广
-- 订单号关联：超过设备上限时会提示已替换最早绑定的设备；次数用完时提示何时可再试
+- Sponsor status is now signed by the server and verified by the app, so promotion can't be turned off by forging an interface response
+- Order number linking: when the device limit is exceeded, a prompt says the earliest bound device was replaced; when attempts run out, a prompt says when you can try again
 
 ## [2.0-alpha.99] - 2026-11-24
 
-- 赞赏支持：从 App 内跳转爱发电会自动关联本设备（不用填任何编号），赞助期内关闭所有推广
-- 新增「已赞助？输入订单号」：网页付款、换机或重装后可用订单号关联（每位赞助者最多 3 台设备）
-- 赞赏墙改为读取实时名单，GitHub 名单兜底
-- 隐私说明补充赞赏时携带安装 ID 的说明
+- Appreciation support: jumping to Afdian from within the app automatically links this device (no ID to fill in), and all promotion is turned off during the sponsorship period
+- New "Already sponsored? Enter order number": after paying on the web, switching phones or reinstalling, you can link with the order number (up to 3 devices per sponsor)
+- The appreciation wall now reads a live list, with the GitHub list as fallback
+- The privacy notice adds a note that the install ID is sent with appreciation
 
 ## [2.0-alpha.98] - 2026-11-24
 
-- 公告弹窗加「不再提示」：只对每天/每次启动的普通公告显示，勾选后同一版本不再弹（后台改内容会重新提示）。
-- 匿名统计 ai_start/ai_stop 增加处理器型号（SoC）、核数，以及测速与运行时的推理耗时、负载、丢块，用来定各机型默认档位；隐私说明同步更新。
+- Added a "Don't show again" option to the announcement dialog: shown only for regular announcements that appear daily / on every launch; once checked, the same version no longer pops up (it is shown again if the content is changed in the backend).
+- Anonymous statistics ai_start/ai_stop now include the processor model (SoC), core count, plus benchmark and runtime inference time, load and dropped blocks, used to decide default tiers per device model; the privacy notice is updated accordingly.
 
 ## [2.0-alpha.97] - 2026-11-24
 
-- 新增推荐位位置 banner：显示在变声页顶部横幅区（公告横幅之后），外形同横幅，标题前自动标「推广」，支持头图；关闭只隐藏那一条到当天 24:00，变声中隐藏。
+- New recommendation slot position "banner": displayed in the banner area at the top of the Voice page (after the announcement banner), looks like a banner, automatically prefixed with "Promoted" before the title, supports a header image; closing hides only that one until 24:00 that day, and it is hidden while voice changing.
 
 ## [2.0-alpha.96] - 2026-11-24
 
-- 推荐位关闭规则统一：所有位置点关闭只隐藏那一条到当天 24:00，同位置有其他推荐会立即换上；去掉首页底部关闭后 7 天不显示（旧记录启动时清除）。
+- Unified the close rule for recommendation slots: closing at any position hides only that one until 24:00 that day, and if the same position has another recommendation it is swapped in immediately; removed the 7-day hiding after closing at the bottom of the home page (old records are cleared on startup).
 
 ## [2.0-alpha.95] - 2026-11-24
 
-### 变更
-- 「反馈问题」移到 关于 → 交流反馈，替代原来的「提交问题」；设置里的入口移除
-- 关于 → 其他 的顺序调整为：匿名统计、隐私说明、免责声明、参考项目
+### Changes
+- "Report a problem" moved to About → Community feedback, replacing the former "Submit an issue"; the entry in Settings is removed
+- The order under About → Other is now: Anonymous statistics, Privacy notice, Disclaimer, Reference projects
 
 ## [2.0-alpha.94] - 2026-11-24
 
-### 变更
-- 「匿名统计」开关和「隐私说明」移到 关于 → 其他；设置里的「隐私」分组移除
-- 移除「显示推荐」开关和「删除我的统计数据」
-- 新增基础统计：同意使用说明后上报启动次数、公告与推荐位的曝光和点击（只带版本号、系统语言和随机安装 ID，不含机型和功能使用）；匿名统计开关只控制功能事件、崩溃信息和机型
-- 首次同意弹窗里「同意匿名统计」默认勾选；说明文字已更新，老用户会再看到一次同意弹窗
+### Changes
+- The "Anonymous statistics" switch and "Privacy notice" moved to About → Other; the "Privacy" group in Settings is removed
+- Removed the "Show recommendations" switch and "Delete my statistics data"
+- New basic statistics: after you agree to the terms of use, launch count and announcement and recommendation impressions and clicks are reported (carrying only the version number, system language and a random install ID, with no device model or feature usage); the anonymous statistics switch only controls feature events, crash information and device model
+- "Agree to anonymous statistics" in the first-time consent dialog is checked by default; the description text is updated, and existing users will see the consent dialog once more
 
-### 修复
-- 横幅公告的头图超出范围、盖住标题和正文
+### Fixes
+- The header image of a banner announcement overflowed, covering the title and body
 
 ## [2.0-alpha.93] - 2026-11-24
 
-### 新增
-- 支持后台的强制公告：「强制阅读」公告需等倒计时结束后点「我已阅读」才能关闭，确认后不再弹出（公告修改后会重新要求确认）；「暂停使用」公告（如停服维护）生效期间无法关闭，只能打开公告链接、重新检查或退出
-- 变声中不打断：强制公告在停止变声后再弹出；「暂停使用」生效期间不能开始新的变声
-- 公告支持类型标签（重要公告 / 风险提醒 / 活动通知）和头图
+### Added
+- Mandatory announcements supported from the backend: a "must read" announcement can only be closed by tapping "I have read it" after the countdown ends, and it no longer appears after confirmation (re-confirmation is required when the announcement is edited); while a "suspend use" announcement (e.g. service maintenance) is in effect it cannot be closed; you can only open the announcement link, recheck or exit
+- No interruption during voice changing: mandatory announcements pop up after voice changing stops; new voice changing cannot be started while "suspend use" is in effect
+- Announcements support type tags (Important notice / Risk warning / Event notice) and header images
 
-### 变更
-- 推荐位与公告图片加载改为按需降采样 + 内存上限缓存，支持后台上传的图片地址
+### Changes
+- Recommendation slot and announcement images are now loaded with on-demand downsampling and a memory-capped cache, and image URLs uploaded from the backend are supported
 
 ## [2.0-alpha.92] - 2026-11-24
 
-### 变更
-- 音色仓库列表的推荐位改为全部显示（已关闭的除外）：第 3 个音色后插第一条，之后每隔 5 个音色插一条，插不下的依次排在列表末尾；当前分类音色不足 3 个（包括没有音色）时，全部排在已有音色之后
-- 模型仓库加载中或获取失败时不显示推荐位
+### Changes
+- Recommendation slots in the voice repository list are now all shown (except closed ones): the first is inserted after the 3rd voice, then one after every 5 voices; those that don't fit are placed in order at the end of the list; when the current category has fewer than 3 voices (including none), all are placed after the existing voices
+- Recommendation slots are not shown while the model repository is loading or failed to load
 
 ## [2.0-alpha.91] - 2026-11-24
 
-### 变更
-- 文件变声页的推荐卡片改为点「开始变声」时就显示，转换中和完成后保持同一条（文字转语音页不变）
-- 音色仓库列表的推荐位支持多条：第 3 个音色后插第一条，之后每隔 5 个音色插下一条（音色不够就不插剩下的）；每条可单独关闭，只隐藏那一条到当天结束
-- 取消推荐位「每天只显示一次」：当天已看过的推荐之后的启动照常显示，同一条同一位置每天仍只计一次曝光；手动关闭规则不变（变声页底部 7 天，其他位置当天）
+### Changes
+- The recommendation card on the file voice changing page now appears as soon as you tap "Start voice changing", and stays the same one during conversion and after completion (the text-to-speech page is unchanged)
+- Recommendation slots in the voice repository list support multiple entries: the first is inserted after the 3rd voice, then the next one after every 5 voices (if there are not enough voices, the remaining ones are not inserted); each can be closed individually, hiding only that one until the end of the day
+- Removed "show a recommendation only once per day": launches after a recommendation already seen that day show as usual, while the same one at the same position still counts as only one impression per day; manual close rules are unchanged (7 days at the bottom of the Voice page, the same day for other positions)
 
 ## [2.0-alpha.90] - 2026-11-24
 
-### 新增
-- 推荐位新增 3 个位置：模型下载进度下方（下载完成自动收起；变声中切换音色处不显示）、音色仓库列表第 3 个之后（样式同音色项）、更新弹窗底部一行文字链接（强制更新时不显示）
-- 所有推荐位可关闭：变声页底部关闭后 7 天不再出现，其他位置关闭后当天不再出现
+### Added
+- Recommendation slots gain 3 new positions: below the model download progress (auto-collapses when the download finishes; not shown at the voice switch during voice changing), after the 3rd voice in the voice repository list (same style as voice items), and a line of text link at the bottom of the update dialog (not shown for forced updates)
+- All recommendation slots can be closed: closed at the bottom of the Voice page they don't reappear for 7 days, at other positions they don't reappear that day
 
-### 修复
-- 推荐位频控：同一条推荐在同一位置每天只计一次曝光，列表滑回不再重复上报；当天已看过的推荐之后的启动不再出现
+### Fixes
+- Recommendation frequency capping: the same recommendation at the same position counts only one impression per day, scrolling back in a list no longer reports again; launches after a recommendation already seen that day no longer show it
 
 ## [2.0-alpha.89] - 2026-11-24
 
-### 新增
-- 接入 Beacon（自建后台，SDK 为 MIT 许可）：公告（弹窗 / 变声页顶部横幅）、自营推荐位（标「推广」，变声中隐藏，可在设置关闭）、App 内反馈（问题描述、联系方式、附带日志、最多 3 张截图）
-- 可选匿名统计：默认关闭，需同意后才上报版本、机型/系统版本、功能使用事件与崩溃信息，不含录音与个人信息
-- 首次启动同意弹窗：信息收集说明 + 软件免责声明，「同意匿名统计」默认不勾选；不同意则退出
-- 设置新增「隐私」分组：匿名统计开关、删除我的统计数据、显示推荐、隐私说明；「其他」新增「反馈问题」
-- 免责声明「隐私」段补充匿名统计与主动反馈的说明
+### Added
+- Integrated Beacon (self-hosted backend, SDK under the MIT license): announcements (dialog / banner at top of the Voice page), self-run recommendation slots (marked "Promoted", hidden while voice changing, can be turned off in Settings), in-app feedback (problem description, contact info, attached logs, up to 3 screenshots)
+- Optional anonymous statistics: off by default; version, device model / system version, feature usage events and crash information are reported only after consent, with no recordings or personal information
+- First-launch consent dialog: information collection notice + software disclaimer, "Agree to anonymous statistics" is unchecked by default; declining exits the app
+- Settings gets a new "Privacy" group: anonymous statistics switch, delete my statistics data, show recommendations, privacy notice; "Other" gets a new "Report a problem"
+- The "Privacy" section of the disclaimer adds notes on anonymous statistics and voluntary feedback
 
 ## [2.0-alpha.88] - 2026-11-24
 
-- 「兼容录音」移到 设置 → 变声设置，「实时耳返」下方，说明缩短为一行
+- "Compatibility recording" moved to Settings → Voice Changing Settings, below "Real-time ear monitor"; description shortened to one line
 
 ## [2.0-alpha.87] - 2026-11-24
 
-- 跨机型录音兜底：Shizuku 端常规 AudioRecord 初始化失败（如 vivo 等 ROM 抛异常）时，自动改用反射调用 native_setup 创建录音，按本机实际参数表适配 Android 11–17
-- 日志新增「LIVE 录音路径=…」，状态里带 recPath，便于确认走的是常规还是兜底
-- 设置 → 其他 新增「兼容录音」开关，可强制使用兜底路径（排障/测试用）
-- 思路参考 scrcpy 与 ShizuCallRecorder（未复制代码）
+- Cross-device recording fallback: when regular AudioRecord initialization fails on the Shizuku side (e.g. ROMs such as vivo throw an exception), recording is now created via reflective calls to native_setup, with the parameter table adapted to the device's actual values for Android 11–17
+- Log adds "LIVE recording path=…", and the status carries recPath, to confirm whether the regular or fallback path is used
+- Settings → Other adds a "Compatibility recording" switch that forces the fallback path (for troubleshooting/testing)
+- Approach references scrcpy and ShizuCallRecorder (no code copied)
 
 ## [2.0-alpha.86] - 2026-11-24
 
-### 改进
-- 预设同名不再覆盖：保存、导入分享码、重命名时遇到同名自动加版本号，如「我的预设 (2)」「我的预设 (3)」
+### Improvements
+- Presets with the same name no longer overwrite each other: saving, importing a share code and renaming now automatically add a version number on a name clash, e.g. "My preset (2)", "My preset (3)"
 
 ## [2.0-alpha.85] - 2026-11-24
 
-### 改进
-- 变声中切换本地音色：目标音色的列表项显示「正在切换 · 阶段」和进度条（加载合成器 / 首次测速 / 启动中）
-- 文件变声：「开始变声」按钮移回参数下面（保留选择音频时的加载状态）
+### Improvements
+- Switching local voice while voice changing: the target voice's list item shows "Switching · stage" and a progress bar (loading synthesizer / first benchmark / starting)
+- File Voice Changing: the "Start voice changing" button moved back below the parameters (the loading state when selecting audio is kept)
 
-### 修复
-- 启动时不再刷 11 条「TTS 导入失败」警告：安装包没自带的 TTS 文件直接跳过
+### Fixes
+- No more 11 "TTS import failed" warnings at startup: TTS files not bundled in the install package are skipped directly
 
 ## [2.0-alpha.84] - 2026-11-24
 
-### 改进
-- 文件变声：选择/导入音频时在「输入」卡片里显示文件名和加载进度，按钮显示「正在读取音频…」
-- 文件变声：「开始变声」按钮移到参数前面，选完音频就能直接点
+### Improvements
+- File Voice Changing: when selecting/importing audio, the "Input" card shows the file name and loading progress, and the button shows "Reading audio…"
+- File Voice Changing: the "Start voice changing" button moved above the parameters, so it can be tapped right after choosing audio
 
 ## [2.0-alpha.83] - 2026-11-24
 
-### 修复
-- 切到兼容模式音色（w-okada 导入）时可能仍在用上一个音色：现在合成器文件一变就重载
-- 切换音色每次都重新生成 .ort 缓存、重新测速（每次多 2~3 秒，缓存文件反复重写）：合成器改为每个音色单独存放，缓存和测速结果按音色保留；特征模型测速在换音色时沿用
-- 模型还在加载时又切音色，旧的启动线程报「缺模型」：启动改为串行，被取代的启动不再报错
-### 新增
-- 音色列表和悬浮窗给兼容模式音色加「兼容」标记
+### Fixes
+- After switching to a compatibility-mode voice (w-okada import), the previous voice might still be in use: the synthesizer now reloads whenever its file changes
+- Switching voice regenerated the .ort cache and re-ran the benchmark every time (2~3 extra seconds each time, cache file rewritten repeatedly): synthesizers are now stored per voice, and the cache and benchmark results are kept per voice; the feature-model benchmark is reused when switching voices
+- Switching voice again while the model was still loading made the old startup thread report "missing model": startup is now serialized, and a superseded startup no longer reports an error
+### Added
+- The voice list and floating window mark compatibility-mode voices with a "Compatibility" tag
 
 ## [2.0-alpha.82] - 2026-11-23
 
-### 修复
-- 变声中切换音色：状态行等新音色真正加载完、开始推理后，才换成新音色名和它的测速（之前一点就变，数字可能还是旧音色的）；切换过程中显示「正在切换到 X…」，完成后提示「已切换到 X」
-- 切换失败或超时（60 秒）会退回原音色，不再出现界面和实际音色不一致
+### Fixes
+- Switching voice while voice changing: the status line switches to the new voice name and its benchmark only after the new voice has actually finished loading and started inference (previously it changed on tap, and the numbers could still be from the old voice); "Switching to X…" is shown during the switch, and "Switched to X" is shown when done
+- A failed or timed-out (60 seconds) switch falls back to the original voice, so the UI and the actual voice no longer disagree
 
 ## [2.0-alpha.81] - 2026-11-23
-### 新增
-- AI 变声中可以直接切换音色（App 列表或悬浮窗）：只热换合成器，HuBERT/RMVPE 不重载，麦克风通道不断，切换的一两秒输出静音。
-- 按住录制预览：松手后显示「转换中」（多录一段管线延迟，把最后一个字录全）和「播放中」倒计时。
-### 修复
-- 录制预览松手立即截断，最后约 0.3~0.8 秒变声结果丢失。
+### Added
+- In AI Voice you can switch voice directly (App list or floating window): only the synthesizer is hot-swapped, HuBERT/RMVPE are not reloaded, the microphone channel stays up, and the output is silent for the one or two seconds of the switch.
+- Hold-to-record preview: after release it shows "Converting" (records an extra stretch of pipeline latency so the last word is fully captured) and a "Playing" countdown.
+### Fixes
+- The recording preview was cut off immediately on release, losing the last ~0.3~0.8 seconds of the voice-changed result.
 
 ## [2.0-alpha.80] - 2026-11-23
-### 新增
-- 文件变声页：「删除句级模型」，删合成器和检索索引（约 75 MB），实时变声共用的 hubert/rmvpe 保留。
-- 文字转语音页：「模型管理 → 删除合成模型」，删六个模型和共享权重，常用语音保留。
-- 删除模型（含删除实时音色）会顺带清掉对应的 .ort 缓存。
+### Added
+- File Voice Changing page: "Delete sentence-level model" removes the synthesizer and retrieval index (about 75 MB); the hubert/rmvpe shared with real-time voice changing are kept.
+- Text to Speech page: "Model management → Delete synthesis model" removes the six models and shared weights; saved common voices are kept.
+- Deleting a model (including deleting a real-time voice) also clears the corresponding .ort cache.
 
 ## [2.0-alpha.79] - 2026-11-23
-### 修复
-- 文件变声页：「历史结果」卡片和上方转换卡片贴在一起，补上间距。
+### Fixes
+- File Voice Changing page: the "History results" card was stuck to the conversion card above it; spacing added.
 
 ## [2.0-alpha.78] - 2026-11-23
-### 优化
-- AI 实时变声：首次加载模型时另存为 ORT 格式缓存（模型目录下 .ortcache/），之后用内存映射直接加载，切音色、重开实时更快、占用内存更少；缓存失效或加载失败会自动回退原模型。
-- ONNX Runtime 升级到 1.22.0。
-### 说明
-- 暂不引入 NPU（高通 QNN）加速：真机实测 CPU 已满足延迟目标，NPU 又慢又不准。原因与自测方法见 README。
+### Optimizations
+- AI real-time voice changing: on first model load it is also saved as an ORT-format cache (.ortcache/ under the model directory) and later loaded directly via memory mapping, making voice switching and restarting real-time faster and using less memory; if the cache is invalid or loading fails it automatically falls back to the original model.
+- ONNX Runtime upgraded to 1.22.0.
+### Notes
+- NPU (Qualcomm QNN) acceleration is not introduced for now: on real devices the CPU already meets the latency target, while the NPU is slow and inaccurate. See the README for the reasons and the self-test method.
 
 ## [2.0-alpha.77] - 2026-11-23
-- 音质：RMVPE 输入补帧改为镜像填充（与 voice-changer / Applio 一致），实时窗口尾部的有声/无声误判明显减少（jfk 离线实测约 20% → 10%）
-- 音质：音高量化（f0_coarse）按 numpy float32 逐位对齐
-- 文件变声：输入显示波形缩略图；超过 10 分钟的音频在解码前直接拦截
-- 文件变声：结果历史（保留最近 30 条，可设为当前结果、多选删除）
-- 文件变声：导出 WAV / M4A（系统 AAC 编码，128 kbps）到「音乐/MicMask」，或直接分享
+- Audio quality: RMVPE input frame padding changed to mirror padding (consistent with voice-changer / Applio); voiced/unvoiced misjudgment at the tail of the real-time window is clearly reduced (jfk offline measurement about 20% → 10%)
+- Audio quality: pitch quantization (f0_coarse) aligned bit by bit with numpy float32
+- File Voice Changing: the input shows a waveform thumbnail; audio longer than 10 minutes is blocked before decoding
+- File Voice Changing: result history (keeps the latest 30, can be set as the current result, multi-select delete)
+- File Voice Changing: export WAV / M4A (system AAC encoder, 128 kbps) to "Music/MicMask", or share directly
 
 ## [2.0-alpha.76] - 2026-11-23
-- 修复：大小完全相同的两个音色（如 花火 和 辉姬）切换后，shell 仍沿用上一个音色的模型；现在额外抽样比对文件内容
-- 切换音色只重载合成器，HuBERT/RMVPE 保留在内存，切音色更快、内存峰值更低
-- 自动降档按模型元数据/实测块长选择更大块长的档位，不再依赖 _b50 文件名
-- 测速缓存键加入模型修改时间，换同大小音色后会重新测速
+- Fix: after switching between two voices of exactly the same size (such as 花火 and 辉姬), the shell still used the previous voice's model; file contents are now additionally sampled and compared
+- Switching voice reloads only the synthesizer; HuBERT/RMVPE stay in memory, so switching is faster and peak memory is lower
+- Automatic tier downgrade now picks a tier with a larger block length based on model metadata/measured block length, no longer relying on the _b50 file name
+- The benchmark cache key now includes the model modification time, so a different voice of the same size is re-benchmarked
 
 ## [2.0-alpha.75] - 2026-11-23
-- 新增：兼容模式导入 w-okada voice-changer 导出的 RVC ONNX（fp32、带音高、hubert_base v1/v2），导入时校验并存为 <名字>_stream_compat.onnx
-- 兼容模式实时/录音变声：整段推理取尾部 35/55 帧，多相 FIR 重采样到 48k；速度慢，实时只建议高性能机，建议用 convert_rvc.py 转流式版
-- 特征维度也可从 w-okada 元数据（metadata.embChannels）读取
+- New: compatibility mode imports RVC ONNX exported by w-okada voice-changer (fp32, with pitch, hubert_base v1/v2); validated on import and saved as <name>_stream_compat.onnx
+- Compatibility-mode real-time/recording voice changing: whole-segment inference takes the last 35/55 frames, polyphase FIR resampling to 48k; slow, real-time is recommended only on high-performance devices, and converting to the streaming version with convert_rvc.py is recommended
+- The feature dimension can also be read from w-okada metadata (metadata.embChannels)
 
 ## [2.0-alpha.74] - 2026-11-23
 
-- 支持 RVC v1 音色实时变声：基础模型 hubert 增加第 9 层 + final_proj 的 256 维输出（v2 用的 768 维输出不变）
-- 音色按 ONNX 元数据（转换器写入）判断 v1/v2，旧模型按输入形状判断，不再靠文件名
-- 下载音色时，基础模型和仓库版本大小不一致会自动更新
-- 模型仓库新增 KIKI、东雪莲（RVC v1 流式版）
+- Support real-time voice changing with RVC v1 voices: the base model hubert adds a 256-dim output from layer 9 + final_proj (the 768-dim output used by v2 is unchanged)
+- v1/v2 is determined from ONNX metadata (written by the converter); old models are determined by input shape, no longer by file name
+- When downloading a voice, if the base model and the repository version differ in size it is updated automatically
+- Model repository adds KIKI and 东雪莲 (RVC v1 streaming versions)
 
 ## [2.0-alpha.73] - 2026-11-20
 
-- 开始 AI 实时变声时自动记录当前音色的测速信息（档位、每步、特征、合成、负载），新下载的音色不用手动跑性能测试也会显示
+- When AI real-time voice changing starts, the current voice's benchmark info (tier, per step, features, synthesis, load) is recorded automatically, so newly downloaded voices show it without manually running a performance test
 
 ## [2.0-alpha.72] - 2026-11-20
 
-- 赞赏墙点住一条弹幕时，其他弹幕盖上灰色遮罩，被点住的那条放大并按档位色描边突出显示
+- When a bullet comment on the Sponsor Wall is pressed and held, the other comments get a gray mask, and the held one is enlarged and outlined in its tier color
 
 ## [2.0-alpha.71] - 2026-11-20
 
-- 赞赏墙弹幕改为每条独立移动：长按轨道 5 倍速，点一条只让这一条停住（再点或 5 秒后继续）
-- 完整名单日期改为 26-11-11 格式，一行放不下时可左右滑动查看有效期
+- Sponsor Wall bullet comments now move independently: long-pressing the track gives 5x speed, tapping one stops only that one (resumes on another tap or after 5 seconds)
+- Dates in the full list use the 26-11-11 format; when a line is too narrow, swipe left/right to see the validity period
 
 ## [2.0-alpha.70] - 2026-11-20
 
-- 赞赏墙弹幕只显示有效期内的赞助者，按最近赞赏日期从新到旧排列
-- 按赞助金额档位给弹幕和名单配不同底色（¥5 / ¥15 / ¥28.2 / ¥54 / ¥103.2 / ¥151.2）
-- 完整名单按金额从高到低排序，已过期的排在后面
-- 点击弹幕暂停后 5 秒自动继续
+- Sponsor Wall bullet comments show only sponsors within their validity period, ordered from newest to oldest by latest sponsorship date
+- Bullet comments and the list get different background colors by sponsorship amount tier (¥5 / ¥15 / ¥28.2 / ¥54 / ¥103.2 / ¥151.2)
+- The full list is sorted by amount from high to low, with expired ones placed last
+- After tapping a bullet comment to pause, it resumes automatically after 5 seconds
 
 ## [2.0-alpha.69] - 2026-11-20
 
-- 赞赏墙弹幕：按住任意一行全部 2 倍速，松手恢复；点一下某行停住让内容滞留，再点或 6 秒后继续
-- 赞赏墙显示日期：弹幕显示最近一次赞助的月-日，完整名单显示 首次 · 最近 · 有效至
+- Sponsor Wall bullet comments: pressing and holding any row speeds all rows up 2x, and they return to normal on release; tapping a row stops it so the content lingers, and it resumes on another tap or after 6 seconds
+- Sponsor Wall shows dates: bullet comments show the month-day of the latest sponsorship, and the full list shows first · latest · valid until
 
 ## [2.0-alpha.68] - 2026-11-20
 
-- 悬浮窗录播（普通模式）：保留录音原声，录完后切换变声预设或 AI 音色会自动用原声重新转换，不用重录；点 ▶ 时参数变了也会先重新转换
-- 关于页：三个胶囊底色跟随莫奈取色，改为低饱和色调；官网胶囊改为接近 logo 的紫色、文字 Website
-- 关于页：「构建」按版本号判断测试版/正式版（之前看的是 debug 标志，CI 发的测试版会显示成正式版）
-- 关于页底部文字改为「© 2026 Taocrypt · Made with AI & ❤️」
+- Floating window record-and-play (Basic mode): the original recording is kept, and after recording, switching the voice-changing preset or AI voice automatically re-converts from the original voice without re-recording; if parameters changed, tapping ▶ also re-converts first
+- About page: the three capsules' background colors follow Monet colors, changed to low-saturation tones; the website capsule is changed to a purple close to the logo, with the text Website
+- About page: "Build" decides beta/stable by version number (previously it looked at the debug flag, so beta builds from CI showed as stable)
+- About page bottom text changed to "© 2026 Taocrypt · Made with AI & ❤️"
 
 ## [2.0-alpha.67] - 2026-11-20
 
-- 关于页：版本胶囊点击打开当前版本的 GitHub Release；新增「官网」胶囊（暂指向 GitHub Pages，尚未建站）
-- 关于页：设备详情折叠行优先显示 系统 · 设备 · 架构
-- 关于页：「参考项目」改为独立二级页
-- 关于页底部文字改为「© 2026 Taocrypt · Made with ❤️ & AI」（第三方模型与使用准则见免责声明）
+- About page: tapping the version capsule opens the GitHub Release of the current version; new "Website" capsule (temporarily points to GitHub Pages, site not built yet)
+- About page: the collapsed device details row shows System · Device · Architecture first
+- About page: "Reference projects" is now a separate secondary page
+- About page bottom text changed to "© 2026 Taocrypt · Made with ❤️ & AI" (third-party models and usage guidelines are in the disclaimer)
 
 ## [2.0-alpha.66] - 2026-11-20
 
-- 修复：普通模式悬浮窗「按住 录一句」按钮不显示（alpha62 引入）
-- 设置「关于 MicMask」副标题改为「更新、反馈、赞赏」
+- Fix: the floating window's "Hold to record a sentence" button in Basic mode was not displayed (introduced in alpha62)
+- The subtitle of Settings "About MicMask" changed to "Updates, feedback, sponsor"
 
 ## [2.0-alpha.65] - 2026-11-20
 
-- 关于页：「更新」改名「版本信息」，版本与设备详情并入该卡末尾并默认折叠
-- 关于页：赞赏入口与赞赏墙合并为一张卡，赞助者改成三轨滚动弹幕，完整名单默认折叠
-- 关于页：新增「其他」分组，放免责声明和参考项目（默认折叠）
+- About page: "Updates" renamed "Version info", and the version and device details are merged into the end of that card, collapsed by default
+- About page: the sponsor entry and the Sponsor Wall are merged into one card, sponsors become three tracks of scrolling bullet comments, and the full list is collapsed by default
+- About page: new "Other" group containing the disclaimer and reference projects (collapsed by default)
 
 ## [2.0-alpha.64] - 2026-11-20
 
-- 关于页：版本胶囊加标签图标，与 GitHub 胶囊样式统一
+- About page: the version capsule gets a tag icon, matching the GitHub capsule style
 
 ## [2.0-alpha.63] - 2026-11-20
 
-- 关于页：点击软件图标触发满屏烟花彩蛋
-- 关于页：版本胶囊旁新增 GitHub 胶囊，显示 star 数，点击打开项目主页；去掉「项目」分组
-- 关于页：版本信息、参考项目与致谢默认折叠
-- 关于页：新增「免责声明」二级页（版权归属、模型素材权利、使用者行为准则、隐私、责任限制）
-- 关于页：去掉「全部版本」「日志」；「加入 QQ 群」改「加群交流」，分组改名「交流反馈」；「启动时检查更新」改「启动时检查」
+- About page: tapping the app icon triggers a full-screen fireworks easter egg
+- About page: a GitHub capsule next to the version capsule shows the star count and opens the project home page on tap; the "Project" group is removed
+- About page: version info, reference projects and acknowledgements are collapsed by default
+- About page: new "Disclaimer" secondary page (copyright ownership, model and sound rights, user code of conduct, privacy, limitation of liability)
+- About page: removed "All versions" and "Logs"; "Join QQ group" changed to "Join group chat", the group renamed "Community & feedback", and "Check for updates on launch" changed to "Check on launch"
 
 ## [2.0-alpha.62] - 2026-11-20
 
-- 普通模式悬浮窗：按住录音松手只转换，不再自动播放；旁边 ▶ 按钮手动播放，再点 ■ 停止
-- 设置「其他」各项描述缩短为一行
-- 赞赏墙：长按卡片可预览示例名单（仅本机显示，非真实赞助）
+- Basic mode floating window: hold to record and release only converts, no longer plays automatically; the ▶ button next to it plays manually, and tapping ■ stops
+- Descriptions of the Settings "Other" items shortened to one line
+- Sponsor Wall: long-pressing a card previews a sample list (shown only on this device, not real sponsors)
 
 ## [2.0-alpha.61] - 2026-11-20
 
-- 普通模式（无 Shizuku）：去掉独立悬浮球和「外放」卡片；按住录一句，松手自动转换并从扬声器播放
-- 悬浮窗在普通模式下改为录播界面：AI/普通切换 + 按住录音（上滑取消）
-- 「授权 Shizuku」按钮修复：Shizuku 未运行或被拒绝时给出提示
-- 设置：「权限」改名「运行模式」；外观并入「其他」分组
-- 语言卡片标题与「跟随系统」只显示当前界面语言
+- Basic mode (no Shizuku): removed the standalone floating ball and the "Speaker" card; hold to record a sentence, and on release it converts automatically and plays through the speaker
+- In Basic mode the floating window becomes a record-and-play interface: AI/Basic switch + hold to record (swipe up to cancel)
+- "Authorize Shizuku" button fix: a prompt is shown when Shizuku is not running or is denied
+- Settings: "Permissions" renamed "Run mode"; Appearance merged into the "Other" group
+- The language card title and "Follow system" show only the current UI language
 
 ## [2.0-alpha.60] - 2026-11-20
-- 新增英文界面：外观页可选「语言」（跟随系统 / 简体中文 / English），切换后立即生效；系统语言非中文时默认显示英文。日志仍为中文。
-- 外观页「纯黑背景」移到「深浅色」正下方。
-- 设置「权限模式」改名为「权限」，两个按钮改为「Shizuku 模式」「普通模式」，普通模式下方小字改为「无需授权」；未授权 Shizuku 时自动高亮「普通模式」并显示对应说明，点「Shizuku 模式」申请授权。
-- 模型仓库地址输入框提示改为「仓库地址或 models.json 链接」。
-- 修复变声通知「开启/关闭悬浮窗」按钮状态不更新（通知刷新改为防抖并延迟补刷，避免被系统限流丢掉）。
-- 修复在其他 App 里按住按钮（如长按微信录音）时悬浮窗按钮点不了：悬浮窗支持多指分发触摸。
+- New English UI: the Appearance page offers "Language" (Follow system / Simplified Chinese / English), taking effect immediately after switching; when the system language is not Chinese, English is shown by default. Logs remain in Chinese.
+- Appearance page "Pure black background" moved right below "Light/dark".
+- Settings "Permission mode" renamed "Permissions", the two buttons changed to "Shizuku mode" and "Basic mode", and the small text under Basic mode changed to "No authorization needed"; when Shizuku is not authorized, "Basic mode" is highlighted automatically with the corresponding description, and tapping "Shizuku mode" requests authorization.
+- The hint in the model repository address input changed to "Repository address or models.json link".
+- Fix: the "Open/Close floating window" button state in the voice-changing notification did not update (notification refresh is now debounced with a delayed follow-up refresh, to avoid being dropped by system throttling).
+- Fix: floating window buttons could not be tapped while holding a button in another app (e.g. long-pressing to record in WeChat): the floating window now dispatches multi-finger touches.
 
 ## [2.0-alpha.59] - 2026-11-20
-- 提示（Toast）改为系统级弹出：App 在后台、用悬浮窗操作时也能看到（如长按音效外放）。
-- 设置新增「权限模式」卡片：Shizuku / 普通两个按钮自由切换（变声中不可切），底部说明随模式变化；原「Shizuku 授权」项并入其中。
-- 外观新增「纯黑背景」：深色模式下背景纯黑（OLED），卡片保留极深灰层次。
+- Toasts are now system-level pop-ups: visible even when the App is in the background and you operate via the floating window (e.g. long-press a sound effect to play aloud).
+- Settings adds a "Permission mode" card: Shizuku / Basic buttons switch freely (not switchable while voice changing), and the text at the bottom changes with the mode; the former "Shizuku authorization" item is merged into it.
+- Appearance adds "Pure black background": in dark mode the background is pure black (OLED), and cards keep very dark gray layering.
 
 ## [2.0-alpha.58] - 2026-11-20
-- 设置「降噪模式」变声中也可切换，和悬浮窗一样自动重启一次变声。
-- 变声中「目标应用」变灰不可进入。
-- 音效只送进麦克风，不再混进耳返和录制预览；想在本机听，用悬浮窗长按外放。
-- 通知栏小图标去掉多余边距，显示更大。
-- 变声通知的悬浮窗按钮改为开关：未开显示「开启悬浮窗」，已开显示「关闭悬浮窗」。
+- Settings "Noise Reduction mode" can also be switched while voice changing, automatically restarting voice changing once, same as in the floating window.
+- "Target apps" is grayed out and not accessible while voice changing.
+- Sound effects are sent only into the microphone, no longer mixed into the ear monitor and recording preview; to hear them on this device, long-press to play aloud in the floating window.
+- Status bar small icon has extra padding removed, so it appears larger.
+- The floating window button in the voice-changing notification becomes a toggle: "Open floating window" when off, "Close floating window" when on.
 
 ## [2.0-alpha.57] - 2026-11-20
-- 目标应用排序：默认按名称，第二项为安装时间（旧的排序记录重置一次）。
-- 变声中点「目标应用」会提示先关闭变声，不再进入。
+- Target apps sorting: by name by default, the second option is install time (old sort records reset once).
+- Tapping "Target apps" while voice changing prompts to turn off voice changing first, and no longer enters.
 
 ## [2.0-alpha.55] - 2026-11-20
-- 悬浮窗音效长按：只从扬声器外放（不进麦克风），再长按或点「停止音效」结束。
-- 悬浮窗性能信息只在项目之间换行，不再把「进程」等词拆开。
-- 悬浮窗「耳返」后新增「降噪」按钮（颜色表示开关）；变声中切换会自动重启一次变声。
+- Floating window sound effect long-press: plays only aloud from the speaker (not into the microphone); long-press again or tap "Stop sound effect" to end.
+- Floating window performance info wraps only between items, no longer splitting words such as "process".
+- A "Noise reduction" button is added after "Ear monitor" in the floating window (color indicates on/off); switching while voice changing automatically restarts voice changing once.
 
 ## [2.0-alpha.53] - 2026-11-20
-- 通知栏小图标改为 MicMask logo 的透明单色版（变声、更新下载等全部通知）。
+- Status bar small icon changed to a transparent monochrome version of the MicMask logo (all notifications: voice changing, update download, etc.).
 
 ## [2.0-alpha.52] - 2026-11-20
-- 悬浮窗不再单独发通知（删除「变声悬浮窗」通知渠道）；关闭悬浮窗用长按悬浮球或设置页开关。
+- The floating window no longer posts its own notification (the "Voice changing floating window" notification channel is removed); to close the floating window, long-press the floating ball or use the switch on the settings page.
 
 ## [2.0-alpha.51] - 2026-11-20
-- 开始变声后（AI / 普通 / 声卡）都会常驻通知栏，显示当前模式。
-- 通知栏新增「开启悬浮窗」（悬浮窗已开时隐藏）和「停止」按钮；点通知回到 App。
-- 通知文字改为与 App 一致：「点「停止」结束，或回到 App 点当前模式的「停止」」。
+- After voice changing starts (AI / Basic / Sound card), a persistent notification is shown in the status bar with the current mode.
+- The notification adds "Open floating window" (hidden when the floating window is already on) and "Stop" buttons; tapping the notification returns to the App.
+- Notification text now matches the App: "Tap "Stop" to end, or return to the App and tap "Stop" of the current mode".
 
 ## [2.0-alpha.50] - 2026-11-20
-- 设置页分组标题「变声目标」改为「变声设置」。
+- Settings page group title "Voice changing target" renamed "Voice Changing Settings".
 
 ## [2.0-alpha.49] - 2026-11-20
-- 设置页「目标应用白名单」改名「目标应用」。
-- 「通话模式录音」改名「降噪模式」，说明随开关状态变化；「实时耳返」说明缩短。
-- 设置页「变声目标」几项说明都缩成一行。
+- Settings page "Target app whitelist" renamed "Target apps".
+- "Call-mode recording" renamed "Noise Reduction mode", with a description that changes with the switch state; the "Real-time ear monitor" description is shortened.
+- Descriptions of the "Voice changing target" items on the settings page are all shortened to one line.
 
 ## [2.0-alpha.48] - 2026-11-20
-- 设置页「悬浮窗快捷切换」改名「悬浮窗开关」，说明改为操作介绍：单击展开/收起、双击打开 App、长按关闭、拖动贴边、点模式启动/再点停止。
+- Settings page "Floating window quick switch" renamed "Floating window switch", with the description changed to an operation guide: single tap expands/collapses, double tap opens the App, long press closes, drag to snap to the edge, tap a mode to start / tap again to stop.
 
 ## [2.0-alpha.47] - 2026-11-20
-- 悬浮窗按钮分级：一级按钮（AI / 普通 / 声卡、耳返）用小圆角方块，二级按钮（预设、音效等）用胶囊圆角，一眼区分。
-- 悬浮窗去掉「启动/停止」按钮（点正在运行的模式按钮即停止，点其他模式即启动）；耳返放到声卡后面；性能信息移到左下角，和缩放按钮同一行。
-- 悬浮窗外框圆角改小（18dp → 10dp）。
+- Floating window buttons are tiered: primary buttons (AI / Basic / Sound card, ear monitor) use small rounded squares, and secondary buttons (presets, sound effects, etc.) use capsule corners, easy to tell apart at a glance.
+- The floating window drops the "Start/Stop" button (tapping the running mode's button stops it, tapping another mode starts it); the ear monitor moves after Sound card; performance info moves to the bottom left, on the same row as the zoom buttons.
+- The floating window's outer frame corner radius reduced (18dp → 10dp).
 
 ## [2.0-alpha.46] - 2026-11-20
-- 文件变声的高级参数改成和文字转语音页一样的样式：「高级参数」小标题 +「显示高级参数」开关，默认关闭。
+- File Voice Changing advanced parameters now use the same style as the Text to Speech page: an "Advanced parameters" subheading + a "Show advanced parameters" switch, off by default.
 
 ## [2.0-alpha.45] - 2026-11-20
-- 普通页「音调」卡片标题改为「音调与音量」（卡片里同时有音调和音量增益）。
-- 普通变声选了预设后，音调「重置」回到该预设的音调，不再回到原声的 0。
-- 悬浮窗：耳返开关移到「启动/停止」后面，只显示「耳返」，蓝色=开、灰色=关；去掉「打开 App」「关闭」按钮，改为双击悬浮球打开 App、长按悬浮球关闭悬浮窗（单击仍是展开/收起，会稍等双击判定）。
+- Basic page "Pitch" card title changed to "Pitch & volume" (the card has both pitch and volume gain).
+- After choosing a preset in Basic voice changing, pitch "Reset" returns to that preset's pitch, no longer to the original voice's 0.
+- Floating window: the ear monitor switch moves after "Start/Stop" and shows only "Ear monitor", blue = on, gray = off; the "Open App" and "Close" buttons are removed, replaced by double-tapping the floating ball to open the App and long-pressing the floating ball to close the floating window (a single tap still expands/collapses, with a short wait for double-tap detection).
 
 ## [2.0-alpha.44] - 2026-11-20
 
-### 新增
-- 模型仓库新增「动漫」分类，顺序改为 男声 / 女声 / 动漫 / 其他（清单 gender 取 anime）
+### Added
+- Model repository adds an "Anime" category, with the order changed to Male / Female / Anime / Other (manifest gender takes anime)
 
 ## [2.0-alpha.43] - 2026-11-20
 
-### 优化
-- 普通变声页：音调与音量增益合并到同一张卡片，标题左对齐、数值右对齐，与 AI 页一致；音调也可一键重置
+### Optimizations
+- Basic voice changing page: pitch and volume gain are merged into the same card, with the title left-aligned and the value right-aligned, consistent with the AI page; pitch can also be reset in one tap
 
-### 新增
-- 音效包分组支持开关：关闭的音效包不在悬浮窗显示（App 内照常可用）
-- 悬浮窗与下载提示里的「语音包」统一改叫「音效包」
-- 未授权 Shizuku 时悬浮窗不显示「声卡」按钮（声卡需要注入）
-- 悬浮窗模式按钮后加「耳返」开关，和设置里的实时耳返同步
-- 文件变声「高级」参数默认折叠，点开再调
-- 悬浮窗开关记住状态：上次开着，下次打开 App 自动恢复
-- 文件变声「从 App 目录导入」改为「导入到历史录音」：用系统文件选择器选音频（可多选），导入后在历史录音里可直接用
+### Added
+- Sound pack groups can be toggled: sound packs turned off are not shown in the floating window (still usable in the App)
+- "Voice pack" in the floating window and download prompts is now uniformly called "Sound pack"
+- When Shizuku is not authorized, the floating window does not show the "Sound card" button (the sound card needs injection)
+- An "Ear monitor" switch is added after the mode buttons in the floating window, synced with the real-time ear monitor in settings
+- File Voice Changing "Advanced" parameters are collapsed by default; tap to expand and adjust
+- The floating window switch remembers its state: if it was on last time, it is restored automatically the next time the App is opened
+- File Voice Changing "Import from App directory" changed to "Import to recording history": pick audio with the system file picker (multi-select), and after import it can be used directly in recording history
 
 ## [2.0-alpha.42] - 2026-11-20
 
-### 新增
-- AI 变声页模型仓库：女声 / 男声 / 其他分类，支持搜索；添加多个仓库时可按仓库筛选，并标出模型来源。
-- 设置 → 模型仓库：每个仓库可开关、备注名，按住 ⋮⋮ 拖动排序；点一项编辑或删除。
-- 本地音色支持置顶和拖动排序。
+### Added
+- AI Voice page model repository: Female / Male / Other categories, with search support; when multiple repositories are added you can filter by repository, and the model source is marked.
+- Settings → Model repository: each repository can be toggled and given a note name, hold ⋮⋮ to drag to reorder; tap an item to edit or delete.
+- Local voices support pinning and drag reordering.
 
 ## [2.0-alpha.41] - 2026-11-20
 
-### 新增
-- 模型仓库支持添加多个：设置里可添加、移除、上移，按顺序合并显示，同名音色以靠前的仓库为准；某个仓库获取失败不影响其它仓库。
-- 赞赏墙分「当前赞助」和「历史赞助」：按爱发电订单月数计算到期，续费顺延；名单较长时折叠，可展开查看全部。
+### Added
+- The model repository supports adding multiple: in settings you can add, remove and move up, they are merged and shown in order, and for voices with the same name the earlier repository takes precedence; a failure to fetch one repository does not affect the others.
+- The Sponsor Wall is split into "Current sponsors" and "Past sponsors": expiry is computed from the number of Afdian order months, with renewals extending it; long lists are collapsed and can be expanded to see all.
 
 ## [2.0-alpha.40] - 2026-11-20
 
-### 新增
-- 文件变声：模型加载后显示「取消加载模型」，点击释放内存
+### Added
+- File Voice Changing: after the model is loaded, "Cancel model loading" is shown; tap to free memory
 
 ## [2.0-alpha.39] - 2026-11-20
 
-### 变更
-- 悬浮窗 A− / A+ 内容缩放每次 5%，点击时短暂提示当前比例
+### Changes
+- Floating window A− / A+ content zoom changes by 5% each time, with a brief prompt showing the current ratio on tap
 
 ## [2.0-alpha.38] - 2026-11-20
 
-### 新增
-- 设置 → 悬浮窗外观、文件变声参数、文字转语音参数：都可「恢复默认」
+### Added
+- Settings → Floating window appearance, File Voice Changing parameters and Text to Speech parameters can all be "Restored to default"
 
-### 变更
-- 自带的 9 个音效改名「预设音效」，不能删除或改名（以前删掉的会补回）；自己加进该分组的音效照常可删
-- 文件变声模型区顺序：加载模型 → 从手机导入 → 在线下载句级模型
+### Changes
+- The 9 built-in sound effects are renamed "Preset SFX" and cannot be deleted or renamed (ones deleted earlier are restored); sound effects you add to that group can still be deleted as usual
+- File Voice Changing model section order: Load model → Import from phone → Download sentence-level model online
 
-### 修复
-- 悬浮窗「⤡」改为自绘图标，与 A− / A+ 对齐
+### Fixes
+- The floating window "⤡" is now a custom-drawn icon, aligned with A− / A+
 
 ## [2.0-alpha.37] - 2026-11-20
 
-### 变更
-- 悬浮窗：A− / A+ / ⤡ 去掉按钮底，改为纯图标，与「启动/停止」同一行贴右下角，更省位置
+### Changes
+- Floating window: A− / A+ / ⤡ lose their button backgrounds and become plain icons, on the same row as "Start/Stop" snug to the bottom right, saving space
 
 ## [2.0-alpha.36] - 2026-11-20
 
-### 修复
-- 悬浮窗：长按「⤡」拖动缩放不再一卡一卡（拖动中不再重排底栏打断手势）
-- 悬浮窗：A− / A+ / ⤡ 与左侧按钮同高、垂直居中
+### Fixes
+- Floating window: long-press and drag on "⤡" to resize no longer stutters (the bottom bar is no longer re-laid out during the drag, which interrupted the gesture)
+- Floating window: A− / A+ / ⤡ are the same height as the buttons on the left, vertically centered
 
-### 变更
-- 悬浮窗「收起」改为「关闭」，点击直接关闭悬浮窗（点悬浮球仍可收起）
+### Changes
+- Floating window "Collapse" changed to "Close", and tapping it closes the floating window directly (tapping the floating ball still collapses it)
 
 ## [2.0-alpha.35] - 2026-11-20
-- 修复：底部玻璃 Tab 跨页切换（如变声→语音）会停在中间页
-- 修复：从二级页（制作音效包等）返回会回到首页，现在回到原来的页面
-- 文件变声：可在线下载句级模型（合成器 + 检索索引），列表不再显示实时用的流式模型
-- 历史录音：列表加大并显示时间、时长、大小；长按或「多选删除」可批量删除
-- 音效包：长按进入多选（全选、重命名、批量删除）；分组标题新增「删除」整组删除
-- 制作音效包页：间距与说明文字调整
+- Fix: the bottom glass tab stopped on the middle page when switching across pages (e.g. Voice changing → Speech)
+- Fix: returning from a secondary page (Create sound pack, etc.) went back to the home page; it now returns to the original page
+- File Voice Changing: sentence-level models can be downloaded online (synthesizer + retrieval index), and the list no longer shows the streaming models used for real-time
+- Recording history: larger list that shows time, duration and size; long-press or "Multi-select delete" for batch deletion
+- Sound packs: long-press to enter multi-select (select all, rename, batch delete); group titles add "Delete" to delete a whole group
+- Create sound pack page: spacing and description text adjusted
 
 ## [2.0-alpha.34] - 2026-11-20
-- 「文件变声」从设置移到变声页「更多」，与「文字转语音」并列，说明统一为「……，基于 RVC / GPT-SoVITS 合成」
-- 文件变声页去掉「录播发送」区（待发送、悬浮球、自动播只在变声页）；转换完成不再自动设为待发送
-- 文件变声结果新增「加入音效包」（选分组、改名）；未授权 Shizuku 时「送麦」变为「设为待发送」
+- "File Voice Changing" moved from settings to "More" on the voice changing page, alongside "Text to Speech", with descriptions unified as "…, synthesized with RVC / GPT-SoVITS"
+- The File Voice Changing page drops the "Record-and-send" area (pending send, floating ball, auto play are only on the voice changing page); conversion completion no longer sets pending send automatically
+- File Voice Changing results add "Add to sound pack" (choose group, rename); when Shizuku is not authorized, "Send to mic" becomes "Set as pending send"
 
 ## [2.0-alpha.33] - 2026-11-20
-- AI 变声：音高偏移和音量增益合并到一张卡片，下面新增默认折叠的「高级」
-- 高级：档位（自动 / 标准 0.3s / 省电 0.5s）、静音门限、特征线程、合成线程，可恢复默认；变声中修改即生效（档位/线程会重新加载，停顿几秒）
-- 外放模式的 AI 录播也使用这些高级设置
+- AI Voice: pitch shift and volume gain are merged into one card, with a collapsed-by-default "Advanced" below
+- Advanced: tier (Auto / Standard 0.3s / Power-saving 0.5s), silence threshold, feature threads, synthesis threads, with restore to default; changes take effect while voice changing (tier/thread changes reload, pausing for a few seconds)
+- AI record-and-play in speaker mode also uses these advanced settings
 
 ## [2.0-alpha.32] - 2026-11-20
-- 15 个常用音效不再内置，改为仓库素材「常用音效」音效包（在素材仓库里下载）；已装 alpha30 的内置副本保留，可自行删除
-- 音效包页按钮改为：制作音效包、导入音效包、添加音效、全部停止
-- 「导出 .mim3」「打包为 .mim3」改为「导出音效包」「打包为音效包」
-- 悬浮窗：语音包按分组展示；右下角「⤡」放大，新增 A− / A+ 内容缩放按钮
-- 悬浮窗默认参数：悬浮球 45dp、不透明度 90%，内容缩放 85%，控制窗不透明度 100%
-- 音效包分组标题加色条和数量，和大标题区分；按钮说明移到下方小字
+- The 15 common sound effects are no longer built in, and become the repository sound "Common sound effects" sound pack (download it in the sound repository); built-in copies already installed with alpha30 are kept and can be deleted yourself
+- Sound pack page buttons changed to: Create sound pack, Import sound pack, Add sound effect, Stop all
+- "Export .mim3" and "Pack as .mim3" changed to "Export sound pack" and "Pack as sound pack"
+- Floating window: voice packs are shown by group; "⤡" at the bottom right enlarges, and A− / A+ content zoom buttons are added
+- Floating window default parameters: floating ball 45dp, opacity 90%, content zoom 85%, control window opacity 100%
+- Sound pack group titles get a color bar and a count, distinguishing them from the main title; button descriptions moved to small text below
 
 ## [2.0-alpha.31] - 2026-11-19
-- 启动页：背景和图标整体一起淡出（约 0.18 秒），图标不再单独停留；最长停留 0.8 秒
-- 悬浮窗：展开时也能左右拖到另一侧（拖动中面板可伸出屏幕，松手贴边后自动翻到另一侧展开）
-- 悬浮窗：「⤡」长按拖动可自由调宽高（比例不锁定，内容超出可滚动），双击恢复默认；设置里的滑块改为「控制窗内容缩放」
+- Splash page: the background and icon fade out together (about 0.18 seconds), and the icon no longer lingers alone; maximum stay 0.8 seconds
+- Floating window: when expanded it can also be dragged left/right to the other side (the panel may extend off-screen while dragging, and after release it snaps to the edge and flips to expand on the other side automatically)
+- Floating window: long-press and drag "⤡" to freely adjust width and height (ratio not locked, content scrolls when it overflows), double tap restores the default; the slider in settings changes to "Control window content zoom"
 
 ## [2.0-alpha.30] - 2026-11-19
-- 启动动画：图标放大到约 60%，退场改为背景先淡出、再淡出图标
-- 「效果」改名「音效包」，新增 15 个内置常用音效（CC0，答错/胜利/打鼓/喇叭/爆炸/心跳/巴掌等）
-- 音效包页可导入 mp3 并选分组，每个分组可导出 .mim3
-- 悬浮窗：状态信息合并为一行，窄时自动换行；设置里可调悬浮球大小/不透明度、控制窗大小/不透明度；「⤡」长按拖动缩放
-- 悬浮窗：收起 3 秒后自动贴边半隐藏（可在设置关闭），碰一下恢复
-- 悬浮窗：展开时拖动不再卡顿、不再自动收起，整个窗口一起移动
-- 文字转语音说明改为「基于 GPT-SoVITS 合成」
+- Splash animation: icon enlarged to about 60%, and the exit changed to background fading first, then the icon
+- "Effects" renamed "Sound packs", with 15 new built-in common sound effects (CC0, wrong answer / victory / drum / horn / explosion / heartbeat / slap, etc.)
+- The sound pack page can import mp3 and choose a group, and each group can export .mim3
+- Floating window: status info merged into one line, wrapping automatically when narrow; settings can adjust floating ball size/opacity and control window size/opacity; "⤡" long-press and drag to resize
+- Floating window: after being collapsed for 3 seconds it snaps to the edge half-hidden automatically (can be turned off in settings), and a touch restores it
+- Floating window: dragging while expanded no longer stutters and no longer auto-collapses, and the whole window moves together
+- Text to Speech description changed to "Synthesized with GPT-SoVITS"
 
 ## [2.0-alpha.29] - 2026-11-19
 
-### 新增
-- 悬浮球换成 App 图标，外圈色环表示状态：灰=未开启，蓝=变声中，橙=AI 变声还在输出声音（等它变回蓝色再松手/停止）
-- 悬浮球松手自动贴边停靠（左/右），拖动和展开都不会超出屏幕；停在右侧时控制面板向左展开，放不下时自动上移
+### Added
+- The floating ball is replaced with the App icon, with an outer color ring showing status: gray = off, blue = voice changing, orange = AI Voice is still outputting sound (wait for it to turn blue before releasing/stopping)
+- The floating ball snaps to the edge (left/right) automatically on release, and dragging and expanding never go beyond the screen; when docked on the right, the control panel expands to the left, and moves up automatically if it does not fit
 
-### 修复
-- 启动页图标改回透明底，只占画面中间一小块，不再被厂商遮罩铺成大方块；缩放更锐利
+### Fixes
+- The splash icon is back to a transparent background and takes up only a small area in the middle of the screen, no longer stretched into a large square by vendor masks; scaling is sharper
 
 ## [2.0-alpha.28] - 2026-11-19
 
-### 新增
-- AI 变声、普通变声各加「音量增益」（-12 ~ +18 dB），实时变声中可直接调，超出部分软限幅
+### Added
+- AI Voice and Basic Voice each gain "Volume gain" (-12 ~ +18 dB), adjustable directly during real-time voice changing, with the excess soft-limited
 
-### 修复
-- 启动页图标改为满铺背景，适配 MIUI / HyperOS 等厂商的启动遮罩形状，不再出现被切掉的方角
+### Fixes
+- The splash icon is changed to a full-bleed background, adapting to launch mask shapes of vendors such as MIUI / HyperOS, so square corners are no longer cut off
 
 ## [2.0-alpha.27] - 2026-11-19
 
-最低支持版本: 2.0-alpha27
+min-version: 2.0-alpha27
 
-### 变更
-- 测试强制更新：低于本版本的 App 启动后必须更新（功能与 alpha26 相同）
+### Changes
+- Test forced update: Apps older than this version must update after launch (functionality is the same as alpha26)
 
 ## [2.0-alpha.26] - 2026-11-19
 
-### 变更
-- 启动页改用系统原生圆形遮罩，图标换成高清版并缩小主体；退场改为原生圆形收拢动画
-- 应用内更新下载改为前台服务：通知栏常驻、实时显示百分比 / 大小 / 速度 / 镜像，可在通知里取消；完成或失败另发通知
-- 强制更新：下载失败或取消后更新框不会消失，可直接重试；首次下载前申请通知权限（Android 13+）
+### Changes
+- The splash page uses the system's native circular mask, with a high-definition icon and a smaller main body; the exit changes to the native circular shrink animation
+- In-app update download is now a foreground service: persistent in the status bar, showing percentage / size / speed / mirror in real time, cancellable from the notification; a separate notification is sent on completion or failure
+- Forced update: after a download fails or is cancelled the update dialog no longer disappears and you can retry directly; notification permission is requested before the first download (Android 13+)
 
 ## [2.0-alpha.25] - 2026-11-19
 
-### 新增
-- 启动动画：冷启动显示应用图标，主界面首帧就绪后图标放大淡出，不再出现约 0.5 秒的白屏
-- 启动页背景跟随系统深浅色
+### Added
+- Splash animation: the app icon is shown on cold start, and after the first frame of the main UI is ready the icon enlarges and fades out, no longer showing a white screen of about 0.5 seconds
+- Splash background follows the system light/dark theme
 
 ## [2.0-alpha.24] - 2026-11-19
 
-首个公开版本。
+First public release.
 
-### 功能
-- AI 变声：端侧实时 RVC（ONNX Runtime），标准 / 省电两档，连续断流自动降档
-- 音调变声、虚拟声卡、语音包（.mim3 效果包导入与制作）、文本转语音
-- 通过 Shizuku 以 shell 身份注入麦克风，变声直接进入通话 / 游戏；无 Shizuku 时回退录播
-- 模型仓库：在设置里填写自己有权使用的模型仓库（models.json），支持分片下载与校验
-- 日志系统：实时查看、筛选、导出 zip
-- 关于：检查更新（GitHub Releases，支持下载镜像与测速、强制更新、通知栏下载进度与安装）、赞赏墙
+### Features
+- AI Voice: on-device real-time RVC (ONNX Runtime), standard / power-saving tiers, automatic tier downgrade on consecutive dropouts
+- Pitch voice changing, Virtual Sound Card, voice packs (.mim3 effect pack import and creation), text to speech
+- Injects the microphone as the shell identity via Shizuku, so the changed voice goes directly into calls / games; falls back to record-and-play without Shizuku
+- Model repository: in settings, enter a model repository you have the right to use (models.json), with chunked download and verification
+- Logging system: live view, filtering, zip export
+- About: check for updates (GitHub Releases, with download mirrors and benchmark, forced update, status bar download progress and installation), Sponsor Wall
 
-### 变更
-- 代码包名统一为 com.taocrypt.micmask；配置自动从旧版迁移
-- 录音保存到「音乐/MicMask」，日志与效果包导出到「下载/MicMask」
-- 不再内置任何模型仓库与角色音色
+### Changes
+- Code package name unified as com.taocrypt.micmask; configuration migrates automatically from the old version
+- Recordings are saved to "Music/MicMask", and logs and effect pack exports to "Download/MicMask"
+- No model repository or character voice is built in anymore

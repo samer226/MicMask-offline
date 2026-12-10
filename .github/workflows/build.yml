@@ -1,9 +1,9 @@
 name: Build
 
-# push 到 main      -> 构建 APK，上传为 workflow 产物
-# push 到 feat/module-zygisk -> 同上（进程内供音开发分支，只出产物，不发版）
-# push v* 标签       -> 同上，再发布 GitHub Release（APK + 系统权限模块 zip + update.json，说明取自 CHANGELOG.md）
-# pull_request      -> 只构建
+# push to main      -> build the APK and upload it as a workflow artifact
+# push to feat/module-zygisk -> same as above (in-process audio-feed development branch: produces artifacts only, no release)
+# push a v* tag       -> same as above, then publish a GitHub Release (APK + system-permission module zip + update.json, notes taken from CHANGELOG.md)
+# pull_request      -> build only
 on:
   push:
     branches: [main, feat/module-zygisk]
@@ -29,7 +29,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 版本号以 app/build.gradle.kts 的 versionName 为准；打标签时标签必须是 v<versionName>
+      # The version number follows versionName in app/build.gradle.kts; when tagging, the tag must be v<versionName>
       - name: Version
         id: ver
         shell: bash
@@ -48,17 +48,17 @@ jobs:
           java-version: '17'
       - uses: android-actions/setup-android@v3
         with:
-          # 平台与 build-tools 由 AGP 按 compileSdk 自动下载（许可已由此步接受）
-          # NDK / CMake：原生 NEON fp16 声码器（app/src/main/cpp），版本与 app/build.gradle.kts 的 ndkVersion、AGP 默认 CMake 一致
+          # The platform and build-tools are downloaded by AGP according to compileSdk (the licences are accepted by this step)
+          # NDK / CMake: native NEON fp16 vocoder (app/src/main/cpp); the versions match ndkVersion in app/build.gradle.kts and the AGP default CMake
           packages: 'platform-tools ndk;28.2.13676358 cmake;3.22.1'
       - uses: gradle/actions/setup-gradle@v4
 
-      # 签名：仓库 Secrets
-      #   ANDROID_KEYSTORE_BASE64   PKCS12 签名文件的 base64
-      #   ANDROID_KEYSTORE_PASSWORD 签名文件密码
-      #   ANDROID_KEY_ALIAS         密钥别名
-      #   ANDROID_KEY_PASSWORD      密钥密码（留空则同上）
-      # 没有 Secrets（fork / PR）时用临时调试密钥，这种包不能覆盖安装正式版。标签构建必须用正式密钥。
+      # Signing: repository Secrets
+      #   ANDROID_KEYSTORE_BASE64   base64 of the PKCS12 keystore file
+      #   ANDROID_KEYSTORE_PASSWORD keystore password
+      #   ANDROID_KEY_ALIAS         key alias
+      #   ANDROID_KEY_PASSWORD      key password (if empty, same as above)
+      # Without Secrets (fork / PR) a temporary debug key is used; such a package cannot be installed over the release build. Tag builds must use the release key.
       - name: Android signing
         shell: bash
         env:
@@ -83,7 +83,7 @@ jobs:
           echo "SIGNING_PROPS=$K/signing.properties" >> "$GITHUB_ENV"
 
       - name: Build APK
-        # Beacon 后台密钥（client_key 是公开的只读/上报密钥）；fork 没有 Secrets 时为空，App 内 Beacon 自动关闭
+        # Beacon backend keys (client_key is a public read-only/reporting key); empty when a fork has no Secrets, in which case Beacon is turned off automatically in the app
         env:
           BEACON_URL: ${{ secrets.BEACON_URL }}
           BEACON_APP_ID: ${{ secrets.BEACON_APP_ID }}
@@ -98,16 +98,16 @@ jobs:
           VER=${{ steps.ver.outputs.version }}
           mkdir -p dist
           cp app/build/outputs/apk/release/app-release.apk dist/MicMask-$VER-android-arm64-v8a.apk
-          # 系统权限 + 进程内供音模块（Magisk/KernelSU/APatch）：不含 APK，刷入时复制手机上已装的 MicMask；
-          # Zygisk loader / 后端 / ShadowHook 辅助库用同一个 NDK 编译，缺了直接失败（MM_REQUIRE_ZYGISK=1）
+          # System-permission + in-process audio-feed module (Magisk/KernelSU/APatch): does not contain the APK, and copies the MicMask installed on the phone when flashed;
+          # The Zygisk loader / backend / ShadowHook helper library are built with the same NDK, and the build fails outright if they are missing (MM_REQUIRE_ZYGISK=1)
           ANDROID_NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358" MM_REQUIRE_ZYGISK=1 bash tools/magisk-module/build.sh
           unzip -l build/micmask-privapp-module.zip | grep -E 'zygisk/arm64-v8a.so|lib/arm64-v8a/libmicmask_zyg.so|lib/arm64-v8a/libshadowhook_nothing.so|sepolicy.rule|post-fs-data.sh|diag-export.sh'
           unzip -l build/micmask-privapp-module.zip | grep -q 'diag-export.sh'
           unzip -p build/micmask-privapp-module.zip module.prop | grep -E '^(version|versionCode|updateJson)='
-          # APK 里要有供音写入端的 JNI 符号
+          # The APK must contain the JNI symbols of the audio-feed writer
           unzip -p dist/MicMask-$VER-android-arm64-v8a.apk lib/arm64-v8a/libmicmask_vocoder.so > "$RUNNER_TEMP/voc.so"
           NM=$(ls "$ANDROID_HOME"/ndk/28.2.13676358/toolchains/llvm/prebuilt/*/bin/llvm-nm | head -1)
-          # 不用 grep -q：提前关管道会让 llvm-nm 以 74 退出，pipefail 下整步失败
+          # Do not use grep -q: closing the pipe early makes llvm-nm exit with 74, which fails the whole step under pipefail
           "$NM" -D --defined-only "$RUNNER_TEMP/voc.so" | grep Java_com_taocrypt_micmask_inject_ShmSink_nWrite
           "$NM" -D --defined-only build/magisk-native/libmicmask_loader.so | grep -E 'zygisk_module_entry'
           "$NM" -D --defined-only build/magisk-native/libmicmask_zyg.so | grep -E 'mm_zyg_(bind|install|prepare|metadata)'
@@ -138,7 +138,7 @@ jobs:
         shell: bash
         run: |
           TAG="$GITHUB_REF_NAME"; VER="${TAG#v}"
-          # CHANGELOG.md 里 "## [版本]" 小节
+          # the "## [version]" section in CHANGELOG.md
           awk -v v="$VER" '
             /^## / { if (on) exit; h=$0; gsub(/[\[\]]/, "", h); split(h, a, " "); if (a[2] == v) { on=1; next } }
             on { print }
@@ -149,7 +149,7 @@ jobs:
             if [ -n "$PREV" ]; then git log --pretty='- %s' "$PREV..$TAG" >> notes.md
             else git log --pretty='- %s' "$TAG" >> notes.md; fi
           fi
-          # 强制更新：小节里单独一行「最低支持版本: x」，从可见说明里移出，写进 HTML 注释和 update.json
+          # Forced update: a line on its own in the section, "最低支持版本: x" (minimum supported version), is moved out of the visible notes and written into an HTML comment and update.json
           export LC_ALL=C.UTF-8
           MIN=$(grep -oP '^\s*(<!--\s*)?([-*]\s*)?(最低支持版本|min-version|min_supported_version)\s*[:：]\s*[vV]?\K[0-9][0-9A-Za-z.-]*' notes.md | head -n1 || true)
           grep -vP '^\s*(<!--\s*)?([-*]\s*)?(最低支持版本|min-version|min_supported_version)\s*[:：]' notes.md > notes.tmp || true
@@ -157,7 +157,7 @@ jobs:
           if [ -n "$MIN" ]; then printf '\n<!-- min-version: %s -->\n' "$MIN" >> notes.md; fi
           echo "最低支持版本: ${MIN:-无}"
           cat notes.md
-          # update.json：GitHub API 不通时 App 经镜像读取
+          # update.json: the app reads it through a mirror when the GitHub API is unreachable
           MIN="$MIN" TAG="$TAG" VER="$VER" REPO="$GITHUB_REPOSITORY" python3 - <<'PY'
           import json, os, datetime
           tag, ver, repo = os.environ["TAG"], os.environ["VER"], os.environ["REPO"]
@@ -179,8 +179,8 @@ jobs:
           json.dump(data, open("artifacts/update.json", "w", encoding="utf-8"), ensure_ascii=False, indent=2)
           PY
           cat artifacts/update.json
-      # 版本号含 alpha/beta/rc 的标为 prerelease，releases/latest（官网下载、GitHub「Latest」）只指向正式版。
-      # App 内更新不看这个标记：2.0-alpha30 起按 tag 名区分通道，并读 update-feed 里的 stable.json / beta.json。
+      # Versions containing alpha/beta/rc are marked prerelease, so releases/latest (website download, GitHub "Latest") only points to stable releases.
+      # In-app updates ignore this flag: since 2.0-alpha30 the channel is told apart by tag name, and stable.json / beta.json in update-feed are read.
       - name: Publish
         shell: bash
         env:
@@ -195,9 +195,9 @@ jobs:
           else
             gh release create "$TAG" artifacts/* --title "$TAG" --notes-file notes.md --verify-tag $PRE
           fi
-      # 更新通道清单：滚动发布 update-feed（标为 prerelease，不影响 latest）
-      #   beta.json   每次发版都更新
-      #   stable.json 只在版本号不含 alpha/beta/rc 时更新
+      # Update channel manifests: the rolling release update-feed (marked prerelease, does not affect latest)
+      #   beta.json   updated on every release
+      #   stable.json updated only when the version has no alpha/beta/rc
       - name: Update channel feed
         shell: bash
         env:
@@ -208,10 +208,10 @@ jobs:
           cp artifacts/update.json feed/beta.json
           FILES="feed/beta.json"
           if ! echo "$VER" | grep -qiE 'alpha|beta|rc'; then cp artifacts/update.json feed/stable.json; FILES="$FILES feed/stable.json"; fi
-          # 模块管理器内更新（module.prop 的 updateJson，Magisk 标准格式 {version, versionCode, zipUrl, changelog}）：
-          #   module-beta.json / module-beta.md     每次发版都更新（测试版模块的 updateJson 指向它）
-          #   module-stable.json / module-stable.md 只在正式版更新（正式版模块指向它）
-          # versionCode 取 tools/magisk-module/module.prop；管理器只在它变大时提示更新。changelog 为本版说明 + 「先更新 App 再更新模块」。
+          # Updates inside the module manager (updateJson in module.prop, the standard Magisk format {version, versionCode, zipUrl, changelog}):
+          #   module-beta.json / module-beta.md     updated on every release (the updateJson of the beta module points to it)
+          #   module-stable.json / module-stable.md updated only for stable releases (the stable module points to it)
+          # versionCode is taken from tools/magisk-module/module.prop; the manager only offers an update when it increases. The changelog is the notes of this version + "update the App first, then the module".
           MZIP="MicMask-$VER-privapp-module.zip"
           if [ -f "artifacts/$MZIP" ]; then
             MCODE=$(sed -n 's/^versionCode=//p' tools/magisk-module/module.prop | head -n1)

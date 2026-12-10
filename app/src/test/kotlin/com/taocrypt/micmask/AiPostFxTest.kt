@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** after-211：AI 后期效果的参数合成、跟随、开关与备份 */
+/** after-211: parameter synthesis, following, switches and backup of the AI post effects */
 class AiPostFxTest {
     private fun fxOf(vararg kv: Pair<Int, Float>) = FxChain.neutral().also { a -> kv.forEach { (k, v) -> a[k] = v } }
     private val normal = fxOf(FxChain.P_LOW to 4f, FxChain.P_REVERB to 0.3f, FxChain.P_OUT to 2f, FxChain.P_GATE to -50f)
@@ -25,7 +25,7 @@ class AiPostFxTest {
         val out = AiPostFx.compose(AiPostFx.NORMAL, 5f, normal, card)
         for (i in 0 until FxChain.N) if (i != FxChain.P_OUT) assertEquals("idx $i", normal[i], out[i], 0f)
         assertEquals(7f, out[FxChain.P_OUT], 1e-6f)
-        // 不改动传入数组
+        // the passed-in array is not modified
         assertEquals(2f, normal[FxChain.P_OUT], 0f)
     }
 
@@ -56,7 +56,7 @@ class AiPostFxTest {
         assertEquals(-50f, AiPostFx.gateDb(AiPostFx.NORMAL, normal, card)!!, 0f)
         assertNull(AiPostFx.gateDb(AiPostFx.CARD, normal, card))
         assertNull(AiPostFx.gateDb(AiPostFx.NONE, normal, card))
-        // FxChain：-79 及以下算关
+        // FxChain: -79 and below counts as off
         assertNull(AiPostFx.gateDb(AiPostFx.NORMAL, fxOf(FxChain.P_GATE to -79.5f), card))
     }
 

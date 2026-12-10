@@ -11,12 +11,12 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
 /**
- * 端侧推理引擎：持有三件套 ONNX 会话，跑完整 RVC 管线。
+ * On-device inference engine: holds the three ONNX sessions and runs the full RVC pipeline.
  *
- * 只有一次性的会话加载 + 一次 convert，天然是「离线批处理」语义；
- * 实时变声（AAudio 低延迟）会走另一条 native 通路，这里不做。
+ * Only a one-time session load + a single convert, so it naturally has "offline batch" semantics;
+ * real-time voice changing (AAudio low latency) takes a different native path, not handled here.
  *
- * [modelDirs] 按优先级排列，逐个目录找同名文件（外部私有目录 / 内部私有目录）。
+ * [modelDirs] are in priority order; each directory is searched for a file of the same name (external private dir / internal private dir).
  */
 class VcEngine(private val modelDirs: List<File>) {
 
@@ -29,7 +29,7 @@ class VcEngine(private val modelDirs: List<File>) {
 
     val loaded: Boolean get() = pipeline != null
 
-    /** 分阶段耗时（毫秒） */
+    /** Time per stage (milliseconds) */
     fun timings(): Map<String, Long> = pipeline?.timings ?: emptyMap()
 
     private fun need(name: String): File =
@@ -47,10 +47,10 @@ class VcEngine(private val modelDirs: List<File>) {
         onLog: (String) -> Unit = {},
     ) {
         if (loaded) return
-        // ⚠️ 实测坑（2026-09-30）：只要「显式」调用 setIntraOpNumThreads（哪怕设成 1），
-        // ORT 就会切到另一套线程池/内核路径，同一张 INT8 图的输出会发生系统性变化
-        // （hubert_dyn8 相对基准 cos 1.0000 -> 0.9941）。不设置则与基准逐位相同。
-        // 因此默认 threads = 0 = 跟随 ORT 默认；只有需要限核时才显式传值。
+        // ⚠️ Pitfall found in testing (2026-09-30): as soon as setIntraOpNumThreads is called "explicitly" (even set to 1),
+        // ORT switches to a different thread pool / kernel path, and the output of the same INT8 graph changes systematically
+        // (hubert_dyn8 vs. baseline cos 1.0000 -> 0.9941). Left unset, it is bit-identical to the baseline.
+        // So the default threads = 0 = follow the ORT default; pass a value explicitly only when cores need limiting.
         val epName = ep.trim().lowercase()
 
         fun newOpts(profile: Boolean): OrtSession.SessionOptions =
@@ -58,17 +58,17 @@ class VcEngine(private val modelDirs: List<File>) {
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
                 if (threads > 0) setIntraOpNumThreads(threads)
                 setInterOpNumThreads(1)
-                // 可选执行提供器：XNNPACK 对 ARM 的量化卷积优化好；NNAPI 可把算子丢给 NPU/GPU
+                // Optional execution providers: XNNPACK optimizes ARM quantized convolution well; NNAPI can hand operators to the NPU/GPU
                 when (epName) {
                     "xnnpack" -> try {
                         addXnnpack(HashMap())
                     } catch (t: Throwable) {
-                        L.e("addXnnpack 失败，退回 CPU", t)
+                        L.e("addXnnpack failed, falling back to CPU", t)
                     }
                     "nnapi" -> try {
                         addNnapi()
                     } catch (t: Throwable) {
-                        L.e("addNnapi 失败，退回 CPU", t)
+                        L.e("addNnapi failed, falling back to CPU", t)
                     }
                 }
                 if (profile) profileDir?.let {
@@ -76,13 +76,13 @@ class VcEngine(private val modelDirs: List<File>) {
                     try {
                         enableProfiling(it.absolutePath)
                     } catch (t: Throwable) {
-                        L.e("enableProfiling 失败", t)
+                        L.e("enableProfiling failed", t)
                     }
                 }
             }
 
         val opts = newOpts(profile = false)
-        // net_g 的 profiling 单独开一个 session（否则三个 session 会争抢同一份 profile 文件）
+        // Profiling for net_g gets its own session (otherwise the three sessions would fight over the same profile file)
         val netGOpts = if (profileDir != null) newOpts(profile = true) else opts
         L.i("session options: intraOp=${if (threads > 0) threads.toString() else "default(auto)"} interOp=1 ep=$epName profile=${profileDir != null}")
 
@@ -112,12 +112,12 @@ class VcEngine(private val modelDirs: List<File>) {
                 try {
                     index = FaissIvfIndex.load(idxFile)
                 } catch (t: Throwable) {
-                    L.e("index 加载失败，退化为不使用检索", t)
+                    L.e("index load failed, degrading to no retrieval", t)
                     onLog(tr("索引加载失败，已跳过"))
                     index = null
                 }
             } else {
-                L.i("index 缺失，跳过检索")
+                L.i("index missing, skipping retrieval")
             }
         }
 
@@ -127,16 +127,16 @@ class VcEngine(private val modelDirs: List<File>) {
     }
 
     /**
-     * 设置 net_g 分块并行度（1 = 串行）。仅调试通路使用，用于对比并行收益。
+     * Sets the net_g chunk parallelism (1 = serial). Used only on the debug path, to compare the gain from parallelism.
      */
     fun setBlockParallelism(n: Int) {
         pipeline?.blockParallelism = n
-        L.i("net_g 块并行度 -> $n")
+        L.i("net_g chunk parallelism -> $n")
     }
 
     /**
-     * 释放 net_g 会话以强制 ORT 把 profiling 结果 flush 到磁盘。
-     * 只在调试通路里调用（之后引擎不可用）。
+     * Releases the net_g session to force ORT to flush profiling results to disk.
+     * Called only on the debug path (the engine is unusable afterwards).
      */
     fun flushProfileAndUnload() {
         try { netG?.close() } catch (_: Exception) {}
@@ -144,7 +144,7 @@ class VcEngine(private val modelDirs: List<File>) {
         pipeline = null
     }
 
-    /** 阶段进度转发；回调里抛异常可在阶段之间中止（取消） */
+    /** Stage progress forwarding; throwing from the callback aborts (cancels) between stages */
     @Volatile private var prog: (String, Float) -> Unit = { _, _ -> }
 
     fun convert(audio16k: FloatArray, cfg: RvcConfig, onProgress: (String, Float) -> Unit): FloatArray {
@@ -159,13 +159,13 @@ class VcEngine(private val modelDirs: List<File>) {
         return out
     }
 
-    // ---------------------------------------------------------------- 验证用
+    // ---------------------------------------------------------------- for verification
 
     /**
-     * 装载基准导出的 `blocks_rnd.f32`（[blocks,192,T0]，小端 f32）作为固定噪声。
+     * Loads the `blocks_rnd.f32` exported by the baseline ([blocks,192,T0], little-endian f32) as fixed noise.
      *
-     * 这是逐级对齐验证的关键：NSF 的随机激励不同会让波形完全去相关（cos≈0.4），
-     * 但频谱/音高仍然一致。复用基准噪声后就能做「同输入 + 同噪声」的严格比对。
+     * This is key to stage-by-stage alignment checks: a different NSF random excitation makes the waveform completely decorrelated (cos≈0.4),
+     * while the spectrum/pitch stay consistent. With the baseline noise reused, a strict comparison with "same input + same noise" is possible.
      */
     fun installRndFromReference(file: File): Int {
         val p = pipeline ?: throw IllegalStateException(tr("模型还没加载"))
@@ -173,14 +173,14 @@ class VcEngine(private val modelDirs: List<File>) {
         val all = Wav.readF32(file, n)
         val per = 192 * p.blockFrames
         val blocks = if (per > 0) n / per else 0
-        L.i("装载基准噪声 ${file.name}: $n 值 -> $blocks 块 x $per")
+        L.i("loaded baseline noise ${file.name}: $n values -> $blocks blocks x $per")
         p.rndProvider = { blk ->
             if (blk in 0 until blocks) all.copyOfRange(blk * per, (blk + 1) * per) else null
         }
         return blocks
     }
 
-    /** 抓取管线每一级中间产物并落盘（与 tools/android_ref/ 的基准逐级比对） */
+    /** Capture the intermediate products of every pipeline stage and write them to disk (stage-by-stage comparison against the baseline in tools/android_ref/) */
     fun convertWithDebugDump(audio16k: FloatArray, cfg: RvcConfig, outDir: File): FloatArray {
         val p = pipeline ?: throw IllegalStateException(tr("模型还没加载"))
         outDir.mkdirs()
@@ -200,7 +200,7 @@ class VcEngine(private val modelDirs: List<File>) {
                 else -> names += "$k=${v}"
             }
         }
-        L.i("debug 转储：" + names.joinToString(", "))
+        L.i("debug dump: " + names.joinToString(", "))
         Wav.writeF32(File(outDir, "out_40000_dump.f32"), out)
         return out
     }

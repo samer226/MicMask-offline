@@ -7,36 +7,37 @@ import kotlin.math.exp
 import kotlin.math.ln
 import kotlin.math.pow
 import kotlin.math.roundToInt
+import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 流式共振峰移相器（真包络 warp，实验）：只挪共振峰，不动音高与时长。
+ * Streaming formant shifter (true-envelope warp, experimental): moves only the formants, leaving pitch and duration alone.
  *
- * 思路（参考 RVC 增强功能包「共振峰独立调节」的算法说明与参数，Kotlin 独立实现）：
- *  - STFT：Hann 窗，帧移 hop、窗长 nFft，分析和合成各乘一次窗；重叠相加的分母按窗平方逐相位精确折叠累加，
- *    对任意 (nFft, hop) 都是完备重建，不靠 COLA 常数（常数分母在比值非整数时会留下 1/hop 的周期起伏 =「电音」）。
- *  - 真包络：log|X| 做倒谱低通（保留倒谱 0..lifter 阶）；迭代 [iters] 轮，每轮先把谱谷抬到上一轮包络
- *    （max(log|X|, env)）再低通，曲线逐轮爬到谐波峰的包络线上。单次倒谱会落在谐波谷上、随音高抖动。
- *  - 搬动：env'(f) = env(f/α)，α = 2^(半音/12)；每个 bin 乘 exp(env' − env)，相位与激励（谐波结构）原样保留 → 基频不变。
- *    再减去 (env' − env) 的平均值，让整体响度不变（声源倾斜被一起搬走会造成十几 dB 的整体增益变化）；
- *    若这一帧能量仍然变大（能量集中的频段被抬高），整帧压回原能量（只压不抬），避免削波。
- *  - 往下搬（α<1）时 f/α 会越过 Nyquist：只在会越界的那段（0.7·α·Nyquist ~ α·Nyquist）用升余弦把偏移收到 0，
- *    以上原样不动，高频（齿音、清辅音）不会被冻成一条平线。往上搬不越界，与纯 f/α 一致。
- *  - 帧间包络平滑 [smooth]（一阶递归），压单帧估计抖动。
+ * Approach (follows the algorithm description and parameters of the RVC enhancement pack's "independent formant control"; independent Kotlin implementation):
+ *  - STFT: Hann window, frame shift hop, window length nFft, the window applied once each for analysis and synthesis; the overlap-add denominator is accumulated exactly per phase as the squared window,
+ *    so reconstruction is perfect for any (nFft, hop) and does not rely on a COLA constant (a constant denominator leaves a 1/hop periodic ripple = "electric voice" when the ratio is not an integer).
+ *  - True envelope: cepstral low-pass of log|X| (keep cepstral orders 0..lifter); iterate [iters] rounds, each round first raising the spectral valleys to the previous round's envelope
+ *    (max(log|X|, env)) and then low-passing, so the curve climbs round by round onto the envelope of the harmonic peaks. A single cepstrum lands in the harmonic valleys and jitters with pitch.
+ *  - Shift: env'(f) = env(f/α), α = 2^(semitones/12); each bin is multiplied by exp(env' − env), and the phase and excitation (harmonic structure) are kept as is → the fundamental is unchanged.
+ *    Then the mean of (env' − env) is subtracted so the overall loudness stays the same (shifting the source tilt along with it would cause an overall gain change of over ten dB);
+ *    if the frame energy still grows (an energy-concentrated band got raised), the whole frame is pressed back to the original energy (only pressed down, never raised) to avoid clipping.
+ *  - When shifting down (α<1), f/α crosses the Nyquist: only in the segment that would go out of range (0.7·α·Nyquist ~ α·Nyquist) a raised cosine brings the offset to 0,
+ *    and above that it is left untouched, so the highs (sibilants, unvoiced consonants) are not frozen into a flat line. Shifting up never goes out of range and matches the plain f/α.
+ *  - Inter-frame envelope smoothing [smooth] (first-order recursion) suppresses single-frame estimation jitter.
  *
- * 48 kHz 默认参数：hop = 480（10 ms，等于 RVC 的 UPP，LiveRvc 的块长都是它的整数倍 → 不多一个帧移的缓冲延迟），
- * nFft = 1920（4×hop，40 ms 窗，与参考包 1600/400 @40k 同为 40 ms、重叠比 4），lifter = 48（倒谱 1 ms，
- * 与参考包 40 @40k 同一个倒谱时间），迭代 20 轮，平滑 0.6。算法延迟 = nFft − hop = 1440 样本 = 30 ms。
- * 1920 不是 2 的幂，用 [MixedFft]（基数 4/2/3/5）。若取 2048/512：可用纯 radix-2，但帧移 10.67 ms 与块长
- * （480 的倍数）不对齐，要多垫一个帧移才能保证每块都有足够输出，延迟变成 2048 = 42.7 ms，且帧率不变时每帧更贵；
- * 取 2048/480 则重叠比 4.27 非整数（靠精确分母仍可完备重建），延迟 32.7 ms、FFT 每次约贵 7%，收益不明显。
+ * 48 kHz default parameters: hop = 480 (10 ms, equal to RVC's UPP; LiveRvc block lengths are all integer multiples of it → no extra frame-shift buffering delay),
+ * nFft = 1920 (4×hop, 40 ms window, the same 40 ms and overlap ratio 4 as the reference pack's 1600/400 @40k), lifter = 48 (cepstrum 1 ms,
+ * the same cepstral time as the reference pack's 40 @40k), 20 iterations, smoothing 0.6. Algorithmic delay = nFft − hop = 1440 samples = 30 ms.
+ * 1920 is not a power of 2, so [MixedFft] (radix 4/2/3/5) is used. With 2048/512: pure radix-2 would work, but the 10.67 ms frame shift does not align with the block length
+ * (multiples of 480), so one more frame shift of padding is needed to guarantee enough output per block, the delay becomes 2048 = 42.7 ms, and each frame costs more at the same frame rate;
+ * with 2048/480 the overlap ratio 4.27 is not an integer (exact denominators still reconstruct perfectly), the delay is 32.7 ms and each FFT costs about 7% more, for no clear benefit.
  *
- * 状态机：
- *  - 旁路（初始 / [reset] 后）：半音 ≈ 0 时输出逐样本等于输入，不做任何变换（只把输入记进一个环形历史，为切入做准备）。
- *  - 切入：半音离开 0 时，用历史补算重叠的前几帧，输出在一个帧移内从直通交叉淡化到「延迟 30 ms 的处理信号」。
- *  - 运行中半音回到 0：先按纯延迟直通（不做 FFT），等到这一块和待输出的延迟段都安静（< −60 dBFS）时直接切回旁路；
- *    一直不安静的话 1 s 后交叉淡化切回。
- * 不是线程安全的：在同一个线程里调 [process] / [reset]；[setSemitones] 可在任意线程调（下一块生效）。
+ * State machine:
+ *  - Bypass (initial / after [reset]): with semitones ≈ 0 the output equals the input sample for sample, no transform is done (the input is only recorded into a ring history, in preparation for switching in).
+ *  - Switch in: when semitones leave 0, the history is used to recompute the first overlapping frames, and within one frame shift the output cross-fades from passthrough to the "processed signal delayed by 30 ms".
+ *  - Semitones return to 0 while running: first pass through as a pure delay (no FFT); once this block and the pending delayed segment are both quiet (< −60 dBFS), switch straight back to bypass;
+ *    if it never gets quiet, cross-fade back after 1 s.
+ * Not thread-safe: call [process] / [reset] from the same thread; [setSemitones] may be called from any thread (takes effect on the next block).
  */
 class FormantEnvShifter(
     val sampleRate: Int = 48000,
@@ -52,17 +53,20 @@ class FormantEnvShifter(
     }
 
     companion object {
-        /** |半音| 小于它视为 0（旁路） */
+        /** |semitones| below this counts as 0 (bypass) */
         const val BYPASS_EPS = 0.05f
         const val MAX_SEMIS = 12f
-        /** 单 bin 增益上限 ±24 dB（防止包络估计异常时炸音） */
+        const val MAX_DB = 18f
+        /** Default formant anchors (Hz): F1, F2, F3, F4+ */
+        val DEF_HZ = floatArrayOf(500f, 1500f, 2600f, 3800f)
+        /** Per-bin gain limit ±24 dB (prevents blow-ups when the envelope estimate is abnormal) */
         private const val GAIN_LIM = 24.0 / 20.0 * 2.302585092994046
         private const val QUIET = 1e-3f
     }
 
     private val m = nFft / 2
     private val nb = m + 1
-    /** 运行中的固定延迟（样本）；块长是 hop 的整数倍时就是它 */
+    /** Fixed delay while running (samples); equals this when the block length is an integer multiple of hop */
     val latencySamples: Int get() = nFft - hop + extraDelay
     val latencyMs: Float get() = latencySamples * 1000f / sampleRate
 
@@ -73,19 +77,19 @@ class FormantEnvShifter(
         while (i < nFft) { for (k in 0 until minOf(hop, nFft - i)) d[k] += win2[i + k]; i += hop }
         for (k in d.indices) if (d[k] < 1e-8) d[k] = 1e-8
     }
-    /** 切入时要补算的历史帧数：与「尚未提交的输出段」重叠的过去帧 */
+    /** Number of history frames to recompute on switch-in: past frames overlapping the "not yet committed output segment" */
     private val primeFrames = (nFft - hop + hop - 1) / hop
 
     private val rfft = RealFft(nFft)
     private val dct = Dct1(m)
 
-    // 输入环形历史（旁路时也写，切入时补算用）
+    // Input ring history (also written during bypass, used for recomputation on switch-in)
     private val ringSize = Integer.highestOneBit(nFft + primeFrames * hop + hop) shl 1
     private val ring = FloatArray(ringSize)
     private val mask = ringSize - 1
     private var total = 0L
 
-    // 运行状态
+    // Running state
     private enum class Mode { BYPASS, ACTIVE }
     private var mode = Mode.BYPASS
     private var nextEnd = 0L
@@ -96,7 +100,7 @@ class FormantEnvShifter(
     private var extraDelay = 0
     private var identityHeld = 0L
 
-    // 每帧工作区（不在帧里分配）
+    // Per-frame workspace (not allocated inside a frame)
     private val fr = DoubleArray(nFft)
     private val sRe = DoubleArray(nb)
     private val sIm = DoubleArray(nb)
@@ -109,46 +113,92 @@ class FormantEnvShifter(
     private val nenv = DoubleArray(nb)
     private val wI0 = IntArray(nb)
     private val wFr = DoubleArray(nb)
-    private var warpAlpha = Double.NaN
+    private val gainLn = DoubleArray(nb)
+    private val envS = DoubleArray(nb)
+    private var rng = 0x9E3779B97F4A7C15uL.toLong()
     private val xf = FloatArray(hop) { (0.5 - 0.5 * cos(PI * (it + 0.5) / hop)).toFloat() }
 
-    @Volatile private var target = 0f
-    /** 运行中实际使用的半音（块开始时取 [target]） */
+    /**
+     * Shaping settings, swapped atomically between blocks.
+     * [st]/[db]: per-formant-anchor shift (semitones) and level (dB) at the anchor frequencies [hz] (ascending);
+     * [sharp]: formant definition (1 = unchanged); [whisper]: 0..1 share of envelope-shaped noise replacing the voicing;
+     * [mcadams]: McAdams coefficient α (1 = off), a non-linear frequency warp of the envelope (voice anonymization);
+     * [morph]: 0..1, replaces the speaker's long-term average envelope with a generic one.
+     */
+    private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
+                      val mcadams: Float = 1f, val morph: Float = 0f) {
+        val uniform = st.all { it == st[0] }
+        val noGain = db.all { abs(it) < 0.05f }
+        val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
+            abs(mcadams - 1f) < 0.005f && morph < 0.005f
+        fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams
+    }
+    @Volatile private var cfg = uniformCfg(0f)
+    /** Settings of the block being processed (frames use the same ones the warp was prepared for) */
+    private var cur = cfg
+    private var warpCfg: Cfg? = null
+    /** Semitones actually used while running (taken from the setting at block start; for segmented shaping, the value of the F1 anchor) */
     var semitones = 0f; private set
-    /** 是否不在旁路（输出带 [latencySamples] 的延迟） */
+    /** Whether not in bypass (output carries a delay of [latencySamples]) */
     val active: Boolean get() = mode == Mode.ACTIVE
-    /** 累计算过的帧数（含纯延迟帧） / 输出欠账次数（块长不是 hop 整数倍时可能发生，延迟随之增加） */
+    /** Total frames computed (including pure-delay frames) / number of output shortfalls (can happen when the block length is not an integer multiple of hop; the delay grows accordingly) */
     var frames = 0L; private set
     var underflows = 0L; private set
 
-    fun setSemitones(st: Float) { target = if (st.isNaN()) 0f else st.coerceIn(-MAX_SEMIS, MAX_SEMIS) }
+    private fun uniformCfg(st: Float) = Cfg(FloatArray(4) { st }, FloatArray(4), DEF_HZ.copyOf(), 1f, 0f)
+    private fun clean(v: Float, lo: Float, hi: Float, def: Float) = if (v.isNaN()) def else v.coerceIn(lo, hi)
 
-    /** 回到旁路、清空所有状态（停止 / 重新开始变声时调用） */
+    fun setSemitones(st: Float) {
+        val v = clean(st, -MAX_SEMIS, MAX_SEMIS, 0f)
+        val c = cfg
+        if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f)) cfg = uniformCfg(v)
+    }
+
+    /**
+     * Per-formant shaping (basic voice changer). [st]: 4 anchor shifts in semitones; [db]: 4 anchor levels in dB;
+     * [hz]: 4 anchor frequencies (sorted and spaced here); [sharp]: 0..2 formant definition; [whisper]: 0..1;
+     * [mcadams]: 0.5..1.5 (1 = off); [morph]: 0..1 generic-speaker morph.
+     * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
+     */
+    fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
+                 mcadams: Float = 1f, morph: Float = 0f) {
+        val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
+        val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
+        val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
+        for (i in 1 until 4) if (h[i] < h[i - 1] * 1.1f) h[i] = h[i - 1] * 1.1f   // keep anchors distinct (interpolation divides by their log ratio)
+        val c = cfg
+        val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f))
+        if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph)) cfg = n
+    }
+
+    /** Return to bypass and clear all state (called on stop / when voice changing restarts) */
     fun reset() {
         mode = Mode.BYPASS; total = 0L; nextEnd = 0L
         ring.fill(0f); acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L
-        envPrevOk = false; semitones = 0f
+        envPrevOk = false; semitones = 0f; ltaN = 0
     }
 
-    /** 原地处理 buf[off, off+len)；输出与输入等长 */
+    /** Process buf[off, off+len) in place; output has the same length as the input */
     fun process(buf: FloatArray, off: Int = 0, len: Int = buf.size - off) {
         if (len <= 0) return
-        val st = target
-        val identity = abs(st) < BYPASS_EPS
+        val c = cfg
+        cur = c
+        val identity = c.identity
+        val st = c.st[0]
         if (mode == Mode.BYPASS) {
             if (identity) { record(buf, off, len); return }
-            semitones = st; prepareWarp(st)
+            semitones = st; prepareWarp(c)
             activate()
             val y = runActive(buf, off, len, false)
-            // 一个帧移内从直通淡到处理信号
+            // fade from passthrough to the processed signal within one frame shift
             val n = minOf(hop, len)
             for (i in 0 until len) buf[off + i] = if (i < n) fin(buf[off + i]) * (1f - xf[i * hop / n]) + y[i] * xf[i * hop / n] else y[i]
             return
         }
         // ACTIVE
         semitones = if (identity) 0f else st
-        if (!identity) { identityHeld = 0L; prepareWarp(st); val y = runActive(buf, off, len, false); System.arraycopy(y, 0, buf, off, len); return }
-        // 半音回到 0：找安静点切回旁路
+        if (!identity) { identityHeld = 0L; prepareWarp(c); val y = runActive(buf, off, len, false); System.arraycopy(y, 0, buf, off, len); return }
+        // semitones back to 0: find a quiet point to switch back to bypass
         if (quiet(buf, off, len)) { record(buf, off, len); toBypass(); return }
         val y = runActive(buf, off, len, true)
         identityHeld += len
@@ -159,7 +209,7 @@ class FormantEnvShifter(
         } else System.arraycopy(y, 0, buf, off, len)
     }
 
-    // ---------------------------------------------------------------- 内部
+    // ---------------------------------------------------------------- internals
 
     private fun fin(v: Float) = if (v.isNaN() || v.isInfinite()) 0f else v
 
@@ -173,7 +223,7 @@ class FormantEnvShifter(
         mode = Mode.BYPASS; acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L; envPrevOk = false
     }
 
-    /** 切入：用历史补算与未提交输出段重叠的过去帧（它们自己的提交丢弃——那段已经直通播过了） */
+    /** Switch-in: recompute from the history the past frames overlapping the uncommitted output segment (their own commits are discarded, since that part was already played as passthrough) */
     private fun activate() {
         mode = Mode.ACTIVE; acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L; envPrevOk = false
         for (j in primeFrames - 1 downTo 0) {
@@ -184,7 +234,7 @@ class FormantEnvShifter(
         nextEnd = total + hop
     }
 
-    /** 只在旁路 → 处理切换后的那一块里，输出段要比现在早 latency 开始 */
+    /** Only in the block right after the bypass → processing switch, the output segment starts latency earlier than now */
     private var yBuf = FloatArray(0)
 
     private fun runActive(buf: FloatArray, off: Int, len: Int, identity: Boolean): FloatArray {
@@ -202,7 +252,7 @@ class FormantEnvShifter(
         }
         if (yBuf.size < len) yBuf = FloatArray(len)
         if (qLen < len) {
-            // 欠账：块长不是帧移整数倍。前面补零，延迟永久增加这么多（之后不再欠）
+            // shortfall: block length is not an integer multiple of the frame shift. Pad zeros in front; the delay permanently grows by this much (no more shortfall afterwards)
             val miss = len - qLen
             underflows++; extraDelay += miss
             for (k in 0 until miss) yBuf[k] = 0f
@@ -217,7 +267,7 @@ class FormantEnvShifter(
         qLen -= n
     }
 
-    /** 提交 acc 最前面的一个帧移并左移；sink 为 null 时丢弃（补算历史帧） */
+    /** Commit the first frame shift of acc and shift left; discarded when sink is null (recomputing history frames) */
     private fun shiftAcc(sink: FormantEnvShifter?) {
         if (sink != null) {
             if (qLen + hop > outQ.size) growQ(qLen + hop)
@@ -243,7 +293,7 @@ class FormantEnvShifter(
 
     private fun quiet(buf: FloatArray, off: Int, len: Int): Boolean {
         for (i in 0 until len) if (abs(buf[off + i]) > QUIET) return false
-        // 待输出的延迟段（输入历史里最近 latency 个样本）与 OLA 累积也要安静
+        // the pending delayed segment (the latest latency samples of the input history) and the OLA accumulation must also be quiet
         val d = minOf(latencySamples.toLong(), total).toInt()
         var p = ((total - d) and mask.toLong()).toInt()
         for (k in 0 until d) { if (abs(ring[p]) > QUIET) return false; p = (p + 1) and mask }
@@ -251,37 +301,63 @@ class FormantEnvShifter(
         return true
     }
 
-    /** 半音 → 每个 bin 的包络取样位置（α 变了才重算） */
-    private fun prepareWarp(st: Float) {
-        val alpha = 2.0.pow(st / 12.0)
-        if (alpha == warpAlpha) return
-        warpAlpha = alpha
-        val lnA = ln(alpha)
+    /**
+     * Settings → per-bin envelope sampling position (recomputed only when the warp changes).
+     * Uniform shift (setSemitones) takes exactly the original single-α path, so AI mode output is bit-identical.
+     * Per-formant shifts: log-shift interpolated in log-frequency between anchors with a raised cosine,
+     * position kept monotonic inside the anchor range so the envelope never folds.
+     */
+    private fun prepareWarp(c: Cfg) {
+        if (warpCfg?.sameWarp(c) == true) return
+        warpCfg = c
+        val lnS = DoubleArray(4) { ln(2.0.pow(c.st[it] / 12.0)) }
+        val alpha = 2.0.pow(c.st[3] / 12.0)     // top anchor governs the Nyquist taper
+        val binHz = sampleRate.toDouble() / nFft
+        val gLn = DoubleArray(4) { c.db[it] / 20.0 * 2.302585092994046 }
+        var prev = 0.0
         for (k in 0 until nb) {
-            // 以 bin 为单位：fmax = α·Nyquist = α·m
-            var shift = lnA
+            // in bins: fmax = α·Nyquist = α·m
+            val f = k * binHz
+            var shift = if (c.uniform) lnS[0] else anchorInterp(c.hz, lnS, f)
             if (alpha < 1.0) {
                 val fmax = alpha * m; val lo = 0.7 * fmax
                 if (k >= fmax) shift = 0.0
-                else if (k > lo) shift = lnA * (0.5 + 0.5 * cos(PI * (k - lo) / (fmax - lo)))
+                else if (k > lo) shift = shift * (0.5 + 0.5 * cos(PI * (k - lo) / (fmax - lo)))
             }
-            val pos = (k / exp(shift)).coerceIn(0.0, m.toDouble())
+            var pos = (k / exp(shift)).coerceIn(0.0, m.toDouble())
+            // McAdams over 0..8 kHz (its usual 16 kHz definition, so α means the same as in the literature):
+            // f_out = 8k·(f_src/8k)^α, i.e. the envelope is read at kRef·(pos/kRef)^(1/α); continuous and monotonic, 8 kHz up untouched
+            if (c.mcadams != 1f && pos < mcRef) pos = mcRef * (pos / mcRef).pow(1.0 / c.mcadams)
+            if (!c.uniform && f <= c.hz[3]) { if (pos < prev) pos = prev; prev = pos }
             val i0 = minOf(pos.toInt(), m - 1)
             wI0[k] = i0; wFr[k] = pos - i0
+            gainLn[k] = if (c.noGain) 0.0 else anchorInterp(c.hz, gLn, f)
         }
     }
 
-    /** 倒谱低通：保留 0..lifter 阶（src → dst，可同一数组） */
-    private fun lowpass(src: DoubleArray, dst: DoubleArray) {
+    /** Value at frequency [f]: anchor values [v] at [hz], flat outside, raised-cosine in log-frequency between */
+    private fun anchorInterp(hz: FloatArray, v: DoubleArray, f: Double): Double {
+        if (f <= hz[0]) return v[0]
+        if (f >= hz[3]) return v[3]
+        var i = 0
+        while (f >= hz[i + 1]) i++
+        val t = ln(f / hz[i]) / ln(hz[i + 1].toDouble() / hz[i])
+        val w = 0.5 - 0.5 * cos(PI * t)
+        return v[i] + (v[i + 1] - v[i]) * w
+    }
+
+    /** Cepstral low-pass: keep orders 0..lifter (src → dst, may be the same array) */
+    private fun lowpass(src: DoubleArray, dst: DoubleArray, lift: Int = lifter) {
         dct.transform(src, cep)
-        java.util.Arrays.fill(cep, lifter + 1, nb, 0.0)
+        java.util.Arrays.fill(cep, lift + 1, nb, 0.0)
         dct.transform(cep, dst)
         val g = 2.0 / m
         for (k in 0 until nb) dst[k] *= g
     }
 
-    /** 以输入位置 end 结尾的一帧，累加进 acc（acc[0] 对齐 end − nFft） */
+    /** One frame ending at input position end, accumulated into acc (acc[0] aligned to end − nFft) */
     private fun computeFrame(end: Long, identity: Boolean) {
+        val c = cur
         frames++
         var p = ((end - nFft) and mask.toLong()).toInt()
         if (identity) {
@@ -290,9 +366,11 @@ class FormantEnvShifter(
             return
         }
         for (i in 0 until nFft) { fr[i] = ring[p] * win[i]; p = (p + 1) and mask }
+        var ms = 0.0
+        if (c.morph >= 0.005f) { for (i in 0 until nFft) ms += fr[i] * fr[i]; ms /= winPow }
         rfft.forward(fr, sRe, sIm)
         for (k in 0 until nb) lm[k] = ln(sqrt(sRe[k] * sRe[k] + sIm[k] * sIm[k]) + 1e-8)
-        // 真包络
+        // true envelope
         lowpass(lm, env)
         repeat(iters) {
             for (k in 0 until nb) tmp[k] = if (lm[k] > env[k]) lm[k] else env[k]
@@ -302,10 +380,21 @@ class FormantEnvShifter(
             if (envPrevOk) for (k in 0 until nb) env[k] = smooth * envPrev[k] + (1.0 - smooth) * env[k]
             System.arraycopy(env, 0, envPrev, 0, nb); envPrevOk = true
         }
+        // Formant definition: scale the envelope's deviation from a smoother envelope (β > 1 sharper peaks, < 1 broader)
+        val src = if (abs(c.sharp - 1f) < 0.01f) env else {
+            lowpass(env, envS, maxOf(2, lifter / 4))
+            val b = c.sharp.toDouble()
+            for (k in 0 until nb) envS[k] += b * (env[k] - envS[k])
+            envS
+        }
+        val mw = if (c.morph >= 0.005f) morphWeight(c.morph, ms) else 0.0
         var mean = 0.0
         for (k in 0 until nb) {
             val i0 = wI0[k]; val f = wFr[k]
-            val v = env[i0] + (env[i0 + 1] - env[i0]) * f
+            var v = src[i0] + (src[i0 + 1] - src[i0]) * f
+            if (!c.noGain) v += gainLn[k]
+            // generic speaker: swap the speaker's average envelope (read at the same warped position) for the generic one
+            if (mw > 0.0) v += mw * genW[k] * (genLn[k] - (lta[i0] + (lta[i0 + 1] - lta[i0]) * f))
             nenv[k] = v; mean += v - env[k]
         }
         mean /= nb
@@ -317,13 +406,66 @@ class FormantEnvShifter(
             ex += p2; ey += p2 * g * g
             tmp[k] = g
         }
-        // 对数均值归零只保证「平均增益」为 0 dB；能量集中的频段被抬高时整体会变响（实测 −6 半音峰值 +3.8 dB → 削波）。
-        // 这一帧能量变大就整体压回原能量（只压不抬），能量变小则保持原样
+        // Zeroing the log mean only guarantees a "mean gain" of 0 dB; when an energy-concentrated band is raised the whole frame gets louder (measured −6 semitones peak +3.8 dB → clipping).
+        // if this frame's energy grows, press it back to the original energy (only down, never up); if the energy shrinks, leave it as is
         val cap = if (ey > ex && ey > 0.0) sqrt(ex / ey) else 1.0
         for (k in 0 until nb) { val g = tmp[k] * cap; sRe[k] *= g; sIm[k] *= g }
-        // 直流与 Nyquist 的虚部必须为 0
+        if (c.whisper >= 0.005f) whisper(c.whisper.toDouble(), mean)
+        // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0
         rfft.inverse(sRe, sIm, fr)
         for (i in 0 until nFft) acc[i] += fr[i] * win[i]
+    }
+
+    // ---------------------------------------------------------------- generic-speaker morph
+    private val winPow = win2.sum()
+    private val lta = DoubleArray(nb)
+    private val envL = DoubleArray(nb)
+    private var ltaN = 0
+    private val binHz0 = sampleRate.toDouble() / nFft
+    /** Generic long-term speech envelope (ln amplitude): −12 dB/oct below 150 Hz, flat to 500 Hz, −7.5 dB/oct above (≈ LTASS) */
+    /** McAdams reference band edge in bins (8 kHz) */
+    private val mcRef = minOf(8000.0 / binHz0, m.toDouble())
+    private val genLn = DoubleArray(nb) { k ->
+        val f = maxOf(k * binHz0, 20.0)
+        val db = when { f < 150.0 -> -12.0 * ln(150.0 / f) / ln(2.0); f <= 500.0 -> 0.0; else -> -7.5 * ln(f / 500.0) / ln(2.0) }
+        maxOf(db, -40.0) / 20.0 * 2.302585092994046
+    }
+    /** Morph only where speaker identity lives: full to 6 kHz, raised-cosine fade to 0 at 9 kHz (no hiss boost above) */
+    private val genW = DoubleArray(nb) { k ->
+        val f = k * binHz0
+        when { f <= 6000.0 -> 1.0; f >= 9000.0 -> 0.0; else -> 0.5 + 0.5 * cos(PI * (f - 6000.0) / 3000.0) }
+    }
+
+    /** Update the speaker's long-term average envelope from voiced-level frames; returns the morph weight for this frame */
+    private fun morphWeight(morph: Float, ms: Double): Double {
+        if (ms > 1e-5) {   // above about −50 dBFS
+            lowpass(env, envL, maxOf(4, lifter / 2))
+            val a = if (ltaN < 200) 1.0 / (ltaN + 1) else 1.0 / 200   // running mean, then ~2 s memory
+            if (ltaN == 0) System.arraycopy(envL, 0, lta, 0, nb) else for (k in 0 until nb) lta[k] += (envL[k] - lta[k]) * a
+            ltaN++
+        }
+        return morph * minOf(1.0, ltaN / 100.0)   // fade in while the average is still forming
+    }
+
+    /**
+     * Whisper: equal-power mix of the shaped frame with random-phase noise whose magnitude is the shaped envelope,
+     * energy-matched to the frame (so loudness and formants stay, the voicing/pitch goes away).
+     */
+    private fun whisper(w: Double, mean: Double) {
+        var es = 0.0; var en = 0.0
+        for (k in 0 until nb) {
+            es += sRe[k] * sRe[k] + sIm[k] * sIm[k]
+            val a = exp((nenv[k] - mean).coerceIn(-50.0, 50.0)); tmp[k] = a; en += a * a
+        }
+        if (en <= 0.0 || es <= 0.0) return
+        val g = sqrt(es / en)
+        val dry = cos(w * PI / 2); val wet = sin(w * PI / 2) * g
+        for (k in 0 until nb) {
+            rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)
+            val ph = (rng ushr 11) * (2.0 * PI / (1L shl 53))
+            sRe[k] = sRe[k] * dry + tmp[k] * wet * cos(ph)
+            sIm[k] = sIm[k] * dry + tmp[k] * wet * sin(ph)
+        }
     }
 }

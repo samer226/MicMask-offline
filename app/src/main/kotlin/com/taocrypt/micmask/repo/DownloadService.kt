@@ -17,10 +17,10 @@ import com.taocrypt.micmask.R
 import com.taocrypt.micmask.tr
 
 /**
- * 模型/TTS/素材下载期间的前台服务：常驻进度通知 + 部分唤醒锁。
- * 小米 M332BF、2604FRK1EC、一加 PJD110 上切到后台下载就断（SocketException / 模型下载失败），
- * 推断是后台应用被限网/冻结；前台服务期间应用不算后台（alpha.7）。
- * 下载本身仍在 ViewModel 协程里，这里只负责「保活 + 显示进度」。
+ * Foreground service during model/TTS/asset downloads: persistent progress notification + partial wake lock.
+ * On Xiaomi M332BF, 2604FRK1EC and OnePlus PJD110 a download drops once the app goes to the background (SocketException / model download failed),
+ * presumably because background apps get network-restricted/frozen; while a foreground service runs the app does not count as background (alpha.7).
+ * The download itself still runs in a ViewModel coroutine; this only handles "keep alive + show progress".
  */
 class DownloadService : Service() {
     private var wake: PowerManager.WakeLock? = null
@@ -31,7 +31,7 @@ class DownloadService : Service() {
         runCatching {
             ServiceCompat.startForeground(this, NID, note(applicationContext),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        }.onFailure { L.w("下载前台服务启动失败：${it.message}"); stopSelf(); return START_NOT_STICKY }
+        }.onFailure { L.w("Failed to start download foreground service: ${it.message}"); stopSelf(); return START_NOT_STICKY }
         if (wake == null) runCatching {
             wake = (getSystemService(POWER_SERVICE) as PowerManager)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "micmask:download").apply { setReferenceCounted(false); acquire(60 * 60_000L) }
@@ -56,7 +56,7 @@ class DownloadService : Service() {
 
         private fun nm(ctx: Context): NotificationManager {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            if (Build.VERSION.SDK_INT >= 26 && nm.getNotificationChannel(CH) == null)
+            if (Build.VERSION.SDK_INT >= 26)   // always: re-creating renames the channel when the language changes
                 nm.createNotificationChannel(NotificationChannel(CH, tr("模型下载"), NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
             return nm
         }
@@ -75,17 +75,17 @@ class DownloadService : Service() {
                 .apply { if (open != null) setContentIntent(open) }.build()
         }
 
-        /** 开始下载时调用（应用在前台时才能启动前台服务） */
+        /** Call when a download starts (a foreground service can only be started while the app is in the foreground) */
         fun start(ctx: Context, what: String) {
             title = tr("正在下载 {0}", what); pct = -1; sub = ""; running = true
-            DownloadNetHint.begin()   // dl-net-hint：一次下载只弹一次网络说明
+            DownloadNetHint.begin()   // dl-net-hint: show the network note only once per download
             runCatching {
                 val i = Intent(ctx, DownloadService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-            }.onFailure { L.w("下载前台服务启动失败：${it.message}") }
+            }.onFailure { L.w("Failed to start download foreground service: ${it.message}") }
         }
 
-        /** 进度 0..1；最多每 0.5 s 刷新一次通知 */
+        /** Progress 0..1; the notification refreshes at most every 0.5 s */
         fun progress(ctx: Context, p: Float, name: String) {
             if (!running) return
             pct = (p * 100).toInt().coerceIn(0, 100); sub = name

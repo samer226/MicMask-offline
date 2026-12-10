@@ -9,12 +9,12 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 2.1.4-alpha.1：播放目标回落、持续过载才换长块、SoC 名归一化、温控提示（纯规则，不调 tr()） */
+/** 2.1.4-alpha.1: playback target fallback, switching to long blocks only on sustained overload, SoC name normalization, thermal hint (pure rules, no tr()) */
 class A214OptimizeTest {
     private val sr = 48_000
     private val hop = sr / 100
 
-    /** 生产口径：10 ms 帧、300 ms 块、预缓冲 380 ms。两次相邻断流把目标加深到「基线 + 一块」，之后稳定播放应在约 25 s 内回到基线 */
+    /** Production criterion: 10 ms frames, 300 ms blocks, 380 ms pre-buffer. Two adjacent underruns deepen the target to "baseline + one block", after which steady playback should return to the baseline within about 25 s */
     @Test fun preservingQuietValleyBridgesFirstSpeechDelivery() {
         val block = 30 * hop
         val frame = ShortArray(hop)
@@ -61,18 +61,18 @@ class A214OptimizeTest {
         val block = sr * 300 / 1000
         fun read() = p.read(ring, frame, base, block, 1)
         fun push(n: Int) = ring.write(ShortArray(n) { 100 }, 0, n)
-        // 造两次相邻断流：每次塞够当前目标，读到读空
+        // create two adjacent underruns: each time stuff in enough for the current target, then read until empty
         repeat(2) {
             push(p.targetSamples.coerceAtLeast(base))
             var guard = 0
             while (read() == hop && guard++ < 10_000) {}
-            repeat(3) { read() }   // 断流后的空读（补垫）
+            repeat(3) { read() }   // empty reads after the underrun (padding)
         }
         assertTrue("断流后目标应高于基线", p.targetSamples > base)
         assertTrue(p.targetReason == "rebuffer" || p.targetReason == "deeper")
         val raised = p.extraSamples
         assertTrue(raised <= block)
-        // 重新攒满后稳定播放：每读一帧补一帧
+        // after refilling, steady playback: one frame supplied for every frame read
         push(p.targetSamples)
         var reads = 0
         var firstDrop = -1
@@ -87,14 +87,14 @@ class A214OptimizeTest {
         assertEquals(0, p.extraSamples)
         assertEquals(base, p.targetSamples)
         assertEquals("stable", p.targetReason)
-        // 300 ms 档：稳定 5 s（500 帧）才回落一级，不会更快
+        // 300 ms tier: it takes a steady 5 s (500 frames) to fall back one level, never faster
         assertEquals(500, firstDrop)
-        // 一级一级降（单调），总时长 ≤ 6 级 × 5 s
+        // down one level at a time (monotonic), total duration ≤ 6 levels × 5 s
         assertTrue(seen.zipWithNext().all { (a, b) -> b < a })
         assertTrue("reads=$reads", reads <= 6 * 500)
     }
 
-    /** 稳定期间又断流：重新计数，不会在不稳时继续往下收 */
+    /** An underrun during the steady period: the count restarts, no further tightening while unstable */
     @Test fun playoutRelaxRestartsOnUnderrun() {
         val ring = ShortRing(sr * 3)
         val p = RvcPlayout()
@@ -108,37 +108,37 @@ class A214OptimizeTest {
         val raised = p.extraSamples
         assertTrue(raised > 0)
         repeat(499) { push(hop); read() }
-        assertEquals(raised, p.extraSamples)   // 不到 5 s 不动
-        // 断流一次：清空后读
+        assertEquals(raised, p.extraSamples)   // does not move before 5 s
+        // one underrun: read after clearing
         ring.clear(); read(); repeat(2) { read() }
         push(p.targetSamples); read()
         val after = p.extraSamples
         repeat(498) { push(hop); read() }
-        assertEquals(after, p.extraSamples)   // 计数从头开始
+        assertEquals(after, p.extraSamples)   // the count starts from the beginning
     }
 
     @Test fun largerBlockNeedsSustainedOverload() {
         val o = RvcTierOverload()
         var t = 10_000_000L
-        // 只有零星几块超预算 + 3 次断流（一阵前台抢占）：不够持续过载
+        // only a few blocks over budget + 3 underruns (a foreground preemption): not sustained overload
         repeat(12) { i -> t += 300; o.block(t, 300, if (i < 2) 420L else 200L) }
         repeat(3) { t += 500; o.trouble(t) }
         assertFalse(o.canTryLarger(t, 300, captureGrowing = false))
-        // 采集积压持续增长：直接放行
+        // capture backlog keeps growing: pass directly
         assertTrue(o.canTryLarger(t, 300, captureGrowing = true))
-        // 断流 ≥ 3 且超预算占比 ≥ 25%：放行
+        // underruns ≥ 3 and over-budget share ≥ 25%: pass
         repeat(4) { t += 300; o.block(t, 300, 360L) }
         assertTrue(o.snapshot(t, 300).overloaded)
         assertTrue(o.canTryLarger(t, 300, captureGrowing = false))
-        // 样本不足 8 块：不放行
+        // fewer than 8 block samples: no pass
         val few = RvcTierOverload()
         repeat(5) { few.block(1_000L + it * 300, 300, 400L) }
         assertFalse(few.canTryLarger(3_000L, 300, false))
-        // 半数以上超预算（关键路径中位数超块长）：放行
+        // more than half over budget (median critical path exceeds block length): pass
         val busy = RvcTierOverload()
         repeat(10) { busy.block(1_000L + it * 300, 300, if (it % 2 == 0) 330L else 290L) }
         assertTrue(busy.canTryLarger(5_000L, 300, false))
-        // 别的块长的记录不算
+        // records of other block lengths are not counted
         assertFalse(busy.canTryLarger(5_000L, 500, false))
     }
 
@@ -166,7 +166,7 @@ class A214OptimizeTest {
         val cool = LatencyAdvisor.evaluate(snap())
         assertFalse(LatTip.THROTTLED in cool.tips)
         assertEquals(LatLevel.OK, cool.findings.first { it.item == LatItem.THERMAL }.level)
-        // 温控 1（轻微）：只提示降温，不说降频
+        // thermal 1 (light): hint only to cool down, do not mention frequency throttling
         val light = LatencyAdvisor.evaluate(snap(thermal = 1))
         assertFalse(LatTip.THROTTLED in light.tips)
         assertTrue(LatTip.COOL_DOWN in light.tips)
@@ -178,7 +178,7 @@ class A214OptimizeTest {
             assertEquals(r.tips.size, r.tips.toSet().size)
         }
         assertEquals(LatLevel.BAD, LatencyAdvisor.evaluate(snap(headroom = 1.2f)).findings.first { it.item == LatItem.THERMAL }.level)
-        // CPU 89 °C（骁龙 8 Gen 3 常态）、余量 0.5：不提示
+        // CPU 89 °C (normal for Snapdragon 8 Gen 3), headroom 0.5: no hint
         assertFalse(LatTip.THROTTLED in LatencyAdvisor.evaluate(snap(headroom = 0.5f, cpu = 89f)).tips)
         assertFalse(LatTip.THROTTLED in LatencyAdvisor.evaluate(snap(headroom = Float.NaN)).tips)
         val line = LatencyAdvisor.logLine(snap(headroom = 0.95f, cpu = 101f), LatencyAdvisor.evaluate(snap(headroom = 0.95f, cpu = 101f)))

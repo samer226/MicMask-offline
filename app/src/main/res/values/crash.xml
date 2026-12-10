@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="sc_export_logs">导出日志</string>
-    <string name="sc_export_logs_long">导出日志</string>
-    <string name="sc_safe_mode">安全模式</string>
-    <string name="sc_safe_mode_long">安全模式</string>
+    <string name="sc_export_logs">Export logs</string>
+    <string name="sc_export_logs_long">Export logs</string>
+    <string name="sc_safe_mode">Safe mode</string>
+    <string name="sc_safe_mode_long">Safe mode</string>
     <style name="Theme.MicMask.Crash" parent="android:Theme.DeviceDefault.Light.Dialog">
         <item name="android:windowNoTitle">true</item>
         <item name="android:windowCloseOnTouchOutside">false</item>

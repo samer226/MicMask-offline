@@ -19,7 +19,7 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
-/** 关于 → 参考项目：逐项列出，点击打开项目主页。 */
+/** About -> Reference projects: lists each project; tap to open its home page. */
 @Composable
 fun RefsPage() {
     val ctx = LocalContext.current

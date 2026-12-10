@@ -13,8 +13,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 
 /**
- * 文件变声期间的前台服务（借鉴 mobile-rvc）：切到后台不被杀，通知栏显示分段进度，可点「取消」。
- * 进度由 MainViewModel 调 update() 刷新（限 4 次/秒）。
+ * Foreground service during file voice changing (borrowed from mobile-rvc): not killed in the background, the notification shows segment progress, with a "Cancel" action.
+ * Progress is refreshed by MainViewModel calling update() (at most 4 times/second).
  */
 class FileVcService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
@@ -25,7 +25,7 @@ class FileVcService : Service() {
         runCatching {
             ServiceCompat.startForeground(this, NID, note(applicationContext),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        }.onFailure { L.w("文件变声前台服务启动失败：${it.message}"); stopSelf() }
+        }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}"); stopSelf() }
         return START_NOT_STICKY
     }
 
@@ -47,7 +47,7 @@ class FileVcService : Service() {
 
         private fun nm(ctx: Context): NotificationManager {
             val m = ctx.getSystemService(NotificationManager::class.java)
-            if (Build.VERSION.SDK_INT >= 26 && m.getNotificationChannel(CH) == null)
+            if (Build.VERSION.SDK_INT >= 26)   // always: re-creating renames the channel when the language changes
                 m.createNotificationChannel(NotificationChannel(CH, tr("文件变声进度"), NotificationManager.IMPORTANCE_LOW))
             return m
         }
@@ -73,7 +73,7 @@ class FileVcService : Service() {
             runCatching {
                 val i = Intent(ctx, FileVcService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-            }.onFailure { L.w("文件变声前台服务启动失败：${it.message}") }
+            }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}") }
         }
 
         fun update(ctx: Context, stage: String, p: Float) {

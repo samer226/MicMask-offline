@@ -10,10 +10,10 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /**
- * 带限（Kaiser 窗 sinc）重采样器。
+ * Band-limited (Kaiser-window sinc) resampler.
  *
- * PC 端基准用的是 ffmpeg swr（也是 windowed-sinc 一族），这里用等效质量的实现，
- * 保证 44.1k→16k 下变频后 HuBERT/音高特征不退化。
+ * The PC-side baseline uses ffmpeg swr (also in the windowed-sinc family); this is an implementation of equivalent quality,
+ * ensuring HuBERT/pitch features do not degrade after 44.1k→16k downsampling.
  */
 class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
 
@@ -21,19 +21,19 @@ class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
     private val ratio = dstRate.toDouble() / srcRate
     private val up = dstRate >= srcRate
 
-    // 抗混叠截止（相对源 Nyquist）
+    // anti-aliasing cutoff (relative to the source Nyquist)
     private val cutoff = if (up) 1.0 else ratio
     private val beta = kaiserBeta(8.0)
     private val kernelHalf: Double = if (up) taps.toDouble() else (taps / ratio)
 
-    /** 每个输出样本的抽头数与步长都随比例变化，这里直接做浮点相位版本。 */
+    /** The tap count and step of each output sample both vary with the ratio; a floating-point phase version is done directly here. */
     fun resample(x: FloatArray): FloatArray {
         val outLen = (x.size.toLong() * dstRate / srcRate).toInt()
         val out = FloatArray(max(outLen, 1))
         val invRatio = 1.0 / ratio
 
         for (i in 0 until outLen) {
-            // 输出第 i 个点对应源信号位置
+            // source signal position corresponding to output point i
             val center = i * invRatio
             val i0 = kotlin.math.ceil(center - kernelHalf).toInt()
             val i1 = kotlin.math.floor(center + kernelHalf).toInt()
@@ -67,7 +67,7 @@ class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
 
     companion object {
         private fun kaiserBeta(atten: Double): Double {
-            // 经验式：8 dB 余量，atten ≈ 80 dB -> beta ≈ 8
+            // empirical formula: 8 dB margin, atten ≈ 80 dB -> beta ≈ 8
             return if (atten > 50) 0.1102 * (atten - 8.7) else 0.0
         }
 
@@ -84,16 +84,16 @@ class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
             return sum
         }
 
-        /** 便捷函数：任意源采样率 -> 目标采样率 */
+        /** Convenience function: any source sample rate -> target sample rate */
         fun convert(x: FloatArray, srcRate: Int, dstRate: Int): FloatArray =
             if (srcRate == dstRate) x else Resampler(srcRate, dstRate).resample(x)
     }
 }
 
 /**
- * 线性插值到指定长度。对应 torch 的 F.interpolate(mode="linear")，
- * 这里用于把 f0 从 100Hz 网格对齐到特征帧网格（本管线中 f0 与特征帧率一致，
- * 主要用于兜底对齐）。
+ * Linear interpolation to a given length. Corresponds to torch's F.interpolate(mode="linear"),
+ * used here to align f0 from the 100Hz grid to the feature frame grid (in this pipeline f0 and the feature frame rate agree,
+ * mainly used as a fallback alignment).
  */
 object LinearInterp {
     fun toLength(x: FloatArray, n: Int): FloatArray {

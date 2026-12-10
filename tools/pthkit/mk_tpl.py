@@ -1,5 +1,5 @@
-"""生成「手机导入 .pth」用的流式合成器模板：图结构 + 权重配方（recipe），不含任何模型权重。
-手机端解析 .pth 后按配方算出每个初始化器，按 protobuf 合并规则追加到模板字节后面即得完整 ONNX。"""
+"""Generate the streaming synthesizer template for "import .pth on the phone": graph structure + weight recipe, without any model weights.
+After parsing the .pth, the phone computes each initializer from the recipe and appends it to the template bytes following the protobuf merge rules, giving the complete ONNX."""
 import sys, os, json, math, torch, numpy as np, onnx
 sys.path.insert(0, '/workspace/work/rvcexp/rvc')
 from infer.module.models import SynthesizerTrnMs768NSFsid, SynthesizerTrnMs256NSFsid
@@ -25,7 +25,7 @@ def build(ver, sr, L):
         if hasattr(mm, 'remove_weight_norm'):
             try: mm.remove_weight_norm()
             except Exception: pass
-    # 采样率统一 48k（同 convert_rvc.py）
+    # unify the sample rate to 48k (same as convert_rvc.py)
     g = math.gcd(48000, sr); UP, DN = 48000//g, sr//g; rs = None
     if UP != DN:
         taps = UP*24; n = np.arange(taps)-(taps-1)/2; fc = 0.5/max(UP, DN)*0.92
@@ -45,7 +45,7 @@ def build(ver, sr, L):
     with torch.no_grad():
         torch.onnx.export(w, (phone, pitch, pitchf), f, input_names=['phone', 'pitch', 'pitchf'], output_names=['audio'], opset_version=17, dynamo=False)
     m = onnx.load(f); os.remove(f)
-    # 候选：plain / wn 折叠 / 2D 转置 / emb_g 第 0 行
+    # candidates: plain / wn folded / 2D transposed / row 0 of emb_g
     cand = []
     for k, v in sd.items():
         a = v.numpy().astype(np.float32)

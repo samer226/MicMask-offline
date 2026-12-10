@@ -8,21 +8,21 @@ import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 
 /**
- * 把 MicMask 流式合成器（<音色>_stream[_b50]_qdq.onnx，或手机导入 .pth 生成的同结构模型）拆成两半：
- *  - 前半：ORT 继续跑 enc_p / flow / 正弦源（m_source），输出 dec 的输入 z[1,C,L] 与谐波源 har[1,1,L*upp]
- *    （模板模型没有把说话人条件并进 conv_pre 时，再多输出 cond[1,c0,1]）；
- *  - 后半：NSF-HiFiGAN dec 的权重（QDQ 反量化后存 fp16）+ 48k 重采样尾巴，写成 MMVOC16 二进制，由原生 NEON 声码器跑。
- * 另外可生成「校验图」：原图不剪枝，只把 z / har / cond 追加为输出，同一次运行即可对比原生结果与 ORT 原输出。
+ * Splits a MicMask streaming synthesizer (<voice>_stream[_b50]_qdq.onnx, or a same-structure model generated from an on-phone imported .pth) into two halves:
+ *  - First half: ORT keeps running enc_p / flow / the sine source (m_source) and outputs the dec inputs z[1,C,L] and harmonic source har[1,1,L*upp]
+ *    (when the template model did not fold the speaker condition into conv_pre, it also outputs cond[1,c0,1]);
+ *  - Second half: the NSF-HiFiGAN dec weights (dequantized from QDQ, stored as fp16) + the 48k resampling tail, written as an MMVOC16 binary and run by the native NEON vocoder.
+ * A "verification graph" can also be generated: the original graph is not pruned, only z / har / cond are appended as outputs, so one run compares the native result with the original ORT output.
  *
- * 全部在手机上从音色自带的 ONNX 初始化器里提取，不需要改素材仓库、不需要重新下载。
- * 只依赖 ONNX protobuf 线格式（手写解析，不引 protobuf 库）。
+ * All of it is extracted on the phone from the ONNX initializers bundled with the voice; no change to the asset repo and no re-download is needed.
+ * Depends only on the ONNX protobuf wire format (hand-written parser, no protobuf library).
  *
- * MMVOC16 布局（小端）：
+ * MMVOC16 layout (little-endian):
  *   "MMVOC16\0", i32 ver=1, i32 cin, c0, nstage, nk, resblock(1|2), upp
  *   conv_pre:  i32 K, pad; f16 W[c0][cin][K]; f32 b[c0]
- *   每个 stage：i32 rate, K, pad, cin, cout; f16 W[cin][cout][K]; f32 b[cout]
+ *   per stage: i32 rate, K, pad, cin, cout; f16 W[cin][cout][K]; f32 b[cout]
  *              i32 kn, stride, pad; f16 W[cout][1][kn]; f32 b[cout]
- *              nk 个 resblock：i32 nconv；每个 conv：i32 K, dil, pad; f16 W[cout][cout][K]; f32 b[cout]
+ *              nk resblocks: i32 nconv; per conv: i32 K, dil, pad; f16 W[cout][cout][K]; f32 b[cout]
  *   conv_post: i32 K, pad, hasBias; f16 W[1][ch][K]; (f32 b)
  *   tail:      i32 up, dn, taps, off, perFrame; f32 h[taps]
  *   "MMEN"
@@ -38,7 +38,7 @@ object VocoderSplit {
 
     class Unsupported(msg: String) : Exception(msg)
 
-    // ---------------- protobuf 线格式 ----------------
+    // ---------------- protobuf wire format ----------------
     internal class Field(val num: Int, val wire: Int, val start: Int, val end: Int, val vStart: Int, val vEnd: Int, val varint: Long)
 
     internal class Reader(val b: ByteBuffer, var pos: Int, val end: Int) {
@@ -89,7 +89,7 @@ object VocoderSplit {
         var raw: Field? = null; var floatData: Field? = null; var int32Data: Field? = null; var int64Data: Field? = null
         var external = false
         val count: Long get() = dims.fold(1L) { a, d -> a * d }
-        /** 整数/浮点统一读成 double（int8/uint8/int32/int64/float/float16） */
+        /** Integers/floats are all read as double (int8/uint8/int32/int64/float/float16) */
         fun values(): DoubleArray {
             if (external) throw Unsupported("外部数据初始化器 $name")
             val n = count.toInt(); val out = DoubleArray(n)
@@ -128,13 +128,13 @@ object VocoderSplit {
 
     internal class Model(val buf: ByteBuffer) {
         val top = ArrayList<Field>()
-        /** graph 可能出现多次（手机导入 .pth 时逐个追加只含一个初始化器的 ModelProto，protobuf 按合并语义读） */
+        /** graph may appear several times (when importing .pth on the phone, ModelProtos holding one initializer each are appended one by one; protobuf reads them with merge semantics) */
         val graphs = ArrayList<Field>()
         val graphFields = ArrayList<Field>()
         val nodes = ArrayList<Node>()
         val inits = HashMap<String, Tensor>()
         val initField = HashMap<String, Field>()
-        val initNameAt = HashMap<Int, String>()   // initializer 字段起点 → 名字
+        val initNameAt = HashMap<Int, String>()   // start of the initializer field → name
         val producer = HashMap<String, Node>()
         val consumers = HashMap<String, ArrayList<Node>>()
         val graphOutputs = ArrayList<String>()
@@ -202,20 +202,20 @@ object VocoderSplit {
         return m
     }
 
-    // ---------------- 图分析 ----------------
+    // ---------------- graph analysis ----------------
     private fun Model.node(suffix: String) = nodes.firstOrNull { it.name.endsWith(suffix) }
 
-    /** 常量张量：初始化器或 Constant 节点 */
+    /** Constant tensor: an initializer or a Constant node */
     private fun Model.const(name: String): Tensor? = inits[name] ?: producer[name]?.takeIf { it.op == "Constant" }?.attrs?.get("value")?.t
 
-    /** 常量值：常量本身，或常量经 Unsqueeze/Reshape/Squeeze/Identity/Cast 后的值（未做常量折叠的模板图） */
+    /** Constant value: the constant itself, or its value after Unsqueeze/Reshape/Squeeze/Identity/Cast (template graph without constant folding) */
     private fun Model.constVal(name: String, depth: Int = 0): DoubleArray? {
         const(name)?.let { return it.values() }
         val p = producer[name] ?: return null
         return if (depth < 6 && p.op in setOf("Unsqueeze", "Reshape", "Squeeze", "Identity", "Cast")) constVal(p.inputs[0], depth + 1) else null
     }
 
-    /** 跳过 QDQ 对：DequantizeLinear(QuantizeLinear(x)) → x */
+    /** Skip a QDQ pair: DequantizeLinear(QuantizeLinear(x)) → x */
     private fun Model.fp(name: String): String {
         val dq = producer[name] ?: return name
         if (dq.op != "DequantizeLinear") return name
@@ -223,7 +223,7 @@ object VocoderSplit {
         return if (q.op == "QuantizeLinear") q.inputs[0] else name
     }
 
-    /** 向后跳过 Q→DQ，返回实际使用这个 fp32 张量的节点 */
+    /** Skip Q→DQ forward and return the node that actually uses this fp32 tensor */
     private fun Model.nextUse(name: String): List<Node> {
         val cs = consumers[name].orEmpty()
         if (cs.size == 1 && cs[0].op == "QuantizeLinear") {
@@ -233,7 +233,7 @@ object VocoderSplit {
         return cs
     }
 
-    /** 权重/偏置：fp32 常量，或 DequantizeLinear(int 常量, scale, zp) 反量化（支持逐通道 axis） */
+    /** Weight/bias: an fp32 constant, or DequantizeLinear(int constant, scale, zp) dequantized (per-channel axis supported) */
     private fun Model.weight(name: String, shape: List<Long>? = null): Pair<FloatArray, List<Long>> {
         const(name)?.let { t ->
             if (t.type != 1 && t.type != 10) throw Unsupported("权重 $name 类型 ${t.type}")
@@ -287,13 +287,13 @@ object VocoderSplit {
 
     private fun need(c: Boolean, msg: () -> String) { if (!c) throw Unsupported(msg()) }
 
-    /** 分析并提取。失败抛 [Unsupported]（调用方回退 ORT 整图）。 */
+    /** Analyze and extract. On failure throws [Unsupported] (the caller falls back to the whole ORT graph). */
     fun plan(buf: ByteBuffer): Plan {
         val m = parse(buf)
         val pre = m.node("/dec/conv_pre/Conv") ?: throw Unsupported("没找到 dec/conv_pre（不是 RVC 流式合成器？）")
         val post = m.node("/dec/conv_post/Conv") ?: throw Unsupported("没找到 dec/conv_post")
         val z = m.fp(pre.inputs[0])
-        // conv_pre 之后：已融合 cond → 直接 LeakyRelu；未融合 → Add(cond) 再 LeakyRelu
+        // after conv_pre: cond already fused → straight to LeakyRelu; not fused → Add(cond) then LeakyRelu
         var cond: String? = null
         run {
             val u = m.nextUse(pre.outputs[0])
@@ -325,7 +325,7 @@ object VocoderSplit {
         val cp = m.conv(pre)
         val c0 = cp.dims[0].toInt(); val cin = cp.dims[1].toInt()
         val rates = ArrayList<Int>()
-        // 先算 upp
+        // compute upp first
         var upp = 1
         for (u in ups) upp *= m.conv(u).stride
         o.i32(cin); o.i32(c0); o.i32(ups.size); o.i32(nk); o.i32(if (rb1) 1 else 2); o.i32(upp)
@@ -394,7 +394,7 @@ object VocoderSplit {
         o.i32(up); o.i32(dn); o.i32(h.size); o.i32(off); o.i32(480); o.f32(h)
         o.raw("MMEN")
         val harName = har ?: throw Unsupported("没找到谐波源")
-        // 前半图：z / har / cond 的全部祖先
+        // first-half graph: all ancestors of z / har / cond
         val keep = ancestors(m, listOfNotNull(z, harName, cond))
         val kept = keep.count { it }
         val sr = 48000 * dn / up
@@ -417,7 +417,7 @@ object VocoderSplit {
         return keep
     }
 
-    // ---------------- 写图 ----------------
+    // ---------------- write graph ----------------
     private fun varintBytes(v: Long): ByteArray {
         val o = java.io.ByteArrayOutputStream(); var x = v
         while (true) { if (x and 0x7fL.inv() == 0L) { o.write(x.toInt()); break }; o.write(((x and 0x7f) or 0x80).toInt()); x = x ushr 7 }
@@ -431,8 +431,8 @@ object VocoderSplit {
     }
 
     /**
-     * 写出改过的模型。pruned=true：只保留前半图节点与它们用到的初始化器，输出 = z/har/cond；
-     * pruned=false：原图原样，额外追加 z/har/cond 输出（校验用）。
+     * Writes out the modified model. pruned=true: keep only the first-half nodes and the initializers they use; outputs = z/har/cond;
+     * pruned=false: original graph as is, with z/har/cond outputs appended (for verification).
      */
     fun write(plan: Plan, out: File, pruned: Boolean) {
         val outs = listOfNotNull(plan.z, plan.har, plan.cond)
@@ -449,7 +449,7 @@ object VocoderSplit {
     private fun writeGraph(m: Model, out: File, keepNodes: BooleanArray?, outs: List<String>, retainOutput: String? = null) {
         val b = m.buf
         val pruned = keepNodes != null
-        // graph 片段：(start,end) 原文复制，或新字节
+        // graph fragment: (start,end) copied verbatim from the source, or new bytes
         val segs = ArrayList<Any>()
         var outputsDone = false
         val used = HashSet<String>()
@@ -490,7 +490,7 @@ object VocoderSplit {
                 var graphDone = false
                 for (f in m.top) {
                     if (f.num == 7 && f.wire == 2) {
-                        if (graphDone) continue   // 多段 graph 合并成一段写出
+                        if (graphDone) continue   // multiple graph segments are merged into one when written
                         graphDone = true
                         bytes(varintBytes(((7 shl 3) or 2).toLong())); bytes(varintBytes(glen))
                         for (s in segs) if (s is Field) copy(s.start, s.end) else bytes(s as ByteArray)

@@ -1,14 +1,14 @@
-"""生成手机导入 .pth 的模板包：每个 (版本, 采样率, 档位) 一组
-  <k>_f32.onnx   fp32 图（无权重，校准用）
-  <k>_qdq.onnx   QDQ 图（无权重与量化参数）
-  <k>.json       配方：recipe（fp32 权重怎么从 pth 算）+ plan（QDQ 每个初始化器怎么算）"""
+"""Generate the template pack for "import .pth on the phone": one set per (version, sample rate, tier)
+  <k>_f32.onnx   fp32 graph (no weights, for calibration)
+  <k>_qdq.onnx   QDQ graph (no weights or quantization parameters)
+  <k>.json       recipe: recipe (how to compute the fp32 weights from the pth) + plan (how to compute each QDQ initializer)"""
 import sys, json, os
 OUT = sys.argv[1]
 exec(open('/workspace/work/pthtpl/mk_tpl2.py').read().replace("if __name__ == '__main__':", "if False:"))
 exec(open('/workspace/work/pthtpl/sim.py').read())
 os.makedirs(OUT, exist_ok=True)
 combos = [(v, s) for v in ('v2', 'v1') for s in (48000, 40000, 32000)]
-only = sys.argv[2:]  # 可选：只生成某些
+only = sys.argv[2:]  # optional: generate only some of them
 for ver, sr in combos:
     for L in (35, 55):
         k = f'{ver}_{sr//1000}k_L{L}'

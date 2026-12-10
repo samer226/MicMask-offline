@@ -1,4 +1,4 @@
-"""手机端算法的 Python 参考实现：pth + 模板 → 校准 → QDQ ONNX（字节拼接）"""
+"""Python reference implementation of the phone-side algorithm: pth + template → calibration → QDQ ONNX (byte concatenation)"""
 import sys, json, numpy as np, torch, onnx, onnxruntime as ort
 from onnx import TensorProto
 exec(open('/workspace/work/pthtpl/sim.py').read())
@@ -17,7 +17,7 @@ def run(pth, tpl, out, ncal=8):
         t = onnx.TensorProto(name=name, data_type=dt, dims=list(arr.shape), raw_data=np.ascontiguousarray(arr).tobytes())
         m = onnx.ModelProto(); m.graph.initializer.append(t); return m.SerializeToString()
     W = {r['name']: calc(r) for r in J['recipe']}
-    # 1) fp32 校准模型：模板 + 权重 + 额外输出
+    # 1) fp32 calibration model: template + weights + extra outputs
     acts = [p['name'] for p in J['plan'] if p['kind'] == 'act']
     buf = open(tpl + '_f32.onnx', 'rb').read()
     for n, a in W.items(): buf += tp(n, a, TensorProto.FLOAT)

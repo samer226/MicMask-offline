@@ -1,0 +1,939 @@
+# MicMask User Manual
+<!-- manual-rev: 2026120154 -->
+
+> This manual is written for MicMask 2.1.3 (stable).
+>
+> **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
+
+## Contents
+
+1. [Get started in three steps](#get-started-in-three-steps)
+2. [Which setup should I use](#which-setup-should-i-use)
+3. [Introduction](#introduction)
+4. [System requirements](#system-requirements)
+5. [Installing and updating](#installing-and-updating)
+6. [Run modes](#run-modes) (how the sound gets into other apps)
+7. [Three ways to change your voice](#three-ways-to-change-your-voice)
+8. [First-time setup](#first-time-setup)
+9. [AI real-time voice changing](#ai-real-time-voice-changing)
+10. [Importing voices](#importing-voices)
+11. [Basic voice changer and sound card](#basic-voice-changer-and-sound-card)
+12. [Floating window](#floating-window)
+13. [File voice conversion, text-to-speech and sound packs](#file-voice-conversion-text-to-speech-and-sound-packs)
+14. [Share and Open with](#share-and-open-with)
+15. [Link](#link) (sending audio between the phone and a PC or another phone)
+16. [Using it in QQ / WeChat / games](#using-it-in-qq--wechat--games)
+17. [Reading the performance status line](#reading-the-performance-status-line)
+18. [Troubleshooting](#troubleshooting)
+19. [Exporting logs and feedback](#exporting-logs-and-feedback)
+20. [Supporting the project](#supporting-the-project)
+21. [Disclaimer and model licensing](#disclaimer-and-model-licensing)
+22. [License](#license)
+
+---
+
+## Get started in three steps
+
+If this is your first time, just follow these three steps; read the details later.
+
+1. **Install**: install the MicMask APK. Also install [Shizuku](https://shizuku.rikka.app/) and start it as it instructs (a rooted phone can skip Shizuku, see [Run modes](#run-modes)). Open MicMask, go to **Settings → Run mode**, choose "Shizuku Mode" (or "ROOT mode") and tap Allow in the authorization prompt.
+2. **Get a voice (model)**: MicMask comes without voices. Put a model file on the phone, then in **Voice → AI Voice** tap **Import model** and pick it, or share the file to "Import to MicMask". After importing, tap the voice once to select it. *(The online build can also download voices from a model repository; the offline build cannot.)*
+3. **Tap Start**: in **Voice → AI Voice**, tap "Start" on the top card, then switch to WeChat, QQ or a game and talk normally; the other side hears the changed voice. To hear it first: hold "Hold to record preview", say a sentence and release to play it back.
+
+> On first use, run the "Benchmark" once (above the local voice list) so the app tunes its settings for your phone. Latency reference: about 300 ms measured on a Snapdragon 8 Gen 3 at the Standard tier.
+
+---
+
+## Which setup should I use
+
+First decide where you want to change your voice, then use the combination from the table. The "run mode" decides how the sound gets into other apps, the "voice-changing method" decides what the sound becomes, and "Link" is for working together with a PC or another phone *(Link is not in the offline build)*.
+
+| What you want to do | Run mode | Method / Link | Also needed |
+| --- | --- | --- | --- |
+| WeChat / QQ voice calls, sending voice messages | Shizuku or ROOT mode | AI Voice (Basic Voice to save power) | The speaker easily causes echo; headphones recommended |
+| Open-mic in games such as Honor of Kings | Shizuku or ROOT mode | AI Voice | Headphones recommended; if performance falls short, see the last two rows |
+| Douyin live streams, recording videos, other recording apps | Shizuku or ROOT mode | AI Voice / Basic Voice; the Virtual Sound Card for singing | — |
+| Recording the changed voice with the system recorder | Shizuku or ROOT mode | AI Voice | Doesn't work on some vivo / iQOO phones; use the next row instead |
+| vivo / iQOO system recorder, apps the system mutes when the phone opens the mic | Phone: Shizuku / ROOT | Link: a voice changer on the PC (RVC etc.) changes the voice, MicMask for PC sends it to the phone, the phone only turns on "Receive" ([setup 5](#8-setups-two-devices-which-one-has-the-mic)) | MicMask for PC and a voice changer on the PC, same network or remote connection |
+| The phone is too slow; borrow another phone's processing | This phone: Shizuku / ROOT / system permission mode | On the other phone turn on "Change voice for others" under Advanced; on this phone turn on "Receive" + "Send" and tap it ([setup 2](#8-setups-two-devices-which-one-has-the-mic)) | The other phone can run AI Voice; both on the same network, or a remote connection |
+| The phone is too slow; borrow a PC to change the voice | Phone: Shizuku / ROOT | The phone turns on "Send" + "Receive" to the PC; a voice changer on the PC processes it and sends it back ([setup 6](#8-setups-two-devices-which-one-has-the-mic)) | MicMask for PC and RVC or similar voice-changing software on the PC |
+| Use the phone as a voice-changing microphone for a PC | Any | Phone changes the voice + "Send"; the PC turns on receiving ([setup 3](#8-setups-two-devices-which-one-has-the-mic)) | MicMask for PC (also needs VB-CABLE) or the MicYou PC client |
+| No Shizuku and no root | Normal Mode | Record a sentence, play a sentence (through the speaker) | The other side also hears your real voice; limited effect |
+| Rooted phone whose shell has no audio permission (e.g. some Android 11 Xiaomi) | System permission mode (flash the MicMask module) | AI / Basic Voice | Magisk / KernelSU / APatch |
+
+---
+
+## Introduction
+
+MicMask is a **native real-time AI voice changer** for Android. It converts your voice into a different voice locally on the phone, in real time, and feeds it straight into the microphone of apps like QQ, WeChat and games, so the other side hears the changed voice.
+
+Main features:
+
+- **No root needed**: with [Shizuku](https://shizuku.rikka.app/) the sound goes straight into other apps' microphones; rooted phones can also do without Shizuku (ROOT mode, system permission module).
+- **No virtual machine or app-cloning container**: the target apps are installed and opened normally.
+- **Real on-device AI inference**: based on RVC voice conversion, with ONNX Runtime on the phone's CPU; recordings are never uploaded to any server.
+- **Latency**: about 300 ms measured on a Snapdragon 8 Gen 3 at the Standard tier.
+- **Free and open source**: GPL-3.0, source code public on GitHub.
+
+Besides AI real-time voice changing, MicMask offers a basic voice changer (pitch shifting + voice character effects), a virtual sound card, sending sound effects to the mic, file voice conversion, text-to-speech, and "Link" (sending audio between the phone and a PC or another phone; not in the offline build).
+
+---
+
+## System requirements
+
+| Item | Requirement |
+| --- | --- |
+| Android version | Android 8.0 or later to install; **Shizuku injection mode needs Android 10 or later** |
+| CPU architecture | **arm64-v8a** (64-bit ARM) only; 32-bit phones and x86 emulators are not supported |
+| Chip | AI real-time voice changing is demanding on the CPU; the author's test device is a Snapdragon 8 Gen 3 (about 300 ms at the Standard tier). On other chips run the "Benchmark" first; if it can't keep up, use the Power saving 0.5 s tier, or (online build) use "Link" to let another phone change the voice for you |
+| Storage | The APK is a few tens of MB; each voice needs tens of MB more; the file conversion sentence model is about 75 MB; the text-to-speech models are added separately |
+| Other | Real-time injection needs one of Shizuku, root or the system permission module; headphones recommended |
+
+> Since the 2.1 test builds, Snapdragon phones can hand the vocoder and HuBERT to the NPU for acceleration (see [Advanced parameters](#advanced-parameters)); other chips use the CPU only. The GPU is not used.
+
+---
+
+## Installing and updating
+
+### Download and install
+
+1. Get the APK file for this build (`MicMask-<version>-android-arm64-v8a.apk`) onto the phone.
+2. The official MicMask app is signed with a different key, so it must be uninstalled first. Export the voices you want to keep and make a backup before uninstalling, because uninstalling erases the app's data.
+3. Open the APK on the phone to install it. If the system warns about "unknown sources", allow the browser or file manager to install apps as prompted.
+
+### In-app updates
+
+*(Not in the offline build: there is no update check and no download. Install a newer APK by hand to update.)*
+
+In the online build, open **Settings → Other → About MicMask**:
+
+- **Check for updates**: tap to check now; if there's a new version its changes are shown, and after the download you tap "Tap to install".
+- **Receive test builds**: when on, both alpha / beta / rc test builds and stable releases are offered; new features arrive first but may be unstable. When off, only stable releases are offered.
+- **Check at startup**: when off, mandatory updates are still checked.
+- **Download mirrors**: when GitHub can't be reached, a mirror is chosen automatically by speed test; you can also add mirrors manually here.
+
+### Notes on upgrading
+
+- Install over the existing app to upgrade; voices, presets and settings are kept.
+- If real-time voice changing misbehaves after an upgrade, stop it first and start again (the new version restarts the injection service). If the voice is still changed after leaving the app, or it won't stop, tap **Settings → Other → Stop injection**.
+
+### Backup and restore
+
+Before switching phones, uninstalling and reinstalling, or clearing data, you can back up everything you've tuned into one file and restore it later with one tap. Location: **Settings → Other → Backup & Restore** (below "Battery whitelist").
+
+- **Back up to file**: choose where to save it (default file name `MicMask-Backup-<date>-<time>.zip`) and a zip is created. The file only exists where you chose; **nothing goes online and nothing is uploaded**. Uninstalling the app wipes the app's own folders, so save it to a public folder such as Downloads (or copy it to a PC / cloud drive yourself), not under `Android/data`.
+- **Included**: all settings (voice parameters, AI advanced parameters, run mode, scope, floating window, appearance and language, Link settings and saved devices, update settings, etc.), user presets, model repository addresses, voice aliases / order / pinning, sound effects you added (the 9 built-in preset effects are not backed up; a fresh install has them), voiceprint enrolment (voiceprint gate and voice focus), and text-to-speech "frequent phrases".
+- **Not included**: model and voice files (they're large; after restoring, import them again; voice names, aliases and similar settings are kept and match up automatically once the voices are back), logs, crash records, recordings, file conversion output, the cached manual, the remote-connection plugin, and state that only belongs to this phone such as benchmark results, the device identifier and privacy consent (re-run the benchmark on a new phone).
+- **Restore from file**: pick a zip you backed up before. It first shows the backup time, version and a content summary; after you confirm, it **overwrites** this phone's current settings, presets, sound effects, voiceprints and frequent phrases (downloaded models are not affected), then asks you to restart the app. If voice changing is running it is stopped first.
+- Restoring a backup made by a newer version into an older version shows a warning; settings the older version doesn't know are ignored and the rest is restored as usual. Files that aren't MicMask backups, or damaged files, are rejected outright and nothing is written.
+
+---
+
+## Run modes
+
+Switch in **Settings → Run mode**. It can't be changed while voice changing is running; stop it first.
+
+The run mode decides how MicMask gets the changed voice into the "microphone" of WeChat, QQ, games and other apps. If you can use Shizuku or root, don't use Normal Mode.
+
+### Shizuku mode (recommended)
+
+- **Good for**: phones without root; WeChat / QQ calls, open mic in games, live streaming, recording and almost every other scenario.
+- **Needs**: Android 10 or later, Shizuku installed and started.
+- **Result**: the other side hears only the changed voice, never your real voice. Supports **AI real-time voice changing, the basic voice changer and the virtual sound card**.
+
+Preparation:
+
+1. Install Shizuku: download it from the [Shizuku website](https://shizuku.rikka.app/) or an app store.
+2. Start Shizuku:
+   - **Android 11 and later**: turn on "Wireless debugging" in developer options, choose "Start via wireless debugging" in Shizuku and pair as prompted.
+   - **Android 10**: connect to a PC and run the start command Shizuku shows with adb.
+   - Rooted phones can also start Shizuku directly with root.
+3. Back in MicMask, tap **Settings → Run mode → Shizuku Mode** and choose Allow in the Shizuku authorization prompt.
+
+> When Shizuku is started via wireless debugging, **you have to start Shizuku again after every phone reboot**. On some systems it also stops when Wi-Fi is turned off or wireless debugging disconnects, and needs to be started again.
+
+Common problems: voice changing does nothing after a reboot → open Shizuku and start it again; the authorization prompt didn't appear → grant MicMask in Shizuku's app management list.
+
+### ROOT mode
+
+- **Good for**: phones that are already rooted (Magisk / KernelSU / APatch) and don't want Shizuku.
+- **Needs**: root.
+- **How**: **Settings → Run mode → ROOT mode**, and allow it in the root manager's prompt. It works the same as Shizuku mode, and nothing else is needed after a reboot.
+- This is experimental; if it doesn't work well, switch back to Shizuku mode.
+
+### Normal mode (no authorization needed)
+
+- **Good for**: you don't have Shizuku or root yet and want to try it out.
+- **Needs**: nothing.
+
+Voices and sound effects come **out of the speaker**:
+
+- AI Voice and Basic Voice become "**record a sentence, then play it**": hold the button to record a sentence and release to convert it and play it through the speaker. You can also hold to record in the floating window. AI Voice's "Post effect" does not apply here.
+- The virtual sound card is not available.
+- Because it plays through the speaker, **the other side may hear your real voice at the same time**. Meant as a stopgap when Shizuku can't be used.
+
+### MicMask module (optional, rooted phones)
+
+Each release includes `MicMask-<version>-privapp-module.zip`; in Magisk / KernelSU / APatch choose "Install from storage" and reboot. (The online build can also download it from the module page on the website, https://micmask.taocrypt.com/module/, after you read the full disclaimer; the "This phone can't use Shizuku injection" dialog's "Download module" button opens that page.) The module provides two features:
+
+- **System permission mode**: for phones whose shell lacks audio routing permission (for example some Android 11 Xiaomi phones). After flashing, a "System permission mode" drop-down appears under "Settings → Run mode" (turned on automatically the first time it's detected), and injection runs in the app's own process, so neither Shizuku nor su is needed. A few systems need one more reboot before it works.
+- **In-process audio feed (module 2.0)**: turn it on in "Settings → Run mode" and tick the apps to change the voice for under "In-process feed target apps" (none are selected by default; with none selected normal injection is used). The changed voice goes straight to the place where those apps read their recording.
+  - **After ticking, those apps must be restarted before it works**: the module only loads when an app starts, and apps that stay in the background such as WeChat and QQ were already running before you ticked them, so without a restart they still get your real voice. When you tick an app or open the list, MicMask lists "apps that must be restarted for this to take effect"; tap "Restart all" to end them (needs root), and it works once they're reopened.
+  - If an app is recording during voice changing but isn't hooked up, the status line names that app and asks you to restart it.
+  - Game anti-cheat may detect code loaded into the process; think before ticking games.
+- **The module must match the app version**: after upgrading the app, if "In-process feed (module)" or the status line says "module version doesn't match the app", flash the module zip from the same release again and reboot (since 2.1.1-alpha.23 the module is build 3; since 2.1.4-alpha.5 build 4). An old module with a new app may lack fixes and show garbled statistics.
+- **Updating the module from the manager** (build 4 and later): the module carries an update address. When "Update" appears in the Magisk / KernelSU / APatch module list, **first update the app to the same version**, then tap update and reboot (flashing the module copies the app installed on the phone). Test-build modules only offer test-build updates; stable modules only offer stable updates. *(The offline build's own APK is the one that gets copied; don't install the official app over it.)*
+- **Boot-loop protection (build 4 and later)**: the module records each boot and backs off automatically when booting goes wrong, without safe mode:
+  - If the previous boot **didn't finish** (stuck on the boot screen for 45 seconds or more and then force-restarted, or the system processes system_server / zygote restarted 2 or more times during boot), on the next boot the module automatically **turns off "System permission" and "In-process feed"** (no privileged system app, no in-process feed); everything else is unchanged and the phone boots normally. On Magisk this takes effect within the same boot, before Magisk's own rule of "two failed boots in a row, then disable all modules and turn off Zygisk on the third".
+  - If booting **still fails** with those two off, on the next boot the module **disables itself completely** (shown as disabled in the manager).
+  - If the phone stays on the boot screen while system processes keep restarting (3 restarts before booting finishes), the module **reboots the phone once by itself**, and the next boot is handled as above; it reboots by itself at most twice per hour. If the phone is completely frozen it won't reboot by itself; long-press the power button (or power + volume up) to force a restart once.
+  - When you open MicMask it shows "Last boot was abnormal; the module downgraded itself", with the time and a guess at the cause. You can: **export logs for feedback**, **restore only system permission**, **restore only in-process feed**, **restore all**, or **keep them off**. Restoring needs root and takes effect after a reboot; restore one item at a time and make sure the phone boots before restoring the other. You can reopen this dialog later from "Settings → Run mode → Module rescue". Reflashing the module in the manager restores everything.
+  - The module can only handle problems after it is able to run: getting stuck earlier (kernel, partition mounting), or a cause that isn't MicMask (for example two Zygisk implementations at once), still needs the manager's safe mode, see [Troubleshooting](#stuck-at-boot-or-boot-loop-module-disabled-itself).
+- **In-process feed never loads into critical system apps** (build 4 and later): System UI, the launcher, Google Play services and its processes, Google Services Framework, the Play Store, Phone, call management, Settings, the permission controller, the network stack, Bluetooth, NFC, system content providers and so on are no longer listed in the target app list; ones already selected are shown in red asking you to deselect them, and the module skips them anyway.
+
+---
+
+## Three ways to change your voice
+
+Switch between the three at the top of the **Voice** tab. **Only one runs at a time**: while AI Voice is on, going to the "Basic Voice" or "Virtual Sound Card" page just turns the page; the page says "another mode is running" and its Start button is greyed out. To change method, stop it on the original page first and then start on the new page; or tap another method directly in the floating window, which hot-switches automatically. The section that's running has a small dot before its title. Each method keeps its own parameters and they don't overwrite each other.
+
+Tip: double-tap the bottom-bar tab you're on to scroll back to the top and collapse temporarily expanded content (such as "Show all" voices, advanced settings, experimental features); groups you collapsed in settings stay as you left them.
+
+For "AI voice + reverb / EQ effects" you don't need to run two at once: on the AI Voice page set **Post effect** to "Basic Voice" or "Virtual Sound Card", and the current effects of that page are applied after the AI output (see [Post effects](#post-effects)).
+
+### AI voice changer
+
+- **Good for**: sounding like a different person (male to female, female to male, a specific voice); works for WeChat / QQ calls, open mic in games and live streaming.
+- **Needs**: a voice model (imported from a file); the better the phone, the smoother it runs. Latency reference: about 300 ms on a Snapdragon 8 Gen 3 at the Standard tier.
+- **How**: select a voice → set the "Pitch offset" (a male voice using a female voice model usually +12, same gender 0) → tap "Start".
+- **Common problems**: choppy → run the "Benchmark" first; if that's not enough, pick the Power saving 0.5s tier under "Advanced"; the first word is swallowed → lower the "Silence gate". See [AI real-time voice changing](#ai-real-time-voice-changing).
+
+### Basic voice changer
+
+- **Good for**: average phones, or when you want voice changing with almost no latency (higher/lower pitch, cute girl, older man, robot and so on) and don't need to sound like a specific person.
+- **Needs**: no model.
+- **How**: pick a voice preset, or set the pitch and voice character yourself → tap "Start".
+- **Common problems**: sounds almost like your real voice → check you didn't pick the "Original" preset and that pitch isn't 0.
+
+**Voice character controls (this build).** The Basic Voice page has a card for every characteristic of the voice, and each one has its own slider:
+
+- **Pitch**: pitch shift, intonation range (monotone to exaggerated), vibrato depth and rate, jitter.
+- **Voice source**: breathiness, whisper, rasp, vocal fry, vocal effort (soft ↔ pressed), harmonic richness.
+- **Resonance**: overall formant shift, "keep natural timbre" (undoes the chipmunk effect of pitch shifting), formant definition, nasality, ring/projection, and an **Individual formants** section with frequency and strength for F1, F2, F3 and F4 separately.
+- **Loudness & dynamics**: tremolo, sibilance, plus the existing chest, clarity, brightness, low-cut, growl, compressor, sub-bass and noise gate.
+- **Recordings only**: speaking rate and pause length (they need the whole recording, so they work in record-then-play, not live).
+- **Environment & effects**: ring modulator (metallic/robot), high cut (telephone/radio), chorus, echo, reverb and bit crush.
+- **Emotion, speaking style and condition** buttons shape several of these at once (for example happy, sad, angry, calm, whispering, shouting, sick, tired); the individual sliders stay editable afterwards.
+
+Every card has an "Advanced" expander with the finer settings (filter frequencies, rates, attack/release and so on). Tap a value to type an exact number; double-tap a label to reset that slider to its default. These controls apply to Basic Voice only; AI Voice and the sound card don't use them.
+
+### Virtual sound card
+
+- **Good for**: singing and live streaming, adding reverb, EQ, compression and other effects without changing whose voice it is.
+- **Needs**: Shizuku / ROOT mode (not available in Normal Mode); headphones recommended.
+- **How**: pick a scene preset, adjust the knobs and faders as needed → tap "Start". Double-tap a knob or fader to reset it.
+- **Common problems**: howling with the monitor on → wear headphones, or turn the monitor off.
+
+---
+
+## First-time setup
+
+1. **Accept the terms**: the first launch shows the data-collection notice and disclaimer; read and accept. *(The online build also asks whether to take part in anonymous statistics; the offline build collects nothing.)*
+2. **Grant microphone permission**: when you start voice changing or recording, allow recording as the system prompts.
+3. **Choose a run mode**: prepare Shizuku and authorize it as described in the previous section (or use ROOT mode); if you have neither yet, use Normal Mode.
+4. **Get a voice**:
+   - In **Voice → AI Voice**, tap "Import model" to import a model from the phone (see [Importing voices](#importing-voices)).
+   - *(Online build only: in **Settings → Model repository** tap "Add repository" and enter the address of a repository you trust (a models.json link, a GitHub repository page or a CNB repository address). Adding the official repository (address containing `Taocrypt/MicMask`) shows a one-time notice: its voices are maintained by the community, for trying out only, with no guarantee of results; this project provides no extra voice models (especially unauthorized or copyrighted ones); authorized voices are welcome as PRs to the repository, and you can also build your own repository following its rules. The full disclaimer is in the repository README. Then download a voice from the "Model repository" list in **Voice → AI Voice**.)*
+5. **Set the scope**: **Settings → Voice settings → Scope**; the default "Auto-detect" is fine.
+6. **Start voice changing**: in **Voice → AI Voice** select a voice and tap "Start" on the top card.
+7. **Listen**: after starting, hold "Hold to record preview" to record a clip and release to play it back and check the result; you can also turn on "Live Monitor" to listen through headphones.
+
+---
+
+## AI real-time voice changing
+
+Location: bottom bar **Voice** → switch to **AI Voice** at the top.
+
+### Downloading voices and model repositories
+
+*(Not in the offline build: there is no model repository, no downloading and no online previews. Import voices from files instead, see [Importing voices](#importing-voices). This section describes the online build.)*
+
+- The "Model repository" section at the bottom of the page lists the voices in the repositories you've added; you can filter by "Male / Female / Anime / Other", search, and filter by repository. Tap to download; once downloaded it appears under "Local voices".
+- **Preview** (only shown when the repository provides previews): below the categories pick "male source" or "female source" (your last choice is remembered), then tap "▶ Preview" on a voice card to hear the same recording converted with that voice, without downloading the whole voice first.
+  - A card label such as "male source +12": the number is the pitch (in semitones) used to make the preview. Male source with a female voice is usually +12, female source with a male voice usually −12, same gender 0; you can use it as a guide for your own "Pitch offset".
+  - "▶ Original" at the top right plays the recording before conversion, for comparison.
+  - Progress is shown while playing; tap again to stop. Only one clip plays at a time; tapping another preview, leaving the AI Voice page or going to the background stops it.
+  - Previews play at media volume through the speaker or headphones and are **never sent to the mic**; they also work while voice changing is running (through the speaker the mic may pick them up; headphones recommended).
+  - The first tap downloads that clip from the repository (about 90 KB); after checking its sha256 and size it's kept in the app cache and played directly afterwards; if the repository updates the preview it's downloaded again automatically. If a download fails the reason is shown and you can tap again to retry. With several repositories, the same preview falls back through them in order.
+  - Previews are generated offline by the repository maintainer with the app's default parameters, and may differ slightly from real-time voice changing on your phone (NEON / NPU vocoder, FCPE pitch, noise reduction, index and other settings); they're only a guide for choosing a voice.
+- Repositories are managed in **Settings → Model repository**:
+  - "Add repository": enter a note (optional) and the repository address or models.json link. On save the manifest is checked first: a red ✕ means it can't be used (won't open, is a web page, bad JSON, missing fields, empty manifest, already added), a yellow ⚠ means it works but isn't well-formed (duplicate voice ids, missing sha256 / size, etc.); if you're sure, tap "Add anyway". Extra spaces, Chinese punctuation and wrong scheme prefixes in the address are fixed automatically.
+    - If the clipboard holds repository text someone shared, or a repository link, when you open it, the fields are filled in for you ("Filled from clipboard" appears below the field); repositories already added aren't filled, and you see "The repository on the clipboard is already added".
+    - Adding a repository, or changing one to a non-official one, first shows "Add unofficial repository": MicMask can't review third-party repository content, and it's only saved after you confirm "I understand the risk, add it anyway".
+  - Hold ⋮⋮ and drag to reorder; higher repositories take priority. Tap an entry to change its note, delete it, or "Share" / "Copy" it to someone (when they copy it, "Add repository" fills it in automatically); the switch on the right enables / disables it.
+  - "Refresh all" fetches the manifests again. Tapping again while fetching doesn't fetch twice; tapping within 10 seconds of finishing just says to try again later. After a successful fetch it shows how many voices it got; tap "View" to go straight to **Voice → AI Voice**.
+  - The optional FCPE pitch model (AI page "Advanced → Inference backend → Pitch algorithm") is also downloaded from these repositories; it is not downloaded automatically with voices.
+- Repositories are maintained by the community; only add repositories you trust and have the right to use.
+
+### Local voices
+
+- Tap a voice to select it; **you can switch voices directly while voice changing is running**: the status line shows "Switching to X…" and the switch takes effect when it's done. With the vocoder set to NPU, the NPU vocoder for the new voice is prepared in the background first (the old voice keeps playing meanwhile and the status line shows "Preparing vocoder…"); once ready, the voice and its vocoder are swapped in together, without a transition on the coarser-sounding CPU full graph. It waits at most 20 seconds; on timeout it plays with the CPU full graph first and swaps in when ready.
+- Hold ⋮⋮ on the left and drag to reorder; on the right are "Pin / Unpin" and three icons: edit (change the display name), share (export the voice) and delete.
+- Voices marked "Compatibility mode" are w-okada-format ONNX files imported directly, and are slower (see [Importing voices](#importing-voices)).
+- With "Per-voice settings" on, voices whose grey subtitle under the name contains "Configured" already have their own set of settings, see [Per-voice settings](#per-voice-settings) below. Long names wrap (up to 3 lines).
+- With more than 8 voices the list collapses automatically: only the first 6 are shown (the selected voice is always shown); tap "Show all" below to see all and "Collapse" to fold it again. Pinned voices come first and are visible even when collapsed.
+- The "Benchmark" button: about 1–2 minutes; it measures this phone and applies the result automatically: the tier is set to auto, the fastest vocoder (ORT / NEON / NPU) and HuBERT backend are chosen, and then several feature / synthesis thread counts are tried within "the two together don't exceed the number of big cores", keeping the most stable one (measured the way it normally runs: with "Allow benchmark to compare core assignment" on it pins to big cores; the current thread setting is compared as a baseline, and serial runs count the sum of both stages). As soon as the vocoder and HuBERT are measured a dialog shows which settings were chosen, and threads keep being tried in the background (the button shows "Trying threads…" and the status line shows which set is being tried); when done the fastest set is applied automatically: if the result dialog is still open it updates there, otherwise a toast appears; the dialog isn't shown again. If you tap "Start" while threads are still being tried, it waits for the current set to finish, ends the search and starts voice changing automatically (using the fastest set measured so far); you can't change voices meanwhile. Don't switch to the background during the test. On Dimensity (MediaTek) phones this button runs a "joint benchmark" (comparing several configurations with a built-in voice clip, see the notes in [Advanced parameters](#advanced-parameters)), and "Clear current benchmark profile" sits below it.
+
+### Per-voice settings
+
+**Main switch (off by default)**: the "Per-voice settings" switch above "Reset to defaults" in "AI → Advanced". Since 2.1.4-alpha.5 it's off by default, including after upgrades.
+
+- **When off** (same as before this feature existed): all voices share one set of pitch, gain, formant, index and other settings; changing voices doesn't change these values and no settings notice appears; the voice list doesn't show "Configured"; exporting a voice doesn't include settings (the export dialog has no such option); when importing a voice package that carries settings, they're saved (not applied) if this phone has no settings for that voice yet, and if it already has some, this phone's are kept without asking; "Reset to defaults" only resets the shared set and doesn't offer "also clear all per-voice settings". Settings saved earlier for each voice are **kept, not deleted**, and are there again when you turn it back on (deleting a voice still deletes its settings).
+- **When turned on**: if the current voice has its own settings they're applied right away; if not, your current settings are saved as its settings. From then on it works as described below.
+- **When turned from on to off**: the values in use at that moment (the current voice's settings before turning off) become the shared settings for all voices.
+
+When on, each voice remembers its own set of settings and they're swapped in automatically when you change voices:
+
+- **Remembered per voice**: pitch offset, volume gain, formant (including the formant algorithm), index ratio, unvoiced protection, loudness follow, pitch algorithm (RMVPE / FCPE), phase lock.
+- **Shared by all voices**: tier, silence gate, feature / synthesis threads, vocoder, NPU, input / output noise reduction, big-core pinning, scheduling diagnostics, post effect and all other settings.
+- **When switching voices**: the current voice's settings are saved back to it first; if the new voice has its own settings they're loaded automatically with the notice "Loaded this voice's settings automatically"; if not, the previous voice's current settings are carried over and saved as its starting settings, with the notice "This voice has no settings of its own yet; the previous voice's settings were carried over". After that the two voices are adjusted independently. Switching during voice changing works the same: the settings apply as soon as the new voice is heard (if phase lock or index ratio differs from the previous voice and a benchmark profile is in use, it reloads once more, pausing about 1–3 seconds).
+- **"Configured" label**: in the local voice list, voices that have their own settings show "Configured" in the small text under the name (the line with size, "In use" and so on). The first time after upgrading to this version, only the currently selected voice gets settings created from your current values; other voices get theirs by the rules above the first time you switch to them.
+- Deleting a voice deletes its settings too. The settings are included in "Backup & Restore".
+- Voice presets (the ★ presets on the Basic Voice / sound card pages) only change the basic voice changer's pitch and effects, not any AI voice's settings.
+
+**Reset to defaults** (this describes the switch being on; for off see above): "Reset to defaults" at the bottom of the advanced page asks for confirmation first. After confirming, advanced parameters are reset as before; the current voice's formant (including algorithm), index ratio, unvoiced protection, loudness follow, phase lock and pitch algorithm go back to defaults and are saved back to the current voice; **pitch offset and volume gain don't change**, and other voices' settings are untouched. Ticking "Also clear all voices' own settings" in the dialog (unticked by default) deletes every voice's settings; the current voice then rebuilds its own settings from the values after the reset (pitch offset and volume gain unchanged), and later slider changes are recorded into it as usual; the "Configured" label stays only on the current voice, and other voices rebuild theirs by "carry over" when you next switch to them.
+
+**Export and import** (this describes the switch being on): when sharing (exporting) a voice, "Include this voice's settings" is off by default; turn it on manually when needed to write the voice's settings into the export package (the switch is grey if the voice has no settings of its own yet). When that package is imported on another phone, the settings are saved as that voice's settings (and applied immediately if it's the current voice); if that phone already has different settings for the voice, a dialog asks you to "Overwrite" or "Keep this phone's". Older MicMask versions ignore these settings when importing a new package; importing the model isn't affected.
+
+### Pitch shift (semitones)
+
+The slider ranges from -12 to +12 semitones, with three shortcut buttons:
+
+| Button | Value | Good for |
+| --- | --- | --- |
+| Male → female | +12 | A male voice using a female voice model. If it's too deep use +12; if too shrill go back to +10 |
+| Same gender | 0 | Your voice and the voice model are the same gender. Fine-tune ±1–3 if it's muffled or shrill |
+| Female → male | -12 | A female voice using a male voice model |
+
++4 to +9 is in between, good for a gender-neutral voice or a boyish / deep female effect.
+
+### Volume gain
+
+Raise it if the other side finds you too quiet; lower it if the sound distorts or clips. It can be adjusted live while voice changing; tap "Reset" to restore it.
+
+### Post effects
+
+Location: below "Volume gain" on the AI Voice page. Choose one of three; the default is **None**:
+
+- **None**: no effects are added to the AI output (as before).
+- **Basic Voice**: applies the current voice-character settings of the "Basic Voice" page (body, clarity, brightness, de-muffle, rasp, ambience, noise suppression, and the other effects in the selected voice preset). **Voice character only, not pitch**: Basic Voice's "pitch" and volume gain don't take part; use the AI page's "Pitch offset" for pitch and its "Volume gain" for volume. (The new basic-mode voice character controls of this build, such as formants and vibrato, are also not applied to AI output.)
+- **Virtual Sound Card**: applies all the current knobs and faders of the "Virtual Sound Card" page (reverb, echo, EQ, compression and so on); the AI page's "Volume gain" is added on top of the sound card's output.
+
+There are no extra parameters: once selected, the name of the preset being applied is shown below; tap "Adjust ›" to jump to the matching page (it only switches pages, not the voice-changing method). Changing the option during AI voice changing, or changing parameters on the matching page, **takes effect immediately** without reloading the model.
+
+- If the selected source has the **noise gate** (noise suppression) on, it warns "may cut word endings": AI output word endings are quiet and easily cut by the noise gate; if you don't need it, turn the noise gate all the way left (off) on that page. It isn't turned off for you automatically.
+- In AI mode the floating window has a "Post" button: each tap cycles through "Post" (None) → "Basic" (Basic Voice) → "Card" (Virtual Sound Card); the button text is the current option, and it's highlighted while applied. With "Basic" or "Card" selected, an extra row of that page's presets (including your own ★ presets) appears under the voice row; tap one to apply it to the AI output immediately.
+- **Not supported**: Normal Mode (no Shizuku, "record a sentence, play a sentence") and Link's "Change voice for others" (the side changing the voice for someone else) don't use post effects. Shizuku, ROOT and system permission mode (including in-process feed) all support them.
+- The setting is included in "Backup & Restore".
+
+### Advanced parameters
+
+Tap "Advanced ▾". Changed items show "Customized"; "Reset to defaults" restores everything with one tap (including the collapsed experimental features; it asks for confirmation first, and pitch and gain don't change; with "Per-voice settings" on, the voice-related items are only reset for the current voice, see [Per-voice settings](#per-voice-settings)).
+
+When expanded it's split into four groups by function, most-used first, and ordered by how often they're used within each group:
+
+| Group | Contains (top to bottom) |
+| --- | --- |
+| Performance & latency | Tier, feature threads / synthesis threads |
+| Sound quality & timbre | Silence gate, index ratio (index), unvoiced protection, input noise reduction, output noise reduction, index entry limit (on import) |
+| Inference backend | Vocoder, pitch algorithm, HuBERT on NPU and NPU component (these two only on Snapdragon) |
+| Experimental (collapsed by default) | Scheduling diagnostics (scheduling mode, input backlog handling, pin inference to big cores, performance hint target tightening (ADPF), fall back to NEON when NPU validation falls short), loudness follow, formant, phase lock, first-phrase buffer guard (experimental, only shown on Snapdragon), NEON fused compute (experimental), experimental: CPU/NEON joint benchmark (only shown on non-Dimensity phones using PR #3 scheduling). When collapsed, the title shows "Customized" if anything inside was changed |
+
+Each item is explained below.
+
+**Tier**
+
+| Tier | Description |
+| --- | --- |
+| Auto (default) | Picks the lowest-latency tier that runs stably according to the benchmark; drops to the power-saving tier automatically if audio keeps breaking up |
+| Pro 0.25s | About 0.1 s faster than Standard: runs the Standard model every 0.25 s, about 20% more compute; only recommended for high-end flagships; falls back to Standard 0.3s automatically if it can't keep up |
+| Standard 0.3s | Lowest latency; if the phone can't keep up, the audio breaks up, and it **doesn't drop a tier automatically** |
+| Power saving 0.5s | About 0.2 s more latency, uses less compute and runs cooler |
+
+> Automatic tier drop: in "Auto", if inference keeps falling behind (for example the phone heats up and throttles, or the app is sent to the background and the CPU slows down), it switches to the Power saving 0.5s tier automatically to avoid dropouts.
+>
+> After dropping, it "tries out" the new tier for a while to compare whether 0.5s really keeps up better: if it's slower or has more dropouts it switches back. If you happen not to talk much during the trial (not enough continuous speech to compare), it used to always switch back; now it first checks whether the original tier was already falling behind before the trial (more than half of the recent inference blocks exceeded the block length, or 3 or more dropouts / dropped blocks in the last minute with more than a quarter of blocks exceeding the block length). If so, it keeps the 0.5s tier and doesn't switch back.
+>
+> Once a tier drop has succeeded in a session, later changes under "Advanced" that need a model reload (for example threads or NEON fused compute) reuse the 0.5s tier instead of starting again from 0.3s and stuttering for a while before dropping; tapping "Stop" to end the session (or changing voices) returns to choosing the tier from the benchmark result. The log records these as "RVC_TIER_TRIAL action=KEEP reason=insufficient-speech-standard-overloaded" and "RVC_TIER_RESUME".
+
+**Silence gate**: sound below this level isn't sent to the model (saves power, removes background noise). Default -60. Lower it if the first word gets swallowed; raise it if the environment is noisy.
+
+**Index ratio (index)**: 0 is off, default 0.3. Higher sounds more like the target voice with less accent and less of your real voice leaking through, but articulation may get blurry. It can only be adjusted for voices imported with a `.index` retrieval index; without one it says "This voice has no retrieval index".
+
+**Unvoiced protection**: 0–0.5, default 0.33, 0.5 is off. With the index on, unpitched onsets, consonants and breaths use fewer index features and keep more of the original features, reducing blurry articulation and breaths being "sung" with a pitch; smaller means stronger protection. No effect when the index ratio is 0. It applies when you release the slider, without reloading. File conversion's "Unvoiced protection" is a separate setting; the two don't affect each other.
+
+**Input noise reduction / output noise reduction** (experimental, both off by default): input noise reduction suppresses steady background noise (fans, electrical hum) before it reaches the model, so the model doesn't "sing" it; this is especially useful when recording via accessibility and system noise reduction doesn't apply. Output noise reduction runs noise reduction again on the changed voice to remove synthesized hiss, which may make the sound slightly muffled. Both can be toggled during voice changing. These two are different from "Noise Reduction mode" in "Settings → Voice settings" (system echo cancellation + noise suppression).
+
+**Index entry limit (on import)**: the maximum number of retrieval vectors kept when importing a `.index`: 10k (default) / 30k / all. More sounds more like the target voice but uses more memory (v2 is about 30 MB per 10k); "all" is limited automatically by this phone's memory. It only affects later imports; re-import the `.index` for a change to take effect; the import-complete message shows how many were actually kept.
+
+**Feature threads / synthesis threads** set how many threads are used to extract voice features and to synthesize sound; below them it shows "System reports N available cores". With the defaults of 3 / 4, the app lowers them automatically for this phone's cores (the two together no more than "big cores + 1"), so usually you don't need to change them. If you do change them manually: the two stages run at the same time, so **their sum shouldn't exceed the number of big cores**, otherwise they spill onto little cores and get slower; if unsure, tap "Benchmark" to compare. Manually set values are used as-is and no longer adjusted automatically. Changing the tier or threads during voice changing reloads the model, pausing for a few seconds.
+
+On Dimensity phones, "AI → Benchmark" compares CPU and NEON using the same built-in voice clip. Results are saved per voice, model version and available cores. Run the benchmark with voice changing stopped. Other platforms don't need it by default and the original benchmark works as before; to try it, expand "Advanced → Experimental" and tap "CPU/NEON experimental benchmark" under "Experimental: CPU/NEON joint benchmark (not needed by default)"; results can be cleared in the same place (on Dimensity phones "Clear current benchmark profile" is below "Benchmark"). The first single runs are only for screening; the final tier is chosen by continuous output, pending-mix backlog and throughput.
+
+A benchmark profile only depends on tier, feature / synthesis threads, "Allow benchmark to compare core assignment", vocoder (including HuBERT NPU and NEON fused compute), index on or off, and model version: changing these invalidates the profile and reloads. Silence gate, index ratio, loudness follow, formant, phase lock, noise reduction, voiceprint gate / voice focus, echo cancellation, recording source and pitch algorithm can all be adjusted during voice changing without invalidating the profile. With a benchmark profile, switching voices during voice changing is also a seamless hot switch: if the new voice hasn't been benchmarked the current profile is reused; if it has and the result differs, it pauses briefly and reloads with the new profile. Upgrading the app doesn't invalidate benchmark results; only a system update or an ONNX Runtime version change needs a re-run (exception: this version changed the benchmark rules, so after upgrading the old profile is invalidated once; the app tells you, and you can re-run it when needed).
+
+"NEON fused compute (experimental)" under "AI → Advanced → Experimental" (used with "Inference backend → Vocoder") is off by default and usually not needed. It merges several synthesis steps into one, which may reduce stutter a little and lower latency slightly. It applies when "Auto" or "NEON" is selected, the device supports FP16 and the sound validation passes. It falls back when the device doesn't support it or validation fails. Block length, inference time and pending-mix time in the interface are independent of each other; the latency from speaking to the target app picking up the sound can only be measured with recordings on both ends.
+
+"First-phrase buffer guard (experimental)" under "AI → Advanced → Experimental" is only shown on Snapdragon phones, off by default, and shared by all voices (not remembered per voice). Try it if the first phrase after a period of silence gets swallowed: during silence the output buffer keeps a little more (about the "feature + synthesis" time plus 70 ms, at most one block length), so a late first inference doesn't cause a dropout. The cost is slightly higher latency when you start talking after silence, at most about one block length. Takes effect immediately; "Reset to defaults" turns it off. The end of the "voice parameters" log line shows "first-phrase buffer guard = on / off".
+
+**Scheduling diagnostics** (since 2.1.1-alpha.31, under "Advanced → Experimental"): for investigating stutter, growing latency or worse articulation; usually leave it alone. **Snapdragon and Dimensity have different defaults**:
+
+| Item | Snapdragon etc. (non-Dimensity) default | Dimensity default |
+| --- | --- | --- |
+| Scheduling mode | Auto → build-27 scheduling | Auto → PR #3 scheduling |
+| Input backlog handling | Off | 3 blocks |
+| Pin inference to big cores | On (applies under build-27 scheduling) | On (not used normally under PR #3 scheduling, left to the system) |
+| Performance hint target tightening (ADPF) | Off (target is a whole block) | On (60% of block length) |
+| Fall back to NEON when NPU validation falls short | Off | On (Dimensity has no NPU vocoder, so it has no effect in practice) |
+
+- **Scheduling mode**: Auto / build-27 scheduling / PR #3 scheduling. "Build-27 scheduling" is the same as 2.1.1-alpha.27: pins to big cores and assigns threads by the alpha.27 rules; when processing can't keep up it drops that block and fills in silence (latency doesn't keep building up); doesn't use benchmark profiles; the injection side doesn't do PR #3's recording silence trimming and start-up buffering. "PR #3 scheduling" is the Dimensity optimization: left to system scheduling, uses the joint benchmark profile, handles recording backlog and start-up buffering, and has overload protection. In alpha.28–30 Snapdragon also used some PR #3 changes, and users reported higher latency and worse articulation on Snapdragon, so since alpha.31 Snapdragon defaults back to build-27 scheduling. Changing the scheduling mode reloads the model; after switching to build-27 scheduling, the Dimensity "Benchmark" also goes back to the old benchmark and the benchmark profile is no longer used (it isn't deleted, and is used again when you switch back to PR #3 scheduling).
+- **Input backlog handling**: what to do when inference can't keep up and recording piles up. Off = do nothing (build-27 behaviour; under PR #3 scheduling latency may keep growing). 1.5 blocks / 3 blocks = when the backlog exceeds 1.5 / 3 blocks, first compress the pauses between sentences in the backlog (only pauses below the silence gate and longer than 0.2 s are removed, keeping 60 ms at each end), and only if it's still over the limit drop the oldest speech segment (with a very short fade-out / fade-in at the seam). If the silence gate stays at -60 dB and there's background noise, pauses are often above the gate and can't be compressed, so only speech segments can be dropped; setting the silence gate to -45 to -40 dB lets pause compression work.
+- **Pin inference to big cores**, **ADPF**, **fall back to NEON when NPU validation falls short**: see the items below. Their defaults follow "the scheduling mode actually in effect": for example, forcing "PR #3 scheduling" on Snapdragon makes those of these items you haven't changed use the Dimensity column's defaults. "Reset to defaults" restores these items to auto and this phone's defaults together.
+
+**Pin inference to big cores (allow benchmark to compare core assignment)** (formerly "Pin inference to big cores"; the same setting, so its state carries over on upgrade; on by default) does two things. Normally (without a benchmark profile): when on, inference is pinned to the big cores, as in alpha.27 and earlier, reducing stutter caused by being scheduled onto little cores; takes effect next time voice changing starts. Under PR #3 scheduling (the Dimensity default) it's still normally left to the system (with separate automatic adjustment). In alpha.28 and alpha.29 this step didn't take effect; it's been restored. During benchmarking: only when on does the benchmark (Dimensity) and the "CPU/NEON experimental benchmark" also compare "pinned to the faster cores", "feature and synthesis on separate cores" and system scheduling; non-Dimensity phones also include "the usual big-core pinning" itself as a candidate (so the measured profile is at least no worse than usual), and whichever is most stable is saved into the benchmark profile; with a benchmark profile, its core assignment is used. When off, everything is left to system scheduling and existing benchmark profiles no longer apply. When big and little cores can't be told apart (for example chips with only performance cores), system scheduling is also used.
+
+**Vocoder**: how the last stage of the synthesizer runs.
+
+| Option | Description |
+| --- | --- |
+| Auto (default) | Measures the options and picks the fastest |
+| ORT | Runs the whole graph with ONNX Runtime on the CPU; best compatibility |
+| NEON | Native fp16 kernels; needs a CPU with ARMv8.2 half-precision instructions |
+| NPU | Hands it to the Snapdragon NPU; each voice has to be compiled on first use, and it falls back to the CPU automatically on error. Only shown on Snapdragon |
+
+The first time each voice uses the NPU, its sound is compared with the original model once (validation). If it differs too much (below 15 dB), the NPU isn't used and it falls back to the CPU as before; if it differs slightly (15–20 dB) and "Fall back to NEON when NPU validation falls short" is on (in scheduling diagnostics; on by default under PR #3 scheduling, off under build-27 scheduling), NEON is tried first: if loading shows it can keep up (synthesis time no more than 75% of the block length) NEON is used, with sound almost identical to the original model but higher CPU load; only if it can't keep up is the ORT full graph used. In both cases an extra hint line appears under the status line; with the ORT full graph it says "sound quality may drop".
+
+**Performance hint target tightening (ADPF)** (in scheduling diagnostics; off by default under build-27 scheduling, on under PR #3 scheduling): during voice changing the app tells the system "how soon each block of inference should finish", and the system adjusts CPU frequency accordingly. When on, the target is 60% of the block length (180 ms at Standard), so the system is less likely to lower the frequency because "there's still headroom", and headroom remains when the phone gets hot; turning it off restores the old whole-block target (300 ms), which may save power but falls behind more easily. Takes effect immediately and doesn't affect the benchmark profile. Has no effect on systems older than Android 12.
+
+**Pitch algorithm**: RMVPE (default) or FCPE.
+
+| Option | Description |
+| --- | --- |
+| RMVPE (default) | The most stable, and what most RVC voices were trained with |
+| FCPE | Faster pitch extraction (measured on a PC at about 1/4 of RMVPE; on phones expected to save 25–40 ms per block), the model is only about 15 MB and starts faster; it judges pitch a little differently from RMVPE, so some voices may sound slightly different (pitch contour, breathiness); switch back to RMVPE if you don't like it |
+
+FCPE needs its model (about 15 MB, MIT licence, from [CNChTu/FCPE](https://github.com/CNChTu/FCPE), converted to ONNX and quantized by MicMask). In the offline build, import `fcpe_q8.onnx` with "Import model"; until then RMVPE is used. *(The online build downloads it from the repositories in **Settings → Model repository**, like the HuBERT / RMVPE base models: the official repository provides it; with several repositories the higher one is tried first, then the next; after download its integrity is checked and it's stored only on the phone.)* If you no longer want it, tap "Delete FCPE model" (switches back to RMVPE). Switching during voice changing takes effect immediately, without pausing or reloading the voice; if the model was added during voice changing, the app first hands it to the injection process and then switches. If the FCPE model is missing or fails to load, RMVPE is used automatically and the log says so. It only affects real-time voice changing (including record-then-play and Link's convert-for-peer); file conversion still uses RMVPE.
+
+**HuBERT on NPU** (off by default): hands content feature extraction to the Snapdragon NPU. First use rewrites and compiles the model; if it's not faster than the CPU or validation fails it stays on the CPU automatically.
+
+**NPU component**: NPU acceleration needs Qualcomm's QNN runtime. It's released under Qualcomm's own licence, isn't part of MicMask's open source and isn't shipped with the APK. In the offline build, download `qnn-runtime-2.42.0.aar` from Maven Central yourself on another device, copy it to the phone and add it with "Import model": the app unpacks the files for your phone's architecture and checks each one against its pinned checksum. *(The online build shows Qualcomm's licence on first use and, after you agree, downloads the official package from Maven Central or a domestic mirror with resumable downloads.)* The component is stored in `Android/data/com.taocrypt.micmask/files/qnn-<version>-<arch>`; if a cleaner app deletes that folder and it can't be recreated, it reports "Can't create the NPU component directory" with the system's reason; restart the phone and try again (in system permission mode it's stored in the app's internal folder instead). If the component is deleted, it shows "Not installed" again when you return to the app.
+
+**Loudness follow** (experimental, off by default): makes the changed voice's loudness follow your real voice, so speaking softly is soft too. 0 is off; higher follows your real voice more closely; at high settings the overall volume may drop, so pair it with volume gain.
+
+**Formant** (experimental, default 0): keeps the pitch and changes only how thick or thin the voice sounds. To the right is thinner and brighter, to the left thicker and deeper, range ±6. Takes effect as you drag, without reloading.
+
+**Formant algorithm** (below the slider, default PSOLA):
+
+- **PSOLA** (default): only processes voiced parts, costs almost no CPU and adds no latency; unvoiced consonants (s, sh, f etc.) are unchanged.
+- **Envelope (experimental)**: estimates the whole spectral envelope (vocal tract shape) and moves it as a whole, shifting only formants and not pitch; unvoiced consonants change too, so the voice sounds more consistent. The cost is more CPU (dozens more transforms per 0.3 s block; real-device timing still to be measured) and about 30 ms more latency (already included in the status line's "Latency ~"). It does nothing and adds no latency when the formant is 0. If you get stutter or dropouts, switch back to PSOLA to compare. Switching takes effect immediately, without reloading.
+
+**Phase lock** (experimental, off by default): makes the phase of each synthesized segment line up at its start and end, reducing faint "clicking" between blocks. Switching reloads the model; the first time it's turned on for each voice, the model is rewritten once on the phone.
+
+### Scope
+
+Location: **Settings → Voice settings → Scope** (can't be changed during voice changing).
+
+- **Auto-detect** (default for new installs): any app that starts recording (voice calls, voice messages, game voice chat, speech recognition and so on) gets the changed voice; no need to choose apps. MicMask's own recording is excluded.
+- **Manual**: only the selected "Target Apps" get the changed voice. Tap "Target Apps" to tick them in a list; you can search, sort by name / install time and show system apps. With no app selected it only does local preview.
+
+### Other switches in voice-changer settings
+
+Location: **Settings → Voice settings**.
+
+- **Input channel**: Auto (uses the headset mic when a wired / USB headset is connected) / built-in mic / headset mic / Bluetooth headset.
+  - When "Bluetooth headset" is selected, the system puts the headset into **call mode**: meanwhile videos and music played on the phone become **mono** (left and right merged) and the quality drops noticeably (Bluetooth calls are only about 16 kHz). This is a limitation of the Bluetooth call protocol. The first time you select it a notice explains this. **Recommended: use the built-in mic for input and the headset only for listening.**
+  - **Use only when needed** (only shown when Bluetooth headset is selected, off by default): when on, the Bluetooth call link is only taken while a target app is recording; 3 seconds after the target stops recording it's released and video / music return to stereo. When the target opens the mic, the built-in mic fills in first, and after about 0.5–1.5 s, once the Bluetooth link is up, it switches to the Bluetooth mic, so **the very start of push-to-talk is the built-in mic's sound**; some headsets also play a tone or interrupt media briefly when switching. Turn it on if you often watch videos while voice changing; keep it off if you mainly send voice messages with push-to-talk and want the start to be the headset mic too.
+  - If Bluetooth headset is selected but it isn't connected / no Bluetooth mic is found, it falls back for this session and tears down the call link opened for Bluetooth (so the headset doesn't stay stuck in call mode).
+- **Noise Reduction mode**: on = echo cancellation + noise suppression (call recording); off = raw microphone, quality first. Switching during voice changing restarts voice changing.
+- **Live Monitor**: sends the changed voice to the headphones. **Through the speaker it howls; wear headphones**; turning it on without headphones asks for confirmation first.
+- **Compatibility recording**: on some phones MicMask's recording fails, and compatibility recording is then enabled automatically; turning this switch on always uses the compatible method. Try it if you see "no microphone data after starting voice changing".
+- **Floating window switch**: see [Floating window](#floating-window).
+
+### Voiceprint recognition
+
+Location: **Settings → Voiceprint recognition**; only applies to AI real-time voice changing. Choose one of three modes: Off (default) / Voiceprint gate / Voice focus (Alkove). *(In the offline build, the voiceprint model and the Alkove files are added with "Import model".)*
+
+- **Voiceprint gate**: first enrol your voiceprint (about 10 seconds; enrolling with voice changing on is more accurate, since it uses the same audio path as actual voice changing). After that each stretch of speech is compared with your voiceprint: above the **Pass threshold** it's judged to be you and changed normally; below the lowering threshold (pass − 0.07) it's judged to be someone else and the changed voice is lowered by 20 dB; in between it keeps the previous decision, and after you finish speaking it keeps passing for 0.7 s.
+- **Suggested threshold**: your own similarity varies a lot between phones and environments (on some phones your own is only 0.4–0.6). After enrolling, keep the voiceprint gate on and talk normally; once 20 similarities of your own speech are collected, a "Suggested pass threshold" appears under the pass threshold: the low end of those similarities (the 10th percentile) minus 0.05, rounded down to 0.05, in the range 0.25–0.70. Only tapping "Apply" changes it to the suggestion; **it never changes your threshold automatically**; when it's already the suggested value it shows "Applied". The suggestion is only computed from the first 120 similarities after enrolment, so if other people talked a lot during that time it will be low; if it hits the 0.25 floor, your own similarity is low to begin with, and it's best to re-enrol with voice changing on in the environment you normally use. Re-enrolling recomputes the suggestion.
+- If your own words are often lowered: check for a suggested threshold and apply it, or lower the pass threshold manually. If other people's voices leak through: raise it.
+
+---
+
+## Importing voices
+
+MicMask **ships without any voice models**. There are three ways to get them:
+
+### 1. Download from a model repository (recommended)
+
+*(Not in the offline build; use method 2 or 3.)* See the previous section. Voices in a repository are already converted into a streaming format suited to real-time inference on a phone; they work right after download and are the fastest.
+
+### 2. Import an RVC .pth directly on the phone (optionally with .index)
+
+For when you only have the `.pth` (and `.index`) files produced by RVC training.
+
+1. Put the `.pth` and its matching `.index` file on the phone.
+2. In **Voice → AI Voice** tap "Import model" and **select both the `.pth` and the `.index`** in the file picker (long-press for multi-select).
+3. The app builds two real-time voices on the phone, "Standard tier" and "Power saving tier", and converts the `.index` into a compact retrieval index (10k entries kept by default; change it to 30k or all with "Index entry limit" under "Advanced" on the AI page). It usually takes from tens of seconds to a minute or two; don't leave the app meanwhile.
+
+You can also use "Share" or "Open with" on a `.pth` file in QQ / WeChat / a file manager and choose "Import to MicMask" (see [Share and Open with](#share-and-open-with)).
+
+Supported and limitations:
+
+- RVC v1 / v2, 32k / 40k / 48k sample rates are supported; **the model must have pitch (f0)**.
+- Models without pitch and unusual structures (such as custom upsampling rates) are reported as unsupported.
+- Old (non-zip format) `.pth` files must first be re-saved on a PC with a recent PyTorch.
+- It works without a `.index`, but "Index ratio" can't be adjusted. When importing a `.index` on its own, its file name must contain the voice name so the app knows which voice it belongs to.
+
+**Add-on files** are imported the same way, with "Import model": the HuBERT / RMVPE base models, the FCPE pitch model (`fcpe_q8.onnx`), the voiceprint model, the Alkove voice-focus files (`.alk`) and the NPU runtime (`qnn-runtime-2.42.0.aar`).
+
+### 3. Import a model zip or ONNX
+
+- **Model zip / streaming .onnx**: streaming models converted on a PC with the project's `tools/convert_rvc.py` (file names like `<voice>_stream_qdq.onnx`, `<voice>_stream_b50_qdq.onnx`), packed into a zip or selected directly. This is the fastest and most recommended format.
+- **Compatible ONNX**: RVC ONNX exported by the w-okada voice-changer can also be imported directly; the voice gets a "Compatibility mode" label. It's the original whole-segment model and **much slower than the streaming version**: usable for record-then-play, but for real time only recommended on high-performance phones. Converting it to the streaming version with `convert_rvc.py` is recommended.
+
+| Method | Speed | Index | Recommendation |
+| --- | --- | --- | --- |
+| Repository download (online build) | Fastest | Depends on the repository | ★★★ |
+| Import .pth (+ .index) on the phone | Fast (quantized on the phone) | Supported | ★★★ |
+| Streaming zip / .onnx converted on a PC | Fastest | Depends on whether it was included in the conversion | ★★ |
+| Compatible ONNX (w-okada) | Slow | Not supported | ★ |
+
+> Only import your own voice or models you're authorized to use; see [Disclaimer and model licensing](#disclaimer-and-model-licensing).
+
+---
+
+## Basic voice changer and sound card
+
+### Basic voice changer
+
+Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-latency pitch shifting plus voice character effects; no AI model needed, and light on the phone.
+
+- **Voice presets**: Original, Male to female, Cute girl, Mature woman, Female to male, Older man, Monster, Robot, Telephone. This build adds Natural female, Natural male, Child, Elderly, Happy, Sad, Angry, Whisper, Metallic robot and Radio. Switch between "▦ Grid / ☰ List" display.
+- **Pitch and volume**: pitch (semitones) and volume gain.
+- **Voice character**: body (lows), clarity (mids), brightness (highs), de-muffle (low cut), rasp (exciter), ambience (reverb), noise suppression (noise gate). This build adds the full set of voice character controls described under [Basic voice changer](#basic-voice-changer) above.
+- **Save as preset**: saves the current parameters as your own preset (★). Long-press a ★ preset to share, rename or delete it; share codes start with `MICMASK-PRESET:` and can be pasted straight into a chat for a friend, who taps "Import". Presets with the same name get (2)(3) added automatically.
+
+These parameters only apply to Basic Voice mode and don't affect the sound card. When the AI Voice page's "Post effect" is set to "Basic Voice", the AI output also gets this page's voice character (not the pitch).
+
+### Virtual sound card
+
+Location: bottom bar **Voice** → switch to **Virtual Sound Card** at the top. **Needs Shizuku mode**. Provides scene presets and knobs and faders for space, dynamics, EQ / bus and more; good for singing and live streaming. Double-tap a knob or fader to reset it. The monitor switch is in settings; through the speaker it howls, so wear headphones. When the AI Voice page's "Post effect" is set to "Virtual Sound Card", the AI output also gets these parameters. This build adds a fine-controls card with the effects' sub-settings (EQ frequencies and Q, gate release, compressor attack/release, chorus rate/depth, reverb pre-delay/tone, sub-bass frequency).
+
+---
+
+## Floating window
+
+Turn on: **Settings → Voice settings → Floating window switch** (the first time you need to grant the "floating window / display over other apps" permission).
+
+- **Tap** the floating ball to expand the control window: switch mode (AI / Basic / Card), pick presets, see performance; **double-tap** to open the app; **long-press** to close the floating window.
+- Tap a mode button to start, tap again to stop; drag the ball to snap it to the edge.
+- In the control window you can quickly toggle "Monitor" and "Noise reduction" (in AI mode there's also the "Post" button, see [Post effects](#post-effects)), play sound packs and local audio (tap a clip to send it to the mic), and see battery temperature, memory, dropout count and so on. If all sound packs are turned off on the "Sounds" page, the whole "Sound Pack" section of the control window is hidden (no empty space); turning on any pack shows it again.
+- Long-press "⤡" at the bottom right of the control window and drag to resize width and height freely; double-tap "⤡" to restore the default size.
+- Appearance settings (shown when the floating window switch is on): ball size, ball opacity, control window content scale, control window opacity, "Half-hide at the edge after collapsing" (after 3 seconds without interaction the ball tucks half into the screen edge), and "Reset to defaults" to restore them all.
+- In Normal Mode you can also hold to record a sentence in the floating window; release to convert it and play it through the speaker.
+
+---
+
+## File voice conversion, text-to-speech and sound packs
+
+### File voice conversion
+
+Location: "More → File Voice Changing" at the bottom of **Voice → AI Voice**. Converts a whole audio clip at once, based on RVC synthesis, with better quality than real-time voice changing.
+
+1. **Sentence model**: on first use, "Import model from phone" (zip or .onnx / .bin) and then tap "Load model". *(The online build can also "Download sentence model online", about 75 MB, synthesizer + retrieval index.)* Once loaded it stays in memory; tap again to free the memory.
+2. **Input**: "Choose audio" (wav / mp3 / m4a / flac / ogg) or "Record" directly; you can also share audio from QQ / WeChat / a file manager to "Import to MicMask" and choose "File Voice Changing". Recorded and imported audio is kept in "Recording history". QQ / WeChat SILK voice files are detected and you're asked to transcode them first.
+3. **Parameters**: pitch shift (male to female usually +8 to +12), voice retrieval (closer to the target voice, a bit slower), retrieval mix ratio, unvoiced protection (default 0.33). "Advanced parameters" has speaker ID, splice overlap and inference threads; leave them at their defaults if you're unsure.
+4. Tap "Start conversion". Long audio is split automatically at the quietest points; the notification shows progress, and you can "Cancel conversion" at any time.
+5. **Result**: preview, export (saved to "Music/MicMask", as WAV or M4A), add to a sound pack, set as pending to send, send to mic. Recent results are kept in "Past results".
+
+When you no longer need file conversion, "Delete sentence model" frees the space; the feature / pitch models shared with real-time voice changing are kept.
+
+### Text-to-speech
+
+Location: "More → Text to Speech". Type text to synthesize speech, based on GPT-SoVITS, computed entirely on the phone; each sentence takes tens of seconds.
+
+- On first use, import the synthesis models from the phone. *(The online build can also download them from a repository, fetching only the missing files.)*
+- **Chinese only**; English and digits are ignored.
+- You can choose a "Tone" (each tone comes with a reference recording whose rise and fall and rhythm it imitates) and a "Speed"; the advanced parameters are sampling temperature, Top-K, Top-P and repetition penalty, and the defaults are the most stable.
+- Results can be previewed and sent to the mic; ones you use go into "Frequent phrases", and rarely used ones are cleaned up automatically.
+
+### Sound packs and local audio
+
+Location: bottom bar **Sounds**.
+
+- **Sound Pack**: 9 built-in preset sound effects (CC0 licensed). "Add sounds" accepts common audio such as mp3, m4a, wav, ogg and flac, into a group of your choice; "Import sound pack" imports a `.mim3` someone shared (you can also share a `.mim3` straight to "Import to MicMask"); "Create Sound Pack" packs audio on the phone into a `.mim3` (saved to `Download/MicMask/<group name>.mim3`); "Export sound pack" on the right of each group title packs it for sharing.
+- **Local Audio**: import music or recordings from the phone; you can also "Share" audio from WeChat / QQ / a file manager to "Import to MicMask" and choose "Import local audio" (it's copied into the app's private folder first, named after the original file).
+- **Repository sounds**: sound effects listed in model repository manifests, downloadable directly. *(Not in the offline build.)*
+- Tap a card to preview (speaker); tap "Send to mic" to play it to the other side. Sending to mic is mixed after the voice changing; when voice changing isn't running, the mic channel is opened automatically in sound card mode. You can adjust volume and "Loop when sending to mic"; "Stop all" stops everything at once.
+- Long-press a clip to multi-select, then delete or rename.
+- "Play aloud while sending to mic" (one switch each for sound packs and local audio): while sending to the other side, also plays a copy locally at media volume (speaker or current headphones). **The live monitor only has your voice, not sound effects**; turn this on to hear the effects you send on the phone; it plays aloud even with the monitor on. Playing aloud may be picked up by the mic; headphones recommended.
+
+> In Normal Mode there's no microphone injection; sound effects play through the speaker.
+
+---
+
+## Share and Open with
+
+Use "Share" or "Open with" on a file in QQ / WeChat / a file manager; MicMask has a single entry: **Import to MicMask**. The app routes by file type automatically:
+
+| File | Goes to |
+| --- | --- |
+| `.mim3` sound pack | Import sound pack, opens the "Sounds" page |
+| Model files (`.zip` / `.pth` / `.onnx` / `.index` / `.bin`) | Import voice (same as "Import model") |
+| Regular audio (mp3 / wav / m4a / ogg / flac etc.) | A dialog to choose: **File Voice Changing** (one clip at a time; with several, the first is opened), **Import local audio** (multi-select, imported into "Sounds → Local Audio") or **Add to Sound Pack** (added to the "My sounds" group) |
+| Anything else | Reports that it can't be recognized |
+
+> The system can't decode QQ / WeChat SILK voice files; choosing "File Voice Changing" or "Import local audio" asks you to convert them to mp3 / wav first.
+
+---
+
+## Link
+
+*(Not in the offline build: Link sends audio over the network, so the page, remote connection and the performance overlay are removed. This section describes the online build.)*
+
+Location: bottom bar **Link**. Sends audio between a phone and a PC (MicMask for PC or the MicYou PC client), or between two phones. From top to bottom the page has: **Send**, **Receive**, Advanced (including "Change voice for others"), and remote connection.
+
+> Since 2.1.1-alpha.25 the Link page is back to two cards, "Send" and "Receive", and **both can be on at once** (the "pick one of four modes" of alpha.19–24 is gone). Old settings are converted automatically on upgrade: send changed voice → Send; receive and inject → Receive; ask the other side to change my voice → Send + Receive; change voice for others → only "Change voice for others" under Advanced.
+
+### Send, Receive, Convert for peer
+
+- **Send**: tap a device in the Send card (or scan a QR code / type an address) to start sending. **What gets sent is chosen automatically**:
+  1. While Receive is injecting → send the **real microphone** (taken through the injection service; received sound is never sent back, so no loop forms);
+  2. otherwise, if this phone is changing its voice → send the **changed voice** (the other side hears the result);
+  3. neither → the app records the **raw microphone** itself.
+- **Receive**: turn on the switch and this phone starts listening; the card shows the pairing code, a QR code and this phone's address. Received sound **replaces the microphone for this phone's target apps** (needs Shizuku / ROOT / system permission mode; Normal Mode can only play it aloud). While this phone is changing its own voice, received sound is played aloud instead, and goes back to injection once local voice changing stops.
+- **Change voice for others** (under "Advanced"): this phone acts as an inference node; when a connected device (another phone or a PC) asks, it changes that device's voice with this phone's current voice and sends it back on the same connection. **It only changes the other side's voice and never injects the other side's sound into this phone**; to inject received sound on this phone, turn on "Receive" separately. Running it together with local voice changing competes for compute; the page warns about this but doesn't prevent it.
+- **Ask the other side to change my voice** (under "Advanced", on by default): while this phone's "Receive" is on, connecting to a device with "Change voice for others" on automatically asks it to change your voice: this phone sends your real voice, the other side changes it and sends it back, and this phone injects it into the target app. If the other side turns off "Change voice for others", is busy or inference fails, it falls back to plain sending and says so on the Send card. Turn it off if you don't want it.
+
+**How to connect (general)**: put both devices on the same Wi-Fi (5 GHz recommended) or have one open a hotspot. The device being connected to turns on "Receive" (or "Change voice for others"), and the page shows a QR code and pairing code; the connecting device taps it in the Send card's device list (entering the pairing code if asked) or taps "Scan". Devices you've connected to once are remembered and reconnect automatically next time the app opens ("Receive" is also restored automatically). When not on the same network, use [Remote connection](#remote-connection-collapsed-by-default) below.
+
+**USB to a PC**: with adb installed on the PC and USB debugging on the phone, click "USB one-click connect" in MicMask for PC (or keep "USB auto-connect" on; you can also run `adb reverse tcp:47310 tcp:47310` yourself). Then type **127.0.0.1** in the phone's "Send" (with the pairing code shown on the PC). Over USB there's only this one connection, and **both directions use it**:
+
+- Phone → PC: the phone's "Send" connects to 127.0.0.1, that's all.
+- PC → phone: the USB mapping takes the phone's receive port 47310, so the phone's "Receive" no longer listens itself, and the card shows "The USB mapping is using port 47310: connect to 127.0.0.1 in Send…". Keep the phone's "Receive" on and "Send" connected to 127.0.0.1, then send to this phone from the PC app; the PC's sound comes back to the phone on the same connection and is injected (as with "send and receive at once", the phone's Send then takes the real mic, so there's no loop).
+- After unplugging the USB cable, the phone's "Receive" goes back to normal listening within a few seconds, and Wi-Fi connections keep working.
+
+> This is why in earlier versions the phone's "Receive" kept saying "port 47310 is in use" and retried every 5 seconds while USB was connected. When the port really is taken by another program, automatic retries slow down gradually (5, 10, 30, 60 seconds) and stop after 10 tries; turn "Receive" off and on again to retry.
+
+### What the monitor plays
+
+The Link monitor (Advanced → Link monitor) plays **the sound that finally goes into the target app**; wear headphones:
+
+- **While receiving and injecting**: plays the received and injected sound. For example, when a voice changer on the PC processes the sound and sends it back to the phone, the monitor plays the PC's changed voice, not the phone's own.
+- **Sending only, with this phone changing its voice**: plays this phone's changed voice (the injection service's monitor).
+- **Sending only, with this phone not changing its voice**: asks the other side to send back what it receives (low bit rate); if the other side is an older version or doesn't send it back, the local raw voice can be played (marked "raw").
+- **While asking the other side to change your voice**: plays the changed voice the other side sends back.
+
+If the monitor is too quiet, set **Monitor volume** under "Link monitor" to +6 / +12 / +18 dB (soft-limited automatically after amplification). It only changes the monitor you hear, not the sound going into the target app or to the other side. If the other side is loud but you hear it quietly, export the log and look at "level" in the "Link: receive ←" lines: speech below −30 dBFS means the sound the other side sends is itself quiet, so check the volume of the other side's software output or capture device.
+
+### 8 setups (two devices, which one has the mic)
+
+First decide **who's talking (which device has the microphone)**, **who changes the voice**, and **which app on which device the sound should end up in**, then set it up as in the table. "Inject" always needs that phone to have Shizuku / ROOT / system permission mode (or the MicMask module).
+
+| # | Two devices | Mic on | Who changes the voice | A setup | B setup | Sound ends up in |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | Phone A → Phone B | A | A (MicMask) | Start voice changing on the Voice tab; Link "Send" tap B | "Receive" | B's target app |
+| 2 | Phone A ↔ Phone B | B | A (MicMask) | Advanced "Change voice for others" | "Receive" + "Send" tap A (asks the other side automatically) | B's target app |
+| 3 | Phone A → PC B | Phone | Phone (MicMask) | Start voice changing; "Send" tap the PC | PC app "Receive", "Play to" CABLE Input | The PC software that uses "CABLE Output" as its mic |
+| 4 | Phone A ↔ PC B | PC | Phone (MicMask) | Advanced "Change voice for others" | PC app "Ask the phone to change my voice" + connect to the phone; "Receive" plays to CABLE Input | The PC software using "CABLE Output" |
+| 5 | PC A → Phone B | PC | Voice changer on the PC (RVC etc.) | PC app "Send", "Input channel" = the voice changer's output | "Receive" | Phone B's target app |
+| 6 | PC A ↔ Phone B | Phone | Voice changer on the PC | PC app "Receive" (play to = software input) + "Send" (input channel = software output) | "Send" tap the PC + "Receive" | Phone B's target app |
+| 7 | PC A → PC B | A | Software on A (optional) | PC app "Send", input channel = mic or software output | PC app "Receive", play to CABLE Input | The software on B using "CABLE Output" |
+| 8 | PC A ↔ PC B | B | Software on A | PC app "Receive" (play to = software input) + "Send" (input channel = software output) to B | PC app "Send" to A + "Receive" playing to CABLE Input | The software on B using "CABLE Output" |
+
+One by one:
+
+1. **Phone A → Phone B, A talks, A changes the voice, B injects**: A starts voice changing on the Voice tab and taps B in Link "Send"; B turns on "Receive". A sends the changed voice and B feeds it into its own WeChat / QQ / game / recorder. Monitor: A listens to its own changed voice; B doesn't need a monitor (it's not B's voice).
+2. **Phone A ↔ Phone B, B talks, A changes B's voice, B injects** (when B is too slow): A turns on "Change voice for others" under "Advanced" (A has a voice selected and can run AI Voice); B turns on "Receive", then taps A in "Send". With B's "Ask the other side to change my voice" on, B asks A automatically: B sends the real voice → A changes it → sent back to B → B injects it into the target app. B's monitor plays the changed voice A sends back. A only changes the voice and never injects B's sound into A itself.
+3. **Phone A → PC B, the phone talks and changes the voice** (the phone as the PC's voice-changing mic): the phone starts voice changing and taps the PC in "Send"; the PC app turns on "Receive" with "Play to" set to **CABLE Input** (VB-CABLE, installable in one click in the PC app). Chat / game / recording software on the PC selects **CABLE Output** as its microphone.
+4. **Phone A ↔ PC B, the PC talks, the phone changes the PC's voice**: the phone turns on "Change voice for others" under "Advanced"; the PC app turns on "**Ask the phone to change my voice**", sets "Input channel" to the PC microphone and connects to the phone (the phone must have "Change voice for others" on; it's labelled "can change voice for others" in the list). The PC sends the real voice → the phone changes it → sent back to the PC and played to the "Play to" device (choose CABLE Input), and the PC software's mic is set to CABLE Output. The PC's monitor plays the changed voice the phone sends back.
+5. **PC A → Phone B, the PC talks, a voice changer on the PC changes the voice, the phone injects**: MicMask for PC **doesn't change voices itself**; that's left to software you install such as RVC or w-okada. Set the software's input to the PC mic and its output to a virtual cable (or any speaker); in the PC app's "Send", set "Input channel" to that virtual cable (or "App: software name" to capture by process). The phone turns on "Receive" and the sound is injected into the phone's target app (needs Shizuku / ROOT / system permission / module). Good for cases like the vivo / iQOO system recorder where the system mutes the phone when it opens the mic; the phone should **not** turn on "Send" in this case (that would use the phone's mic).
+6. **PC A ↔ Phone B, the phone talks, a voice changer on the PC changes the voice, the phone injects** (the two-way setup from alpha.17): the phone turns on "Receive" and then taps the PC in "Send" (the phone sends the real mic). The PC app turns on both "Receive" and "Send", wired (patched) like this: **PC app "Play to" = the voice changer's input** (for example play to CABLE Input, with the software's input set to CABLE Output), and **the voice changer's output = PC app "Input channel"** (another virtual cable, or "App: software name"). Phone's real voice → changed by the PC software → sent back to the phone → the phone injects it into the target app. The phone's monitor plays the PC's changed voice. The phone itself should **not** start voice changing (otherwise received sound is played aloud instead). The PC app's "audio device reference diagram" helps you check how to wire these two cables.
+7. **PC A → PC B, A talks**: both have MicMask for PC. A "Send" connects to B with "Input channel" set to the mic (or the output of a voice changer on A); B "Receive" plays to CABLE Input, and software on B uses CABLE Output as its mic. The PC apps only bridge; processing is left to your own software.
+8. **PC A ↔ PC B, B talks, software on A processes it**: B "Send" connects to A (input channel = B's mic) while B "Receive" plays to CABLE Input; A "Receive" plays to the voice changer's input, and A "Send" connects to B with input channel = the voice changer's output. Software on B uses CABLE Output as its mic.
+
+> Tip: with send and receive both on and the other side using a speaker, the other side may hear echo; wear headphones. A phone sending and receiving at once opens its own mic, and some apps may be muted by the system (see the vivo / iQOO section below).
+
+### Advanced (collapsed by default)
+
+Tap "Advanced ▾"; the items are, in order:
+
+1. **Auto-connect** (on by default): when the app opens, restores receiving and connects to paired devices, and reconnects automatically after a disconnect. After you tap "Stop sending" manually it no longer sends automatically until you connect manually again.
+2. **Device name**: the name others see when searching the LAN and connecting.
+3. **Transport protocol**: MicMask's own (encrypted, recommended) or MicYou-compatible (plain text, PCM only). Can't be changed while sending or receiving.
+4. **Codec preference**: Opus (saves data, resists packet loss) or PCM (USB / direct hotspot). The receiver's preference wins: when this phone receives, the other side sends in the codec set here; when this phone sends, it uses the receiver's setting, not this one. When a phone sends to the PC app, the PC app's "Receive codec (phone → PC)" is used (default Opus); to use PCM change it in the PC app (turn off receiving there first). See the actual codec in the send status line and in the log line "Link: send codec → … using X per the receiver's preference".
+5. **Link monitor**: see "What the monitor plays" above; wear headphones.
+6. **Performance overlay**: a small capsule at the top of the screen showing end-to-end latency, jitter / buffer, packet loss, bit rate, the other side's inference time and CPU; tap to switch between full / compact, long-press to drag. The first time, allow "display over other apps".
+7. **No encryption inside tunnels**: only applies to connections through VPN tunnels such as Tailscale / WireGuard / ZeroTier / EasyTier, and only when both sides turn it on; LAN and direct internet connections are always encrypted.
+8. **Change voice for others** (MicMask protocol only): see above. When on, three pre-processing options appear below: denoise the other side's voice, skip inference while the other side is silent, and use the other side's voiceprint to filter out other people.
+9. **Ask the other side to change my voice** (MicMask protocol only, on by default): see above.
+
+At the end is "Instructions", covering connecting to a PC, USB and connecting across networks.
+
+### Remote connection (collapsed by default)
+
+At the bottom of the Link page. For when the two devices aren't on the same network: turn it on, download the plugin as prompted, sign in to the same Tailscale account, then choose the other device from the list. The node runs in the app process; remote connections drop when the system freezes or closes the app. With EasyTier, ZeroTier or WireGuard networks, just type the other device's address marked VPN; since PC app 0.1.0-alpha.6 these virtual adapters are also recognized by their display name ("No encryption inside tunnels" then applies).
+
+### vivo and iQOO system recorder
+
+On some vivo / iQOO phones, whenever MicMask is using the phone's microphone the system mutes the system recorder, and no recording method can lift it; the status line suggests using Link. In that case follow [setup 5](#8-setups-two-devices-which-one-has-the-mic): change the voice with a voice changer on a PC, send it to the phone with MicMask for PC, and turn on only "Receive" on the phone, not "Send" (when the phone doesn't open its own mic, the system recorder records normally). *(The offline build has no Link, so this workaround isn't available there.)*
+
+---
+
+## Using it in QQ / WeChat / games
+
+Using Shizuku mode as the example:
+
+1. Make sure Shizuku is running and MicMask's run mode is "Shizuku Mode" and shows "Authorized" (or use ROOT mode / system permission mode).
+2. Keep the scope at "Auto-detect", or choose "Manual" and tick QQ / WeChat / the game under "Target Apps".
+3. Select a voice in MicMask and tap "Start". Turning on the floating window too is recommended, so you can switch and stop from inside other apps.
+4. Switch to QQ / WeChat / the game and start a voice call, send a voice message or open in-game voice chat as usual. The other side hears the changed voice.
+5. To hear your own changed voice, put on headphones and turn on "Live Monitor".
+6. When you're done, tap "Stop" in the floating window or the app. If an app has no sound after stopping, see [Troubleshooting](#troubleshooting).
+
+Tips:
+
+- If latency feels high in games or calls, try the "Standard 0.3s" tier in the AI advanced parameters (if the phone can handle it).
+- If the other side says you're quiet or distorted, adjust "Volume gain".
+- If the sound is muffled, try turning off "Noise Reduction mode" in Settings → Voice settings (uses the raw microphone instead).
+
+In Normal Mode: hold "Hold to record a sentence" to record and release to convert it and play it through the speaker; you need to hold the phone near the other device or use speakerphone in a call. The other side also hears your real voice, so the effect is limited.
+
+---
+
+## Reading the performance status line
+
+While AI real-time voice changing runs, the top card shows a one-line performance summary, for example:
+
+```text
+Latency ~516 ms · real-time factor 0.55
+```
+
+| Field | Meaning |
+| --- | --- |
+| Latency ~ | Approximate time from speaking to the sound being handed to the system mixer = **block length + block ready to push + output buffer** (all three are in the expanded details). In 2.1.2-alpha.6 and earlier, after the mic opened "pending to mixer" was used instead of the output buffer, so block length and processing time were counted twice and the display was several hundred ms too high until a voice hot-switch; the actual audio latency wasn't affected. Doesn't include the other app's (QQ / WeChat etc.) own processing and network time |
+| Real-time factor | **Stage load ÷ block length**, i.e. the "×block" in the details. **Close to 1 means dropouts**; above 0.9 a ⚠ appears at the end of the line |
+
+In the example: block 300 ms + block ready to push 96 ms + output buffer 120 ms ≈ 516 ms; stage load 166 ms ÷ 300 ms ≈ 0.55.
+
+Tap the status line to expand the details:
+
+- **Pending to mixer X ms · stage load Y ms (R×block)**: pending = sound already inferred and waiting in the output buffer for the system mixer to take it (computed from this capture's and the mixer's sample progress); stage load = the time of the slower of feature extraction and voice synthesis (the sum of both when serial); R = stage load ÷ block length. When an older service doesn't report pending, this line shows "stage load X ms · block Y ms".
+- **Features X / Y ms (median/p95)**: time for HuBERT feature extraction + pitch extraction (including the index). With FCPE as the pitch algorithm this is usually noticeably smaller.
+- **Synthesis X / Y ms (median/p95)**: time of the voice synthesizer.
+- **Block ready to push X / Y ms (median/p95) · block Z ms**: time from a block of recording being complete to inference finishing and the result entering the output queue (formerly "end to end").
+- **Over budget / dropped blocks / silent blocks**: the number of blocks whose inference exceeded the block length, blocks discarded, and blocks skipped for being below the silence gate. Under build-27 scheduling, when processing can't keep up the block is dropped and silence filled in (alpha.27 behaviour); under PR #3 scheduling, "Input backlog handling" applies: when the backlog exceeds the limit, pauses between sentences are compressed first, and only if it's still over is the oldest speech segment dropped (with a very short fade-out / fade-in at the seam); dropped speech segments count as dropped blocks: it sounds like occasionally losing half a word, rather than drifting further and further behind and finally swallowing a random stretch. Frequent dropped blocks mean the phone can't handle it at that moment; switch to the power-saving tier or let the phone cool down.
+- **Output buffer / dropouts / mic level / targets recording**: output queue length, number of dropouts, microphone level, and the number of target apps currently recording.
+- **Input queue / overwritten this session**: how much recording inference hasn't taken yet, and the total length overwritten by new recording when inference couldn't keep up (only shown with supporting service versions).
+
+Pending time only goes up to the system mixer; when the target app (QQ / WeChat etc.) actually receives the sound has to be measured separately with recordings on both ends.
+
+When you're not talking it shows "Waiting for speech… · block X ms".
+
+How to read it:
+
+- "Real-time factor" (i.e. "×block") stays above 0.9 and dropouts keep increasing → switch to the Power saving 0.5s tier, close background apps or cool the phone down; on Dimensity phones, stop voice changing and run the "Benchmark" once.
+- The "over budget" warning only appears when a single feature or synthesis stage exceeds the block length, or block ready to push exceeds twice the block length; at most once every 5 seconds.
+
+### Latency too high? (one-tap self-check)
+
+AI voice changing runs entirely on the phone (nothing goes to the cloud) and is very demanding, so a flagship phone is recommended. For demanding scenarios such as big games, the online build suggests using [Link](#link) to hand voice changing to a PC or another phone, with this phone only sending and receiving sound.
+
+Tap "Latency too high?" on the right of the status line to list common factors and check this phone: chip, temperature, battery and power saving, memory, CPU, run state (tier / block length / backend / real-time factor), output device, and a latency comparison "inside MicMask / after switching to another app". Each item is marked "Normal / Warning / Major impact", followed by de-duplicated suggestions; those that can be fixed with one tap have buttons (change tier, battery optimization, power-saving settings, open Link).
+
+- **Low real-time factor (< 0.7) but high latency**: there's enough compute; the latency comes from block length and buffering, so switch to a faster tier.
+- **Real-time factor near or above 1, or recently dropped blocks**: the phone is at its limit and a faster tier won't help; cool it down, turn off power saving, charge it, clear background apps, use a lighter voice, or use Link.
+- **Throttled while a certain app records**: each time a target app stops recording, MicMask records that stretch's dropped blocks and big-core frequency. If an app (for example Kuaishou's hold-to-talk in private messages) drops ≥ 20% of blocks while recording and the big-core frequency is below half of its peak, the status line says "X is throttled while recording" and the self-check's first suggestion says so too: the system has limited the CPU frequency for that app (common with per-app power policies such as HyperOS), and when voice changing can't keep up it swallows every other word. Suggested: set the scheduling mode under AI → Advanced → Experimental → Scheduling diagnostics to "Auto" and input backlog handling to "3 blocks" (one tap in the self-check), turn on performance mode in system settings, and hold for 1–2 seconds more after you finish speaking before releasing. Once that app records a normal stretch, the hint disappears automatically.
+- **Phone overheating and throttling**: when the system thermal state is "moderate" or higher, the thermal headroom is near its limit, or the CPU is very hot during voice changing (about 95 °C or more), the first suggestion says "Phone is hot and throttling": cool it down first (take off the case, don't play while charging), close unused background apps, then check latency again.
+- **Chip**: measured on Snapdragon 8 Gen 3 and above, the status line latency can stay under 1000 ms; lower-tier Snapdragon, Dimensity and other chips may be higher, and the most effective fix is a more powerful phone.
+- **Slower after switching to a game or other app**: the system lowers MicMask's priority, and games compete for CPU / GPU too. Lock MicMask in recent apps, turn off battery optimization, keep the floating window on, and lower the game's graphics quality and frame rate.
+
+"Still feels high" at the bottom of the dialog: latency only affects the timing of conversation, not the sound quality the other side hears, so for gaming with friends and voice chat it usually doesn't matter. After confirming, the status line shows "Smooth / Slow" instead (smooth = real-time factor < 0.85 and no dropped blocks in the last 30 seconds); long-press to see the numbers temporarily; restore them under AI "Advanced → Performance & latency → Show latency numbers". The log keeps recording the numbers, and exported logs include the latest self-check result.
+
+---
+
+## Troubleshooting
+
+### An app has no sound after stopping
+
+Tap **Settings → Other → Audio restore** ("Tap here to restore when an app has no sound"). It stops injection, restores the real microphone, and sets the `PLAY_AUDIO` permission back to allowed if it was set to denied.
+
+> When the log says "`PLAY_AUDIO` was set to denied", an app's playback permission was disabled by the system or another tool (**not by MicMask**); "Audio restore" fixes it in one tap.
+
+### After starting, the other side hears nothing or my real voice
+
+- Make sure the run mode is Shizuku mode and authorized, and Shizuku is still running (after a phone reboot Shizuku must be started again).
+- With "In-process feed (module)" on, tap "Restart all" under "In-process feed target apps", or force-stop the target app in system settings and reopen it.
+- The vivo / iQOO system recorder doesn't record the changed voice: see [Link](#vivo-and-iqoo-system-recorder).
+- With the scope set to "Manual", make sure the target app is ticked.
+- Start voice changing first, then start the call in the target app; if you're already in a call, hang up and call again.
+- If the status line shows a microphone hint (no microphone data received, pure silence, muted by the system), try turning on "Compatibility recording".
+- With the input mic set to "Bluetooth headset", some phone and headset combinations record nothing (the system didn't set up the Bluetooth call link). MicMask retries once automatically; if there's still no sound it uses the phone mic for this session and the status line says "Bluetooth headset mic has no sound… switched to phone mic"; in that case set the input mic back to "Auto".
+- If the voice is still changed after leaving the app, or voice changing won't stop, tap **Settings → Other → Stop injection**.
+- If an app keeps saying "muted by the system" or "please use Link", or opening the mic in calls never gets the call recording method, and you've already changed headphones and updated the system: tap **Settings → Other → Reset sources** so it decides again next time.
+- Some phones' systems don't support injection; export the logs for feedback. If tapping Start shows "This phone can't use Shizuku injection", see [the next section](#start-says-the-system-does-not-allow-shizuku-or-adb-to-inject-the-microphone).
+- If every Start reports "Failed to pass the model: call failed" or "injection service disconnected", or shows "The current Shizuku is not the official version": see [this section](#current-shizuku-is-not-the-official-version).
+
+### Start says "the system does not allow Shizuku or adb to inject the microphone"
+
+The log says "Live voice changing failed to start: this ROM's shell lacks the MODIFY_AUDIO_ROUTING permission". This phone's system doesn't give the shell (services started by Shizuku or adb run as shell) audio routing permission, so MicMask can't feed the changed voice into other apps' microphones. It's a limit of the system (ROM); **tapping Start again or restarting Shizuku won't help** (seen on some Huawei Android 12 and some Xiaomi Android 11 phones).
+
+- **Rooted phone**: flash the [MicMask module](#micmask-module-optional-rooted-phones) and reboot, then turn on "System permission mode" in "Settings → Run mode". "ROOT mode" alone usually doesn't work either: when ROOT mode launches the injection service it also drops to the shell identity.
+- **No root**: you can only use [Normal Mode](#normal-mode-no-authorization-needed) (record-then-play through the speaker; the other side may hear your real voice), or (online build) use [Link](#link) so a PC / another phone changes the voice and sends it over (the receiving side also needs to be able to inject).
+
+The first time MicMask hits this error it shows an explanation and remembers the result per "this phone + current run mode + current app version": after that, tapping Start in the same mode shows the explanation directly without starting injection. Switching run mode, toggling "In-process feed (module)", upgrading the app or a system update re-checks automatically; you can also tap **Settings → Other → Reset sources** to clear this record manually.
+
+### "Current Shizuku is not the official version"
+
+In the log, the injection service disconnects tens of milliseconds after connecting ("Injection service connected: uid=2000"), and "tail of injection process stdout/stderr" contains `ClassNotFoundException: moe.shizuku.api.BinderContainer`, or the word `shizukucompat` appears; the interface shows "Failed to pass the model: call failed", every time you tap Start.
+
+Cause: this phone has a **third-party Shizuku-compatible build**, not the official Shizuku from RikkaApps. The compatible build's code that launches the injection process is faulty: after handing over the injection service it fails to read its own data and makes the whole process exit, taking the injection process with it. It's not a MicMask or phone system problem; restarting Shizuku or reinstalling MicMask won't fix it.
+
+The first time MicMask detects this, it says "Third-party Shizuku-compatible build detected: switched to launching the injection process by itself, please tap Start again", and next time it launches the injection process itself (bypassing the compatible build's launcher). If that works, it keeps launching that way in Shizuku mode; if self-launching doesn't work either, it shows "The current Shizuku is not the official version" and remembers the result per "this phone + run mode + app version + Shizuku": after that, tapping Start shows the explanation directly without starting injection.
+
+Fix:
+
+1. Uninstall the third-party Shizuku-compatible build.
+2. Install the official Shizuku: made by RikkaApps, from [GitHub](https://github.com/RikkaApps/Shizuku/releases) or Google Play (or via the [Shizuku website](https://shizuku.rikka.app/)), and start it following the [Shizuku mode](#shizuku-mode-recommended) steps.
+3. Return to MicMask and authorize Shizuku again. After switching to the official build, re-authorizing, switching run mode or upgrading the app clears the record above automatically; you can also tap **Settings → Other → Reset sources** to clear it manually.
+
+### "App external data directory is not writable" or voice import fails
+
+When opening the app it says "App external data directory (Android/data/com.taocrypt.micmask) is not writable", or importing a .pth voice, QQ pending recordings, TTS and so on report "access denied": the folder still exists but no longer belongs to MicMask (common after clearing data, reinstalling, or being written by root / adb), so the app can't write to it.
+
+- Delete the whole `Android/data/com.taocrypt.micmask` folder with a file manager (or root), then restart MicMask and the system recreates it. Recordings, outputs and models stored there are deleted along with it; copy them out first if you need them.
+- Since 2.1.4-alpha.4, importing a .pth voice no longer fails because of this: models go into the app's internal folder, and old external files that can't be deleted are ignored. This notice is shown only once.
+
+### Howling and echo
+
+- With the speaker, its sound is picked up again by the mic and causes howling. **Wear headphones**, or turn off "Live Monitor". Turning on "Live Monitor" without headphones asks for confirmation first (in the floating window, tap again within 4 seconds).
+- Turning on "Noise Reduction mode" (echo cancellation) reduces echo.
+- **The other side's voice gets changed by you and sent back, getting higher and higher** (both on speaker with mics open at once, for example a QQ voice room with free mic): on speaker the other side's voice is picked up by your mic, changed and sent back, forming an echo; each loop shifts the pitch again, so it gets higher and higher. When MicMask detects "speaker + target app recording continuously + another app playing", it warns once (with a "don't show again" option). Fixes:
+  - **Wear headphones** (wired or Bluetooth). If either side wears them, the escalating loop is broken; both wearing them is best.
+  - Turn off "Live Monitor" when using the speaker.
+  - Raise the silence gate (for example -45 dB; if the echo is still clear go to -40 dB, and back off if words get swallowed); lower the target app's volume and don't leave the phone on the table facing the mic.
+  - Enrol a **voiceprint gate** voiceprint and turn it on; voices that don't sound like you are lowered. If you use voice focus but the phone can't handle it (the log says "nearest voice"), it switches to the enrolled voiceprint gate automatically on speaker.
+  - The "echo cancellation" switch only cancels echo from the monitor / record preview; **it can't cancel the other side's voice played aloud by apps such as QQ**.
+- On speaker the automatic gain is capped at +6 dB (headphones still +30 dB) to avoid amplifying the echo along with it; if your own voice becomes too quiet on speaker and is treated as silence, lower the silence gate a little.
+
+### In Normal Mode the other side hears my real voice (playback leak)
+
+Normal Mode can only play the changed voice through the speaker, and the target app's microphone still records your real voice. This is an inherent limit of Normal Mode; to replace your real voice completely, use Shizuku mode.
+
+### Dropouts, stutter, growing latency
+
+- Look at the status line's "real-time factor": close to 1, use the Power saving 0.5s tier, or keep "Auto" so it drops tiers automatically.
+- Use the default threads first. On Dimensity phones, stop voice changing and compare scheduling modes with the current voice in "Benchmark", checking the continuous-output and backlog results.
+- When the phone gets very hot the CPU throttles; take off the case and lower the screen brightness.
+- When MicMask is in the background some systems throttle it, synthesis time rises noticeably, and an automatic tier drop may trigger.
+- Tap "Latency too high?" on the status line for the self-check, see [Latency too high? (one-tap self-check)](#latency-too-high-one-tap-self-check).
+
+### Voice changing stops after a while in the background
+
+- In 2.1.1-alpha.19 to alpha.21, on vivo, Xiaomi and other phones, it stopped by itself about 20 seconds after switching to another app; this is fixed, so upgrade to alpha.22 or later. Since alpha.23, on phones where MicMask can't see process information (such as some OPPO phones), voice changing is also no longer withdrawn because the app didn't respond for a long time.
+- Some systems (ROMs) reclaim background apps. In system settings, allow auto-start / associated start for **both MicMask and Shizuku**, set battery optimization to "Unrestricted", and lock MicMask in recent apps; on vivo also turn on "High background power use".
+- **Settings → Other → Battery whitelist** adds it in one tap (only affects the app process, i.e. the interface, floating window and Link; not the voice inference in the injection process).
+
+### The first word gets cut off
+
+- Lower the "Silence gate" in the advanced parameters (default -60; you can go down to -65 to -70).
+- When a third-party app (WeChat, QQ etc.) opens the mic, MicMask's recording may be muted by the system (concurrent recording limit). Since 2.1.4-alpha.2 it takes over again immediately when this happens instead of waiting 2 seconds, and when the mic opens it trims more of the silence piled up before you pressed, so the first phrase gets in sooner. If the start is still swallowed, export the logs for feedback (search the log for "target opened mic").
+- If on a Snapdragon phone the first phrase after a period of silence is swallowed, try "Advanced → Experimental → First-phrase buffer guard (experimental)"; latency when you start talking increases slightly (at most about one block length), see [Advanced parameters](#advanced-parameters).
+- With a Bluetooth headset as the input channel and "Use only when needed" on, the first 0.5–1.5 s or so is the built-in mic's sound, see [Other switches in voice-changer settings](#other-switches-in-voice-changer-settings).
+
+### Importing a .pth fails
+
+- Make sure it's an RVC v1 / v2 model with pitch (f0), at a 32k / 40k / 48k sample rate.
+- Old `.pth` files must be re-saved on a PC with a recent PyTorch.
+- The error message is shown in the import result and also written to the log.
+
+### Slow or interrupted downloads
+
+*(Not in the offline build, which downloads nothing.)* Usually a network problem unrelated to the app. When a download stays very slow (under 100 KB/s on average for 15 seconds in a row) or the network drops, the app shows an explanation once (only once per download). You can:
+
+1. Use a backup repository: add or switch in "Settings → Model repository"; addresses are available in the QQ group or Tencent channel.
+2. Try another network, for example mobile data (many users report it's faster).
+3. Go to the "Material sharing" board of the Tencent channel, search #基础模型 (base models) to download the two base models, then download the voice models you need, and import them in the app.
+
+### Stuck at boot or boot loop, module disabled itself
+
+With the MicMask module installed (build 4 and later, the 2.1.4-alpha.5 module zip):
+
+- **Usually you don't need to do anything**: if the previous boot didn't finish, on the next boot the module turns off "System permission" and "In-process feed" automatically; if it still can't boot, it disables the whole module on the following boot. When system processes keep restarting and the phone is stuck on the boot screen, the module reboots the phone once by itself; if it's completely frozen, long-press the power button (or power + volume up) to force a restart once.
+- After booting, opening MicMask shows "Last boot was abnormal; the module downgraded itself". First tap "**Export logs for feedback**" (the export includes `module-diag/`: stage records of the last 4 boots, incident snapshots, and with root a full diagnosis plus the boot logs KernelSU / APatch keep), then restore one item at a time. You can also "Keep them off" and restore later in "Settings → Run mode → Module rescue".
+- If it still can't boot after the automatic back-off, the cause is most likely not MicMask (for example a Zygisk implementation conflict or another module). Enter the manager's safe mode: when the vendor logo appears at boot, hold "volume down" until the system is up (Magisk, KernelSU and APatch all disable every module; Magisk also turns off Zygisk), then remove or disable the MicMask module in the manager.
+- If after a reboot it enters recovery saying "Can't load Android system / factory data reset", **choose "Try again / Reboot", not factory reset**.
+- When reporting, include the phone model, system version, Android version, the manager and its version, which Zygisk you use (Magisk built-in / Zygisk Next / ReZygisk / NeoZygisk), what other modules are installed, and which apps were ticked for in-process feed.
+
+### Known limitations
+
+- arm64 phones only; AI real-time voice changing is demanding on the CPU, and mid- to low-end phones may only run the power-saving tier.
+- Quantized models lose some sound quality compared with the PC version.
+- Some phones' or system versions' audio policies don't support injection, so real-time voice changing isn't available (Normal Mode works; with root, try the MicMask module's system permission mode).
+- On some vivo / iQOO phones the system recorder is muted by the system while MicMask has the mic open; only Link works there (a voice changer on a PC changes the voice, the PC app sends it, the phone only receives). The offline build has no Link.
+- Speaker use easily howls; wear headphones.
+- Shizuku started via wireless debugging must be started again after a phone reboot.
+- Early test builds (before 2.0-alpha7) used an old package name, which isn't the same app as today's `com.taocrypt.micmask`, so they can't be upgraded in place; uninstall the old version and reinstall; its data isn't kept.
+
+---
+
+## Exporting logs and feedback
+
+When something goes wrong, logs help pin it down quickly. In this build, logs are written in English.
+
+1. After reproducing the problem, open **Settings → Other → Logs**.
+2. You can filter by level (error / warning / info / debug / metrics), search and pause.
+3. Tap "Export" and fill in a **title** (used as the file name; if you chose a problem type, "【type】" is added in front) and **the specific problem** (describe the situation or the steps to reproduce it in as much detail as you can: what you did, what happened, when it started; at least 20 characters, not counting punctuation and spaces, and repeated characters or sentences don't count). Filling in the optional **QQ number** (5–12 digits) for contact is recommended, otherwise feedback may be ignored; if filled in it's written to report.txt in the export. Then save it to `Download/MicMask` and share it directly, or tap "Share" to send the log text currently shown. With Shizuku / ROOT, logcat.txt in the export includes filtered system logs (crashes, module, audio, Bluetooth), without recordings.
+   At the top of the export dialog you can pick a **problem type** (high latency / slow or interrupted download / dropouts and stutter / other side can't hear / other), which is written to the log and report.txt. Choosing "high latency" lets you run a [latency self-check](#latency-too-high-one-tap-self-check) first, with the result attached to the log automatically; choosing "slow or interrupted download" first shows the [network notes](#slow-or-interrupted-downloads), and you can still continue exporting afterwards.
+4. Without Shizuku, or if you suspect a system compatibility problem, tap "Self-check", copy the adb self-check command, run it on a PC and send the output to the developer together with the logs.
+5. For stutter problems you can send the logs together with the [stutter analysis prompt](https://github.com/Taocrypt/MicMask/blob/main/docs/lag-prompt.md) to an AI assistant to check yourself first.
+
+Feedback channels (**Settings → Other → About MicMask → Community & feedback**); the offline build has no in-app feedback, so use the channels below from another device:
+
+- **Report a problem** *(online build only)*: describe the problem in the app, optionally with logs and screenshots.
+- **QQ group**: 780988679 (MicMask user group).
+- **Tencent channel**: MicMask001 (the only official one, [channel share page](https://pd.qq.com/qqweb/qunpro/share?_wv=3&_wwv=128&appChannel=share&attaContentID=52e2f61d5f1b4354a3fc33b79c39a447&biz=ka&businessType=9&from=246610&inviteCode=2ShAXwM1bvp&mainSourceId=share&subSourceId=others)); join the channel if the QQ group is full. "Join channel" first opens QQ directly, and falls back to the channel web page in the browser if QQ isn't installed or won't open.
+- **GitHub Issues**: <https://github.com/Taocrypt/MicMask/issues>; put the phone model and chip in the title.
+
+When reporting, include as much as possible: phone model, Android version, MicMask version, run mode, the voice and tier used, and the steps that led to the problem. Mention that you use this offline fork; upstream may not be able to help with changes made in it.
+
+---
+
+## Supporting the project
+
+MicMask is completely free and open source. If it helps you, you're welcome to support the author on [Afdian](https://afdian.com/a/taocrypt).
+
+- *(Online build only.)* **Settings → Other → About MicMask → Support development → Sponsor** goes to Afdian and links this device automatically; all in-app promotions are turned off during the sponsorship period.
+- After paying on the web, switching phones or reinstalling, you can link with the order number (up to 3 devices per sponsor).
+- Sponsors appear on the app's sponsor wall.
+
+---
+
+## Disclaimer and model licensing
+
+> The following are usage reminders and **do not constitute legal advice**. If in doubt, consult a professional.
+
+- This project is for learning and entertainment only. **Using it to impersonate others, defraud, harass, or for any illegal purpose is prohibited**; users bear full responsibility.
+- MicMask ships without any voice models. Model repositories and third-party models are maintained by the community and are not part of this project.
+- **Before using a model of someone else's voice, you must have the voice owner's authorization**. Training or using models of real people's voices (including streamers, celebrities and people around you) may involve portrait rights, voice rights, personality rights and similar issues; using the voices of anime or game characters may involve the rights of voice actors and copyright holders.
+- Don't use voice changing to impersonate someone else in communication, transactions or authentication.
+- AI-synthesized content that legally requires labelling (for example publicly published audio and video) must be labelled as required.
+- All inference is done locally on the phone and recordings are never uploaded. This offline build has no network access and collects no statistics. For the online build, the data notes on anonymous statistics, announcements and feedback are in the app under "About → Other → Privacy notes".
+
+---
+
+## License
+
+MicMask is open source under the [GPL-3.0](https://github.com/Taocrypt/MicMask/blob/main/LICENSE) licence. Notices for upstream projects and third-party components are in the repository's [NOTICE.md](https://github.com/Taocrypt/MicMask/blob/main/NOTICE.md).
+
+Source code: <https://github.com/Taocrypt/MicMask>

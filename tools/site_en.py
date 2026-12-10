@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""从 site/index.html 生成英文版 en.html（部署时运行，线上地址 /en）。
+"""Generate the English page en.html from site/index.html (run at deploy time; the live address is /en).
 
-只改 <head> 里搜索引擎直接读的部分（lang、title、description、og/twitter、canonical），
-正文仍由页面里的 i18n 脚本按地址切成英文。英文文案取自 index.html 里的 EN 字典，不另外维护。
-用法：python3 tools/site_en.py site/index.html out/en.html
+Only the parts of <head> that search engines read directly are changed (lang, title, description, og/twitter, canonical);
+the body text is still switched to English by the i18n script in the page according to the address. The English copy is taken from the EN dictionary in index.html and is not maintained separately.
+Usage: python3 tools/site_en.py site/index.html out/en.html
 """
 import html, json, re, sys
 
@@ -12,14 +12,14 @@ SITE = "https://micmask.taocrypt.com"
 def en_str(src, key):
     m = re.search(r'^\s*"' + re.escape(key) + r'":\s*("(?:[^"\\]|\\.)*")', src, re.M)
     if not m:
-        sys.exit(f"site_en: EN 字典里找不到 {key}")
-    # EN 字典的值是 HTML 片段：先还原实体，再按属性/文本转义
+        sys.exit(f"site_en: not found in the EN dictionary: {key}")
+    # The values of the EN dictionary are HTML fragments: first restore the entities, then escape them as attribute / text
     return html.unescape(json.loads(m.group(1)))
 
 def sub1(pat, repl, s):
     s2, n = re.subn(pat, lambda m: repl, s, count=1)
     if n != 1:
-        sys.exit(f"site_en: 没匹配到 {pat}")
+        sys.exit(f"site_en: no match for {pat}")
     return s2
 
 def main(src_path, dst_path):
@@ -33,18 +33,18 @@ def main(src_path, dst_path):
     head = sub1(r'<html lang="zh-CN">', '<html lang="en">', head)
     head, n = re.subn(r'(<title[^>]*>)[^<]*(</title>)', lambda m: m.group(1) + title + m.group(2), head, count=1)
     if n != 1:
-        sys.exit("site_en: 找不到 <title>")
+        sys.exit("site_en: <title> not found")
     head = sub1(r'<link rel="canonical" href="[^"]*">', f'<link rel="canonical" href="{SITE}/en">', head)
     head = sub1(r'<meta property="og:url" content="[^"]*">', f'<meta property="og:url" content="{SITE}/en">', head)
     head = sub1(r'<meta property="og:locale" content="zh_CN"', '<meta property="og:locale" content="en_US"', head)
     head = sub1(r'<meta property="og:locale:alternate" content="en_US">', '<meta property="og:locale:alternate" content="zh_CN">', head)
 
     def meta(attr_sel, val, h):
-        # 把带有 attr_sel 的那个 meta 标签的 content 换掉（属性顺序不固定）
+        # replace the content of the meta tag that carries attr_sel (the attribute order is not fixed)
         pat = r'<meta\b[^>]*' + re.escape(attr_sel) + r'[^>]*>'
         m = re.search(pat, h)
         if not m:
-            sys.exit(f"site_en: 找不到 meta {attr_sel}")
+            sys.exit(f"site_en: not found: meta {attr_sel}")
         tag = re.sub(r'content="[^"]*"', 'content="' + val + '"', m.group(0), count=1)
         return h[:m.start()] + tag + h[m.end():]
 

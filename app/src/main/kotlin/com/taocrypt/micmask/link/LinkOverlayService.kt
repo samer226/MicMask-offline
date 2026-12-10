@@ -24,14 +24,14 @@ import com.taocrypt.micmask.Prefs
 import com.taocrypt.micmask.tr
 
 /**
- * 传音性能悬浮窗（第 6 轮，round7 重做交互与样式）：屏幕顶部正中一个半透明单行小胶囊，显示
- * 端到端延迟（圆点颜色分级：&lt;150 ms 绿、&lt;300 黄、更高红）· 抖动 / 缓冲 · 丢包 · 码率 · 对方推理耗时 · 本机 CPU · 加密 / 耳返。
- *  - 与变声悬浮窗（LiveFloatService）完全独立；只在「性能悬浮窗」开着且传音在收发时显示；
- *  - 窗口只有胶囊那么大（WRAP_CONTENT + FLAG_NOT_TOUCH_MODAL），屏幕其余地方的触摸照常给下面的应用；
- *  - round7：默认水平居中、紧贴状态栏 / 刘海安全区下沿（不再压在状态栏上——压在上面时触摸被状态栏吃掉，
- *    这是 alpha.18「长按拖不动、单击不切换」的原因，推断）；长按后拖动（拖动不算单击），松手按屏幕比例记住位置；
- *    单击切换完整 / 精简（精简只显示延迟）；旋转屏幕后：没拖过就重新居中贴顶，拖过就按比例换算。
- * 不是 Service：用 Application Context 加 TYPE_APPLICATION_OVERLAY 窗口即可（有「显示在其他应用上层」权限时），由 [LinkHub] 收发启停时调 [sync]。
+ * Link performance overlay (round 6, interaction and style redone in round7): a small translucent single-line pill at the top center of the screen, showing
+ * end-to-end latency (dot colored by level: &lt;150 ms green, &lt;300 yellow, higher red) · jitter / buffer · packet loss · bitrate · peer inference time · local CPU · encryption / monitoring.
+ *  - Fully independent of the voice changer overlay (LiveFloatService); shown only while the "performance overlay" is on and Link is sending/receiving;
+ *  - The window is only as big as the pill (WRAP_CONTENT + FLAG_NOT_TOUCH_MODAL); touches elsewhere on the screen go to the app below as usual;
+ *  - round7: horizontally centered by default, right below the status bar / notch safe area (no longer over the status bar — there the status bar ate the touches,
+ *    which was the cause of alpha.18's "long press won't drag, tap won't toggle", inferred); long press then drag (dragging is not a tap), the position is remembered as a screen ratio on release;
+ *    tap toggles full / compact (compact shows latency only); after rotation: re-centered at the top if never dragged, otherwise converted by ratio.
+ * Not a Service: an Application Context plus a TYPE_APPLICATION_OVERLAY window is enough (with the "Display over other apps" permission); [LinkHub] calls [sync] when send/receive starts or stops.
  */
 @SuppressLint("StaticFieldLeak")
 object LinkOverlayService {
@@ -42,16 +42,16 @@ object LinkOverlayService {
     private var app: Context? = null
     private var compact = false
     private val tick = object : Runnable { override fun run() { refresh(); if (view != null) main.postDelayed(this, 500) } }
-    /** 旋转 / 分辨率变化时重新摆放 */
+    /** Reposition on rotation / resolution change */
     private var cfgCb: android.content.ComponentCallbacks? = null
     private var lastW = 0; private var lastH = 0
 
-    /** 按开关 + 收发状态 + 权限显示或移除（任意线程调用） */
+    /** Show or remove according to the switch + send/receive state + permission (callable from any thread) */
     fun sync(ctx: Context) {
         val c = ctx.applicationContext
         main.post {
             val st = LinkHub.state.value
-            // round8：权限判断改用 OverlayPerm（canDrawOverlays + appops + addView 试探，HyperOS 上 canDrawOverlays 可能是旧值），每次检查写日志
+            // round8: permission check now uses OverlayPerm (canDrawOverlays + appops + addView probe; on HyperOS canDrawOverlays may be stale), every check is logged
             val want = st.overlay && (st.txOn || st.rxOn) && (view != null || OverlayPerm.granted(c, "性能悬浮窗显示"))
             if (want && view == null) show(c) else if (!want && view != null) hide()
         }
@@ -59,12 +59,12 @@ object LinkOverlayService {
 
     private fun dp(v: Int) = (v * (app?.resources?.displayMetrics?.density ?: 3f) + 0.5f).toInt()
 
-    /** 当前屏幕宽高（含系统栏，窗口用 FLAG_LAYOUT_IN_SCREEN 按整屏坐标摆） */
+    /** Current screen width/height (including system bars; the window uses FLAG_LAYOUT_IN_SCREEN with full-screen coordinates) */
     private fun screen(wm: WindowManager, c: Context): Pair<Int, Int> =
         if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
         else c.resources.displayMetrics.let { it.widthPixels to it.heightPixels }
 
-    /** 顶部安全区下沿（状态栏与刘海取大者）；读不到时用 status_bar_height */
+    /** Bottom edge of the top safe area (the larger of status bar and notch); falls back to status_bar_height when unreadable */
     @SuppressLint("DiscouragedApi")
     private fun safeTop(wm: WindowManager, c: Context): Int {
         if (Build.VERSION.SDK_INT >= 30) runCatching {
@@ -76,7 +76,7 @@ object LinkOverlayService {
         return if (id > 0) c.resources.getDimensionPixelSize(id) else dp(24)
     }
 
-    /** 按记住的位置（或默认居中贴顶）摆放；gravity = TOP|CENTER_HORIZONTAL，x 是相对屏幕中线的偏移 */
+    /** Position at the remembered spot (or default top center); gravity = TOP|CENTER_HORIZONTAL, x is the offset from the screen's center line */
     private fun place(wm: WindowManager, c: Context, v: View, p: WindowManager.LayoutParams) {
         val (w, h) = screen(wm, c); lastW = w; lastH = h
         val top = safeTop(wm, c)
@@ -98,7 +98,7 @@ object LinkOverlayService {
         compact = Prefs.main(c).getBoolean("link_overlay_compact", false)
         val tv = TextView(c).apply {
             setTextColor(Color.WHITE); textSize = 10f
-            // 细字重（300）；Android 9 以下用 sans-serif-light
+            // Light weight (300); sans-serif-light below Android 9
             typeface = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 300, false) else Typeface.create("sans-serif-light", Typeface.NORMAL)
             maxLines = 1; isSingleLine = true; includeFontPadding = false; letterSpacing = 0f
         }
@@ -120,7 +120,7 @@ object LinkOverlayService {
             title = "MicMask link overlay"
         }
         place(wm, c, v, p)
-        // 长按（系统长按时长）进入拖动，拖动松手不算单击；没到长按、移动不超过 touchSlop 松手 = 单击（切换完整 / 精简）
+        // Long press (system long-press timeout) starts dragging, releasing a drag is not a tap; released before long press and moved no more than touchSlop = tap (toggle full / compact)
         val slop = android.view.ViewConfiguration.get(c).scaledTouchSlop
         val longMs = android.view.ViewConfiguration.getLongPressTimeout().toLong()
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0
@@ -159,16 +159,16 @@ object LinkOverlayService {
                 else -> false
             }
         }
-        runCatching { wm.addView(v, p) }.onFailure { L.w("传音：性能悬浮窗显示失败（addView ${it.javaClass.simpleName}：${it.message}；canDrawOverlays=${Settings.canDrawOverlays(c)} appops=${OverlayPerm.appOps(c)}）"); return }
-        L.i("传音：性能悬浮窗已显示（addView 成功）")
+        runCatching { wm.addView(v, p) }.onFailure { L.w("Link: performance overlay failed to show (addView ${it.javaClass.simpleName}: ${it.message}; canDrawOverlays=${Settings.canDrawOverlays(c)} appops=${OverlayPerm.appOps(c)})"); return }
+        L.i("Link: performance overlay shown (addView succeeded)")
         view = v; text = tv; lp = p
-        // 宽度随内容（完整 / 精简）变化：拖过的按比例重新夹在屏内；没拖过的 gravity 居中自动保持
+        // Width follows the content (full / compact): if dragged, re-clamp inside the screen by ratio; if not, centered gravity keeps it automatically
         v.addOnLayoutChangeListener { _, l, _, r, _, ol, _, or2, _ ->
             if (r - l != or2 - ol && Prefs.main(c).getBoolean("link_overlay_moved", false)) main.post { if (view === v) { place(wm, c, v, p); runCatching { wm.updateViewLayout(v, p) } } }
         }
         cfgCb = object : android.content.ComponentCallbacks {
             override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-                // 旋转后窗口指标稍后才更新，延后一点再摆
+                // After rotation the window metrics update a little later, so reposition after a short delay
                 main.postDelayed({
                     val vv = view ?: return@postDelayed; val pp = lp ?: return@postDelayed
                     val (w, h) = screen(wm, c)
@@ -177,7 +177,7 @@ object LinkOverlayService {
             }
             @Deprecated("Deprecated in Java") override fun onLowMemory() {}
         }.also { c.registerComponentCallbacks(it) }
-        L.i("传音：性能悬浮窗已显示")
+        L.i("Link: performance overlay shown")
         main.post(tick)
     }
 
@@ -187,7 +187,7 @@ object LinkOverlayService {
         runCatching { (app?.getSystemService(Context.WINDOW_SERVICE) as WindowManager).removeView(v) }
         cfgCb?.let { cb -> runCatching { app?.unregisterComponentCallbacks(cb) } }; cfgCb = null
         main.removeCallbacks(tick)
-        L.i("传音：性能悬浮窗已关闭")
+        L.i("Link: performance overlay closed")
     }
 
     private fun levelColor(ms: Int): Int = when { ms < 0 -> 0xFF9E9E9E.toInt(); ms < 150 -> 0xFF4ADE80.toInt(); ms < 300 -> 0xFFFBBF24.toInt(); else -> 0xFFF87171.toInt() }

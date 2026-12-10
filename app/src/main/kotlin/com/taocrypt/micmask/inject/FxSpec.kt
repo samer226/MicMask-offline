@@ -1,0 +1,147 @@
+package com.taocrypt.micmask.inject
+
+import com.taocrypt.micmask.inject.FxChain.Companion as F
+
+/**
+ * One adjustable value of the voice/effect parameter array (the array the UI, presets, share codes and the
+ * injector exchange). [min]..[max] is both the slider range and the clamp applied to untrusted input (share codes).
+ * [label] is a Chinese i18n key (English in assets/i18n/en.json). [unit] controls display/entry:
+ *  "%" stored 0..1 (or −1..1, 0..2) shown ×100 · "st" semitones · "dB" · "Hz" · "hz1" Hz with 0.1 steps ·
+ *  "ms" · "x" ratio shown ×100 % · "q" filter Q · "gate"/"lowcut"/"hicut" show "off" at their off end.
+ * [group]: which UI card; [adv]: shown under that card's "Advanced" expander.
+ */
+class Spec(val idx: Int, val label: String, val min: Float, val max: Float, val def: Float, val unit: String,
+           val group: Int, val adv: Boolean = false)
+
+object FxSpec {
+    const val G_PITCH = 0
+    const val G_SOURCE = 1
+    const val G_RESONANCE = 2
+    const val G_FORMANTS = 3
+    const val G_DYNAMICS = 4
+    const val G_TIMING = 5
+    const val G_ENV = 6
+    /** Shown only in the sound card's rack (output gain is the basic mode's own gain slider) */
+    const val G_HIDDEN = 7
+    const val G_PRIVACY = 8
+
+    val ALL: List<Spec> = listOf(
+        // ---- original 17 (ranges = what the UI could produce; P_OUT also carries the user gain) ----
+        Spec(F.P_GATE, "噪声门", -80f, -30f, -80f, "gate", G_ENV),
+        Spec(F.P_LOWCUT, "低切", 20f, 400f, 20f, "lowcut", G_ENV),
+        Spec(F.P_LOW, "胸腔共鸣（低频）", -12f, 12f, 0f, "dB", G_RESONANCE),
+        Spec(F.P_MID, "清晰度（中频）", -12f, 12f, 0f, "dB", G_RESONANCE),
+        Spec(F.P_HIGH, "明亮度（高频）", -12f, 12f, 0f, "dB", G_RESONANCE),
+        Spec(F.P_DRIVE, "嘶吼 / 失真", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_COMP, "压缩（动态范围）", 0f, 1f, 0f, "%", G_DYNAMICS),
+        Spec(F.P_CHORUS, "合唱", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_ECHO, "回声", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_ECHO_MS, "延时", 60f, 600f, 250f, "ms", G_ENV),
+        Spec(F.P_ECHO_FB, "反馈", 0f, 0.85f, 0.35f, "%", G_ENV),
+        Spec(F.P_REVERB, "混响", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_ROOM, "房间", 0f, 1f, 0.5f, "%", G_ENV),
+        Spec(F.P_OUT, "总输出", -24f, 24f, 0f, "dB", G_HIDDEN),
+        Spec(F.P_DUCK, "低音炮", 0f, 1f, 0f, "%", G_RESONANCE),
+        Spec(F.P_CRUSH, "全损", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_PREAMP, "爆音", 0f, 36f, 0f, "dB", G_SOURCE),
+        // ---- pitch ----
+        Spec(F.P_INTONATION, "语调起伏", 0f, 2f, 1f, "%", G_PITCH),
+        Spec(F.P_VIB_DEPTH, "颤音深度", 0f, 1f, 0f, "st", G_PITCH),
+        Spec(F.P_VIB_RATE, "颤音速度", 2f, 9f, 5.5f, "hz1", G_PITCH),
+        Spec(F.P_JITTER, "音高抖动", 0f, 1f, 0f, "%", G_PITCH),
+        // ---- voice source ----
+        Spec(F.P_BREATH, "气声", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_WHISPER, "耳语", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_RASP, "粗糙度（振幅抖动）", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_FRY, "气泡音（嘎吱声）", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_TILT, "发声力度（柔和 ↔ 用力）", -1f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_HARMONICS, "泛音丰富度", 0f, 1f, 0f, "%", G_SOURCE),
+        // ---- resonance ----
+        Spec(F.P_FORMANT, "共振峰（声道长度）", -12f, 12f, 0f, "st", G_RESONANCE),
+        Spec(F.P_FMT_KEEP, "保留原声音色", 0f, 1f, 0f, "%", G_RESONANCE),
+        Spec(F.P_F1, "F1 频率（张嘴程度）", -12f, 12f, 0f, "st", G_FORMANTS),
+        Spec(F.P_F2, "F2 频率（舌位）", -12f, 12f, 0f, "st", G_FORMANTS),
+        Spec(F.P_F3, "F3 频率（唇形 / 喉部）", -12f, 12f, 0f, "st", G_FORMANTS),
+        Spec(F.P_F4, "F4+ 频率（高频共振）", -12f, 12f, 0f, "st", G_FORMANTS),
+        Spec(F.P_F1_DB, "F1 强度", -12f, 12f, 0f, "dB", G_FORMANTS),
+        Spec(F.P_F2_DB, "F2 强度", -12f, 12f, 0f, "dB", G_FORMANTS),
+        Spec(F.P_F3_DB, "F3 强度", -12f, 12f, 0f, "dB", G_FORMANTS),
+        Spec(F.P_F4_DB, "F4+ 强度", -12f, 12f, 0f, "dB", G_FORMANTS),
+        Spec(F.P_FMT_SHARP, "共振峰清晰度", 0f, 2f, 1f, "%", G_FORMANTS),
+        Spec(F.P_NASAL, "鼻音（鼻塞 ↔ 鼻音重）", -1f, 1f, 0f, "%", G_RESONANCE),
+        Spec(F.P_RING, "穿透力（约 3 kHz）", -1f, 1f, 0f, "%", G_RESONANCE),
+        // ---- dynamics ----
+        Spec(F.P_TREMOLO, "颤抖（音量起伏）", 0f, 1f, 0f, "%", G_DYNAMICS),
+        Spec(F.P_SIBILANCE, "齿音（去齿音 ↔ 加强）", -1f, 1f, 0f, "%", G_DYNAMICS),
+        // ---- timing (record-then-play only) ----
+        Spec(F.P_RATE, "语速", 0.5f, 2f, 1f, "x", G_TIMING),
+        Spec(F.P_PAUSE, "停顿长度", 0.25f, 2f, 1f, "x", G_TIMING),
+        // ---- environment ----
+        Spec(F.P_RINGMOD, "金属感（环形调制）", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_RINGMOD_HZ, "环形调制频率", 20f, 400f, 80f, "Hz", G_ENV, adv = true),
+        Spec(F.P_HICUT, "高切（电话 / 收音机）", 2000f, 20000f, 20000f, "hicut", G_ENV),
+        // ---- granular: existing effects (also used by the sound card) ----
+        Spec(F.P_LOW_HZ, "低频频点", 40f, 500f, 120f, "Hz", G_RESONANCE, adv = true),
+        Spec(F.P_MID_HZ, "中频频点", 300f, 5000f, 1500f, "Hz", G_RESONANCE, adv = true),
+        Spec(F.P_MID_Q, "中频 Q 值", 0.3f, 4f, 0.9f, "q", G_RESONANCE, adv = true),
+        Spec(F.P_HIGH_HZ, "高频频点", 2000f, 12000f, 6000f, "Hz", G_RESONANCE, adv = true),
+        Spec(F.P_GATE_REL, "噪声门释放", 5f, 500f, 26f, "ms", G_ENV, adv = true),
+        Spec(F.P_COMP_ATK, "压缩起音", 0.5f, 50f, 3f, "ms1", G_DYNAMICS, adv = true),
+        Spec(F.P_COMP_REL, "压缩释放", 20f, 1000f, 120f, "ms", G_DYNAMICS, adv = true),
+        Spec(F.P_CHORUS_RATE, "合唱速度", 0.1f, 5f, 0.8f, "hz1", G_ENV, adv = true),
+        Spec(F.P_CHORUS_DEPTH, "合唱深度", 0f, 2f, 1f, "%", G_ENV, adv = true),
+        Spec(F.P_REV_PRE, "混响预延迟", 0f, 100f, 20f, "ms", G_ENV, adv = true),
+        Spec(F.P_REV_TONE, "混响音色（暗 ↔ 亮）", -1f, 1f, 0f, "%", G_ENV, adv = true),
+        Spec(F.P_SUB_HZ, "低音炮频点", 40f, 200f, 110f, "Hz", G_RESONANCE, adv = true),
+        // ---- granular: voice characteristics ----
+        Spec(F.P_TRK_MIN, "音高检测下限", 40f, 300f, 60f, "Hz", G_PITCH, adv = true),
+        Spec(F.P_TRK_MAX, "音高检测上限", 200f, 1000f, 500f, "Hz", G_PITCH, adv = true),
+        Spec(F.P_INTON_SPEED, "语调跟随平滑", 5f, 300f, 40f, "ms", G_PITCH, adv = true),
+        Spec(F.P_JIT_RATE, "抖动速度", 2f, 40f, 12f, "hz1", G_PITCH, adv = true),
+        Spec(F.P_GRAIN, "变调颗粒（越小延迟越低）", 20f, 80f, 40f, "ms", G_PITCH, adv = true),
+        Spec(F.P_BREATH_HZ, "气声频段", 800f, 8000f, 3500f, "Hz", G_SOURCE, adv = true),
+        Spec(F.P_RASP_HZ, "粗糙速度", 20f, 150f, 60f, "Hz", G_SOURCE, adv = true),
+        Spec(F.P_TILT_HZ, "力度转折频率", 300f, 3000f, 1000f, "Hz", G_SOURCE, adv = true),
+        Spec(F.P_HARM_HZ, "泛音起始频率", 1000f, 8000f, 2500f, "Hz", G_SOURCE, adv = true),
+        Spec(F.P_F1_HZ, "F1 位置", 250f, 1000f, 500f, "Hz", G_FORMANTS, adv = true),
+        Spec(F.P_F2_HZ, "F2 位置", 800f, 2500f, 1500f, "Hz", G_FORMANTS, adv = true),
+        Spec(F.P_F3_HZ, "F3 位置", 1800f, 3500f, 2600f, "Hz", G_FORMANTS, adv = true),
+        Spec(F.P_F4_HZ, "F4 位置", 3000f, 6000f, 3800f, "Hz", G_FORMANTS, adv = true),
+        Spec(F.P_NASAL_HZ, "鼻音频点", 500f, 2000f, 1000f, "Hz", G_RESONANCE, adv = true),
+        Spec(F.P_RING_HZ, "穿透力频点", 2000f, 4500f, 3000f, "Hz", G_RESONANCE, adv = true),
+        Spec(F.P_TREM_RATE, "颤抖速度", 1f, 12f, 5f, "hz1", G_DYNAMICS, adv = true),
+        Spec(F.P_SIB_HZ, "齿音频点", 4000f, 10000f, 6500f, "Hz", G_DYNAMICS, adv = true),
+        Spec(F.P_PAUSE_MIN, "最短停顿", 50f, 1000f, 150f, "ms", G_TIMING, adv = true),
+        // ---- prosody / expression ----
+        Spec(F.P_INFLECT, "语尾升降（下降 ↔ 上扬 / 疑问）", -1f, 1f, 0f, "%", G_PITCH),
+        Spec(F.P_EMPHASIS, "重音强调（越响音越高）", 0f, 1f, 0f, "%", G_PITCH),
+        Spec(F.P_DYN_EXPR, "音量起伏（平淡 ↔ 夸张）", 0f, 2f, 1f, "%", G_DYNAMICS),
+        Spec(F.P_CRACK, "破音（声音断裂）", 0f, 1f, 0f, "%", G_SOURCE),
+        Spec(F.P_EXPR_PITCH, "情绪音高偏移", -8f, 8f, 0f, "st", G_HIDDEN),
+        // ---- voiceprint protection ----
+        Spec(F.P_MCADAMS, "McAdams 变形（100% = 关）", 0.5f, 1.5f, 1f, "x", G_PRIVACY),
+        Spec(F.P_MORPH, "通用嗓音（抹去个人音色）", 0f, 1f, 0f, "%", G_PRIVACY),
+        Spec(F.P_F0_MAP, "替换音高习惯（平均音高与起伏）", 0f, 1f, 0f, "%", G_PRIVACY),
+        Spec(F.P_F0_TGT, "目标平均音高", 70f, 400f, 165f, "Hz", G_PRIVACY, adv = true),
+        Spec(F.P_F0_SPREAD, "目标音高起伏", 0.5f, 6f, 2.5f, "st", G_PRIVACY, adv = true),
+        Spec(F.P_RANDOM, "每次随机嗓音", 0f, 1f, 0f, "%", G_PRIVACY),
+    ).sortedBy { it.idx }
+
+    init {
+        check(ALL.size == F.N && ALL.withIndex().all { (i, s) -> s.idx == i }) { "FxSpec must list every index 0 until N exactly once" }
+    }
+
+    fun neutral(): FloatArray = FloatArray(F.N) { ALL[it].def }
+
+    /**
+     * Any length → exactly N values: missing entries get defaults (older presets / older app), extras are dropped,
+     * NaN becomes the default and everything is clamped to its range (share codes are untrusted input).
+     */
+    fun sanitize(a: FloatArray): FloatArray = FloatArray(F.N) { i ->
+        val s = ALL[i]
+        val v = if (i < a.size) a[i] else s.def
+        if (v.isNaN()) s.def else v.coerceIn(s.min, s.max)
+    }
+
+    fun sanitize(a: List<Float>): FloatArray = sanitize(a.toFloatArray())
+}

@@ -9,8 +9,8 @@ import android.os.IBinder
 import androidx.core.app.ServiceCompat
 
 /**
- * 下载更新期间的前台服务：保证通知常驻、切到后台不被系统杀掉。
- * 通知内容由 Updater 持续用同一个 id 刷新进度；下载结束（完成/失败/取消）时停止。
+ * Foreground service during update downloads: keeps the notification persistent and prevents the system from killing it in the background.
+ * The notification content is refreshed with progress by Updater using the same id; stops when the download ends (done / failed / cancelled).
  */
 class UpdateService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null

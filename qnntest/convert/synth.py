@@ -3,7 +3,7 @@ from onnx import helper as H, numpy_helper as nh
 src='/workspace/work/rvcexp/z2/atri48_stream_fp32.onnx'
 m=onnx.load(src); g=m.graph
 rnd=[n for n in g.node if n.op_type in('RandomNormalLike','RandomUniform')]
-# 取形状
+# get shapes
 m2=onnx.load(src)
 for n in rnd: m2.graph.output.append(H.make_tensor_value_info(n.output[0],onnx.TensorProto.FLOAT,None))
 onnx.save(m2,'/tmp/synth_probe.onnx')
@@ -23,7 +23,7 @@ o=ort.SessionOptions(); o.graph_optimization_level=ort.GraphOptimizationLevel.OR
 ort.InferenceSession('synth_f32_norand_raw.onnx',o)
 m=onnx.load('synth_f32_static.onnx'); del m.metadata_props[:]; onnx.save(m,'synth_f32_static.onnx')
 import collections; print(collections.Counter(n.op_type for n in m.graph.node).most_common())
-# 校准数据
+# calibration data
 hs=ort.InferenceSession('hubert_f32_static.onnx')
 w=wave.open('/workspace/work/rvcexp/jfk.wav'); x=(np.frombuffer(w.readframes(w.getnframes()),np.int16)/32768).astype(np.float32)
 mel=lambda f:1127*np.log(1+f/700)

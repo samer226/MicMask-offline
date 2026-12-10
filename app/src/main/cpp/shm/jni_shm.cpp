@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// MicMask：「进程内供音」写入端（com.taocrypt.micmask.inject.ShmSink）。
-// 注入服务（shell / root / priv-app 进程）把变声后的 48 kHz 单声道 s16 写进 /dev/micmask/pcm，
-// 目标应用进程里的 Zygisk 后端从同一块共享内存读（布局见 tools/magisk-module/native/micmask_shm.h）。
-// 单写者：只有注入服务的实时循环线程调用 nWrite；打开 / 关闭由 binder 线程调用，用互斥量串起来。
+// MicMask: writer end of "in-process audio supply" (com.taocrypt.micmask.inject.ShmSink).
+// The injection service (shell / root / priv-app process) writes the voice-changed 48 kHz mono s16 into /dev/micmask/pcm,
+// and the Zygisk backend in the target app process reads from the same shared memory (layout in tools/magisk-module/native/micmask_shm.h).
+// Single writer: only the injection service's realtime loop thread calls nWrite; open / close are called from binder threads and serialized with a mutex.
 #include <jni.h>
 
 #include <cerrno>
@@ -23,8 +23,8 @@
 namespace {
 
 std::mutex g_lock;
-// 映射建好后在进程内一直保留（不 munmap），关闭只置 g_open=false + state=0：
-// 实时循环线程在 disarm 的 join 超时后仍可能写最后一帧，不能让它碰到已解除的映射
+// Once the mapping is built it is kept for the life of the process (no munmap); closing only sets g_open=false + state=0:
+// the realtime loop thread may still write one last frame after the disarm join times out, and it must not hit an unmapped region
 mm::MmPcm* g_pcm = nullptr;
 std::atomic<bool> g_open{false};
 const mm::MmStat* g_stat = nullptr;
@@ -55,16 +55,16 @@ void close_locked() {
 
 extern "C" {
 
-// 打开写入端；成功返回 null，失败返回原因（文件不在 = 模块没装 / 没重启）
+// Open the writer; returns null on success, or the reason on failure (file missing = module not installed / not rebooted)
 JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nOpen(JNIEnv* env, jclass, jint targetMs) {
   std::lock_guard<std::mutex> lk(g_lock);
   close_locked();
   std::string err;
-  // 每次都检查文件还在（模块被移除 / 重启后 /dev 是新文件）；同一 inode 复用旧映射
+  // check every time that the file is still there (the module was removed / after a reboot /dev has a new file); reuse the old mapping for the same inode
   mm::MmPcm* p = map_file<mm::MmPcm>(mm::MM_PCM, true, err);
   if (!p) return env->NewStringUTF(err.c_str());
   if (g_pcm && g_pcm != p) {
-    // 旧映射不解除（见上），只停用
+    // the old mapping is not unmapped (see above), only deactivated
     g_pcm->state.store(0, std::memory_order_release);
   }
   if (p->magic.load(std::memory_order_acquire) != mm::MM_PCM_MAGIC) {
@@ -81,7 +81,7 @@ JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nOpen(JNIEnv*
   p->state.store(1, std::memory_order_release);
   g_pcm = p;
   g_open.store(true, std::memory_order_release);
-  if (!g_stat) { std::string e2; g_stat = map_file<mm::MmStat>(mm::MM_STAT, false, e2); }  // 只用来记日志，打不开不影响供音
+  if (!g_stat) { std::string e2; g_stat = map_file<mm::MmStat>(mm::MM_STAT, false, e2); }  // used only for logging; failing to open does not affect supply
   return nullptr;
 }
 
@@ -90,7 +90,7 @@ JNIEXPORT void JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nClose(JNIEnv*, 
   close_locked();
 }
 
-// 0 关 / 1 供音；关 = 读取端立即放行真麦
+// 0 off / 1 supply; off = the reader immediately lets the real mic through
 JNIEXPORT void JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nSetState(JNIEnv*, jclass, jint on) {
   std::lock_guard<std::mutex> lk(g_lock);
   if (g_pcm && g_open.load()) g_pcm->state.store(on ? 1 : 0, std::memory_order_release);
@@ -101,7 +101,7 @@ JNIEXPORT void JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nTarget(JNIEnv*,
   if (g_pcm && ms > 0) g_pcm->targetMs.store(uint32_t(ms), std::memory_order_relaxed);
 }
 
-// 写 n 帧（48 kHz 单声道 s16），推进 writeFrame 并刷新心跳。返回 false = 没打开
+// Write n frames (48 kHz mono s16), advance writeFrame and refresh the heartbeat. Returns false = not open
 JNIEXPORT jboolean JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nWrite(JNIEnv* env, jclass, jshortArray pcm, jint off, jint n) {
   mm::MmPcm* p = g_pcm;
   if (!p || !g_open.load(std::memory_order_acquire) || !pcm || n <= 0) return JNI_FALSE;
@@ -122,13 +122,13 @@ JNIEXPORT jboolean JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nWrite(JNIEn
   return JNI_TRUE;
 }
 
-// 只刷新心跳（没有新音频但仍在供音，例如等推理时）：读取端会欠载补舒适噪声而不是放行真麦
+// Only refresh the heartbeat (no new audio but still supplying, e.g. while waiting for inference): the reader will underrun and fill with comfort noise instead of letting the real mic through
 JNIEXPORT void JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nBeat(JNIEnv*, jclass) {
   mm::MmPcm* p = g_pcm;
   if (p && g_open.load(std::memory_order_acquire)) p->heartbeatNs.store(mm::mmNowNs(), std::memory_order_release);
 }
 
-// 消费者槽快照，每行一个进程：pkg|pid|uid|hookMask|stage|error|lastReadAgoMs|reads|underrunMs|skippedMs|passthru|rate|ch|alive|smoothed
+// Consumer slot snapshot, one process per row: pkg|pid|uid|hookMask|stage|error|lastReadAgoMs|reads|underrunMs|skippedMs|passthru|rate|ch|alive|smoothed
 JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nStats(JNIEnv* env, jclass) {
   std::lock_guard<std::mutex> lk(g_lock);
   std::string out;
@@ -140,8 +140,8 @@ JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nStats(JNIEnv
     g_stat = s;
   }
   if (s->magic.load(std::memory_order_acquire) != mm::MM_STAT_MAGIC) return env->NewStringUTF("");
-  // 头 version 1 = 旧模块：alpha.17 及更早是 pkg[56]（没有 smoothed，包名从 smoothed 的偏移开始），alpha.18–22 是 smoothed + pkg[48]。
-  // 两者都写 version 1，按槽内容区分：smoothed 处 8 字节全是包名字符 → 旧布局（真实计数不可能长成这样）
+  // Header version 1 = old module: alpha.17 and earlier use pkg[56] (no smoothed; the package name starts at the smoothed offset), alpha.18–22 use smoothed + pkg[48].
+  // Both write version 1, told apart by slot content: if the 8 bytes at smoothed are all package-name characters → old layout (a real count cannot look like that)
   const bool v1 = s->version < 2;
   const uint64_t now = mm::mmNowNs();
   for (const auto& sl : s->slot) {
@@ -177,7 +177,7 @@ JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nStats(JNIEnv
   return env->NewStringUTF(out.c_str());
 }
 
-// 共享统计头：「version|build」（模块构建号；旧模块 build=0）；没打开 / 未初始化 → ""
+// Shared stats header: "version|build" (module build number; old module build=0); not open / not initialized → ""
 JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nStatHdr(JNIEnv* env, jclass) {
   std::lock_guard<std::mutex> lk(g_lock);
   const mm::MmStat* s = g_stat;

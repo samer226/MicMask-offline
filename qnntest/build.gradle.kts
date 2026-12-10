@@ -1,16 +1,16 @@
 import java.util.Properties
 import java.io.FileInputStream
 
-// QNN（骁龙 NPU/GPU）可行性测试包：独立包名，不影响正式版。
-// 在 App 进程和 Shizuku shell 进程里分别跑 CPU / QNN-GPU / QNN-HTP(NPU) 三档，测加载与每步耗时。
+// QNN (Snapdragon NPU/GPU) feasibility test package: separate package name, does not affect the release build.
+// Runs the CPU / QNN-GPU / QNN-HTP (NPU) tiers in both the app process and the Shizuku shell process, measuring load time and per-step time.
 plugins {
     id("com.android.application")
 }
 
-// qnntest-4：默认 ORT 1.22.0（与 qnntest-3 相同）；-PqnntestOrt=1.29.0 构建对照包（mobile-rvc 用的版本）
+// qnntest-4: default ORT 1.22.0 (same as qnntest-3); -PqnntestOrt=1.29.0 builds a comparison package (the version mobile-rvc uses)
 val qnntestOrt = (project.findProperty("qnntestOrt") as String?) ?: "1.29.0"
-// qnntest-6：默认不打包 libQnn*.so（按需导入/下载）；-PqnntestBundled=true 恢复打包
-// qnntest-7：-PqnntestWebgpu=true 改用通用 onnxruntime-android 1.32.0（带 WebGPU EP，不带 QNN）
+// qnntest-6: libQnn*.so is not bundled by default (imported/downloaded on demand); -PqnntestBundled=true restores bundling
+// qnntest-7: -PqnntestWebgpu=true switches to the generic onnxruntime-android 1.32.0 (with the WebGPU EP, without QNN)
 val qnntestWebgpu = (project.findProperty("qnntestWebgpu") as String?) == "true"
 val qnntestBundled = (project.findProperty("qnntestBundled") as String?) == "true"
 
@@ -48,7 +48,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging {
-        // QNN 的 skel 库要以独立文件存在（DSP 侧按路径加载），必须解包到 lib 目录
+        // The QNN skel libraries must exist as separate files (the DSP side loads them by path), so they must be extracted into the lib directory
         jniLibs { useLegacyPackaging = true; if (!qnntestBundled) excludes += "**/libQnn*.so" }
     }
     lint { checkReleaseBuilds = false; abortOnError = false }

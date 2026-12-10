@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""从爱发电拉取「MicMask 赞助」方案的赞助者，生成 sponsors/sponsors.json 给 App 的赞赏墙用。
+"""Fetch the sponsors of the "MicMask 赞助" plan from Afdian and generate sponsors/sponsors.json for the sponsor wall in the App.
 
-环境变量：AFDIAN_USER_ID、AFDIAN_TOKEN（爱发电 开发者后台 afdian.com/dashboard/dev）
-         AFDIAN_PLAN_ID（只统计这个方案的订单）、SHOW_REMARK（1=展示留言，默认 1）
-只用标准库。令牌只放 GitHub Actions Secrets，绝不进仓库。
+Environment variables: AFDIAN_USER_ID, AFDIAN_TOKEN (Afdian developer console afdian.com/dashboard/dev)
+         AFDIAN_PLAN_ID (only orders of this plan are counted), SHOW_REMARK (1 = show messages, default 1)
+Standard library only. The token lives only in GitHub Actions Secrets and never goes into the repo.
 """
 import hashlib, json, os, re, sys, time, urllib.request
 
@@ -57,7 +57,7 @@ def main():
         a = agg.setdefault(o["user_id"], {"amount": 0.0, "first": 1 << 62, "last": 0, "remark": "", "expire": 0})
         a["amount"] += float(o.get("total_amount") or 0)
         t = int(o.get("create_time") or 0)
-        # 赞助期限：每单 month 个月（按 30 天算），连续续费顺延；App 用 expire 区分「当前赞助」和「历史赞助」
+        # Sponsorship period: each order covers month months (counted as 30 days), consecutive renewals extend it; the App uses expire to tell "current sponsors" from "past sponsors"
         a["expire"] = max(a["expire"], t) + max(1, int(o.get("month") or 1)) * 30 * 86400
         a["first"] = min(a["first"], t)
         if t >= a["last"]:
@@ -75,7 +75,7 @@ def main():
         r = {"name": (u.get("name") or "爱发电用户").strip()[:24], "avatar": avatar(u.get("avatar")),
              "amount": round(a["amount"], 2), "since": a["first"], "last": a["last"], "expire": a["expire"]}
         if SHOW_REMARK and a["remark"]:
-            # 留言里的设备 ID（赞助者用来隐藏推荐位）不公开到赞赏墙
+            # The device ID in the message (sponsors use it to hide the recommendation slot) is not published on the sponsor wall
             rm = re.sub(r"(设备\s*ID[:：]?\s*)?[A-Za-z0-9_-]{22,64}", "", a["remark"]).strip(" ,，;；:：\n")
             if rm: r["remark"] = rm[:60]
         rows.append(r)
@@ -84,13 +84,13 @@ def main():
            "total": round(sum(r["amount"] for r in rows), 2), "sponsors": rows}
     os.makedirs(os.path.dirname(OUT) or ".", exist_ok=True)
     old = open(OUT, encoding="utf-8").read() if os.path.exists(OUT) else ""
-    # updated 字段每次都变，比较时忽略，避免名单没变也天天提交
+    # The updated field changes every time; ignore it when comparing, so the list is not committed daily when it has not changed
     strip = lambda s: {k: v for k, v in json.loads(s).items() if k != "updated"} if s else None
     if strip(old) == {k: v for k, v in doc.items() if k != "updated"}:
-        print("名单无变化"); return
+        print("no change in the list"); return
     with open(OUT, "w", encoding="utf-8") as f:
         json.dump(doc, f, ensure_ascii=False, indent=1)
-    print(f"写入 {OUT}：{len(rows)} 位，合计 ¥{doc['total']}")
+    print(f"wrote {OUT}: {len(rows)} sponsors, total ¥{doc['total']}")
 
 
 if __name__ == "__main__":

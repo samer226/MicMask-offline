@@ -28,10 +28,10 @@ import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
 /**
- * 崩溃提示 / 导出日志 / 安全模式（2.1.1-alpha.17）。跑在独立轻量进程 :crash（见 AndroidManifest），
- * 不初始化引擎、注入、插件、Compose、Beacon；主进程启动即崩时也能打开（桌面长按图标的静态快捷方式直达这里，强制停止后也可用）。
+ * Crash prompt / export logs / safe mode (2.1.1-alpha.17). Runs in a separate lightweight :crash process (see AndroidManifest),
+ * does not initialize the engine, injection, plugins, Compose or Beacon; it can open even when the main process crashes at startup (the static launcher shortcut jumps straight here, and it also works after force stop).
  *
- * mode：prompt = 上次启动崩溃（MainActivity 转来）；export = 快捷方式「导出日志」；safe = 快捷方式「安全模式」；其他 = 菜单。
+ * mode: prompt = the last launch crashed (forwarded from MainActivity); export = shortcut "Export logs"; safe = shortcut "Safe mode"; other = menu.
  */
 class CrashActivity : Activity() {
     companion object {
@@ -51,7 +51,7 @@ class CrashActivity : Activity() {
         runCatching { I18n.init(applicationContext) }
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: "menu"
         if (mode == "safe") { startSafe(); return }
-        // 主进程启动即崩时它自己来不及整理：这里也整理一次（按时间戳去重）
+        // The main process crashing at startup has no time to tidy up itself: tidy once here too (dedupe by timestamp)
         runCatching { CrashGuard.collectExits(applicationContext) }
         val pend = if (mode == "prompt") CrashGuard.pending(applicationContext) else null
         val auto = pend?.optBoolean("autoSafe") == true
@@ -98,6 +98,7 @@ class CrashActivity : Activity() {
         .replace("类型：", "Type: ").replace("组件：", "Component: ").replace("摘要：", "Summary: ").replace("信号：", "Signal: ").replace("时间：", "Time: ")
         .replace("Java 未捕获异常", "uncaught Java exception").replace("Java 崩溃", "Java crash").replace("原生崩溃", "native crash")
         .replace("无响应（ANR）", "ANR").replace("异常退出", "abnormal exit").replace("Tailscale 插件", "Tailscale plugin").replace("未知", "unknown")
+        .let(::trDyn)   // anything left (component names, details) via the shared dynamic translator
 
     private fun localizePath(p: String) = if (I18n.english) p.replace("下载/", "Download/") else p
 
@@ -108,7 +109,7 @@ class CrashActivity : Activity() {
         launchMain(killOthers = true)
     }
 
-    /** 安全模式要从新进程开始：先结束本 App 的其他进程（主进程、:ts），再打开主界面 */
+    /** Safe mode must start from a fresh process: first end the other processes of this App (main process, :ts), then open the main screen */
     private fun launchMain(killOthers: Boolean = false) {
         if (killOthers) runCatching {
             getSystemService(ActivityManager::class.java)?.runningAppProcesses?.forEach { p -> if (p.pid != Process.myPid() && p.uid == Process.myUid()) Process.killProcess(p.pid) }
@@ -139,7 +140,7 @@ class CrashActivity : Activity() {
         }, "mm-crash-export").start()
     }
 
-    /** 打包：日志文件（最近 8 个）、崩溃记录、本 uid 的 logcat、设备信息。返回 zip 与「下载」里的位置（失败为 null） */
+    /** Package: log files (latest 8), crash records, this uid's logcat, device info. Returns the zip and its location in "Download" (null on failure) */
     private fun exportZip(c: Context): Pair<File, String?> {
         val ts = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val name = "micmask-crashlogs-$ts.zip"
@@ -180,7 +181,7 @@ class CrashActivity : Activity() {
         return out to saved
     }
 
-    /** 本 uid 能看到的 logcat（不带 --pid：主进程已经死了，要的正是它的日志） */
+    /** The logcat visible to this uid (no --pid: the main process is already dead, and its log is exactly what we want) */
     private fun logcat(): String = runCatching {
         val p = ProcessBuilder("logcat", "-d", "-v", "threadtime", "-t", "8000").redirectErrorStream(true).start()
         val t = Thread { runCatching { p.waitFor() } }
@@ -190,5 +191,5 @@ class CrashActivity : Activity() {
     }.getOrElse { "# logcat 失败：${it.message}" }
 }
 
-/** :crash 进程自己的 FileProvider（主进程的 FileProvider 在主进程里，主进程起不来时分享会失败） */
+/** The :crash process's own FileProvider (the main process's FileProvider lives in the main process, so sharing would fail when the main process cannot start) */
 class CrashFileProvider : androidx.core.content.FileProvider()

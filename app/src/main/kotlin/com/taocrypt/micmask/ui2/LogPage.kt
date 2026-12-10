@@ -87,14 +87,14 @@ fun LogPage(vm: MainViewModel) {
     fun doExport(title: String, problem: String, quick: Boolean, qq: String = "", kind: String = "") = doExportImpl(ctx, scope, title, problem, quick, qq, kind)
     fun quickExport() { exportAsk = false; doExport("", "", true) }
     var all by remember { mutableStateOf(L.entries()) }
-    var levels by remember { mutableStateOf(setOf('E', 'W', 'I', 'D')) }   // 指标默认不看，太多
+    var levels by remember { mutableStateOf(setOf('E', 'W', 'I', 'D')) }   // metrics hidden by default, too many
     var cat by remember { mutableStateOf<String?>(null) }
     var q by remember { mutableStateOf("") }
     var paused by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf(setOf<Long>()) }
     val listState = rememberLazyListState()
 
-    // 实时刷新：有新行才重取；暂停时冻结画面
+    // Live refresh: refetch only when there are new lines; the view is frozen while paused
     LaunchedEffect(paused) {
         var v = -1L
         while (!paused) {
@@ -108,7 +108,7 @@ fun LogPage(vm: MainViewModel) {
         all.filter { it.level in levels && (cat == null || it.cat == cat) &&
             (q.isBlank() || it.msg.contains(q, true) || it.thread.contains(q, true)) }
     }
-    // 跟随：停在底部时自动滚到最新，往上翻就不打扰
+    // Follow: auto-scroll to the latest while at the bottom; scrolling up leaves it alone
     val atBottom by remember { derivedStateOf {
         val info = listState.layoutInfo
         val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
@@ -126,7 +126,7 @@ fun LogPage(vm: MainViewModel) {
     Column(Modifier.fillMaxSize().navigationBarsPadding()) {
         TextField(value = q, onValueChange = { q = it }, label = tr("搜索内容或线程"), singleLine = true,
             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp))
-        // 级别：多选
+        // Level: multi-select
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LEVELS.forEach { l ->
@@ -141,7 +141,7 @@ fun LogPage(vm: MainViewModel) {
                 }
             }
         }
-        // 分类：单选
+        // Category: single-select
         Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (listOf<String?>(null) + cats).forEach { c ->
@@ -183,7 +183,7 @@ fun LogPage(vm: MainViewModel) {
             }
         }
 
-        // 底部操作
+        // Bottom actions
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
             Action(if (paused) tr("继续") else tr("暂停")) { paused = !paused }
             Action(tr("复制")) { copy(ctx, shown.takeLast(2000).joinToString("\n") { it.line() }, tr("{0} 条", minOf(shown.size, 2000))) }
@@ -195,7 +195,7 @@ fun LogPage(vm: MainViewModel) {
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
             }
-            // 单击：填写标题和遇到的具体问题后导出；长按：直接导出（不填写，界面与手册均不提示）
+            // Tap: export after filling in a title and the specific problem; long-press: export directly (nothing to fill in; neither the UI nor the manual mentions it)
             Action(tr("导出"), onLongClick = { quickExport() }) { exportAsk = true }
             Action(tr("清屏")) { L.clearView(); expanded = emptySet() }
             Action(tr("自检")) { selfCheck = true }
@@ -208,7 +208,7 @@ fun LogPage(vm: MainViewModel) {
     }
 }
 
-/** 打包并唤起系统分享；[quick] = 长按直接导出（未填写） */
+/** Package and launch the system share sheet; [quick] = long-press direct export (nothing filled in) */
 private fun doExportImpl(ctx: Context, scope: kotlinx.coroutines.CoroutineScope, title: String, problem: String, quick: Boolean, qq: String = "", kind: String = "") {
     scope.launch {
         val r = withContext(Dispatchers.IO) { runCatching { L.exportForShare(ctx, title, problem, quick, qq, kind) } }
@@ -223,16 +223,16 @@ private fun doExportImpl(ctx: Context, scope: kotlinx.coroutines.CoroutineScope,
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 send.clipData = ClipData.newRawUri(f.name, uri)
                 ctx.startActivity(Intent.createChooser(send, tr("分享日志")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION))
-            }.onFailure { L.w("日志导出：唤起分享失败 ${it.message}") }
+            }.onFailure { L.w("Log export: failed to launch share ${it.message}") }
         }.onFailure { Toast.makeText(ctx, tr("导出失败：{0}", it.message), Toast.LENGTH_LONG).show() }
     }
 }
 
-/** 导出日志前填写标题（作文件名）、遇到的具体问题和选填 QQ 号（写进 report.txt），确定后打包并唤起系统分享 */
+/** Before exporting logs, fill in a title (used as the file name), the specific problem and an optional QQ number (written to report.txt); on confirm, package and launch the system share sheet */
 @Composable
 private fun ExportLogDialog(onDismiss: () -> Unit, onConfirm: (String, String, String, String) -> Unit) {
     var title by remember { mutableStateOf("") }
-    // 反馈分流：问题类型（选填），日志里记中文原名
+    // Feedback triage: problem type (optional); the log records the original Chinese name
     var kind by remember { mutableStateOf("") }
     var problem by remember { mutableStateOf("") }
     var qq by remember { mutableStateOf("") }
@@ -251,7 +251,7 @@ private fun ExportLogDialog(onDismiss: () -> Unit, onConfirm: (String, String, S
                         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryContainer)
                             .clickable {
                                 kind = if (on) "" else k
-                                if (!on) L.i("导出日志：问题类型 → $k")
+                                if (!on) L.i("Log export: problem type → $k")
                                 if (!on && k == "下载慢或中断") com.taocrypt.micmask.repo.DownloadNetHint.open()
                             }.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
@@ -284,7 +284,7 @@ private fun ExportLogDialog(onDismiss: () -> Unit, onConfirm: (String, String, S
                 com.taocrypt.micmask.LogExportCheck.Issue.REASON_SHORT -> tr("遇到的具体问题至少 {0} 字（现在 {1} 字，标点和空格不算）", com.taocrypt.micmask.LogExportCheck.MIN_REASON, chk.reasonCount)
                 com.taocrypt.micmask.LogExportCheck.Issue.REASON_REPEAT -> tr("请不要用重复的字或句子凑字数，具体说说遇到了什么、怎么复现")
             }
-            // 没点过「导出」时只在具体问题已经开始写（或 QQ 号已填）之后提示，避免一打开就满屏红字
+            // Before "Export" has been tapped, show hints only once the specific problem has been started (or the QQ number filled in), to avoid a screen full of red text on opening
             if (hint != null && (tried || problem.isNotBlank() || qq.isNotBlank())) Text(hint, fontSize = 12.sp, color = MiuixTheme.colorScheme.error,
                 modifier = Modifier.padding(top = 4.dp, start = 4.dp))
             Spacer(Modifier.height(12.dp))
@@ -297,7 +297,7 @@ private fun ExportLogDialog(onDismiss: () -> Unit, onConfirm: (String, String, S
     }
 }
 
-/** 不装 Shizuku 也能用的 adb 自检命令（借鉴 mobile-rvc）：电脑上执行后把输出发给开发者 */
+/** adb self-check commands that work without Shizuku (borrowed from mobile-rvc): run them on a computer and send the output to the developer */
 val ADB_SELF_CHECK: String get() = listOf(
     "adb shell getprop ro.product.model",
     "adb shell getprop ro.build.version.release",

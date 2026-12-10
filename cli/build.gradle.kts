@@ -1,4 +1,4 @@
-// cli：在 PC(JVM) 上跑同一份 core 管线，用于与 Python 基准逐级对齐验证。
+// cli: runs the same core pipeline on a PC (JVM), used for stage-by-stage alignment verification against the Python baseline.
 plugins {
     id("org.jetbrains.kotlin.jvm")
     application
@@ -25,7 +25,7 @@ dependencies {
 }
 
 tasks.named<JavaExec>("run") {
-    // 大模型 + 大堆
+    // large model + large heap
     jvmArgs("-Xmx4g")
 }
 

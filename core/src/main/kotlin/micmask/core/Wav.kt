@@ -8,9 +8,9 @@ import java.nio.ShortBuffer
 import kotlin.math.abs
 
 /**
- * 极简 WAV 读写。
- * 读：支持 PCM 8/16/24/32-bit 整数与 IEEE float32，单声道/多声道（自动下混为单声道）。
- * 写：16-bit PCM。
+ * Minimal WAV read/write.
+ * Read: supports PCM 8/16/24/32-bit integer and IEEE float32, mono/multichannel (automatically downmixed to mono).
+ * Write: 16-bit PCM.
  */
 object Wav {
 
@@ -49,7 +49,7 @@ object Wav {
                     if (dataLen <= 0 || body + dataLen > bytes.size) dataLen = bytes.size - body
                 }
             }
-            // chunk 按偶数字节对齐
+            // chunks are aligned to even byte boundaries
             pos = body + size + (size and 1)
         }
         require(dataOffset >= 0) { "找不到 data chunk" }
@@ -82,7 +82,7 @@ object Wav {
         return Data(out, sampleRate)
     }
 
-    /** 写 16-bit PCM 单声道 WAV */
+    /** Write 16-bit PCM mono WAV */
     fun write(file: File, samples: FloatArray, sampleRate: Int, peak: Float = 0.95f) {
         var maxAbs = 1e-12f
         for (s in samples) if (abs(s) > maxAbs) maxAbs = abs(s)
@@ -111,7 +111,7 @@ object Wav {
         file.writeBytes(bb.array())
     }
 
-    // ---- 裸二进制工具（与 Python 导出的基准对齐用）----
+    // ---- raw binary helpers (for aligning with baselines exported from Python) ----
 
     fun readF32(file: File, count: Int): FloatArray {
         val bytes = file.readBytes()

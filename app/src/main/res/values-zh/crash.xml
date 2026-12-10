@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="sc_export_logs">导出日志</string>
+    <string name="sc_export_logs_long">导出日志</string>
+    <string name="sc_safe_mode">安全模式</string>
+    <string name="sc_safe_mode_long">安全模式</string>
+</resources>

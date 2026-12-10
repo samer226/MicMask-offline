@@ -1,5 +1,10 @@
 # MicMask
 
+> **MicMask Offline** is a modified fork of [Taocrypt/MicMask](https://github.com/Taocrypt/MicMask) (GPL-3.0), changed in December 2026:
+> no network access at all (the INTERNET permission is removed and models are imported from local files), an English interface and manual,
+> every vocal characteristic adjustable in Basic mode, and privacy features (voiceprint masking, anonymity meter, auto-delete of recordings,
+> real-voice leak warning, panic mute, one-tap erase of voice data). The APK is under **Releases**. Below this note is the original project's README.
+
 **Truly native real-time AI voice changer for Android**
 
 [中文](README.md) | English
@@ -81,7 +86,7 @@ Detailed steps, parameter explanations and troubleshooting are in the **[user ma
 - Normal Mode plays through the speaker, so the other side may also hear your original voice.
 - Shizuku started via Wireless debugging must be started again after the phone reboots.
 
-More in the manual's [FAQ and troubleshooting](docs/manual.md#常见问题与排查) section.
+More in the manual's [Troubleshooting](docs/manual.en.md#troubleshooting) section.
 
 ## Models
 

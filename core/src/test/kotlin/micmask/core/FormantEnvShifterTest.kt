@@ -10,11 +10,11 @@ import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.sin
 
-/** 共振峰：真包络 warp（实验）。纯 JVM，不依赖 Android / tr() */
+/** Formant: true-envelope warp (experimental). Pure JVM, independent of Android / tr() */
 class FormantEnvShifterTest {
     private val sr = 48000
 
-    /** 合成元音：F0 谐波，幅度按三个共振峰（600/1500/2600 Hz）的包络给，相位随机，峰值归一到 [peak] */
+    /** Synthesized vowel: F0 harmonics, amplitudes follow the envelope of three formants (600/1500/2600 Hz), random phase, peak normalized to [peak] */
     private fun vowel(f0: Double, seconds: Double, peak: Float = 0.5f, seed: Long = 1): FloatArray {
         val n = (sr * seconds).toInt()
         val r = java.util.Random(seed)
@@ -45,7 +45,7 @@ class FormantEnvShifterTest {
         return y
     }
 
-    /** 加 Hann 窗的单频 DFT 幅度 */
+    /** Single-frequency DFT magnitude with a Hann window */
     private fun amp(x: FloatArray, from: Int, len: Int, f: Double): Double {
         var re = 0.0; var im = 0.0
         val w = 2 * PI * f / sr
@@ -56,7 +56,7 @@ class FormantEnvShifterTest {
         return hypot(re, im)
     }
 
-    /** 谐波和法估基频：在 [lo, hi] 里扫，取前 8 个谐波幅度和最大的频率 */
+    /** Harmonic-sum fundamental estimate: sweep over [lo, hi] and take the frequency whose first 8 harmonics have the largest summed magnitude */
     private fun f0Of(x: FloatArray, from: Int, len: Int, lo: Double, hi: Double): Double {
         var best = lo; var bestV = -1.0
         var f = lo
@@ -132,8 +132,8 @@ class FormantEnvShifterTest {
                 val y = run(x, st)
                 val fout = f0Of(y, from, len, f0 * 0.95, f0 * 1.05)
                 assertTrue("f0=$f0 st=$st f0 $fin → $fout", abs(fout - fin) / fin < 0.01)
-                // 包络峰移动方向：F1（300–1100 Hz）、F2（1100–2200 Hz）区里最强谐波和左右两根的 log 幅度做抛物线拟合，取顶点频率；
-                // 另看 200–3500 Hz 谐波能量重心。（激励残差会让最强那根谐波原地不动——真包络在窄带共振峰上仍略低——所以看顶点而不是最强谐波）
+                // Direction of the envelope peak shift: in the F1 (300–1100 Hz) and F2 (1100–2200 Hz) regions, fit a parabola to the log magnitudes of the strongest harmonic and its left and right neighbours, and take the vertex frequency;
+                // also look at the centroid of harmonic energy in 200–3500 Hz. (The excitation residual makes the strongest harmonic stay put — the true envelope is still slightly lower on a narrow-band formant — so look at the vertex rather than the strongest harmonic)
                 fun vertex(z: FloatArray, lo: Double, hi: Double): Double {
                     var bh = 0; var bv = -1.0
                     var h = 1
@@ -151,9 +151,9 @@ class FormantEnvShifterTest {
                 val f1a = vertex(x, 300.0, 1100.0); val f1b = vertex(y, 300.0, 1100.0)
                 val f2a = vertex(x, 1100.0, 2200.0); val f2b = vertex(y, 1100.0, 2200.0)
                 val ca = centroid(x, 200.0, 3500.0); val cb = centroid(y, 200.0, 3500.0)
-                println("f0=$f0 st=$st：基频 ${"%.2f".format(fin)} → ${"%.2f".format(fout)} Hz（${"%+.3f".format((fout - fin) / fin * 100)}%），" +
-                    "F1 顶点 ${"%.0f".format(f1a)} → ${"%.0f".format(f1b)}（×${"%.3f".format(f1b / f1a)}），F2 顶点 ${"%.0f".format(f2a)} → ${"%.0f".format(f2b)}（×${"%.3f".format(f2b / f2a)}），" +
-                    "整体重心 ${"%.0f".format(ca)} → ${"%.0f".format(cb)} Hz（×${"%.3f".format(cb / ca)}；期望 α=${"%.3f".format(Math.pow(2.0, st / 12.0))}）")
+                println("f0=$f0 st=$st: f0 ${"%.2f".format(fin)} → ${"%.2f".format(fout)} Hz (${"%+.3f".format((fout - fin) / fin * 100)}%), " +
+                    "F1 peak ${"%.0f".format(f1a)} → ${"%.0f".format(f1b)} (×${"%.3f".format(f1b / f1a)}), F2 peak ${"%.0f".format(f2a)} → ${"%.0f".format(f2b)} (×${"%.3f".format(f2b / f2a)}), " +
+                    "overall centroid ${"%.0f".format(ca)} → ${"%.0f".format(cb)} Hz (×${"%.3f".format(cb / ca)}; expected α=${"%.3f".format(Math.pow(2.0, st / 12.0))})")
                 if (st > 0) { assertTrue(f1b > f1a); assertTrue(f2b > f2a); assertTrue(cb > ca) } else { assertTrue(f1b < f1a); assertTrue(f2b < f2a); assertTrue(cb < ca) }
             }
         }
@@ -164,11 +164,11 @@ class FormantEnvShifterTest {
         for (st in floatArrayOf(-6f, -3f, 3f, 6f, 12f, -12f)) {
             val y = run(x, st)
             val pk = y.maxOf { abs(it) }
-            println("st=$st 输入峰值 0.70 → 输出峰值 ${"%.3f".format(pk)}")
+            println("st=$st input peak 0.70 → output peak ${"%.3f".format(pk)}")
             assertTrue("st=$st 出现 NaN/Inf", y.all { it.isFinite() })
             assertTrue("st=$st 峰值 $pk", pk < 1.0f)
         }
-        // 极端输入：静音、满幅白噪声、单个脉冲、带 NaN 的块
+        // Extreme inputs: silence, full-scale white noise, a single impulse, a block containing NaN
         val r = java.util.Random(9)
         val noise = FloatArray(sr) { (r.nextFloat() * 2 - 1) }
         val imp = FloatArray(sr).also { it[10000] = 1f }
@@ -178,10 +178,10 @@ class FormantEnvShifterTest {
 
     @Test fun blockBoundariesAreSeamless() {
         val x = vowel(170.0, 1.2)
-        // 同一信号按 300 ms 块 / 10 ms 块 / 整段一次处理，输出逐样本一致 → 块边界不存在
+        // The same signal processed in 300 ms blocks / 10 ms blocks / the whole at once gives sample-identical output → no block boundary exists
         val a = run(x, 3f, 14400); val b = run(x, 3f, 480); val c = run(x, 3f, x.size)
         for (i in x.indices) { assertEquals(a[i], b[i], 1e-6f); assertEquals(a[i], c[i], 1e-6f) }
-        // 块边界处的样本差不大于块内最大样本差
+        // Sample difference at a block boundary is no larger than the largest sample difference within a block
         var inner = 0f; var edge = 0f
         for (i in 1 until a.size) { val d = abs(a[i] - a[i - 1]); if (i % 14400 == 0) edge = maxOf(edge, d) else inner = maxOf(inner, d) }
         assertTrue("边界 $edge 块内 $inner", edge <= inner)
@@ -202,9 +202,9 @@ class FormantEnvShifterTest {
         for (k in 1 until y.size) worst = maxOf(worst, abs(y[k] - y[k - 1]))
         assertTrue("切换处差 $worst，原信号最大样本差 $inner", worst < inner * 2.5f)
         assertTrue(y.all { it.isFinite() })
-        // 连续有声：回到 0 后 1 s 内保持纯延迟，之后交叉淡化回旁路
+        // Continuously voiced: after returning to 0 it stays a pure delay for 1 s, then cross-fades back to bypass
         assertTrue(!s.active)
-        // 回到旁路后与输入逐样本一致
+        // After returning to bypass it matches the input sample for sample
         for (k in 14400 * 9 until y.size) assertEquals(x[k], y[k], 0f)
     }
 
@@ -218,7 +218,7 @@ class FormantEnvShifterTest {
         val d = s.latencySamples
         assertEquals(1440, d)
         assertEquals(30f, s.latencyMs, 1e-3f)
-        // 纯延迟帧覆盖的区间：输出 = 输入延迟 d
+        // Interval covered by pure-delay frames: output = input delayed by d
         for (k in 14400 + 1920 until 43200) assertEquals(x[k - d], y[k], 1e-5f)
         s.reset(); assertTrue(!s.active)
     }

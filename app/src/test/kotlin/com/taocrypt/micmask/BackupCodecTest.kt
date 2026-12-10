@@ -24,13 +24,13 @@ class BackupCodecTest {
 
     @Test
     fun keyFilter() {
-        // 用户设置进包
+        // user settings go into the bundle
         for (k in listOf("voice", "user_presets_1", "user_presets_2", "repos", "repoUrl", "alias_atri48", "voiceOrder", "fx", "lang", "mode", "fold_vp", "link_code", "link_saved", "upd_mirrors", "lf_right", "ai_index_cap", "zyg_targets"))
             check(BackupCodec.keepPrefKey("micmask", k)) { "应备份 $k" }
-        // 运行态 / 设备标识 / 缓存 / 迁移标记不进包
+        // runtime state / device identifiers / caches / migration markers stay out of the bundle
         for (k in listOf("_migrated", "routeMigrated", "cal_epoch", "consent_v", "gh_stars", "sponsors_json", "upd_mirror_cache", "self_ok", "link_dev_id", "bench_atri48", "slot_dismiss_home", "slot_seen", "shell_noroute", "shizuku_compat", "lf_x", "float_y", "ts_ok", "sfx_builtin_ver"))
             check(!BackupCodec.keepPrefKey("micmask", k)) { "不应备份 $k" }
-        // 不认识的 prefs 文件（如 beacon，里面有安装 ID）整个不备份
+        // prefs files that are not recognized (e.g. beacon, which holds the install ID) are not backed up at all
         check(!BackupCodec.keepPrefKey("beacon", "iid"))
         check(!BackupCodec.keepPrefKey("beacon", "voice"))
     }
@@ -57,7 +57,7 @@ class BackupCodecTest {
         check(BackupCodec.safeEntry("prefs/beacon.json") == null)
         check(BackupCodec.safeEntry("prefs/micmask.json") == BackupCodec.Entry.Prefs("micmask"))
         check(BackupCodec.safeEntry("files/sounds/本地/a.pcm") == BackupCodec.Entry.Data("sounds", "本地/a.pcm"))
-        // 整包里带穿越条目：拒绝，且不在暂存目录外写任何东西
+        // a bundle carrying a traversal entry: rejected, and nothing is written outside the staging directory
         val d = tmp()
         try {
             val st = File(d, "staging")
@@ -67,7 +67,7 @@ class BackupCodecTest {
             check(!File(d, "pwned.txt").exists() && !File(d.parentFile, "pwned.txt").exists())
             val evil2 = zip("manifest.json" to goodManifest, "/abs.txt" to "x".toByteArray())
             check(runCatching { BackupCodec.unpack(ByteArrayInputStream(evil2), File(d, "s2")) }.exceptionOrNull() is BackupCodec.BadBackup)
-            // 缺 manifest / 不是本 App 的包
+            // missing manifest / not a bundle of this app
             check(runCatching { BackupCodec.unpack(ByteArrayInputStream(zip("a.txt" to byteArrayOf(1))), File(d, "s3")) }.exceptionOrNull() is BackupCodec.BadBackup)
             check(runCatching { BackupCodec.unpack(ByteArrayInputStream(zip("manifest.json" to """{"format":"other","formatVersion":1}""".toByteArray())), File(d, "s4")) }.exceptionOrNull() is BackupCodec.BadBackup)
         } finally { d.deleteRecursively() }
@@ -100,7 +100,7 @@ class BackupCodecTest {
             check(m.prefs == mapOf("micmask" to 8, "live" to 3, "ui" to 3)) { "键数：${m.prefs}" }
             check(m.roots.keys == BackupCodec.ROOTS.toSet() && m.roots["sounds"]!!.files == 1) { "根：${m.roots.mapValues { it.value.files }}" }
             check(m.counts["userPresets"] == 2 && m.counts["repos"] == 1 && m.counts["voiceAliases"] == 1) { "计数：${m.counts}" }
-            // zip 里不能有排除项
+            // the zip must not contain excluded items
             val names = ZipInputStream(ByteArrayInputStream(bo.toByteArray())).use { z -> generateSequence { z.nextEntry?.name }.toList() }
             check(names.first() == "manifest.json")
             check(names.none { it.endsWith(".onnx") || it.contains("大笑") || it.contains("beacon") }) { "包里有排除项：$names" }
@@ -127,7 +127,7 @@ class BackupCodecTest {
     fun unknownStuffIgnored() {
         val d = tmp()
         try {
-            // 更新版本的包：manifest 多字段、多一个 prefs 文件、多一个根、类型不认识的键 —— 都忽略，不崩
+            // a bundle from a newer version: extra manifest fields, one more prefs file, one more root, keys of unknown type -- all ignored, no crash
             val man = """{"format":"micmask-backup","formatVersion":9,"appVersionName":"9.0","appVersionCode":999,"createdAt":"t","createdAtMs":5,"newField":{"a":[1,2,{"b":null}]},"prefs":{"micmask":3},"roots":{"sounds":{"files":0,"bytes":0},"future":{"files":1,"bytes":1}}}"""
             val prefs = """{"voice":{"t":"s","v":"v1"},"weird":{"t":"double","v":"1.0"},"badint":{"t":"i","v":"abc"},"_migrated":{"t":"b","v":"true"},"ok":{"t":"ss","v":["a","b"]}}"""
             val z = zip("manifest.json" to man.toByteArray(), "prefs/micmask.json" to prefs.toByteArray(), "prefs/future.json" to "{}".toByteArray(),

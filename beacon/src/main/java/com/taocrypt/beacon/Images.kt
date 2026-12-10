@@ -9,7 +9,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-/** 极简图片加载：只为自带弹窗和轻量接入准备，最大 5MB，按宽度降采样 */
+/** Minimal image loader: prepared only for the built-in dialogs and lightweight integration, max 5MB, downsampled by width */
 internal object Images {
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
@@ -29,6 +29,7 @@ internal object Images {
     }
 
     private fun fetch(url: String, maxWidth: Int): Bitmap? {
+        Http.offline()
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 8000; c.readTimeout = 15000; c.instanceFollowRedirects = true
         try {

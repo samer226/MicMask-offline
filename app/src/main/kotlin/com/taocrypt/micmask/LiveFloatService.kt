@@ -34,9 +34,9 @@ import com.taocrypt.micmask.ui2.pitchPresets
 import kotlin.math.abs
 
 /**
- * 实时变声悬浮窗：收起是小球（颜色=运行状态，字=当前模式），展开是面板：
- * 性能（CPU/温度/内存/进程/断流）· 三模式切换 · 当前模式预设 · 启动/停止 · 耳返；单击悬浮球展开/收起，双击打开 App，长按关闭悬浮窗。
- * 操作经 MainViewModel.current（App 进程在就能用；Activity 被回收时提示打开 App）。
+ * Live voice-changing floating window: collapsed it is a small ball (color = running state, text = current mode), expanded it is a panel:
+ * performance (CPU / temperature / memory / process / underruns) · three-mode switch · presets of the current mode · start / stop · ear monitor; tap the ball to expand / collapse, double-tap to open the app, long-press to close the window.
+ * Operations go through MainViewModel.current (works while the app process is alive; when the Activity has been reclaimed it prompts to open the app).
  */
 class LiveFloatService : Service() {
     companion object {
@@ -44,7 +44,7 @@ class LiveFloatService : Service() {
         @Volatile var running = false; private set
         fun toggle(ctx: Context, on: Boolean) {
             val i = Intent(ctx, LiveFloatService::class.java).setAction(if (on) "show" else "hide")
-            runCatching { ctx.startService(i) }.onFailure { L.w("LiveFloatService：${it.message}") }
+            runCatching { ctx.startService(i) }.onFailure { L.w("LiveFloatService: ${it.message}") }
         }
         private val MODES get() = listOf("AI", tr("普通"), tr("声卡"))
         private const val ACCENT = 0xFF3482FF.toInt()
@@ -62,7 +62,7 @@ class LiveFloatService : Service() {
     private lateinit var ring: GradientDrawable
     private var dockRight = false
     private var homeY = 0
-    /** 外观（设置页可调）：悬浮球直径 dp、悬浮球透明度、控制窗缩放、控制窗透明度 */
+    /** Appearance (adjustable on the settings page): ball diameter in dp, ball opacity, control window scale, control window opacity */
     private var ballDp = 45; private var ballAlpha = 0.9f; private var ps = 0.85f; private var panelAlpha = 1f
     private fun sdp(v: Int) = (v * ps * resources.displayMetrics.density).toInt()
     private val prefL = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, k ->
@@ -72,16 +72,16 @@ class LiveFloatService : Service() {
     private lateinit var stat: TextView
     private lateinit var modeRow: LinearLayout
     private lateinit var presetRow: LinearLayout
-    /** after-211：AI 模式开了「后期」时，在音色下面列出对应普通变声 / 声卡的预设 */
+    /** after-211: when "Post" is on in AI mode, list the matching Basic Voice / Sound Card presets under the voice */
     private lateinit var postRow: LinearLayout
     private lateinit var postWrap: LinearLayout
     private var lastPostKey = ""
-    /** 普通模式（无 Shizuku）录播按钮：按住录音，松手转换并外放，上滑取消 */
+    /** Basic mode (no Shizuku) record-and-play button: hold to record, release to convert and play through the speaker, swipe up to cancel */
     private lateinit var recBtn: TextView
     private lateinit var playBtn: TextView
     private lateinit var recRow: LinearLayout
     private lateinit var sfxRow: LinearLayout
-    /** 「音效包」小标题和上下间隔：音效包全部关闭（且没在放音效）时连同 sfxRow 一起隐藏，不留空白（2.1.1-alpha.27） */
+    /** The "Sound pack" subtitle and spacing: when all sound packs are off (and no sound is playing) it is hidden together with sfxRow, leaving no blank space (2.1.1-alpha.27) */
     private val sfxHead = ArrayList<View>()
     private var lastSfxKey = ""
     private var lastPresetKey = ""
@@ -92,7 +92,7 @@ class LiveFloatService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         I18n.init(applicationContext)
         if (intent?.action == "hide") { Prefs.main(applicationContext).edit().putBoolean("lf_on", false).apply(); remove(); stopSelf(); return START_NOT_STICKY }
-        // 不单独发通知：悬浮窗可见时进程本身算前台可感知；变声时由 LiveService 的常驻通知提供「开启悬浮窗」
+        // No separate notification: while the floating window is visible the process itself counts as foreground-perceptible; during voice changing the LiveService persistent notification provides "Open floating window"
         runCatching { getSystemService(NotificationManager::class.java).deleteNotificationChannel(CH) }
         if (root == null) {
             if (!FloatingPlayService.canDraw(this)) { stopSelf(); return START_NOT_STICKY }
@@ -126,7 +126,7 @@ class LiveFloatService : Service() {
         lp = WindowManager.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            // SPLIT_TOUCH：别的 App 里正按住按钮（如长按微信录音）时，第二根手指也能点到悬浮窗
+            // SPLIT_TOUCH: while a button is held in another app (e.g. long-press to record in WeChat), a second finger can still tap the floating window
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_SPLIT_TOUCH,
             PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.START; x = p.getInt("lf_x", dp(8)); y = p.getInt("lf_y", dp(200)) }
 
@@ -135,7 +135,7 @@ class LiveFloatService : Service() {
         ps = p.getFloat("lf_panel_scale", 0.85f).coerceIn(0.7f, 1.5f); panelAlpha = p.getFloat("lf_panel_alpha", 1f).coerceIn(0.3f, 1f)
         lastSfxKey = ""; lastPresetKey = ""; 
         p.unregisterOnSharedPreferenceChangeListener(prefL); p.registerOnSharedPreferenceChangeListener(prefL)
-        // 悬浮球 = App 图标 + 状态色环（灰=未开启，蓝=变声中，橙=AI 还在输出）
+        // Ball = app icon + status color ring (gray = not started, blue = voice changing, orange = AI still outputting)
         ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x00000000); setStroke(dp(3), RING_OFF) }
         ball = android.widget.FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(dp(ballDp), dp(ballDp)); alpha = ballAlpha
@@ -162,8 +162,8 @@ class LiveFloatService : Service() {
             addView(playBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(8); marginStart = sdp(6) })
         }
         sfxRow = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        // 底栏：左下性能信息（可换行，占满剩余宽度），右下缩放工具 A− / A+ / ⤡
-        // 启动/停止按钮已去掉：点正在运行的模式按钮即停止；「打开 App」「关闭」改为双击 / 长按悬浮球
+        // Bottom bar: performance info at bottom left (can wrap, fills the remaining width), scaling tools A− / A+ / ⤡ at bottom right
+        // The start / stop button was removed: tap the running mode button to stop; "Open app" and "Close" became double-tap / long-press on the ball
         val tools = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; isBaselineAligned = false; gravity = Gravity.END or Gravity.BOTTOM
             addView(scaleBtn("A−", -0.05f)); addView(scaleBtn("A+", 0.05f)); addView(resizeHandle())
@@ -177,7 +177,7 @@ class LiveFloatService : Service() {
         val pw = panelW(); val ph = panelH()
         val body = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            // after-211：模式行可横向滑动（窗口被拖窄时不再挤扁按钮）；默认宽 / 双击恢复仍按整行按钮宽度（fitDefaultWidth）
+            // after-211: the mode row can scroll horizontally (buttons are no longer squeezed flat when the window is dragged narrow); default width / double-tap restore still follow the full row of button widths (fitDefaultWidth)
             addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true
                 (modeRow.parent as? ViewGroup)?.removeView(modeRow); addView(modeRow) })
             addView(recRow)
@@ -206,7 +206,7 @@ class LiveFloatService : Service() {
         tick(); scheduleHide()
     }
 
-    /** after-211：默认宽度（没手动拖过 / 双击恢复默认后）至少放得下整行模式按钮（加了「后期」后 268dp 放不下，最后一个被挤扁） */
+    /** after-211: the default width (never dragged manually / after double-tap restore) must fit the whole row of mode buttons (with "Post" added, 268dp is not enough and the last one got squeezed flat) */
     private fun fitDefaultWidth() {
         if (resizing || Prefs.main(applicationContext).getInt("lf_panel_w", 0) > 0) return
         val p = panel.layoutParams as? LinearLayout.LayoutParams ?: return
@@ -219,26 +219,26 @@ class LiveFloatService : Service() {
 
     private fun space(h: Int) = View(this).apply { layoutParams = LinearLayout.LayoutParams(1, sdp(h)) }
 
-    /** 正在拖「⤡」缩放：期间不重排底栏；松手后 relayBottom 重排一次 */
+    /** Dragging "⤡" to scale: the bottom bar is not re-laid out meanwhile; relayBottom runs once after release */
     private var resizing = false
     private var relayBottom: (() -> Unit)? = null
-    /** 右下角缩放柄：长按后拖动缩放控制窗，松手保存 */
+    /** Bottom-right scale handle: after a long press, drag to scale the control window, release to save */
     private var bodyScroll: android.widget.ScrollView? = null
-    /** 控制窗宽高（px）：宽默认 268dp，高 0 = 随内容 */
+    /** Control window width and height (px): width defaults to 268dp, height 0 = follows the content */
     private fun panelW() = Prefs.main(applicationContext).getInt("lf_panel_w", 268).let { minOf(dp(it), screen().first - dp(8)) }
     private fun panelH() = Prefs.main(applicationContext).getInt("lf_panel_h", 0).let { if (it <= 0) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(dp(it), screen().second - dp(80)) }
     private fun scrollLp(ph: Int) = if (ph == ViewGroup.LayoutParams.WRAP_CONTENT) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f)
 
     private var scaleToast: android.widget.Toast? = null
-    /** 内容缩放：文字/按钮整体变大变小（0.7–1.5），写配置后自动重建并保持展开 */
+    /** Content scale: text / buttons grow and shrink together (0.7-1.5), the config is written and the window is rebuilt automatically while staying expanded */
     private fun scaleBtn(t: String, step: Float) = TextView(this).apply {
-        // 纯文字图标，无按钮底：省位置，和底栏「启动/停止」同一行贴右下角
+        // Pure text icons with no button background: saves space, on the same row as the bottom bar's "Start / Stop" tucked into the bottom right
         text = t; setTextColor(0xCCFFFFFF.toInt()); textSize = 13f * ps; gravity = Gravity.CENTER; includeFontPadding = false
         minWidth = 0; minimumWidth = 0; minHeight = 0; minimumHeight = 0
         setPadding(sdp(5), sdp(6), sdp(5), sdp(6))
         layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         setOnClickListener {
-            // 每次 5%，点击时短暂提示当前比例
+            // 5% each time, briefly show the current ratio on tap
             val n = (Math.round((ps + step) * 20) / 20f).coerceIn(0.7f, 1.5f)
             if (n != ps) Prefs.main(applicationContext).edit().putFloat("lf_panel_scale", n).apply()
             scaleToast?.cancel()
@@ -247,9 +247,9 @@ class LiveFloatService : Service() {
         }
     }
 
-    /** 「⤡」长按后拖动：横向改宽、纵向改高，宽高比例自由；双击恢复默认 */
+    /** After a long press on "⤡", drag: horizontal changes width, vertical changes height, aspect ratio is free; double-tap restores the default */
     private fun resizeHandle() = object : View(this) {
-        // 自绘双向斜箭头：字体里的「⤡」基线/大小和 A−/A+ 不一致，永远对不齐；这里按 A 的字高居中画
+        // Self-drawn two-way diagonal arrow: the baseline / size of "⤡" in the font does not match A−/A+ and never lines up; here it is drawn centered on the height of an A
         val tp = android.graphics.Paint().apply { textSize = android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP, 13f * ps, resources.displayMetrics) }
         val fm = tp.fontMetrics
         val capH = android.graphics.Rect().also { tp.getTextBounds("A", 0, 1, it) }.height().toFloat()
@@ -276,7 +276,7 @@ class LiveFloatService : Service() {
             val now = SystemClock.uptimeMillis()
             if (now - lastTap < 350) {
                 Prefs.main(applicationContext).edit().remove("lf_panel_w").remove("lf_panel_h").apply()
-                // after-211：恢复默认时宽度按整行模式按钮重算（含「后期」）
+                // after-211: on restoring defaults the width is recomputed from the full row of mode buttons (including "Post")
                 h.post { fitDefaultWidth() }
             }
             lastTap = now
@@ -310,7 +310,7 @@ class LiveFloatService : Service() {
         }
     }
 
-    /** 一级按钮（模式/启动停止/耳返）小圆角 R1，二级按钮（预设/音效等）胶囊 R2 */
+    /** First-level buttons (mode / start-stop / ear monitor) use small corner radius R1, second-level buttons (presets / sound effects, etc.) use pill radius R2 */
     private fun chip(text: String, bg: Int, r: Int = R2, onLong: (() -> Unit)? = null, onClick: () -> Unit) = TextView(this).apply {
         if (onLong != null) setOnLongClickListener { onLong(); h.postDelayed({ refresh(true) }, 150); true }
         this.text = text; setTextColor(Color.WHITE); textSize = 13f * ps; gravity = Gravity.CENTER
@@ -321,7 +321,7 @@ class LiveFloatService : Service() {
 
     private fun attachDrag(v: View) {
         var sx = 0f; var sy = 0f; var ox = 0; var oy = 0; var moved = false
-        // 单击展开/收起（等双击超时才执行）；双击打开 App；长按关闭悬浮窗
+        // Tap to expand / collapse (executed only after the double-tap timeout); double-tap opens the app; long-press closes the floating window
         var longFired = false; var lastUp = 0L
         val dbl = android.view.ViewConfiguration.getDoubleTapTimeout().toLong()
         val singleRun = Runnable { setExpanded(!expanded) }
@@ -338,10 +338,10 @@ class LiveFloatService : Service() {
                     val dx = e.rawX - sx; val dy = e.rawY - sy
                     if (!moved && abs(dx) + abs(dy) > dp(6)) { moved = true; h.removeCallbacks(longRun) }
                     if (moved) {
-                        // 展开时整个窗口一起移动，不收起；按整个窗口尺寸夹在屏内
+                        // When expanded the whole window moves together without collapsing; clamped on screen by the whole window size
                         val (w, hh) = screen(); val r = root
                         val rw = r?.width?.takeIf { it > 0 } ?: ball.width; val rh = r?.height?.takeIf { it > 0 } ?: ball.height
-                        // 只要求悬浮球留在屏内，面板可暂时伸出屏幕；松手贴边后再整体收回屏内
+                        // Only the ball is required to stay on screen, the panel may temporarily extend off screen; after release it snaps to the edge and the whole thing is pulled back on screen
                         val bw = ball.width
                         val minX = if (dockRight) -(rw - bw) else 0; val maxX = if (dockRight) w - rw else w - bw
                         val nx = (ox + dx.toInt()).coerceIn(minX, maxOf(minX, maxX)); val ny = (oy + dy.toInt()).coerceIn(0, maxOf(0, hh - rh))
@@ -351,7 +351,7 @@ class LiveFloatService : Service() {
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     h.removeCallbacks(longRun)
-                    if (longFired) { /* 长按已关闭悬浮窗 */ }
+                    if (longFired) { /* long press already closed the floating window */ }
                     else if (!moved) {
                         if (e.action == MotionEvent.ACTION_UP) {
                             val t = e.eventTime
@@ -360,7 +360,7 @@ class LiveFloatService : Service() {
                         }
                     }
                     else {
-                        // 贴边：按悬浮球中心吸到最近的左/右边
+                        // Edge snapping: snap to the nearest left / right edge by the center of the ball
                         val (w, _) = screen()
                         val rw = root?.width?.takeIf { it > 0 } ?: ball.width
                         val cx = lp.x + if (dockRight) rw - ball.width / 2 else ball.width / 2
@@ -378,7 +378,7 @@ class LiveFloatService : Service() {
         }
     }
 
-    // 收起几秒后半隐藏到屏幕边缘，碰一下恢复
+    // After a few seconds collapsed, half-hide at the screen edge; a touch restores it
     private var peeked = false
     private val hideRun = Runnable { peek() }
     private fun autoHide() = Prefs.main(applicationContext).getBoolean("lf_autohide", true)
@@ -416,13 +416,13 @@ class LiveFloatService : Service() {
         scheduleHide()
     }
 
-    /** 屏幕可用尺寸（像素） */
+    /** Usable screen size (pixels) */
     private fun screen(): Pair<Int, Int> =
         if (Build.VERSION.SDK_INT >= 30) wm.currentWindowMetrics.bounds.let { it.width() to it.height() }
         else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
 
     private var dockAnim: android.animation.ValueAnimator? = null
-    /** 贴边 + 夹在屏幕内：靠右时整个窗口右对齐（面板往左展开），展开放不下就往上挪，收起回原位 */
+    /** Edge snapping + clamp inside the screen: when on the right the whole window is right-aligned (the panel expands to the left); if it does not fit when expanded it moves up; when collapsed it returns to the original position */
     private fun place(animate: Boolean) {
         val r = root ?: return
         val (w, hh) = screen()
@@ -446,7 +446,7 @@ class LiveFloatService : Service() {
         super.onConfigurationChanged(newConfig); root?.post { place(false) }
     }
 
-    // AI 变声时快速轮询输出状态，给色环上色
+    // Poll the output state quickly during AI voice changing to color the ring
     private var outVoiced = false
     private var lastClip = false
     private val fast = object : Runnable { override fun run() {
@@ -475,15 +475,15 @@ class LiveFloatService : Service() {
         val vm = vm()
         val st = vm?.state?.value
         val on = st?.liveOn == true
-        // 普通模式（无 Shizuku、未在变声）：悬浮窗换成录播 UI —— 模式只有 AI/普通，按住录音松手转换外放
+        // Basic mode (no Shizuku, not changing voice): the floating window switches to the record-and-play UI -- modes are only AI / Basic, hold to record, release to convert and play through the speaker
         val speaker = st?.speakerMode == true && !on
         val mode = (st?.liveMode ?: 0).let { if (speaker) minOf(it, 1) else it }
         paintRing(on)
         if (!expanded) return
-        // 性能：每秒一次
+        // Performance: once per second
         val now = System.currentTimeMillis()
         if (force || now - lastStatT >= 900) { lastStatT = now; stat.text = statText() }
-        // 模式按钮
+        // Mode buttons
         modeRow.removeAllViews()
         recRow.visibility = if (speaker) View.VISIBLE else View.GONE
         if (speaker) {
@@ -492,7 +492,7 @@ class LiveFloatService : Service() {
             }
             paintRec(st)
         } else MODES.forEachIndexed { i, n ->
-            // 声卡依赖 Shizuku 注入：未授权（外放模式）时不显示
+            // Sound Card depends on Shizuku injection: not shown when not authorized (speaker playback mode)
             if (i == 2 && !runCatching { com.taocrypt.micmask.inject.MicInjector.shizukuGranted() }.getOrDefault(false)) return@forEachIndexed
             val sel = st != null && mode == i
             modeRow.addView(chip(if (on && sel) "■ $n" else n, if (on && sel) ACCENT else if (sel) 0x553482FF else 0x33FFFFFF, R1) {
@@ -500,13 +500,16 @@ class LiveFloatService : Service() {
             })
         }
         if (!speaker) {
-            // 耳返（放在声卡后面）：只写「耳返」，颜色标识开关；戴耳机用，外放会啸叫
+            // Ear monitor (placed after Sound Card): only labeled "耳返" (ear monitor), the color indicates the switch; for use with earphones, speaker playback would feed back
             val mon = st?.liveMonitor == true
             modeRow.addView(chip(tr("耳返"), if (mon) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.requestLiveMonitor(!mon, fromFloat = true) })
-            // 降噪（通话录音源，带回声消除/降噪）：变声中切换会自动重启一次
+            // Noise reduction (call recording source, with echo cancellation / noise reduction): toggling during voice changing automatically restarts once
             val aec = st?.liveAec == true
             modeRow.addView(chip(tr("降噪"), if (aec) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleLiveAecAnywhere() })
-            // after-211：AI 模式下「后期」按钮，点一下在 后期（无）→ 普通 → 声卡 之间循环，变声中即时生效
+            // Panic mute: red while on; the target apps get silence
+            val muted = st?.liveMuted == true
+            modeRow.addView(chip(tr("静音"), if (muted) 0xFFE5484D.toInt() else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.togglePanicMute() })
+            // after-211: the "Post" button in AI mode, each tap cycles Post (none) → Basic → Sound Card, taking effect immediately during voice changing
             if (mode == 0) {
                 val pf = st?.aiPostFx ?: 0
                 val name = if (pf == com.taocrypt.micmask.AiPostFx.CARD) tr("声卡") else if (pf == com.taocrypt.micmask.AiPostFx.NORMAL) tr("普通") else tr("后期")
@@ -514,7 +517,7 @@ class LiveFloatService : Service() {
             }
         }
         fitDefaultWidth()
-        // 语音包
+        // Sound pack
         val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sfxLoop}|${st?.packsOff}"
         if (force || sk != lastSfxKey) {
             lastSfxKey = sk
@@ -522,24 +525,24 @@ class LiveFloatService : Service() {
             sfxHead.forEach { it.visibility = View.VISIBLE }; sfxRow.visibility = View.VISIBLE
             if (vm != null && st != null) {
                 val shown = st.sounds.filter { it.pack !in st.packsOff }
-                // 音效包全部关闭：整栏（小标题 + 间隔 + 内容）隐藏；开任一包或正在放音效时恢复显示
+                // All sound packs off: the whole bar (subtitle + spacing + content) is hidden; it is shown again when any pack is turned on or a sound is playing
                 val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sfxPlaying == null
                 sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
                 sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
                 if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
                 if (st.sfxPlaying != null) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm.stopSound() }) })
-                // 按分组展示：每组一个小标题 + 一行横向滚动
+                // Shown by group: each group has a small subtitle + one horizontally scrolling row
                 shown.groupBy { it.pack }.forEach { (pack, list) ->
                     val title = when (pack) { SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
                     sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
                     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    list.forEach { so -> row.addView(chip((if (so.id == st.sfxPlaying) "▶ " else "") + so.name,
+                    list.forEach { so -> row.addView(chip((if (so.id == st.sfxPlaying) "▶ " else "") + SoundBoard.label(so),
                         if (so.id == st.sfxPlaying) ACCENT else 0x33FFFFFF, onLong = { vm.playSoundSpeaker(so.id) }) { vm.playSound(so.id) }) }
                     sfxRow.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
                 }
             }
         }
-        // after-211：AI 模式 + 后期（普通 / 声卡）：音色下面再列一行对应模式的预设，点了即时套到 AI 输出
+        // after-211: AI mode + Post (Basic / Sound Card): list another row of presets of the matching mode under the voice, tapping applies them to the AI output immediately
         val pf = if (mode == 0 && st?.speakerMode != true) st?.aiPostFx ?: 0 else 0
         val pm = when (pf) { com.taocrypt.micmask.AiPostFx.NORMAL -> 1; com.taocrypt.micmask.AiPostFx.CARD -> 2; else -> 0 }
         val psel = when (pm) { 2 -> st?.fxCardPreset; 1 -> st?.fxPreset; else -> null }.orEmpty()
@@ -560,11 +563,11 @@ class LiveFloatService : Service() {
                 }
             }
         }
-        // 预设：仅在模式/选中变化时重建
+        // Presets: rebuilt only when the mode / selection changes
         val sel = when (mode) { 2 -> st?.fxCardPreset; 1 -> st?.fxPreset; else -> st?.liveVoice }.orEmpty()
-        val key = "$mode|$sel|${st?.userPresets?.get(mode)?.size}|${st?.liveVoices?.size}"
+        val key = "$mode|$sel|${st?.userPresets?.get(mode)?.size}|${st?.liveVoices?.size}|${if (mode == 1) st?.expr?.encode() else ""}"
         if (force || key != lastPresetKey) {
-            // 普通模式：切换音色/预设后，用保留的原声按新参数重新转换，不用重录
+            // Basic mode: after switching voice / preset, reconvert the retained original recording with the new parameters, no need to re-record
             if (lastPresetKey.isNotEmpty() && key != lastPresetKey && st?.speakerMode == true && mode <= 1) vm?.clipReconvertIfStale(mode)
             lastPresetKey = key
             presetRow.removeAllViews()
@@ -574,6 +577,12 @@ class LiveFloatService : Service() {
                 1 -> {
                     pitchPresets.forEach { p -> presetRow.addView(chip(tr(p.name), if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.setPitchSemis(p.semis); vm.applyFxPreset(1, p.name, p.fx) }) }
                     st.userPresets[1].orEmpty().forEach { p -> presetRow.addView(chip("★" + p.name, if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyUserPreset(p) }) }
+                    // Emotion quick picks (tap again to turn off); styles and conditions are on the app's pitch page
+                    val ex = st.expr
+                    com.taocrypt.micmask.inject.Expression.EMOTIONS.forEach { e ->
+                        presetRow.addView(chip(e.emoji, if (e.key == ex.emo) ACCENT else 0x33FFFFFF) { vm.setExpr(ex.copy(emo = if (e.key == ex.emo) "" else e.key)) }
+                            .apply { contentDescription = tr(e.key) })
+                    }
                 }
                 else -> {
                     cardPresets.forEach { (n, fx) -> presetRow.addView(chip(tr(n), if (n == sel) ACCENT else 0x33FFFFFF) { vm.applyFxPreset(2, n, fx) }) }
@@ -603,7 +612,7 @@ class LiveFloatService : Service() {
     }
 
     private var recCancel = false
-    /** 普通模式悬浮窗：手动播放/停止最近一次转换结果 */
+    /** Basic-mode floating window: manually play / stop the latest conversion result */
     private fun playButton() = TextView(this).apply {
         setTextColor(Color.WHITE); textSize = 14f * ps; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
         setPadding(sdp(16), sdp(12), sdp(16), sdp(12)); text = "▶"
@@ -661,10 +670,10 @@ class LiveFloatService : Service() {
         val cpu = ss?.cpu?.takeIf { it >= 0 }?.let { "%.0f%%".format(it) } ?: "—"
         val temp = ss?.temp?.takeIf { it > 0 }?.let { "%.0f℃".format(it) } ?: if (bat > 0) tr("电池%.0f℃").format(bat / 10f) else "—"
         val rss = ss?.rssMb?.takeIf { it > 0 }?.let { "${it}M" } ?: "—"
-        // 一行显示：段内不断行（不换行空格），宽度不够时才在段与段之间换行
+        // One line: no line breaks inside a segment (non-breaking space), wrapping between segments only when the width is insufficient
         val segs = mutableListOf("CPU $cpu", temp, tr("内存 %.1f/%.1fG").format(avail / 1024f, total / 1024f) + if (mi.lowMemory) " ⚠" else "")
         if (ss != null) { segs += tr("进程 {0}", rss); segs += tr("断流 {0}", ss.underruns) } else segs += tr("未开始变声")
-        // 每段内部用不换行空格 + 词连接符（U+2060）粘住，只在段与段之间换行，避免「进/程624M」这种拆字
+        // Inside each segment, non-breaking spaces + word joiners (U+2060) glue it together, and lines wrap only between segments, avoiding splits such as "pro/cess 624M"
         return segs.joinToString("  ") { seg -> seg.replace(' ', '\u00A0').toList().joinToString("\u2060") }
     }
 

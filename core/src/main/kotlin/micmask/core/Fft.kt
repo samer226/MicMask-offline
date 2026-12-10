@@ -5,14 +5,14 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 定点长度的 radix-2 复数 FFT（迭代 Cooley-Tukey）。
- * 预计算旋转因子表，误差不随级数累积。
+ * Fixed-length radix-2 complex FFT (iterative Cooley-Tukey).
+ * Precomputed twiddle table, so error does not accumulate with the number of stages.
  */
 object Fft {
 
     private val tables = HashMap<Int, DoubleArray>()
 
-    /** 返回长度 n 的旋转因子表：前 n/2 个为 cos(-2πk/n)，后 n/2 个为 sin(-2πk/n) */
+    /** Returns the twiddle table for length n: the first n/2 are cos(-2πk/n), the last n/2 are sin(-2πk/n) */
     private fun table(n: Int): DoubleArray = tables.getOrPut(n) {
         val half = n / 2
         val t = DoubleArray(n)
@@ -24,7 +24,7 @@ object Fft {
         t
     }
 
-    /** 原地 FFT。re/im 长度必须相同且为 2 的幂。 */
+    /** In-place FFT. re/im must have the same length, a power of 2. */
     fun fft(re: DoubleArray, im: DoubleArray) {
         val n = re.size
         require(n == im.size && n > 0 && (n and (n - 1)) == 0) { "FFT 长度必须是 2 的幂" }
@@ -32,7 +32,7 @@ object Fft {
         val tw = table(n)
         val half = n / 2
 
-        // 位反转置换
+        // bit-reversal permutation
         var j = 0
         for (i in 1 until n) {
             var bit = half
@@ -75,8 +75,8 @@ object Fft {
     }
 
     /**
-     * 实信号单边幅度谱。返回 n/2+1 个 bin。
-     * 与 torch.stft(..., return_complex=True) 后取 sqrt(re^2+im^2) 等价。
+     * One-sided magnitude spectrum of a real signal. Returns n/2+1 bins.
+     * Equivalent to taking sqrt(re^2+im^2) after torch.stft(..., return_complex=True).
      */
     fun rfftMagnitude(frame: DoubleArray): DoubleArray {
         val re = frame.copyOf()

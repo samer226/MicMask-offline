@@ -13,24 +13,24 @@ import java.net.URL
 import java.security.MessageDigest
 
 /**
- * 在线模型仓库。
+ * Online model repository.
  *
- * 仓库根目录放一个 models.json（清单），格式：
+ * Put a models.json (manifest) in the repository root, in the format:
  * {
  *   "version": 1,
  *   "base": [ {"name":"hubert_dyn8.onnx","url":"base/hubert_dyn8.onnx","sha256":"…","size":122470000} , … ],
  *   "models": [
- *     {"id":"myvoice","name":"我的音色","author":"…","desc":"…","license":"…","sr":48000,
+ *     {"id":"myvoice","name":"My voice","author":"…","desc":"…","license":"…","sr":48000,
  *      "files":[ {"name":"myvoice_stream_b50_qdq.onnx","url":"myvoice/myvoice_stream_b50_qdq.onnx","sha256":"…","size":41800000} ]}
  *   ]
  * }
- * url 可写绝对地址，也可写相对清单所在目录的路径（GitHub raw / HF resolve 都行）。
- * base = 所有音色共用的特征模型（hubert/rmvpe），缺了才下（下任意音色时一起下）。
- * pitch = 可选音高模型（目前只有 FCPE：{"name":"fcpe_q8.onnx","url":"…","sha256":"…","size":…}），2.1.1-alpha.27 之后的版本起，
- *   只在用户选该音高算法时下载。故意不放 base：旧版只读固定的几个顶层段（JSONObject.optJSONArray），
- *   不认识的 "pitch" 段整段忽略；放进 base 则旧版下载音色时会把它算进「缺的基础文件」，且文件名不在白名单里会报「文件名不合法」。
- * 大文件可写 "parts":[url…]（按顺序拼接，sha256/size 是拼好后的整体），url 仍填第一片以兼容旧版。
- * 下载先写 .part，校验 sha256（清单里有才校验）后改名，落到 ModelStore.internalDir。
+ * url can be an absolute address or a path relative to the manifest's directory (GitHub raw / HF resolve both work).
+ * base = the feature models shared by all voices (hubert/rmvpe), downloaded only if missing (together with any voice download).
+ * pitch = optional pitch models (currently only FCPE: {"name":"fcpe_q8.onnx","url":"…","sha256":"…","size":…}); since versions after 2.1.1-alpha.27,
+ *   downloaded only when the user picks that pitch algorithm. Deliberately not put in base: old versions only read a few fixed top-level sections (JSONObject.optJSONArray),
+ *   and ignore an unknown "pitch" section entirely; if put in base, an old version downloading a voice would count it among the "missing base files", and a file name not on the whitelist would report "invalid file name".
+ * Large files can use "parts":[url…] (concatenated in order; sha256/size are of the concatenated whole), with url still holding the first part for compatibility with old versions.
+ * Downloads are written to .part first, verified by sha256 (only if the manifest has one), renamed, and land in ModelStore.internalDir.
  */
 object ModelRepo {
 
@@ -38,38 +38,38 @@ object ModelRepo {
     data class RModel(
         val id: String, val name: String, val author: String, val desc: String,
         val license: String, val files: List<RFile>,
-        /** 分类：info.json / 清单里的 "gender"：male / female / anime（动漫），其余都算 other */
+        /** Category: "gender" in info.json / the manifest: male / female / anime, anything else counts as other */
         val gender: String = "other",
-        /** 来自哪个仓库（地址，fetchAll 填） */
+        /** Which repository it came from (address, filled by fetchAll) */
         val repo: String = "",
-        /** 可选试听：清单 "preview":{"male":{…},"female":{…}}，键只有 male / female；没有就是空（不显示试听），见 VoicePreview */
+        /** Optional preview: manifest "preview":{"male":{…},"female":{…}}, keys are only male / female; if absent it is empty (no preview shown), see VoicePreview */
         val preview: Map<String, VoicePreview.Clip> = emptyMap(),
     ) {
         val totalSize: Long get() = files.sumOf { it.size }
     }
-    /** 语音包素材：清单 "sounds":[{"pack":"综艺","name":"掌声","url":"sounds/综艺/掌声.mp3","sha256":"…","size":123}] */
+    /** Sound pack material: manifest "sounds":[{"pack":"Variety","name":"Applause","url":"sounds/Variety/Applause.mp3","sha256":"…","size":123}] */
     data class RSound(val pack: String, val name: String, val url: String, val sha256: String, val size: Long) {
         val id: String get() = "$pack/$name"
     }
-    /** TTS（GPT-SoVITS）文件：清单 "tts":[{"name":"bert.onnx","path":"bert.onnx"|"ref/ref_joy.refbin","url":"tts/…","sha256":"…","size":1}] */
+    /** TTS (GPT-SoVITS) files: manifest "tts":[{"name":"bert.onnx","path":"bert.onnx"|"ref/ref_joy.refbin","url":"tts/…","sha256":"…","size":1}] */
     data class RTts(val path: String, val url: String, val sha256: String, val size: Long, val parts: List<String> = emptyList())
     data class Manifest(val base: List<RFile>, val models: List<RModel>, val sounds: List<RSound> = emptyList(), val tts: List<RTts> = emptyList(),
-                        /** 文件变声（句级）：完整合成器 + 检索索引，清单 "file":[…] */
+                        /** File voice changing (sentence level): full synthesizer + retrieval index, manifest "file":[…] */
                         val file: List<RFile> = emptyList(),
-                        /** 可选音高模型（FCPE），清单 "pitch":[…]；fetchAll 不去重，按仓库顺序保留各仓库的条目，下载时依次回退 */
+                        /** Optional pitch model (FCPE), manifest "pitch":[…]; fetchAll does not deduplicate, keeping every repository's entries in repository order, and downloads fall back in turn */
                         val pitch: List<RFile> = emptyList(),
-                        /** fetchAll：拿不到的仓库及原因 */
+                        /** fetchAll: repositories that could not be fetched, with reasons */
                         val errors: List<String> = emptyList(),
-                        /** 可选：顶层 "previewSource"（试听用的原声），没有为 null */
+                        /** Optional: top-level "previewSource" (original voice for the preview), null if absent */
                         val previewSource: VoicePreview.Source? = null) {
         val ttsSize: Long get() = tts.sumOf { it.size }
     }
 
     /**
-     * after-211：自动修正用户填的仓库地址（添加 / 修改仓库时用）：
-     * 去掉所有空白和零宽字符；中文 / 全角标点改半角（：／。．，？＝＆＃％～＿－）；
-     * 协议头写错（htps、http:/、https//、hhttps、HTTPS、重复协议头等）改成 http(s)://；
-     * 没写协议头的补 https://（owner/repo 简写保持不变）。
+     * after-211: automatically fix the repository address the user typed (used when adding / editing a repository):
+     * strip all whitespace and zero-width characters; Chinese / full-width punctuation to half-width (：／。．，？＝＆＃％～＿－);
+     * fix wrong protocol prefixes (htps, http:/, https//, hhttps, HTTPS, duplicated prefixes, etc.) to http(s)://;
+     * add https:// where there is no protocol prefix (the owner/repo shorthand stays unchanged).
      */
     fun normalizeInput(input: String): String {
         var s = input.filterNot { it.isWhitespace() || it == '\u200B' || it == '\u200C' || it == '\u200D' || it == '\uFEFF' || it == '\u3000' }
@@ -77,7 +77,7 @@ object ModelRepo {
             '＃' to '#', '％' to '%', '～' to '~', '＿' to '_', '－' to '-', '＼' to '/', '\\' to '/')
         s = s.map { map[it] ?: it }.joinToString("")
         s = s.trim('"', '\'', '“', '”', '‘', '’', '<', '>', '(', ')', '（', '）', '[', ']', '【', '】', '《', '》')
-        // 协议头：字母部分像 http / https（允许多打少打字母、大小写），后面冒号和斜杠数量不对都修
+        // Protocol prefix: the letter part looks like http / https (extra or missing letters and case are allowed), and a wrong number of colons and slashes is fixed too
         val m = Regex("^([A-Za-z]{3,6})[:;]*/*", RegexOption.IGNORE_CASE).find(s)
         if (m != null) {
             val w = m.groupValues[1].lowercase()
@@ -87,10 +87,10 @@ object ModelRepo {
                 s = (if ('s' in w) "https://" else "http://") + s.substring(m.value.length)
             }
         }
-        // 重复协议头 https://https://x
+        // Duplicated protocol prefix https://https://x
         while (Regex("^https?://https?:/*", RegexOption.IGNORE_CASE).containsMatchIn(s))
             s = s.replaceFirst(Regex("^https?://", RegexOption.IGNORE_CASE), "")
-        // 主机名小写，路径保持原样
+        // Lowercase the host name, keep the path as is
         Regex("^(https?://)([^/?#]+)(.*)$").matchEntire(s)?.let { r -> s = r.groupValues[1] + r.groupValues[2].lowercase() + r.groupValues[3] }
         if (!s.startsWith("http://") && !s.startsWith("https://") && s.isNotEmpty()) {
             val shorthand = Regex("^[\\w-]+/[\\w.-]+$").matches(s)
@@ -99,17 +99,17 @@ object ModelRepo {
         return s.replace(Regex("(?<!:)/{2,}"), "/")
     }
 
-    /** 用户填的仓库地址 → 清单 URL。支持直接给 models.json，或给 GitHub 仓库主页。 */
+    /** The repository address the user typed -> manifest URL. Supports giving models.json directly, or a GitHub repository home page. */
     fun manifestUrl(input: String): String {
         val s = input.trim().trimEnd('/')
         if (s.isEmpty()) return ""
         if (s.endsWith(".json")) return s
-        // https://cnb.cool|cnb.build/group/repo[/-/tree/branch] → raw（CNB 国内/国际）
+        // https://cnb.cool|cnb.build/group/repo[/-/tree/branch] → raw (CNB domestic / international)
         Regex("^(?:https?://)?(cnb\\.(?:cool|build))/(.+?)(?:\\.git)?(?:/-/tree/([^/]+))?$").matchEntire(s)?.let { m ->
             val br = m.groupValues[3].ifEmpty { "main" }
             return "https://${m.groupValues[1]}/${m.groupValues[2]}/-/git/raw/$br/models.json"
         }
-        // https://modelscope.cn/models/owner/repo[/files|/summary|/tree/branch] → resolve（魔搭国内站/国际站）
+        // https://modelscope.cn/models/owner/repo[/files|/summary|/tree/branch] → resolve (ModelScope domestic / international site)
         Regex("^(?:https?://)?(?:www\\.)?(modelscope\\.(?:cn|ai))/models/([^/]+)/([^/]+?)(?:/(?:files|summary|feedback))?(?:/tree/([^/]+))?$").matchEntire(s)?.let { m ->
             val br = m.groupValues[4].ifEmpty { "master" }
             return "https://${m.groupValues[1]}/models/${m.groupValues[2]}/${m.groupValues[3]}/resolve/$br/models.json"
@@ -119,25 +119,26 @@ object ModelRepo {
             val br = m.groupValues[3].ifEmpty { "main" }
             return "https://raw.githubusercontent.com/${m.groupValues[1]}/${m.groupValues[2]}/$br/models.json"
         }
-        // owner/repo 简写
+        // owner/repo shorthand
         Regex("^([\\w.-]+)/([\\w.-]+)$").matchEntire(s)?.let { m ->
             return "https://raw.githubusercontent.com/${m.groupValues[1]}/${m.groupValues[2]}/main/models.json"
         }
         return "$s/models.json"
     }
 
-    /** 中文路径等非 ASCII 字符转成 %XX */
+    /** Convert non-ASCII characters such as Chinese paths to %XX */
     private fun ascii(url: String): URL = URL(url).let { u ->
         URL(java.net.URI(u.protocol, u.userInfo, u.host, u.port, java.net.URLDecoder.decode(u.path.replace("+", "%2B"), "UTF-8"), u.query, null).toASCIIString())
     }
 
-    /** 下载到的是 Git LFS 指针而不是文件本体 */
+    /** What was downloaded is a Git LFS pointer rather than the file itself */
     private fun checkLfs(f: File) {
         if (f.length() in 1..1024 && f.readText(Charsets.UTF_8).startsWith("version https://git-lfs"))
             throw java.io.IOException(tr("{0} 在仓库里是 LFS 指针，raw 地址拿不到本体；请把这个文件放到 Release 附件，清单里写绝对地址", f.name))
     }
 
     private fun open(url: String): HttpURLConnection {
+        if (com.taocrypt.micmask.Offline.BUILD) com.taocrypt.micmask.Offline.deny()
         var u = ascii(url)
         repeat(6) {
             val c = (u.openConnection() as HttpURLConnection).apply {
@@ -157,8 +158,8 @@ object ModelRepo {
     }
 
     /**
-     * 多仓库：逐个拉清单后合并。音色按 id、素材按 pack/name、base/文件变声/TTS 按文件名去重，靠前的仓库优先。
-     * 单个仓库失败不影响其它，原因放进 errors；全部失败才抛异常。
+     * Multiple repositories: fetch the manifests one by one and merge. Voices are deduplicated by id, materials by pack/name, base / file voice changing / TTS by file name; earlier repositories take priority.
+     * One repository failing does not affect the others, the reason goes into errors; an exception is thrown only if all of them fail.
      */
     fun fetchAll(inputs: List<String>): Manifest {
         val ok = ArrayList<Manifest>(); val err = ArrayList<String>()
@@ -167,7 +168,7 @@ object ModelRepo {
         }
         if (ok.isEmpty()) throw java.io.IOException(err.joinToString("；"))
         fun <T, K> merge(sel: (Manifest) -> List<T>, key: (T) -> K) = ok.flatMap(sel).distinctBy(key)
-        // 试听：以优先级最高的仓库为准，其它仓库里同 id、同 sha256 / size 的试听当镜像（魔搭 / CNB / 自建仓库按顺序回退）
+        // Preview: the highest-priority repository wins, and previews with the same id and the same sha256 / size in other repositories act as mirrors (ModelScope / CNB / self-hosted repositories fall back in order)
         val allModels = ok.flatMap { it.models }
         val models = merge({ it.models }, { it.id }).map { m ->
             if (m.preview.isEmpty()) m else m.copy(preview = m.preview.mapValues { (k, c) ->
@@ -187,12 +188,12 @@ object ModelRepo {
         return parse(mu, text)
     }
 
-    /** 添加仓库时的检查结果：error 非空 = 不能用；warnings = 能用但不规范；summary = 内容概览 */
+    /** Result of the check when adding a repository: non-empty error = unusable; warnings = usable but non-conforming; summary = content overview */
     data class Check(val manifestUrl: String, val error: String = "", val warnings: List<String> = emptyList(), val summary: String = "")
 
     /**
-     * after-211：添加 / 修改仓库前先拉一次清单并按格式检查，不规范的当场提示（不再等到刷新时报「部分仓库获取失败」）。
-     * 只读清单，不下载模型文件。
+     * after-211: before adding / editing a repository, fetch the manifest once and check its format, so that non-conforming ones are reported on the spot (no longer waiting until a refresh reports "some repositories failed to fetch").
+     * Reads only the manifest, does not download model files.
      */
     fun check(repoInput: String): Check {
         val mu = manifestUrl(normalizeInput(repoInput))
@@ -203,7 +204,7 @@ object ModelRepo {
         return checkText(mu, text)
     }
 
-    /** 纯文本检查（单测用） */
+    /** Plain-text check (for unit tests) */
     internal fun checkText(mu: String, text: String): Check {
         val t = text.trimStart('\uFEFF', ' ', '\n', '\r', '\t')
         if (t.startsWith("<")) return Check(mu, tr("这个地址返回的是网页，不是 models.json；请填仓库主页或清单的原始（raw）链接"))
@@ -223,13 +224,13 @@ object ModelRepo {
         return Check(mu, warnings = w, summary = sum)
     }
 
-    /** 解析清单文本（fetch 与 check 共用） */
+    /** Parse the manifest text (shared by fetch and check) */
     internal fun parse(mu: String, text: String): Manifest {
         val root = JSONObject(text.trimStart('\uFEFF'))
         val baseDir = mu.substringBeforeLast('/') + "/"
-        // 相对路径按清单所在目录解析；"/…" 按清单所在站点解析（同一份清单国内 cnb.cool / 国际 cnb.build 通用）
+        // Relative paths resolve against the manifest's directory; "/…" resolves against the manifest's site (the same manifest works for domestic cnb.cool / international cnb.build)
         fun abs(raw: String): String = VoicePreview.resolve(mu, raw)
-        // 试听段：{"male":{…},"female":{…}}；字段不全的那段忽略（VoicePreview.clipOf），整段缺失 = 无试听
+        // Preview section: {"male":{…},"female":{…}}; a section with incomplete fields is ignored (VoicePreview.clipOf), the whole section missing = no preview
         fun clips(o: JSONObject?): Map<String, VoicePreview.Clip> = if (o == null) emptyMap() else VoicePreview.KEYS.mapNotNull { k ->
             val c = o.optJSONObject(k) ?: return@mapNotNull null
             VoicePreview.clipOf(mu, c.optString("url", ""), c.optString("sha256", ""), c.optLong("size", 0L),
@@ -270,28 +271,28 @@ object ModelRepo {
         return Manifest(files(root.optJSONArray("base")), models, sounds, tts, files(root.optJSONArray("file")), pitch, previewSource = previewSource)
     }
 
-    /** 本地是否已装该音色（至少一个合成器文件在） */
+    /** Whether this voice is already installed locally (at least one synthesizer file present) */
     fun installed(ctx: Context, m: RModel): Boolean =
         m.files.any { ModelStore.locate(ctx, it.name) != null }
 
-    /** 已装音色里本机缺的合成器文件（如只下到 b50、缺标准档）；未装时返回空 */
+    /** Synthesizer files of an installed voice that are missing on this device (e.g. only b50 was downloaded, the standard tier is missing); returns empty if not installed */
     fun missing(ctx: Context, m: RModel): List<RFile> {
         val miss = m.files.filter { ModelStore.locate(ctx, it.name) == null }
         return if (miss.size < m.files.size) miss else emptyList()
     }
 
     /**
-     * 下载一个音色（连同缺失的基础文件）。[progress] 回调 0..1。
-     * 只认合法文件名（ModelStore 认识的或 <音色>_stream_…onnx），防止清单写出奇怪路径。
+     * Download a voice (together with missing base files). [progress] callback 0..1.
+     * Only legal file names are accepted (those ModelStore knows or <voice>_stream_…onnx), so a manifest cannot name odd paths.
      */
     fun download(ctx: Context, man: Manifest, m: RModel, onlyMissing: Boolean = false, progress: (Float, String) -> Unit) {
-        // 基础文件：缺的下；App 自己下到内部目录、但大小和清单不符的（仓库更新过，如 hubert 加了 v1 特征输出）也重下
+        // Base files: download the missing ones; also re-download those the app itself downloaded to the internal directory whose size does not match the manifest (the repository was updated, e.g. hubert gained the v1 feature output)
         val inner = ModelStore.internalDir(ctx)
         val need = man.base.filter { b ->
             val cur = ModelStore.locate(ctx, b.name)
             cur == null || (b.size > 0 && cur.parentFile == inner && cur.length() != b.size)
         } + (if (onlyMissing) m.files.filter { ModelStore.locate(ctx, it.name) == null } else m.files)
-        if (onlyMissing) L.i("补全音色 ${m.id}：缺 ${need.joinToString { it.name }}")
+        if (onlyMissing) L.i("Completing voice ${m.id}: missing ${need.joinToString { it.name }}")
         for (f in need) {
             val okName = f.name == f.name.substringAfterLast('/') &&
                 (f.name in ModelStore.required || f.name in ModelStore.optional || ModelStore.VOICE_RE.matches(f.name))
@@ -310,21 +311,21 @@ object ModelRepo {
             }
             done += dst.length()
             ModelStore.dropExternal(ctx, f.name, "仓库下载")
-            L.i("仓库下载完成 ${f.name} ${dst.length() / 1048576}MB")
+            L.i("Repository download finished ${f.name} ${dst.length() / 1048576}MB")
         }
         progress(1f, "")
     }
 
-    /** 下载文件变声（句级）模型：合成器 + 索引 + 缺失的基础文件 */
+    /** Download the file voice changing (sentence level) model: synthesizer + index + missing base files */
     fun downloadFileModel(ctx: Context, man: Manifest, progress: (Float, String) -> Unit) {
         require(man.file.isNotEmpty()) { tr("仓库里没有句级模型") }
         download(ctx, man, RModel("file", tr("句级模型"), "", "", "", man.file), progress = progress)
     }
 
-    /** TTS 文件名白名单（含 ref/ 子目录），防止清单写出奇怪路径 */
+    /** TTS file name whitelist (including the ref/ subdirectory), so a manifest cannot name odd paths */
     private val TTS_RE = Regex("^(?:[\\w.]+\\.(?:onnx|data|txt)|ref/[\\w.]+\\.(?:refbin|txt))$")
 
-    /** 下载全部 TTS 文件到 [dst]（缺的、大小或校验不符的才下）。 */
+    /** Download all TTS files to [dst] (only those missing, or whose size or checksum does not match). */
     fun downloadTts(man: Manifest, dst: File, progress: (Float, String) -> Unit) {
         require(man.tts.isNotEmpty()) { tr("仓库里没有 TTS 模型") }
         man.tts.forEach { require(TTS_RE.matches(it.path)) { tr("清单里的 TTS 路径不合法：{0}", it.path) } }
@@ -339,12 +340,12 @@ object ModelRepo {
                 progress(((done + bytes).toFloat() / total).coerceAtMost(1f), f.path)
             }
             done += out.length()
-            L.i("TTS 下载完成 ${f.path} ${out.length() / 1048576}MB")
+            L.i("TTS download finished ${f.path} ${out.length() / 1048576}MB")
         }
         progress(1f, "")
     }
 
-    /** 下载一个素材并解码进语音包 */
+    /** Download one material and decode it into the sound pack */
     fun downloadSound(ctx: Context, s: RSound): com.taocrypt.micmask.SoundBoard.Sound {
         val tmp = File(ctx.cacheDir, "sfx_${System.currentTimeMillis()}.${s.url.substringAfterLast('.').take(5)}")
         val md = MessageDigest.getInstance("SHA-256")
@@ -364,16 +365,16 @@ object ModelRepo {
     }
 
     /**
-     * 单个文件直链下载（声纹模型等不在仓库清单里的固定文件）：[mirrors] 是同一文件的多个地址，按顺序试，
-     * 先写 .part、校验大小与 sha256 后改名为 [dst]。已存在且校验一致直接返回。全部失败抛异常（各地址的原因）。
+     * Direct-link download of a single file (fixed files not in the repository manifest, such as the voiceprint model): [mirrors] are multiple addresses of the same file, tried in order,
+     * written to .part first, then renamed to [dst] after verifying size and sha256. If it already exists and verifies, return directly. If all fail, throw an exception (with each address's reason).
      */
     fun downloadDirect(mirrors: List<String>, dst: File, sha256: String, size: Long, progress: (Float) -> Unit) =
         downloadMirrors(mirrors.map { listOf(it) }, dst, sha256, size, progress = progress)
 
     /**
-     * 可选音高模型（清单 pitch 段，目前只有 FCPE）：在 [man].pitch 里找名为 [name] 的条目，
-     * 以第一个（优先级最高的仓库）为准，所有仓库里 sha256 相同的条目都当镜像按仓库顺序回退；
-     * 分片（parts）照常拼接，sha256 + 大小必须一致。仓库里没有这个文件返回 false（不抛）。
+     * Optional pitch model (manifest pitch section, currently only FCPE): find the entry named [name] in [man].pitch,
+     * the first one (highest-priority repository) wins, and entries with the same sha256 in all repositories act as mirrors, falling back in repository order;
+     * parts are concatenated as usual, and sha256 + size must match. Returns false (does not throw) if the repository does not have this file.
      */
     fun downloadPitch(man: Manifest, name: String, dst: File, progress: (Float) -> Unit): Boolean {
         val all = man.pitch.filter { it.name == name && it.sha256.isNotEmpty() }
@@ -385,13 +386,13 @@ object ModelRepo {
     }
 
     /**
-     * 下载一段试听到 [dst]（缓存目录）：按 [VoicePreview.Clip.sources]（本仓库地址 + 其它仓库的同 sha 镜像）依次试，
-     * 走与模型相同的 receive（.part → 校验 size / sha256 → 改名）。全部失败抛异常。
+     * Download one preview clip to [dst] (cache directory): try [VoicePreview.Clip.sources] in turn (this repository's address + same-sha mirrors from other repositories),
+     * going through the same receive as models (.part -> verify size / sha256 -> rename). If all fail, throw an exception.
      */
     fun downloadPreview(c: VoicePreview.Clip, dst: File) =
         downloadMirrors(c.sources.map { listOf(it) }, dst, c.sha256, c.size, hint = false) { }
 
-    /** [sources] 每项是同一文件的一个来源（单个地址或按顺序拼接的分片），按顺序试，第一个成功的为准 */
+    /** Each item of [sources] is one source of the same file (a single address or parts concatenated in order), tried in order; the first success wins */
     private fun downloadMirrors(sources: List<List<String>>, dst: File, sha256: String, size: Long, hint: Boolean = true, progress: (Float) -> Unit) {
         if (dst.isFile && dst.length() == size && sha256(dst) == sha256.lowercase()) { progress(1f); return }
         dst.parentFile?.mkdirs()
@@ -402,9 +403,9 @@ object ModelRepo {
                     progress((bytes.toFloat() / size.coerceAtLeast(1L)).coerceAtMost(1f))
                 }
             }
-            if (r.isSuccess) { L.i("直链下载完成 ${dst.name} ${dst.length() / 1048576}MB（${u.first()}）"); progress(1f); return }
+            if (r.isSuccess) { L.i("Direct download finished ${dst.name} ${dst.length() / 1048576}MB (${u.first()})"); progress(1f); return }
             val why = r.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: "?"
-            L.w("直链下载失败 ${dst.name}（${u.first()}）：$why")
+            L.w("Direct download failed ${dst.name} (${u.first()}): $why")
             errs += u.first().substringAfter("://").substringBefore('/') + "：" + why
         }
         throw java.io.IOException(errs.joinToString("；"))
@@ -454,7 +455,7 @@ object ModelRepo {
                             if (hint) DownloadNetHint.retry(e)
                             out.setLength(start); out.seek(start)
                             progress(start)
-                            L.w("模型下载分片重试：${dst.name} 已保留 ${start} 字节，${e.javaClass.simpleName}")
+                            L.w("Model download part retry: ${dst.name} kept ${start} bytes, ${e.javaClass.simpleName}")
                         }
                     }
                 }

@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** 本地音色过多时折叠：超过 8 个显示前 6 个，选中的音色总会显示 */
+/** Collapse when there are too many local voices: more than 8 shows the first 6, the selected voice is always shown */
 class VoiceFoldTest {
     private fun voices(n: Int) = (1..n).map { "v$it" }
 
@@ -30,9 +30,9 @@ class VoiceFoldTest {
         val prefix = VoiceFold.visible(all, "v2", false)
         assertEquals(1 to 4, VoiceFold.fullMove(all, prefix, 1, 4))
         val injected = VoiceFold.visible(all, "v10", false)   // v1..v5, v10
-        // 选中音色往上拖：从实际位置 9 移到第 1 位
+        // drag the selected voice up: from actual position 9 to position 1
         assertEquals(9 to 0, VoiceFold.fullMove(all, injected, 5, 0))
-        // 往下拖到补显示的选中音色那一格：落在 v5 的位置，而不是跳到 v10 的实际位置
+        // drag down to the slot of the extra-displayed selected voice: lands at v5's position, not jumping to v10's actual position
         assertEquals(1 to 4, VoiceFold.fullMove(all, injected, 1, 5))
         assertEquals(-1 to -1, VoiceFold.fullMove(all, injected, 7, 0))
     }

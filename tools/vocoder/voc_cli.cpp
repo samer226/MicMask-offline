@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// 主机端（Linux arm64 / x86_64）离线跑原生声码器，供 compare.py 对比 ORT 输出。
+// Host side (Linux arm64 / x86_64): run the native vocoder offline so compare.py can compare against the ORT output.
 //   voc_cli <blob> <z.f32> <har.f32> <cond.f32|-> <T> <out.f32> <fp16:0|1> <threads> [reps] [--fused]
 #include <cstdio>
 #include <cstdlib>

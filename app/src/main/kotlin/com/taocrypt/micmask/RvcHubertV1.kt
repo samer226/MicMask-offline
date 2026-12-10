@@ -10,15 +10,15 @@ internal object RvcHubertV1 {
     private const val SOURCE_SIZE = 123262434L
     private const val HEAD_SIZE = 101674419L
     private var verified = ""
-    /** 本进程里已失败过的源（身份串）：不再重复读 123 MB 算 sha、不再重复生成 */
+    /** Sources that already failed in this process (identity string): don't re-read 123 MB to compute sha again, don't regenerate again */
     private val failed = HashSet<String>()
 
     /**
-     * 返回校验过的 feat9 派生模型；拿不到返回 null，调用方用完整 HuBERT（RVC_HUBERT fallback=full）。
-     * sidefx 修正：
-     * - 校验结果记在 .ortcache/hubert-feat9-v1.ok（源与派生文件的路径 / 大小 / 修改时间），之后的进程不再每次对 224 MB 算 sha256；
-     * - 生成失败记在 .ortcache/hubert-feat9-v1.failed（源身份），同一个源不再反复生成；源文件换了（大小或时间变了）才重试；
-     * - 剩余空间不足 2 × 派生大小时不生成（不记失败，空间够了再试）。
+     * Returns the verified feat9 derived model; returns null if unavailable, and the caller uses the full HuBERT (RVC_HUBERT fallback=full).
+     * sidefx fixes:
+     * - The verification result is recorded in .ortcache/hubert-feat9-v1.ok (path / size / mtime of source and derived file), so later processes no longer compute sha256 over 224 MB each time;
+     * - A generation failure is recorded in .ortcache/hubert-feat9-v1.failed (source identity), so the same source is not regenerated repeatedly; retry only when the source file changed (size or time);
+     * - Do not generate when free space is below 2 x the derived size (no failure recorded; retry once there is enough space).
      */
     @Synchronized fun model(source: File): File? {
         if (source.length() != SOURCE_SIZE) return null
@@ -36,7 +36,7 @@ internal object RvcHubertV1 {
         if (out.length() != HEAD_SIZE || QnnPack.sha256(out) != HEAD_SHA) {
             cache.mkdirs()
             if (cache.usableSpace in 0 until 2 * HEAD_SIZE) {
-                L.w("RVC_HUBERT 派生模型空间不足（剩 ${cache.usableSpace shr 20} MB），本次用完整 HuBERT"); failed += src; return null
+                L.w("RVC_HUBERT derived model: not enough space (${cache.usableSpace shr 20} MB left), using full HuBERT this time"); failed += src; return null
             }
             try {
                 writeAtomic(out) { tmp ->
@@ -48,7 +48,7 @@ internal object RvcHubertV1 {
                     (e !is Exception && e !is OutOfMemoryError)) throw e
                 failed += src
                 runCatching { writeAtomic(failMark) { it.writeText(src) } }
-                L.w("RVC_HUBERT 派生模型生成失败，之后用完整 HuBERT，不再重复生成：${e.message}")
+                L.w("RVC_HUBERT derived model generation failed, using full HuBERT from now on, not regenerating: ${e.message}")
                 return null
             }
         }

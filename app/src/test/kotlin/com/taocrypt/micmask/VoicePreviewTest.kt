@@ -12,7 +12,7 @@ import java.io.File
 import java.nio.file.Files
 import java.security.MessageDigest
 
-/** after-211：模型仓库音色试听的纯逻辑（url 解析、字段校验、镜像合并、缓存路径、缓存命中与下载校验） */
+/** after-211: pure logic of voice preview in the model repository (url resolution, field validation, mirror merging, cache path, cache hit and download verification) */
 class VoicePreviewTest {
     private val ms = "https://www.modelscope.ai/models/Taocrypt/MicMask/resolve/master/models.json"
     private val cnb = "https://cnb.cool/Taocrypt/MicMask/-/git/raw/main/models.json"
@@ -25,7 +25,7 @@ class VoicePreviewTest {
             VoicePreview.resolve(ms, "previews/chuchu/male.m4a"))
         assertEquals("https://cnb.cool/Taocrypt/MicMask/-/git/raw/main/previews/source/female.m4a",
             VoicePreview.resolve(cnb, "previews/source/female.m4a"))
-        // 绝对地址原样；"/…" 按清单所在站点
+        // absolute addresses as is; "/…" relative to the site hosting the manifest
         assertEquals("https://example.com/a.m4a", VoicePreview.resolve(ms, "https://example.com/a.m4a"))
         assertEquals("https://cnb.cool/x/y.m4a", VoicePreview.resolve(cnb, "/x/y.m4a"))
     }
@@ -33,16 +33,16 @@ class VoicePreviewTest {
     @Test fun clipOfValidatesFields() {
         val c = VoicePreview.clipOf(ms, "previews/chuchu/male.m4a", sha.uppercase(), 86501, 10.181, 12)
         assertNotNull(c); c!!
-        assertEquals(sha, c.sha256)               // 统一小写
+        assertEquals(sha, c.sha256)               // normalized to lowercase
         assertEquals(86501L, c.size); assertEquals(12, c.pitch); assertEquals(10.181, c.duration, 1e-9)
         assertTrue(c.url.endsWith("/previews/chuchu/male.m4a"))
-        // 缺 url / sha 不合法 / size 不合法 → 忽略
+        // missing url / invalid sha / invalid size → ignored
         assertNull(VoicePreview.clipOf(ms, "", sha, 1, 0.0, 0))
         assertNull(VoicePreview.clipOf(ms, null, sha, 1, 0.0, 0))
         assertNull(VoicePreview.clipOf(ms, "a.m4a", "", 1, 0.0, 0))
         assertNull(VoicePreview.clipOf(ms, "a.m4a", "abc", 1, 0.0, 0))
         assertNull(VoicePreview.clipOf(ms, "a.m4a", sha, 0, 0.0, 0))
-        // 时长异常归 0，不影响可用
+        // abnormal duration becomes 0, does not affect availability
         assertEquals(0.0, VoicePreview.clipOf(ms, "a.m4a", sha, 5, Double.NaN, -12)!!.duration, 0.0)
     }
 
@@ -55,7 +55,7 @@ class VoicePreviewTest {
         assertEquals(listOf(b.url), m.mirrors)
         assertEquals(listOf(a.url, b.url), m.sources)
         assertEquals(a.url, m.url)
-        // 单仓库：没有镜像
+        // single repository: no mirrors
         assertTrue(VoicePreview.withMirrors(a, listOf(a)).mirrors.isEmpty())
     }
 
@@ -78,19 +78,19 @@ class VoicePreviewTest {
         val dst = File(tmpDir(), "v/male.m4a")
         var calls = 0
         var seen: List<String> = emptyList()
-        // 首次：下载
+        // first time: download
         assertFalse(VoicePreview.ensure(dst, c) { src, f -> calls++; seen = src; f.writeBytes(data) })
         assertEquals(1, calls); assertEquals(listOf("https://a/x.m4a", "https://b/x.m4a"), seen)
         assertTrue(VoicePreview.cacheHit(dst, c))
-        // 再次：命中缓存，不下载
+        // second time: cache hit, no download
         assertTrue(VoicePreview.ensure(dst, c) { _, _ -> calls++ })
         assertEquals(1, calls)
-        // 缓存被改坏（同长度不同内容）：删掉重下
+        // cache corrupted (same length, different content): delete and download again
         dst.writeBytes(ByteArray(3000))
         assertFalse(VoicePreview.cacheHit(dst, c))
         assertFalse(VoicePreview.ensure(dst, c) { _, f -> calls++; f.writeBytes(data) })
         assertEquals(2, calls)
-        // 仓库更新了试听（sha 变）：旧缓存不算命中
+        // the repository updated the preview (sha changed): the old cache is not a hit
         val c2 = c.copy(sha256 = hex(data + 1), size = data.size + 1L)
         assertFalse(VoicePreview.cacheHit(dst, c2))
     }
@@ -99,10 +99,10 @@ class VoicePreviewTest {
         val data = ByteArray(100) { it.toByte() }
         val c = VoicePreview.Clip("https://a/x.m4a", hex(data), 100)
         val dst = File(tmpDir(), "v/female.m4a")
-        // 下到的内容不符 → 抛异常并删文件
+        // downloaded content does not match → throw and delete the file
         try { VoicePreview.ensure(dst, c) { _, f -> f.writeBytes(ByteArray(100)) }; fail() } catch (_: java.io.IOException) { }
         assertFalse(dst.exists())
-        // 下载本身失败 → 异常原样抛出，不留文件
+        // the download itself fails → the exception is thrown as is, no file left
         try { VoicePreview.ensure(dst, c) { _, f -> f.writeBytes(data.copyOf(50)); throw java.io.IOException("HTTP 404") }; fail() }
         catch (e: java.io.IOException) { assertEquals("HTTP 404", e.message) }
         assertFalse(dst.exists())
@@ -113,9 +113,9 @@ class VoicePreviewTest {
         assertEquals("female", VoicePreview.pickKey("female", both))
         assertEquals("male", VoicePreview.pickKey("male", both))
         assertEquals("male", VoicePreview.pickKey(null, both))
-        assertEquals("female", VoicePreview.pickKey("male", setOf("female")))   // 所选那段缺了就用另一段
+        assertEquals("female", VoicePreview.pickKey("male", setOf("female")))   // the selected clip is missing so use the other
         assertEquals("male", VoicePreview.pickKey("female", setOf("male")))
-        assertNull(VoicePreview.pickKey("male", emptySet()))                   // 无试听
+        assertNull(VoicePreview.pickKey("male", emptySet()))                   // no preview
     }
 
     @Test fun pitchAndProgressText() {

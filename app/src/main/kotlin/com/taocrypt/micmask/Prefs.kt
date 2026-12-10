@@ -3,7 +3,7 @@ package com.taocrypt.micmask
 import android.content.Context
 import android.content.SharedPreferences
 
-/** App 主配置。旧版存在 "atri_vc"，首次访问时整体迁到 "micmask" 并删除旧文件。 */
+/** App main config. The old one was stored in "atri_vc"; on first access it is migrated wholesale to "micmask" and the old file is deleted. */
 object Prefs {
     private const val NAME = "micmask"
     private const val OLD = "atri_vc"

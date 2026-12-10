@@ -9,7 +9,11 @@ import java.net.URL
 internal class HttpResult(val code: Int, val body: String, val etag: String?)
 
 internal object Http {
+    /** Offline build (MicMask fork): the SDK must never reach the network; the app also has no INTERNET permission */
+    fun offline(): Nothing = throw java.io.IOException("offline build: network disabled")
+
     fun request(url: String, method: String, key: String, body: String? = null, etag: String? = null): HttpResult {
+        offline()
         val c = URL(url).openConnection() as HttpURLConnection
         try {
             c.requestMethod = method
@@ -35,8 +39,9 @@ internal object Http {
         }
     }
 
-    /** multipart/form-data（反馈附件）。parts 为文本字段，files 为 (文件名, 打开流)；分块流式上传，不整体读进内存 */
+    /** multipart/form-data (feedback attachments). parts are text fields, files are (file name, open stream); uploaded as a chunked stream, not read into memory as a whole */
     fun multipart(url: String, key: String, fields: Map<String, String>, files: List<Pair<String, () -> InputStream>>): HttpResult {
+        offline()
         val boundary = "----beacon" + java.lang.Long.toHexString(SecureRandom().nextLong())
         val c = URL(url).openConnection() as HttpURLConnection
         try {

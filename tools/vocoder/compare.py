@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""原生声码器离线精度/耗时对比（主机端，不需要手机）。
+"""Offline accuracy / timing comparison of the native vocoder (host side, no phone needed).
 
-先用 cli 的 VocTest 拆分模型：
-  java -cp <cli/build/install/cli/lib/*> micmask.cli.VocTestKt <模型.onnx> <目录>
-     → <目录>/pre.onnx（ORT 前半图）、check.onnx（原图 + z/har/cond 额外输出）、dec.mmvoc（fp16 权重）、names.txt
-再编译主机版 voc_cli（见 README.md），然后：
-  python3 compare.py <目录> <voc_cli> [calib.npz] [--threads 4]
+First split the model with VocTest from cli:
+  java -cp <cli/build/install/cli/lib/*> micmask.cli.VocTestKt <model.onnx> <dir>
+     → <dir>/pre.onnx (ORT first-half graph), check.onnx (original graph + extra z/har/cond outputs), dec.mmvoc (fp16 weights), names.txt
+Then build the host version of voc_cli (see README.md), and run:
+  python3 compare.py <dir> <voc_cli> [calib.npz] [--threads 4]
 
-比较三样东西（同一组 z / har 输入）：
-  ort   : check.onnx 的原始输出 audio（ORT 整图，dec 带 QDQ 激活量化 —— 即现在手机上跑的结果）
-  ref32 : 独立的 PyTorch fp32 参考实现（直接从 ONNX 读权重并反量化，不经过 Kotlin 提取代码）
-  neon16/neon32 : 支持 fp16 的 ARM 主机上实跑的两种内核；fp16 不可用时只记录 native32 回退。
-依赖：numpy、onnx、onnxruntime、torch（CPU）。
+Compares three things (the same z / har inputs):
+  ort   : the original output audio of check.onnx (ORT whole graph, dec with QDQ activation quantization - i.e. what runs on the phone today)
+  ref32 : an independent PyTorch fp32 reference implementation (reads the weights straight from the ONNX and dequantizes them, without going through the Kotlin extraction code)
+  neon16/neon32 : the two kernels actually run on an ARM host that supports fp16; when fp16 is unavailable only the native32 fallback is recorded.
+Dependencies: numpy, onnx, onnxruntime, torch (CPU).
 """
 import sys, os, json, time, subprocess, argparse
 import numpy as np
@@ -28,7 +28,7 @@ A = ap.parse_args()
 D = A.dir
 zname, hname, cname = (open(os.path.join(D, 'names.txt')).read().split('\n') + ['', '', ''])[:3]
 
-# ---------- 输入：真实人声特征（calib.npz）或随机 ----------
+# ---------- Input: real voice features (calib.npz) or random ----------
 def inputs():
     if A.calib and os.path.exists(A.calib):
         z = np.load(A.calib)
@@ -49,7 +49,7 @@ pre = ort.InferenceSession(os.path.join(D, 'pre.onnx'), so, providers=['CPUExecu
 emb = check.get_inputs()[0].shape[2]
 outs = [o.name for o in check.get_outputs()]
 
-# ---------- 独立 fp32 参考：从 ONNX 读 dec 权重 ----------
+# ---------- Independent fp32 reference: read the dec weights from the ONNX ----------
 m = onnx.load(os.path.join(D, 'check.onnx'))
 g = m.graph
 init = {i.name: numpy_helper.to_array(i) for i in g.initializer}
@@ -157,7 +157,7 @@ for k, feed in enumerate(inputs()):
     res.append(row)
     print(json.dumps(row, ensure_ascii=False))
 
-# ---------- ORT 耗时：整图 vs 前半图 ----------
+# ---------- ORT timing: whole graph vs first-half graph ----------
 feed = next(iter(inputs()))
 if feed['phone'].shape[2] != emb: feed['phone'] = feed['phone'][..., :emb]
 full = ort.InferenceSession(os.path.join(D, 'check.onnx'), so, providers=['CPUExecutionProvider'])

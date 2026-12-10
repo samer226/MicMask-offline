@@ -3,13 +3,13 @@ package com.taocrypt.micmask
 import kotlin.math.roundToInt
 
 /**
- * 无测速配置时的「推理绑大核」（ai_pin，默认开）：恢复 alpha.27 的效果。
+ * "Pin inference to big cores" when there is no benchmark configuration (ai_pin, on by default): restores the alpha.27 behaviour.
  *
- * alpha.27 在注入进程（uid 2000）每次加载 / 热切换后用 `taskset -ap` 把整个进程绑到大核；alpha.28（PR #3）起
- * 没有测速配置时一律系统调度，骁龙等机型的默认行为因此变了。这里只恢复非天玑、无测速配置这条路径，
- * 并改用 [CpuPin] 的逐线程亲和性：只绑特征 / 合成两段线程和它们建出的 ORT / NEON 辅助线程，
- * 采集、播放、Binder 线程保持原样（PR #3 的约定），引擎释放时恢复。
- * 天玑仍走系统调度 + 运行时自适应；有测速配置时以配置里的核心分配为准。纯逻辑，便于单测。
+ * alpha.27 used `taskset -ap` in the injection process (uid 2000) after every load / hot switch to pin the whole process to the big cores; from alpha.28 (PR #3)
+ * with no benchmark configuration it is always left to the system scheduler, so the default behaviour changed on Snapdragon and similar models. This restores only the non-Dimensity, no-benchmark-configuration path,
+ * and switches to [CpuPin]'s per-thread affinity: only the feature / synthesis threads and the ORT / NEON helper threads they create are pinned;
+ * capture, playback and Binder threads are left as they are (the PR #3 convention), restored when the engine is released.
+ * Dimensity still uses system scheduling + runtime adaptation; with a benchmark configuration, the core allocation in that configuration prevails. Pure logic, easy to unit-test.
  */
 object RvcDefaultPin {
     data class Plan(val cores: List<Int>, val reason: String) {
@@ -21,7 +21,7 @@ object RvcDefaultPin {
         if (measured) return Plan(emptyList(), "测速配置自带核心分配")
         if (mediaTek) return Plan(emptyList(), "天玑机型交系统调度")
         if (!pinBig) return Plan(emptyList(), "开关已关，交系统调度")
-        // alpha.27 的 pinSelf 只在 shell（uid 2000）里生效；App 进程（含进程内注入、文件变声）不绑
+        // alpha.27's pinSelf only takes effect in the shell (uid 2000); the app process (including in-process injection and file voice changing) is not pinned
         if (!shell) return Plan(emptyList(), "不在 shell 注入进程")
         if (!affinityJni) return Plan(emptyList(), "线程亲和性接口不可用")
         val big = bigCores().distinct().sorted()
@@ -30,8 +30,8 @@ object RvcDefaultPin {
     }
 
     /**
-     * alpha.27 CpuPin.bigCores：先按 CPU 微架构排除小核；读不全微架构时，频率 ≥ 1.8 GHz 或 ≥ 最高频 70% 的算大核。
-     * 全是性能核、或只剩 1 个时返回空（= 不绑）。按最高频降序。
+     * alpha.27 CpuPin.bigCores: first exclude little cores by CPU microarchitecture; when the microarchitecture can't be fully read, cores with frequency ≥ 1.8 GHz or ≥ 70% of the highest frequency count as big.
+     * Returns empty (= no pinning) when all are performance cores or only 1 remains. Sorted by highest frequency descending.
      */
     fun legacyBig(maxKhz: Map<Int, Long>, parts: Map<Int, Int>, littleParts: Set<Int>): List<Int> {
         if (maxKhz.isEmpty()) return emptyList()
@@ -49,9 +49,9 @@ object RvcDefaultPin {
     data class Threads(val feat: Int, val syn: Int, val serial: Boolean)
 
     /**
-     * alpha.27 绑大核时的线程数（n = 大核数）：
-     * - 默认 3/4：合计 ≤ n+1 照用并行；超过则串行，特征 / 合成各用 n 线程；
-     * - 手动设置：合计 > n+1 时按比例降到合计 n+1 仍并行，否则照用。
+     * Thread counts when alpha.27 pins to big cores (n = number of big cores):
+     * - Default 3/4: if the total ≤ n+1, use parallel as is; otherwise serial, with n threads each for feature / synthesis;
+     * - Manual setting: if the total > n+1, scale down proportionally to a total of n+1 and still run parallel; otherwise use as is.
      */
     fun threads(feat: Int, syn: Int, defaultFeat: Int, defaultSyn: Int, big: Int): Threads {
         if (feat != defaultFeat || syn != defaultSyn) {
@@ -67,9 +67,9 @@ object RvcDefaultPin {
     }
 
     /**
-     * 测速（「CPU／NEON 实验测速」/ 天玑联合测速）里的「默认绑大核」基线：无测速配置时实际会跑的那套
-     * （[plan] 绑大核 + [threads] 的线程 / 串行规则）。只有基线的大核恰好等于测速能表达的 FAST 核心组时才能精确复现，
-     * 否则返回 null（日志写明跳过）。天玑、开关关、不在 shell、分不出大小核时 [plan] 本来就不绑 → 没有基线（系统调度已是候选）。
+     * The "default pin to big cores" baseline in benchmarking ("CPU/NEON experimental benchmark" / Dimensity joint benchmark): the setup that would actually run when there is no benchmark configuration
+     * ([plan] pin to big cores + the thread / serial rules of [threads]). It can be reproduced exactly only when the baseline's big cores equal the FAST core group the benchmark can express;
+     * otherwise it returns null (the log says it was skipped). With Dimensity, switch off, not in shell, or big/little cores indistinguishable, [plan] doesn't pin at all → no baseline (system scheduling is already a candidate).
      */
     fun calBaseline(plan: Plan, fast: List<Int>, feat: Int, syn: Int, defaultFeat: Int, defaultSyn: Int): Threads? {
         if (!plan.pinned || plan.cores.toSet() != fast.toSet()) return null
@@ -78,12 +78,12 @@ object RvcDefaultPin {
     }
 
     /**
-     * 旧性能测试（非天玑「性能测试」）比较线程组合的每块耗时：并行 = 两段较慢者，串行 = 两段之和。
-     * 默认 3/4 在大核少时按 alpha.27 规则串行（[threads]），以前一律按并行算会把串行基线算得过快。
+     * Old performance test (non-Dimensity "Performance test") compares per-block time of thread combinations: parallel = the slower of the two stages, serial = the sum of the two.
+     * The default 3/4 runs serial under the alpha.27 rule when big cores are few ([threads]); previously it was always counted as parallel, which made the serial baseline look too fast.
      */
     fun benchCost(featMs: Int, synMs: Int, serial: Boolean): Int = if (serial) featMs + synMs else maxOf(featMs, synMs)
 
-    /** 候选比当前最好的明显更快（每块快 5 ms 以上），或相差 5 ms 内但两段合计省 5 ms 以上 */
+    /** A candidate is clearly faster than the current best (5 ms or more faster per block), or within 5 ms but saves 5 ms or more across the two stages combined */
     fun benchBetter(cost: Int, sum: Int, bestCost: Int, bestSum: Int): Boolean =
         cost < bestCost - 5 || (cost <= bestCost + 5 && sum < bestSum - 5)
 }

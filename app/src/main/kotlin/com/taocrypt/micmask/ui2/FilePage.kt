@@ -61,8 +61,8 @@ import java.io.File
 import kotlin.math.roundToInt
 
 /**
- * 文件变声（句级，原版功能迁移）：选音频或录音 → 整段 RVC 转换（支持音色检索、无声段保护）→ 试听 / 设为待发送。
- * 用的是句级三件套（hubert + rmvpe + net_g），不是实时流式模型。
+ * File voice changing (sentence level, ported from the original feature): pick audio or record -> whole-segment RVC conversion (supports voice retrieval, silence protection) -> preview / set as pending to send.
+ * Uses the sentence-level trio (hubert + rmvpe + net_g), not the live streaming model.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -89,7 +89,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
     val wave by vm.srcWave.collectAsState()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
-        // ---- 模型 ----
+        // ---- Models ----
         SmallTitle(tr("句级模型"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             st.modelItems.filterNot { it.name in ModelStore.LIVE_NETG_ALL }.forEach { m ->
@@ -119,15 +119,15 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             }
             if (st.engineLog.isNotBlank()) Text(st.engineLog, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 11.sp, color = Dim)
         }
-        // 推荐位 model_download：句级/基础模型下载中显示在模型卡片下方，下载结束自动收起
+        // Recommendation slot model_download: shown below the model card while sentence-level/base models download, auto-collapses when the download ends
         if (st.dlId == "file") BeaconSlotCard("model_download", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
-        // ---- 输入 ----
+        // ---- Input ----
         SmallTitle(tr("输入"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(16.dp)) {
                 if (st.srcLoading != null) {
-                    // 读取/解码中：大文件要几秒，在这里显示，不然看起来像没反应
+                    // Reading/decoding: a large file takes a few seconds, shown here, otherwise it looks unresponsive
                     Text(st.srcLoading, fontWeight = FontWeight.Medium, maxLines = 1)
                     Text(if (st.stage == tr("导入音频")) tr("正在导入到历史录音…") else tr("正在读取并解码，长音频要几秒…"), fontSize = 12.sp, color = Dim)
                     Spacer(Modifier.height(8.dp))
@@ -161,12 +161,14 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             }
             if (st.recCount > 0) ArrowPreference(title = tr("历史录音"), summary = tr("{0} 条", st.recCount), onClick = { recList = vm.listRecordings() })
             ArrowPreference(title = tr("导入到历史录音"), summary = tr("用文件选择器选音频，可多选"), onClick = { impPicker.launch(arrayOf("audio/*")) })
+            SwitchPreference(checked = st.recAutoDel, onCheckedChange = { vm.setRecAutoDelete(it) }, title = tr("自动删除录音"),
+                summary = tr("录音是你没变过的真实声音：满 24 小时自动删除"))
         }
 
-        // ---- 参数 ----
+        // ---- Parameters ----
         SmallTitle(tr("参数"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
-            // 第 6 轮：±24 半音、精度 0.1；点数值可直接输入
+            // Round 6: ±24 semitones, 0.1 precision; tap the value to type it in
             var pitchInput by remember { mutableStateOf(false) }
             LabeledSlider(tr("变调"), tr("{0} 半音", fmtSigned(st.pitchShift)), tr("男声转女声一般 +8 ~ +12"), st.pitchShift, -24f..24f, onValueClick = { pitchInput = true }) { vm.setPitch(snapTo(it, 0.1f)) }
             if (pitchInput) NumberInputDialog(tr("变调"), tr("半音"), st.pitchShift, -24f, 24f, 0.1f, { pitchInput = false }) { vm.setPitch(it) }
@@ -177,7 +179,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             if (st.useIndex) LabeledSlider(tr("检索混合比例"), "%.2f".format(st.indexRate), null, st.indexRate, 0f..1f) { vm.setIndexRate(it) }
             LabeledSlider(tr("无声段保护"), "%.2f".format(st.protect), tr("越小越贴近检索音色，太小静音段易出杂音，默认 0.33"), st.protect, 0f..0.5f) { vm.setProtect(it) }
         }
-        // ---- 高级参数（样式同文字转语音页：开关展开，默认关） ----
+        // ---- Advanced parameters (same style as the text-to-speech page: switch to expand, off by default) ----
         var advOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         SmallTitle(tr("高级参数"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
@@ -194,7 +196,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             .clickable { vm.resetFileParams() }.padding(vertical = 6.dp, horizontal = 4.dp),
             fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
 
-        // ---- 转换 ----
+        // ---- Convert ----
         Spacer(Modifier.height(16.dp))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(16.dp)) {
@@ -210,7 +212,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // ---- 结果 ----
+        // ---- Result ----
         var addOpen by remember { mutableStateOf(false) }
         st.resultFile?.let { rf ->
             SmallTitle(tr("结果"))
@@ -255,7 +257,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // alpha91：点开始变声就显示（转换中+完成后保持同一条；BeaconHub 每次启动每位置只挑一次）
+        // alpha91: shown as soon as voice changing starts (the same one during conversion and after completion; BeaconHub picks only once per position per launch)
         if (st.fileVcStarted || st.resultFile != null) BeaconSlotCard("file_result", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
         val resCount = remember(st.resultFile, resList) { vm.listResults().size }
@@ -374,7 +376,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
 private fun recTitle(f: File): String =
     Regex("^rec_(\\d{2})(\\d{2})_(\\d{2})(\\d{2})(\\d{2})").find(f.name)?.groupValues?.let { g -> "${g[1]}-${g[2]} ${g[3]}:${g[4]}:${g[5]}" } ?: f.nameWithoutExtension
 
-/** 时长（读 wav 头）+ 大小 */
+/** Duration (read from the wav header) + size */
 private fun recInfo(f: File): String {
     val sec = runCatching {
         java.io.RandomAccessFile(f, "r").use { r ->
@@ -389,7 +391,7 @@ private fun recInfo(f: File): String {
     return (if (sec != null) tr("%.1f 秒 · ").format(sec) else "") + size
 }
 
-/** 输入波形缩略图（峰值柱状） */
+/** Input waveform thumbnail (peak bars) */
 @Composable
 private fun WaveThumb(w: FloatArray) {
     val c = MiuixTheme.colorScheme.primary

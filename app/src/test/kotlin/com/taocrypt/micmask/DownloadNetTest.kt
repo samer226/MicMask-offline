@@ -11,7 +11,7 @@ class DownloadNetTest {
     @Test fun slowFiresOnceAfterWindow() {
         val d = SlowDownloadDetector()
         var fires = 0
-        // 50 KB/s，每 200 ms 10 KB
+        // 50 KB/s, 10 KB every 200 ms
         var t = 0L
         while (t <= 40_000L) { if (d.add(t, 10L * 1024)) fires++; t += 200 }
         assertEquals(1, fires)
