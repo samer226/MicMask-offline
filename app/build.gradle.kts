@@ -110,6 +110,8 @@ android {
 dependencies {
     implementation(project(":core"))
     implementation(project(":beacon"))
+    // Speech mode: sherpa-onnx 2.0.4 Kotlin API (Apache-2.0), vendored by tools/sherpa_vendor.py together with its JNI library
+    implementation(files("libs/sherpa-onnx-2.0.4-classes.jar"))
 
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.core:core-ktx:1.16.0")

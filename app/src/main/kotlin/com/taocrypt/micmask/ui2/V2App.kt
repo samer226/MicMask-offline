@@ -545,7 +545,7 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(52.dp).clip(CircleShape).background(if (mine) onPrimary.copy(alpha = 0.2f) else primary.copy(alpha = 0.12f)),
                     contentAlignment = Alignment.Center) {
-                    Icon(listOf(MiuixIcons.Mic, MiuixIcons.Tune, MiuixIcons.Music)[mode], null, tint = if (mine) onPrimary else primary)
+                    Icon(listOf(MiuixIcons.Mic, MiuixIcons.Tune, MiuixIcons.Music, MiuixIcons.Edit)[mode], null, tint = if (mine) onPrimary else primary)
                 }
                 Column(Modifier.weight(1f).padding(start = 14.dp)) {
                     Text(when { mine -> tr("正在变声"); otherMode -> tr("另一模式运行中"); else -> tr("未运行") },
@@ -563,7 +563,7 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
                 if (st.liveBench.contains("音质可能下降")) tr("该音色的 NPU 声码器校验未通过，已改用 CPU 整图声码器，音质可能下降。可以在「高级」里把声码器设为 NEON fp16 试试")
                 else tr("该音色的 NPU 声码器校验未通过，已改用 NEON fp16 声码器（CPU 负载更高）。若出现卡顿，把档位改成省电"),
                 fontSize = 12.sp, color = fg2)
-            if (otherMode) Text(tr("{0} 正在运行，先回到那一页停止，再在这里开始。", listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡")).getOrElse(st.liveMode) { "" }),
+            if (otherMode) Text(tr("{0} 正在运行，先回到那一页停止，再在这里开始。", listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")).getOrElse(st.liveMode) { "" }),
                 fontSize = 12.sp, color = fg2)
             if (st.speakerMode && !st.liveOn && mode < 2) {
                 Text(tr("普通模式（录播）：按住下方按钮录一句，松手自动转换并从扬声器播放；悬浮窗里也能按住录音。"),
@@ -803,7 +803,7 @@ private fun LazyListScope.voicePage(vm: MainViewModel, st: UiState, open: (Strin
     // Recommendation slot banner: reuses the banner style, placed after the announcement banner, with "Ad" automatically prefixed to the title
     item(key = "slot_banner") { BeaconSlotBanner(st.liveOn) }
     item(key = "mode_switch") { ModeSwitch(vm, st) }
-    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st); else -> soundCardPage(vm, st) }
+    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st); 2 -> soundCardPage(vm, st); else -> speechPage(vm, st) }
     item(key = "slot_home_bottom") { BeaconSlotCard("home_bottom", st.liveOn, Modifier.fillMaxWidth().padding(PagePad).padding(top = 12.dp)) }
 }
 
@@ -813,7 +813,7 @@ private fun ModeSwitch(vm: MainViewModel, st: UiState) {
     Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 4.dp)
         .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.secondaryContainer).padding(4.dp)) {
         // Three segments: English does not fit in full names, so short forms are used
-        (if (com.taocrypt.micmask.I18n.english) listOf("AI", "Basic", "Sound Card") else listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"))).forEachIndexed { i, n ->
+        (if (com.taocrypt.micmask.I18n.english) listOf("AI", "Basic", "Card", "Speech") else listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声"))).forEachIndexed { i, n ->
             val sel = st.voiceTab == i
             val bg by animateColorAsState(if (sel) primary else androidx.compose.ui.graphics.Color.Transparent, tween(260), label = "seg$i")
             Box(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(bg)
@@ -1918,6 +1918,77 @@ private fun LazyListScope.soundCardPage(vm: MainViewModel, st: UiState) {
     if (st.aiPostFx == com.taocrypt.micmask.AiPostFx.CARD) item(key = "card_ai_postfx") {
         Text(tr("AI 变声的「后期效果」选了「虚拟声卡」：这里的参数也会套到 AI 输出上，AI 变声中改动即时生效。"),
             Modifier.fillMaxWidth().padding(PagePad).padding(top = 6.dp), fontSize = 12.sp, color = Summary)
+    }
+}
+
+/** Speech mode: what you say is recognised (Whisper) and spoken by a synthetic voice; the target never hears the mic */
+private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
+    item { HeroCard(vm, st, 3) }
+    val mine = st.liveOn && st.liveMode == 3
+    if (mine) item(key = "speech_live") {
+        Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                val s = st.speechState
+                Text(when { s == "loading" -> tr("正在加载语音模型…"); s == "listening" -> tr("在听，说完停一下就会念出来")
+                    s == "speaking" -> tr("正在念…"); s.startsWith("error:") -> tr("语音模型出错：{0}", s.removePrefix("error:")); else -> tr("准备中…") },
+                    fontWeight = FontWeight.SemiBold)
+                var typed by rememberSaveable { mutableStateOf("") }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextField(value = typed, onValueChange = { typed = it.take(500) }, label = tr("打字让它念"), singleLine = true, modifier = Modifier.weight(1f))
+                    TextButton(tr("念"), onClick = { vm.speechSay(typed); typed = "" }, enabled = typed.isNotBlank(), modifier = Modifier.padding(start = 8.dp))
+                }
+                if (st.speechLines.isEmpty()) Text(tr("识别出的句子会显示在这里（只在内存里，不写日志）"), fontSize = 12.sp, color = Summary)
+                st.speechLines.forEach { l -> Text((if (l.lang.isNotEmpty()) "[${l.lang}] " else "") + l.text, fontSize = 14.sp) }
+            }
+        }
+    }
+    item(key = "speech_models") {
+        LaunchedEffect(Unit) { vm.speechRefresh() }
+        val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) vm.speechImport(u) }
+        SmallTitle(tr("语音模型"))
+        Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (st.speechModels.isEmpty()) Text(tr("还没有模型。需要一个 Whisper 识别模型和至少一个语音（Piper / Kokoro）。"), fontSize = 13.sp)
+                st.speechModels.forEach { m ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(m.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(when (m.kind) { com.taocrypt.micmask.speech.SpeechKind.ASR -> tr("识别"); else -> tr("语音") } +
+                                " · " + m.lang.ifEmpty { tr("多语言") }, fontSize = 12.sp, color = Summary)
+                        }
+                        Icon(MiuixIcons.Delete, tr("删除"), Modifier.clip(CircleShape).clickable { vm.speechDelete(m) }.padding(8.dp))
+                    }
+                }
+                TextButton(if (st.speechBusy) tr("正在导入…") else tr("导入模型文件夹"), onClick = { pick.launch(null) }, enabled = !st.speechBusy,
+                    modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+                Text(tr("模型来自 sherpa-onnx 的发布页：在电脑上下载并解压，例如 sherpa-onnx-whisper-tiny（识别，多语言）和 vits-piper-en_US-amy-low、vits-piper-de_DE-thorsten-medium 或 kokoro-multi-lang（语音），再把整个文件夹拷到手机上导入。tiny 识别最快，base 更准但更慢。"),
+                    fontSize = 12.sp, color = Summary)
+            }
+        }
+    }
+    item(key = "speech_cfg") {
+        val c = st.speechCfg
+        val asrs = st.speechModels.filter { it.kind == com.taocrypt.micmask.speech.SpeechKind.ASR }
+        val voices = st.speechModels.filter { it.kind != com.taocrypt.micmask.speech.SpeechKind.ASR }
+        val langs = voices.map { it.lang }.filter { it.isNotEmpty() }.distinct()
+        SmallTitle(tr("设置"))
+        Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp)) {
+            if (asrs.size > 1) WindowDropdownPreference(items = asrs.map { it.name }, selectedIndex = asrs.indexOfFirst { it.rel == c.asr }.coerceAtLeast(0),
+                title = tr("识别模型"), onSelectedIndexChange = { vm.setSpeechCfg(c.copy(asr = asrs[it].rel)) })
+            if (voices.size > 1) WindowDropdownPreference(items = voices.map { it.name }, selectedIndex = voices.indexOfFirst { it.rel == c.voice }.coerceAtLeast(0),
+                title = tr("默认语音"), summary = tr("听出别的语言时，自动换成那种语言的语音"), onSelectedIndexChange = { vm.setSpeechCfg(c.copy(voice = voices[it].rel)) })
+            WindowDropdownPreference(items = listOf(tr("自动识别")) + langs, selectedIndex = langs.indexOf(c.lang) + 1,
+                title = tr("说话语言"), onSelectedIndexChange = { vm.setSpeechCfg(c.copy(lang = if (it == 0) "" else langs[it - 1])) })
+            Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                TextField(value = c.sid.toString(), onValueChange = { v -> vm.setSpeechCfg(c.copy(sid = v.filter(Char::isDigit).take(4).toIntOrNull() ?: 0)) },
+                    label = tr("说话人编号（多说话人语音）"), singleLine = true)
+                Text(tr("语速 {0}×", "%.2f".format(c.speed)))
+                Slider(value = c.speed, onValueChange = { vm.setSpeechCfg(c.copy(speed = snapTo(it, 0.05f))) }, valueRange = 0.5f..2f)
+                Text(tr("停顿多久算一句 {0} 秒", "%.1f".format(c.pause)))
+                Slider(value = c.pause, onValueChange = { vm.setSpeechCfg(c.copy(pause = snapTo(it, 0.1f))) }, valueRange = 0.3f..1.5f)
+                Text(tr("请戴耳机：不然对方的声音会被麦克风收进来，也被念出去。"), fontSize = 12.sp, color = Summary)
+            }
+        }
     }
 }
 

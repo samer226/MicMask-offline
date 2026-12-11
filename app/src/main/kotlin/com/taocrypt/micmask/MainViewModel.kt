@@ -271,6 +271,12 @@ data class UiState(
     val expr: com.taocrypt.micmask.inject.ExprSel = com.taocrypt.micmask.inject.ExprSel(),
     /** 0 = AI, 1 = pitch, 2 = sound card: the three modes are independent (pitch and effect parameters do not affect each other) */
     val liveMode: Int = 0,
+    /** Speech mode (liveMode 3): installed models, settings, the session's transcript (newest first, memory only), its state, import busy */
+    val speechModels: List<com.taocrypt.micmask.speech.SpeechModel> = emptyList(),
+    val speechCfg: com.taocrypt.micmask.speech.SpeechPrefs = com.taocrypt.micmask.speech.SpeechPrefs(),
+    val speechLines: List<com.taocrypt.micmask.speech.SpeechLine> = emptyList(),
+    val speechState: String = "",
+    val speechBusy: Boolean = false,
     val pitchSemis: Float = 0f,
     val aiSemis: Float = 0f,
     /** Output volume gain in dB (live voice changing), one each for AI / Basic */
@@ -1336,7 +1342,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.link.LinkHub.onLiveStarting()
         if (!scopeAuto() && whitelist().isEmpty()) L.i("UI allowlist is empty: local preview only (target = self)")
         Thread { runCatching { com.taocrypt.micmask.inject.MicInjector.auditPlayAudio() } }.start()
-        com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡")).getOrNull(_state.value.liveMode)
+        com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")).getOrNull(_state.value.liveMode)
         if (_state.value.liveMode == 0 && (aiVocoder() == 3 || aiHubNpu()) && npuArch() != null && !npuInstalled()) L.w("UI start live voice changing: NPU selected but the NPU component is missing (possibly deleted by a cleaner app), using CPU this time; please re-download it under AI page 'Advanced'")
         L.i("UI start live voice changing: mode=${com.taocrypt.micmask.inject.MicInjector.modeLabel} recording=${if (_state.value.liveAec) "call (echo cancellation)" else "raw microphone"} semitones=${_state.value.liveSemis} target=${if (scopeAuto()) "auto-detect" else _state.value.qqInjectTarget}")
         _state.value = _state.value.copy(liveOn = true, liveMsg = tr("启动中…"))
@@ -1348,6 +1354,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 livePerf = if (ended) "" else inj.perfLine, livePerfDetail = if (ended) "" else inj.perfDetail, livePerfFluent = if (ended) null else inj.perfFluent)
             if (ended && !inj.liveOn) statLiveEnd()
             if (ended && !inj.liveOn && !_state.value.liveAi) LiveService.stop(ctx)
+            if (_state.value.liveMode == 3) {
+                val n = inj.speechSeq; val lines = _state.value.speechLines
+                val fresh = n > 0 && inj.speechText.isNotEmpty() && lines.firstOrNull().let { it == null || it.seq != n || it.text != inj.speechText }
+                _state.value = _state.value.copy(speechState = if (ended) "" else inj.speechState,
+                    speechLines = if (fresh) (listOf(com.taocrypt.micmask.speech.SpeechLine(n, inj.speechLang, inj.speechText)) + lines).take(20) else lines)
+            }
             val an = if (ended) null else inj.anonNow
             if (an == null || an < AnonMeter.MATCH) weakSince = 0L
             else if (weakSince == 0L) weakSince = android.os.SystemClock.elapsedRealtime()
@@ -1381,17 +1393,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 L.i("UI Basic voice changing: 0 semitones and no effects, the output is the original voice")
                 _state.value = _state.value.copy(toast = tr("半音为 0 且没开音效：声音不会变化"))
             }
-            inj.startLive(ctx, liveTarget(), _state.value.liveSemis,
-                src, external = false) { msg ->
-                if (!fgDone && inj.liveOn) { fgDone = true; android.os.Handler(android.os.Looper.getMainLooper()).post { LiveService.notifyOnly(ctx) } }
-                cb(msg)
+            val start = {
+                inj.startLive(ctx, liveTarget(), if (_state.value.liveMode == 3) 0f else _state.value.liveSemis,
+                    src, external = false, speech = _state.value.liveMode == 3) { msg ->
+                    if (!fgDone && inj.liveOn) { fgDone = true; android.os.Handler(android.os.Looper.getMainLooper()).post { LiveService.notifyOnly(ctx) } }
+                    cb(msg)
+                }
             }
+            if (_state.value.liveMode == 3) speechThenStart(start) else start()
         }
+        // speech mode may first spend minutes handing its models over: wait for the session that long
+        val waits = if (_state.value.liveMode == 3) 2400 else 60
         viewModelScope.launch {
-            repeat(60) { if (inj.liveOn) { kotlinx.coroutines.delay(600); sendFx(); sendMeterModel(); return@launch }; kotlinx.coroutines.delay(250) }
+            repeat(waits) { if (inj.liveOn) { kotlinx.coroutines.delay(600); sendFx(); sendMeterModel(); return@launch }; kotlinx.coroutines.delay(250) }
         }
         if (_state.value.liveMonitor) viewModelScope.launch {
-            repeat(60) { if (inj.liveOn) { kotlinx.coroutines.delay(800); inj.setMonitor(true); return@launch }; kotlinx.coroutines.delay(250) }
+            repeat(waits) { if (inj.liveOn) { kotlinx.coroutines.delay(800); inj.setMonitor(true); return@launch }; kotlinx.coroutines.delay(250) }
         }
     }
 
@@ -1480,6 +1497,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun activeFx(st: UiState = _state.value): FloatArray = when (st.liveMode) {
         1 -> com.taocrypt.micmask.inject.Expression.apply(FxChain.pad(st.fx), st.expr).also { it[FxChain.P_OUT] += st.pitchGain }
         2 -> st.fxCard.toFloatArray()
+        3 -> FxChain.neutral()   // speech mode: the synthetic voice goes out as is
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
             .also { it[FxChain.P_F0_MAP] = st.aiF0Map; it[FxChain.P_F0_TGT] = st.aiF0Tgt; it[FxChain.P_F0_SPREAD] = st.aiF0Spread }
@@ -2394,7 +2412,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.liveOn) {
             if (st.liveMode == mode) { toggleLive(); return }
-            val needRestart = (mode == 0) != (st.liveMode == 0)
+            val needRestart = (mode == 0) != (st.liveMode == 0) || (mode == 3) != (st.liveMode == 3)
             selectMode(mode)
             // after-211: it used to wait a fixed 900 ms before toggleLive; if the injection process had not finished stopping, a second toggleLive would take the "stop" branch again → voice changing got turned off. Now it waits until it has really stopped (up to 3 s)
             if (needRestart) { toggleLive(); viewModelScope.launch {
@@ -2404,7 +2422,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (!_state.value.liveOn && !com.taocrypt.micmask.inject.MicInjector.liveOn) toggleLive()
                 else L.w("UI switch mode: the injection process did not finish stopping within ${w} ms, not restarting automatically") } }
             else { com.taocrypt.micmask.inject.MicInjector.setLiveSemis(_state.value.liveSemis); sendFx()
-                com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡")).getOrNull(_state.value.liveMode); LiveService.refresh(ctx) }
+                com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")).getOrNull(_state.value.liveMode); LiveService.refresh(ctx) }
             return
         }
         // alpha.32: when this device's shell is remembered to lack audio routing permission, repeatedly tapping start in the same mode no longer logs "UI mode →"; only the toggleLive line stays in the log
@@ -2417,8 +2435,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val semis = when (mode) { 0 -> prefs.getFloat("ai_semis", 0f); 1 -> _state.value.pitchSemis; else -> 0f }
         _state.value = _state.value.copy(liveMode = mode, liveAi = mode == 0, liveSemis = semis)
         prefs.edit().putInt("live_mode", mode).apply()
-        com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡")).getOrNull(mode)
-        L.i("UI mode → ${listOf("AI", "Basic", "Sound card")[mode]} semitones=$semis")
+        com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")).getOrNull(mode)
+        L.i("UI mode → ${listOf("AI", "Basic", "Sound card", "Speech").getOrElse(mode) { "?" }} semitones=$semis")
     }
 
     fun setVoiceTab(t: Int) { _state.value = _state.value.copy(voiceTab = t); prefs.edit().putInt("voice_tab", t).apply() }
@@ -4024,6 +4042,63 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         return n
     }
 
+    // ---- Speech mode (liveMode 3): speech → text → synthetic voice, run inside the injection process (speech/SpeechChanger.kt)
+    private fun speechPrefs() = com.taocrypt.micmask.speech.SpeechPrefs(prefs.getString("sp_asr", "").orEmpty(), prefs.getString("sp_voice", "").orEmpty(),
+        prefs.getString("sp_lang", "").orEmpty(), prefs.getInt("sp_sid", 0), prefs.getFloat("sp_speed", 1f), prefs.getFloat("sp_pause", 0.6f))
+    fun speechRefresh() {
+        _state.value = _state.value.copy(speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs())
+    }
+    fun speechImport(tree: Uri) {
+        _state.value = _state.value.copy(speechBusy = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching { com.taocrypt.micmask.speech.SpeechModels.import(ctx, tree) }.fold(
+                { L.i("Speech model imported: ${it.kind} ${it.name}"); tr("已导入：{0}", it.name) },
+                { L.w("Speech model import failed: ${it.message}"); tr("导入失败：{0}", it.message) })
+            _state.value = _state.value.copy(speechBusy = false, toast = msg)
+            speechRefresh()
+        }
+    }
+    fun speechDelete(m: com.taocrypt.micmask.speech.SpeechModel) {
+        if (_state.value.liveOn && _state.value.liveMode == 3) { toast(tr("请先停止语音转写变声")); return }
+        com.taocrypt.micmask.speech.SpeechModels.delete(ctx, m)
+        L.i("Speech model deleted: ${m.kind} ${m.name}")
+        speechRefresh()
+    }
+    fun setSpeechCfg(c: com.taocrypt.micmask.speech.SpeechPrefs) {
+        val old = _state.value.speechCfg
+        prefs.edit().putString("sp_asr", c.asr).putString("sp_voice", c.voice).putString("sp_lang", c.lang).putInt("sp_sid", c.sid)
+            .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).apply()
+        _state.value = _state.value.copy(speechCfg = c)
+        if (!(_state.value.liveOn && _state.value.liveMode == 3)) return
+        val (ms, json) = com.taocrypt.micmask.speech.SpeechModels.config(_state.value.speechModels, c) ?: return
+        // only a different recogniser brings new files; everything else is settings
+        val files = if (c.asr != old.asr) com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, ms) else emptyList()
+        viewModelScope.launch(Dispatchers.IO) {
+            com.taocrypt.micmask.inject.MicInjector.sendSpeech(ctx, files, json)?.let { L.w("Speech mode: updating the injection process failed: $it") }
+        }
+    }
+    fun speechSay(text: String) { if (text.isNotBlank()) Thread { com.taocrypt.micmask.inject.MicInjector.speechSay(text) }.start() }
+    /** Speech mode start: models and config reach the injection process before the session, so the real mic is never passed on */
+    private fun speechThenStart(start: () -> Unit) {
+        val c = com.taocrypt.micmask.speech.SpeechModels.config(com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechPrefs())
+        if (c == null) {
+            _state.value = _state.value.copy(liveOn = false, liveMsg = tr("先导入一个 Whisper 识别模型和至少一个语音"))
+            LiveService.stop(ctx); return
+        }
+        _state.value = _state.value.copy(liveMsg = tr("把语音模型交给注入服务…"), speechLines = emptyList(), speechState = "")
+        viewModelScope.launch(Dispatchers.IO) {
+            val e = runCatching { com.taocrypt.micmask.inject.MicInjector.sendSpeech(ctx, com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, c.first), c.second) }
+                .getOrElse { it.message ?: it.javaClass.simpleName }
+            withContext(Dispatchers.Main) {
+                when {
+                    !_state.value.liveOn -> L.i("Speech mode: stopped while handing over the models")   // the injection process drops the pending config at the next start / stop
+                    e != null -> { L.w("Speech mode: handing over the models failed: $e"); _state.value = _state.value.copy(liveOn = false, liveMsg = tr("启动失败：{0}", e)); LiveService.stop(ctx) }
+                    else -> start()
+                }
+            }
+        }
+    }
+
     /**
      * Privacy wipe (Settings): everything holding the user's real voice or voiceprint — recordings, clips, outputs, TTS reference
      * and results, voiceprints (also the injection process's copy), logs, crash reports and the cache. Models, settings, presets and
@@ -4042,7 +4117,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 deleteContents(CrashGuard.dir(ctx)) + deleteContents(ctx.cacheDir) + L.wipe()
             n += deleteRecordings(AudioIo.listWavs(ctx, "recordings")) + deleteContents(File(ext, "recordings"))   // last: refreshes the recording / TTS reference state
             val shellOk = com.taocrypt.micmask.inject.MicInjector.wipeShellTraces(ctx)
-            _state.value = _state.value.copy(clipFile = null, clipAnon = null, resultFile = null, resultDisplay = null, ttsResultFile = null,
+            _state.value = _state.value.copy(clipFile = null, clipAnon = null, resultFile = null, resultDisplay = null, ttsResultFile = null, speechLines = emptyList(),
                 toast = if (shellOk) tr("已清除 {0} 个文件", n) else tr("已清除 {0} 个文件（注入进程的日志没删：没有 Shizuku / Root 授权）", n))
             L.i("Privacy wipe: $n files, injection process files ${if (shellOk) "removed" else "not reachable"}")
         }

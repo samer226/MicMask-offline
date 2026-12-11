@@ -797,7 +797,7 @@ object MicInjector {
 
     /** Setting "Stop injection": first make the current one clean itself up and exit, then clear all injection processes (including stuck ones) */
     fun forceKillAll(app: Context): String {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         if (b != null && b !is InjectorService) exitInjector(b, "用户强制停止")
         else if (b is InjectorService) runCatching { call(InjectorService.TX_DISARM) { } }
@@ -891,7 +891,7 @@ object MicInjector {
         private set
 
     /** Start live voice changing: real mic → pitch change → continuous injection into [targetPkg] (comma-separated for several). [status] is the callback for running-state text. */
-    fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, linkRx: Boolean = false, status: (String) -> Unit) {
+    fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, linkRx: Boolean = false, speech: Boolean = false, status: (String) -> Unit) {
         val app = ctx.applicationContext
         val uids0 = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
             .map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray().let { if (scopeAuto) IntArray(0) else it }
@@ -928,7 +928,7 @@ object MicInjector {
                 val err = runCatching {
                     call(InjectorService.TX_LIVE_START, {
                         it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
-                        it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
+                        it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
                         writeTune(it)
                     }) { r -> r.readString() }
                 }.getOrElse { it.message ?: tr("调用失败") }
@@ -949,7 +949,7 @@ object MicInjector {
                     if (kv["phase"] != "LIVE") {
                         // stopLive() clears liveOn before disarming, so still-true here = it stopped without the user (error, shell died)
                         if (liveOn) { L.w("MicInjector voice changing stopped unexpectedly"); main.post { onUnexpectedStop?.invoke() } }
-                        liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null
+                        liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null; speechState = ""; speechSeq = 0
                         val e = kv["err"].orEmpty()
                         main.post { status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
                         setPhase(if (e.isNotEmpty()) Phase.ERROR else Phase.IDLE, if (e.isNotEmpty()) e else tr("实时变声已停止"))
@@ -958,6 +958,7 @@ object MicInjector {
                     engGen = kv["gen"]?.toIntOrNull() ?: -1
                     engState = kv["eng"].orEmpty()
                     anonNow = kv["anon"]?.toFloatOrNull()
+                    speechState = kv["sp"].orEmpty(); speechLang = kv["spL"].orEmpty(); speechText = kv["spT"].orEmpty(); speechSeq = kv["spN"]?.toIntOrNull() ?: 0
                     noteCorrupt(engState)
                     // round7 R1: the injection process reports that inference loading is stuck (engineLock has made no progress for 30 s) → hand over to the UI to restart the injection process automatically (triggered once per voice-changing session)
                     // Speaker echo risk (judged by the shell, at most once per voice-changing session) → UI dialog / Toast ("don't show again" is managed by the UI)
@@ -1109,7 +1110,7 @@ object MicInjector {
      * Blocking call, not on the main thread.
      */
     fun recycleStuck(app: Context, why: String) {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         binder = null
         if (b != null && b !is InjectorService) exitInjector(b, why) else if (b is InjectorService) runCatching { val d = Parcel.obtain(); val r = Parcel.obtain(); try { b.transact(InjectorService.TX_DISARM, d, r, 0) } finally { d.recycle(); r.recycle() } }
@@ -1205,6 +1206,38 @@ object MicInjector {
     @Volatile var benchNow = ""
     /** Basic mode anonymity meter (voiceprint similarity of output vs. mic), null until measured */
     @Volatile var anonNow: Float? = null
+    /** Speech mode, from the injection process's status: state (loading / listening / speaking / error:…) and the latest sentence */
+    @Volatile var speechState = ""; @Volatile var speechSeq = 0; @Volatile var speechLang = ""; @Volatile var speechText = ""
+
+    /** Speech mode: hand the model files (path relative to the speech folder → file) to the injection process, then [cfg]
+     *  (null = off). Binds the injection service like [sendLiveModels]. Blocking; the first hand-over of large models can take minutes */
+    fun sendSpeech(ctx: Context, files: List<Pair<String, File>>, cfg: String?): String? {
+        if (binder?.pingBinder() != true && !shizukuPermitted()) return notReadyMsg()
+        var err: String? = tr("未连接")
+        val done = java.util.concurrent.CountDownLatch(1)
+        val ph0 = errSeq
+        ensureBound(ctx.applicationContext) { Thread {
+            err = runCatching {
+                for (batch in files.chunked(64)) {
+                    val pfds = batch.map { (rel, f) -> rel to android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
+                    val e = try {
+                        call(InjectorService.TX_SPEECH, { p -> p.writeInt(1); p.writeInt(pfds.size); pfds.forEach { (r, fd) -> p.writeString(r); p.writeFileDescriptor(fd.fileDescriptor) } }) { it.readString() }
+                    } finally { pfds.forEach { runCatching { it.second.close() } } }
+                    if (e != null) return@runCatching e
+                }
+                call(InjectorService.TX_SPEECH, { p -> p.writeInt(2); p.writeString(cfg.orEmpty()) }) { it.readString() }
+            }.getOrElse { it.message ?: tr("调用失败") }
+            done.countDown()
+        }.start() }
+        val until = System.nanoTime() + 600_000_000_000L
+        while (!done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+            if (errSeq != ph0) return lastErr.ifEmpty { tr("注入服务启动失败") }
+            if (System.nanoTime() > until) return tr("传模型超时")
+        }
+        return err
+    }
+
+    fun speechSay(text: String) { runCatching { call(InjectorService.TX_SPEECH, { p -> p.writeInt(3); p.writeString(text) }) { } } }
     /** Recording path of this live voice-changing session (shell status recPath=), underrun count (under=); for statistics, ""/-1 if unavailable */
     @Volatile var recPathNow = ""
     @Volatile var underNow = -1L
@@ -1477,7 +1510,7 @@ object MicInjector {
      * Internal switches (restarting voice changing after settings change, Link, etc.) do not pass [app] and keep the current process, avoiding reloading the models every time.
      */
     fun stopLive(app: Context? = null) {
-        liveOn = false; perfLine = ""; perfDetail = ""
+        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)
         setPhase(Phase.IDLE, tr("实时变声已停止，真麦克风已还原"))

@@ -160,6 +160,13 @@ class InjectorService : Binder {
         const val TX_RVC_CALIBRATE = 30
         /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; cleared by TX_LIVE_START (the app re-sends it) */
         const val TX_LIVE_MUTE = 31
+        /**
+         * Speech mode (speech → text → synthetic voice, [com.taocrypt.micmask.speech.SpeechChanger]): op(int)
+         * 1 = files: int n, then n × (string path relative to the speech folder, fd), copied unless already identical;
+         * 2 = config: string JSON (null / "" = off; same models = settings only, otherwise rebuilt); 3 = say: string text.
+         * Cleared at DISARM; the app sends it again for every speech-mode session.
+         */
+        const val TX_SPEECH = 32
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "供音未接入："
         const val GUARD_MAGIC = 0x47524431
@@ -176,6 +183,8 @@ class InjectorService : Binder {
         const val STALL_WAIT_MS = 5L
         /** High bits of TX_LIVE_START source: force compatible recording */
         const val REC_COMPAT_FLAG = 0x10000
+        /** TX_LIVE_START source bit: speech mode, the session plays the config TX_SPEECH op 2 sent just before */
+        const val SPEECH_FLAG = 0x20000
         const val TX_DESTROY = 16777115
 
         /** AudioAttributes.USAGE_VIRTUAL_SOURCE (hidden constant) */
@@ -400,6 +409,7 @@ class InjectorService : Binder {
                     val srcRaw = data.readInt()
                     liveSource = srcRaw and 0xffff
                     recCompat = (srcRaw and REC_COMPAT_FLAG) != 0
+                    val wantSpeech = (srcRaw and SPEECH_FLAG) != 0
                     liveExternal = data.dataAvail() >= 4 && data.readInt() == 1
                     val primeReq = if (data.dataAvail() >= 4) data.readInt().coerceIn(20, 1500) else 100
                     // Link receive: the source is remote audio, do not reuse the pre-buffer set by the AI engine tier (tierPrimeMs may be the 330 ms+ left by the last AI voice changing)
@@ -413,7 +423,11 @@ class InjectorService : Binder {
                         for (i in uids.indices) if (uids[i] == Process.myUid()) uids[i] = Process.LAST_APPLICATION_UID
                         slog('I', "system-permission mode: target is MicMask itself (local monitoring), using placeholder uid ${Process.LAST_APPLICATION_UID} to avoid recording the injected sound back")
                     }
-                    val err = arm(uids, auto = false, tmo = 0L, live = true)
+                    // Speech mode: installed before the audio thread runs; without its config, refuse rather than pass the real mic on
+                    val sp = pendingSpeech; pendingSpeech = null
+                    if (speech !== sp) speech?.stop()
+                    speech = sp?.takeIf { wantSpeech && !liveExternal } ?: run { sp?.stop(); null }
+                    val err = if (wantSpeech && speech == null) "speech mode: no models loaded" else arm(uids, auto = false, tmo = 0L, live = true)
                     if (err == null && liveExternal && rvcHere) startEngine()
                     reply?.writeNoException()
                     reply?.writeString(err)
@@ -550,6 +564,12 @@ class InjectorService : Binder {
                 TX_LIVE_MONITOR -> {
                     setMonitor(data.readInt() == 1)
                     reply?.writeNoException()
+                    return true
+                }
+                TX_SPEECH -> {
+                    val res = runCatching { speechCommand(data) }.getOrElse { slog('W', "speech: ${describe(it)}"); "失败：${it.message}" }
+                    reply?.writeNoException()
+                    reply?.writeString(res)
                     return true
                 }
                 TX_LIVE_MUTE -> {
@@ -1536,6 +1556,52 @@ class InjectorService : Binder {
     /** shell process: /data/local/tmp/micmask-models; system-permission mode (app process) cannot write there, so use the app's no_backup directory instead */
     private val MODEL_DIR: String get() =
         if (inApp && ctx != null) java.io.File(ctx.noBackupFilesDir, "injector-models").absolutePath else "/data/local/tmp/micmask-models"
+    @Volatile private var speech: com.taocrypt.micmask.speech.SpeechChanger? = null
+    @Volatile private var pendingSpeech: com.taocrypt.micmask.speech.SpeechChanger? = null
+    private val speechDir get() = java.io.File(MODEL_DIR, "speech")
+
+    private fun speechCommand(data: Parcel): String? = when (data.readInt()) {
+        1 -> {
+            val n = data.readInt().coerceIn(0, 256)
+            var copied = 0
+            repeat(n) {
+                val rel = data.readString().orEmpty(); val pfd = data.readFileDescriptor()
+                pfd?.use { p ->
+                    require(com.taocrypt.micmask.speech.SpeechModels.safeRel(rel)) { "bad path" }
+                    val dst = java.io.File(speechDir, rel)
+                    val size = p.statSize
+                    val ch = FileInputStream(p.fileDescriptor).channel
+                    val same = dst.length() == size && sampleCrc(ch, size) == java.io.RandomAccessFile(dst, "r").use { sampleCrc(it.channel, size) }
+                    if (!same) {
+                        dst.parentFile?.mkdirs()
+                        val tmp = java.io.File(dst.parentFile, dst.name + ".part")
+                        FileInputStream(p.fileDescriptor).use { i -> java.io.FileOutputStream(tmp).use { o -> i.channel.position(0); i.copyTo(o, 1 shl 20) } }
+                        if (!tmp.renameTo(dst)) throw java.io.IOException("rename ${dst.name}")
+                        copied++
+                    }
+                }
+            }
+            if (copied > 0) slog('I', "speech: copied $copied of $n model files")
+            null
+        }
+        2 -> {
+            val json = data.readString().orEmpty()
+            fun build() = com.taocrypt.micmask.speech.SpeechChanger(speechDir, json) { lv, m -> slog(lv, m) }
+            val live = speech
+            if (live != null) {
+                // a speech session is running: change it in place, never switch it off (the basic path would pass the real mic)
+                if (json.isNotEmpty()) speech = if (live.sameModels(json)) live.also { it.update(json) } else { live.stop(); build() }
+            } else {
+                // before a session: loads now, installed by the next TX_LIVE_START
+                val p = pendingSpeech
+                pendingSpeech = when { json.isEmpty() -> { p?.stop(); null }; p != null && p.sameModels(json) -> p.also { it.update(json) }; else -> { p?.stop(); build() } }
+            }
+            null
+        }
+        3 -> { speech?.say(data.readString().orEmpty()); null }
+        else -> "unknown op"
+    }
+
     /** Sampled fingerprint: read 64KB each at 1/4, 1/2, 3/4 and the end and compute CRC32 (without moving the stream position), to tell apart different models of the same size */
     private fun sampleCrc(ch: java.nio.channels.FileChannel, size: Long): Long {
         val crc = java.util.zip.CRC32(); val buf = java.nio.ByteBuffer.allocate(64 * 1024)
@@ -4191,11 +4257,15 @@ class InjectorService : Binder {
                     e += x0 * x0   // level (for detection) still taken from the raw microphone
                     fxBuf[i] = mic[i] / 32768f
                 }
+                val sp = speech
+                // Speech mode: the mic only feeds the recogniser; the target hears the synthetic voice (or silence), never the mic
+                if (sp != null) { sp.feed(mic, hop); sp.read(fxBuf, hop) } else {
                 shaper.begin(fxBuf, hop, liveSemis)
                 if (shaper.grainMs != shGrain) { shGrain = shaper.grainMs; shifter = PitchShifter(SR, shGrain) }
                 // Vibrato / jitter / intonation move the pitch every sample, so bypass is decided per block (no clicks around ratio 1)
                 if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop)
+                }
                 fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop)
                 for (i in 0 until hop) {
                     val y = fxBuf[i]
@@ -4796,6 +4866,8 @@ class InjectorService : Binder {
 
     @Synchronized
     private fun disarm(why: String) {
+        // arm() re-arms through here: the speech session TX_LIVE_START just installed must survive that
+        if (why != "re-arm") { speech?.stop(); speech = null; pendingSpeech?.stop(); pendingSpeech = null }
         if (!running && policy == null && !shmActive) return
         running = false
         setMonitor(false)
@@ -4955,6 +5027,8 @@ class InjectorService : Binder {
             "bench=${engine?.benchSummary ?: ""}",
             "perf=${engine?.takeIf { engineState == "运行" }?.perf() ?: ""}",
             "anon=${anon.score.takeIf { !it.isNaN() }?.let { "%.2f".format(java.util.Locale.ROOT, it) } ?: ""}",
+            "sp=${speech?.state?.replace('|', '/') ?: ""}",
+            speech?.last.let { l -> "spN=${l?.seq ?: 0}|spL=${l?.lang.orEmpty()}|spT=${l?.text.orEmpty().replace('|', '/').replace('\n', ' ')}" },
             "gen=$engGen",
             "micQueued=${mic.queued}", "micLost=${mic.overwritten}", "pendingAudioSamples=${pendingAtMixer(mic, output)}",
             "engineBuild=${BuildConfig.VERSION_CODE}",
