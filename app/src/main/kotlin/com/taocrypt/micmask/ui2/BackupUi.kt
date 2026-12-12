@@ -29,7 +29,6 @@ import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 
@@ -72,7 +71,7 @@ fun BackupRestorePreference(vm: MainViewModel, st: UiState) {
         }
     }
 
-    ArrowPreference(title = tr("备份与恢复"), summary = tr("把设置、预设、音效、声纹等备份到本地文件，不含模型"), onClick = { menu = true })
+    ArrowPreference(title = tr("备份与恢复"), help = "备份与恢复", summary = tr("把设置、预设、音效、声纹等备份到本地文件，不含模型"), onClick = { menu = true })
 
     if (menu) WindowDialog(show = true, title = tr("备份与恢复"),
         summary = tr("备份全部自定义内容：设置、用户预设、模型仓库地址、音色别名与排序、音效、声纹录入、常用语音。不含模型和音色文件，也不含日志、录音和输出。文件只保存在你选的位置，不会上传。"),

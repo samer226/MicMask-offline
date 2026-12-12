@@ -56,8 +56,6 @@ import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Pause
 import top.yukonga.miuix.kmp.icon.extended.Play
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import java.io.File
 import kotlin.math.roundToInt
@@ -86,15 +84,12 @@ internal class ClipPlayer {
     fun stop() { runCatching { mp?.release() }; mp = null; playingKey = null }
 }
 
-/** Slider with title, value and description */
+/** Slider with help button, title, value and description; [help] is the help key, the title comes from it */
 @Composable
-internal fun LabeledSlider(title: String, value: String, hint: String?, v: Float, range: ClosedFloatingPointRange<Float>,
+internal fun LabeledSlider(help: String, value: String, hint: String?, v: Float, range: ClosedFloatingPointRange<Float>,
                            steps: Int = 0, enabled: Boolean = true, onValueClick: (() -> Unit)? = null, onChange: (Float) -> Unit) {
     Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), fontSize = 15.sp)
-            Text(value, fontSize = 13.sp, color = MiuixTheme.colorScheme.primary, modifier = if (onValueClick != null && enabled) Modifier.clickable { onValueClick() } else Modifier)
-        }
+        ControlHead(help, value, onValue = onValueClick.takeIf { enabled })
         if (hint != null) Text(hint, fontSize = 12.sp, color = Dim)
         Spacer(Modifier.height(6.dp))
         Slider(value = v.coerceIn(range.start, range.endInclusive), onValueChange = onChange, valueRange = range, steps = steps, enabled = enabled)
@@ -168,7 +163,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
         }
 
         // ---- Tone / speed ----
-        SmallTitle(tr("语气"))
+        HelpTitle("语气")
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             Column(Modifier.padding(vertical = 12.dp)) {
                 val emos = RefFeatureStore.EMOTIONS
@@ -192,21 +187,21 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
                     Modifier.padding(horizontal = 16.dp).padding(top = 6.dp), fontSize = 11.sp, color = Dim)
                 Text(tr("每种语气配了一段参考原声，合成时模仿它的起伏和节奏；音色不变。"),
                     Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 12.sp, color = Dim)
-                LabeledSlider(tr("语速"), "%.2fx".format(st.ttsSpeed), null, st.ttsSpeed, 0.5f..2f, 29) { vm.setTtsSpeed(it) }
+                LabeledSlider("tts:语速", "%.2fx".format(st.ttsSpeed), null, st.ttsSpeed, 0.5f..2f, 29) { vm.setTtsSpeed(it) }
             }
         }
 
         // ---- Advanced parameters ----
         SmallTitle(tr("高级参数"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
-            SwitchPreference(checked = st.ttsAdvanced, onCheckedChange = { vm.setTtsAdvanced(it) }, title = tr("显示高级参数"),
+            SwitchPreference(checked = st.ttsAdvanced, onCheckedChange = { vm.setTtsAdvanced(it) }, title = tr("显示高级参数"), help = "显示高级参数",
                 summary = tr("不熟的话保持默认，默认值最稳"))
             if (st.ttsAdvanced) {
-                LabeledSlider(tr("采样温度"), "%.2f".format(st.ttsTemperature), tr("越低越稳但平，越高起伏越大也越易跑调"),
+                LabeledSlider("采样温度", "%.2f".format(st.ttsTemperature), tr("越低越稳但平，越高起伏越大也越易跑调"),
                     st.ttsTemperature, 0.1f..2f, 37) { vm.setTtsTemperature(it) }
                 LabeledSlider("Top-K", "${st.ttsTopK}", tr("每步只从概率最高的 K 个里挑"), st.ttsTopK.toFloat(), 1f..50f, 48) { vm.setTtsTopK(it.roundToInt()) }
                 LabeledSlider("Top-P", "%.2f".format(st.ttsTopP), tr("和 Top-K 一起控制随机程度"), st.ttsTopP, 0.1f..1f, 17) { vm.setTtsTopP(it) }
-                LabeledSlider(tr("重复惩罚"), "%.2f".format(st.ttsRepetition), tr("越大越不容易拖音、重复吐字"), st.ttsRepetition, 1f..2f, 19) { vm.setTtsRepetition(it) }
+                LabeledSlider("重复惩罚", "%.2f".format(st.ttsRepetition), tr("越大越不容易拖音、重复吐字"), st.ttsRepetition, 1f..2f, 19) { vm.setTtsRepetition(it) }
             }
         }
         Text(tr("恢复默认参数"), Modifier.padding(horizontal = 16.dp).clip(RoundedCornerShape(10.dp))
@@ -250,7 +245,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
         if (st.ttsResultFile != null) BeaconSlotCard("file_result", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
         // ---- Common voices ----
-        SmallTitle(tr("常用语音  {0}/{1}", st.library.size, TtsLibrary.MAX))
+        HelpTitle("常用语音", tr("常用语音  {0}/{1}", st.library.size, TtsLibrary.MAX))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             if (st.library.isEmpty()) Text(tr("合成一条就会出现在这里。用得多的一直留着，少用的自动清掉。"),
                 Modifier.padding(16.dp), fontSize = 13.sp, color = Dim)
@@ -277,7 +272,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
         if (delBytes > 0 && !dl) {
             SmallTitle(tr("模型管理"))
             Card(Modifier.fillMaxWidth().padding(Pad2)) {
-                ArrowPreference(title = tr("删除合成模型"),
+                ArrowPreference(title = tr("删除合成模型"), help = "删除合成模型",
                     summary = tr("约 {0} MB，常用语音保留", "%.0f".format(delBytes / 1048576.0)), onClick = { delOpen = true })
             }
         }

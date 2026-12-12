@@ -1512,12 +1512,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (st.aiF0Tgt != prev.aiF0Tgt) vcfgTouch()
         if (st.liveOn && st.liveMode == 0) Thread { runCatching { sendFx(st) } }.start()
     }
-    /** One-tap AI anonymity: replace the pitch habits, and when the voice has a retrieval index, use more of it with protection off (fewer of your own features leak through) */
-    fun aiAnonPreset() {
-        setAiHabits(map = 1f)
+    /** AI anonymity profile: replace the pitch habits with [tgt] / [spread], and when the voice has a retrieval index, use more of it with protection off (fewer of your own features leak through) */
+    fun aiAnonPreset(tgt: Float, spread: Float) {
+        setAiHabits(map = 1f, tgt = tgt, spread = spread)
         if (voiceHasIndex()) { setAiIndex(maxOf(aiIndex(), 0.75f)); setAiProtect(0.5f); commitAiTune() }
         aiResetGen.intValue++
-        L.i("UI AI anonymity preset (index ${if (voiceHasIndex()) "%.2f".format(aiIndex()) else "none"})")
+        L.i("UI AI anonymity profile ${tgt.toInt()} Hz ±$spread st (index ${if (voiceHasIndex()) "%.2f".format(aiIndex()) else "none"})")
         _state.value = _state.value.copy(toast = if (voiceHasIndex()) tr("已开启匿名：替换音高习惯 + 更多检索特征") else tr("已开启匿名：替换音高习惯（当前音色没有检索索引）"))
     }
     /** Send the effect parameters to the injection process; in AI mode also carries the post source (the injection process writes its log accordingly) */

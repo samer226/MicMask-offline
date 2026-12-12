@@ -1,0 +1,666 @@
+package com.taocrypt.micmask.ui2
+
+/**
+ * Help shown by the "?" buttons. The map key is the control's own tr() label, so the dialog title comes for free; where one label
+ * means different things in two places the key is "area:label". HelpTextTest fails when a control has no entry here.
+ * English only, like the rest of this fork's documentation.
+ */
+internal class Help(val what: String, val does: String, val tip: String = "")
+
+internal val HELP: Map<String, Help> = mapOf(
+    // ================================================================== Basic mode: sections
+    "声线预设" to Help(
+        "Ready-made voices. Each one sets the pitch and all the sliders on this page at once.",
+        "Tap one to load it; the line underneath says what it sounds like. Moving any slider afterwards turns it into \"Custom\" and the preset itself stays unchanged.",
+        "Use Save to keep your own version. Long-press a ★ preset to rename, share or delete it."),
+    "匿名方案" to Help(
+        "Voice presets built to stop people and speaker-recognition software from matching the changed voice to you.",
+        "A voiceprint is made of your pitch, your melody and the shape of your throat and mouth. Each profile changes all three to a different degree. The shields show a measured strength: recordings of 26 people went through each profile, and a recogniser had to name the person. It was right for 🛡 nearly half, 🛡🛡 a quarter, 🛡🛡🛡 a fifth and 🛡🛡🛡🛡 a tenth of the time. Unchanged voices were always recognised; guessing would give 1 in 26.",
+        "No profile is a guarantee. Your words, accent and phrasing still identify you, other software may do better, and two recordings made with the same profile can often be matched to each other. For the strongest protection use Speech mode, where the other side hears a synthetic voice and never yours."),
+    "音调" to Help(
+        "How high or low the voice is, in semitones (12 semitones = one octave).",
+        "Right makes the voice higher, left makes it lower. Your throat resonances move along with it, so large shifts start to sound like a chipmunk or a giant.",
+        "Male → female is usually +4 to +8, female → male −4 to −7. Raise \"Keep natural timbre\" to make big shifts sound more human."),
+    "音量增益" to Help(
+        "Extra loudness added at the very end, in decibels.",
+        "Right is louder, left is quieter. A limiter catches the peaks, so high values get denser instead of clipping.",
+        "Turn it up if others say you are too quiet; turn it down if the voice crackles. +6 dB is about twice the signal."),
+    "情绪 · 风格 · 身体状况" to Help(
+        "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
+        "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
+        "Speed and pause changes only work for recordings, because live speech cannot be played before you say it."),
+    "情绪" to Help(
+        "One mood for the voice.",
+        "Tap to switch it on, tap again to switch it off. It shifts pitch, melody, loudness, breath and vocal effort the way that mood typically does.",
+        "The intensity slider goes from 0% (no effect) to 150% (exaggerated)."),
+    "说话风格" to Help(
+        "One way of speaking, such as a newsreader or a whisper.",
+        "Works like an emotion and can be combined with one.",
+        "If the result is too much, lower the intensity before touching the sliders."),
+    "身体状况（可多选）" to Help(
+        "Simulated physical states such as a cold, hoarseness or being out of breath.",
+        "Several can be active together; their changes add up.",
+        "Two or three at 60–80% usually sound more believable than one at 150%."),
+    "强度" to Help(
+        "How strongly the chosen layer is applied.",
+        "0% = no effect, 100% = as designed, 150% = exaggerated. Double-tap the percentage to go back to 100%."),
+    "声纹保护（防识别）" to Help(
+        "The individual controls behind the anonymity profiles.",
+        "They change the parts of a voice that recognition software measures: average pitch, melody and resonances.",
+        "Start from a profile, then adjust here. Check the result with the anonymity check."),
+    "匿名检测" to Help(
+        "An on-device test of how much of your voiceprint is left after the change.",
+        "A speaker-recognition model compares your real voice with the changed one. 0.35 or more = it would still say \"same person\"; below 0.20 = it would not. Nothing leaves the phone.",
+        "It needs the voiceprint model file (import it on the AI page). It is the opinion of one recogniser, and it compares the same sentence before and after, so it tends to be on the strict side."),
+    "音高变化" to Help(
+        "How the pitch moves while you talk.",
+        "Controls melody, vibrato, wobble and stress, independent of how high the voice is overall.",
+        "Flat melody sounds robotic; a wide melody sounds lively or theatrical."),
+    "发声方式" to Help(
+        "How the vocal cords produce the sound.",
+        "Adds breath, roughness, creak or distortion, or makes the voice softer or more pressed."),
+    "共鸣与音色" to Help(
+        "How the throat, mouth and nose colour the sound.",
+        "Changes the perceived size of the speaker, plus bass, clarity, brightness and nasality.",
+        "The formant and whisper controls add about 30 ms of delay, only while they are in use."),
+    "音量与动态" to Help(
+        "How loudness behaves over time.",
+        "Evens out or exaggerates the difference between quiet and loud, adds trembling, and tames or boosts \"s\" sounds.",
+        "Overall loudness is set with the volume gain above."),
+    "语速与停顿（仅录音变声）" to Help(
+        "Speaking speed and the length of your pauses.",
+        "Only affects \"record first, then play\". A live voice cannot be sped up because the words are not spoken yet, and slowing it down would add ever more delay."),
+    "环境与效果" to Help(
+        "The room around the voice and special effects.",
+        "Noise gate and filters clean up or narrow the sound; echo, reverb, chorus and lo-fi place it somewhere or distort it."),
+    "单独调每个共振峰（F1–F4）" to Help(
+        "Formants are the resonances of your throat and mouth. F1 and F2 decide which vowel is heard, F3 and F4 carry personal character.",
+        "Each one has three controls: move it up or down (semitones), make it stronger or weaker (dB), and choose where it is centred (Hz).",
+        "Small moves (±2) already change a voice. Beyond ±4 on F1 or F2, vowels may turn into other vowels."),
+
+    // ================================================================== Basic mode: every slider (key = FxSpec label)
+    "噪声门" to Help(
+        "A gate that closes when you are not talking.",
+        "Sound quieter than the threshold is muted. Further right = stricter: more background noise is removed, but soft word endings may be cut off.",
+        "Raise it slowly until the hiss between words disappears, then stop."),
+    "低切" to Help(
+        "A filter that removes deep sounds.",
+        "Everything below the chosen frequency is taken out: rumble, wind, table knocks. Higher values make the voice thinner.",
+        "80–120 Hz is safe for most voices."),
+    "胸腔共鸣（低频）" to Help(
+        "Bass level of the voice.",
+        "Right adds warmth and body, left makes the voice lighter and thinner.",
+        "Too much sounds boomy, especially close to the mic."),
+    "清晰度（中频）" to Help(
+        "Level of the middle range, where most of speech lives.",
+        "Right pushes the voice forward and makes words clearer, left makes it more distant.",
+        "+2 to +4 dB helps on phone speakers."),
+    "明亮度（高频）" to Help(
+        "Treble level of the voice.",
+        "Right adds air and crispness (and some hiss), left makes the sound darker and muffled."),
+    "嘶吼 / 失真" to Help(
+        "Overdrive, as on a guitar amplifier.",
+        "Low values add grit and energy, high values turn the voice into a growl.",
+        "10–20% is enough for an angry voice."),
+    "压缩（动态范围）" to Help(
+        "Automatic volume control that makes loud parts quieter and lifts the rest.",
+        "Higher values make the voice even, dense and close, like radio. They also raise background noise.",
+        "30–50% for a steady streaming voice."),
+    "合唱" to Help(
+        "Slightly delayed, wavering copies of your voice mixed in.",
+        "Higher values sound like several people speaking together, or a robot at 100%."),
+    "回声" to Help(
+        "Repeats of what you said.",
+        "Sets how loud the repeats are. 0% = none.",
+        "Delay sets the spacing between repeats, feedback how many there are."),
+    "延时" to Help(
+        "The time between your voice and its echo.",
+        "Short (60–100 ms) sounds metallic or doubled, long (300+ ms) gives separate repeats. Only audible while Echo is above 0%."),
+    "反馈" to Help(
+        "How much of each echo is fed back to create the next one.",
+        "Low = one repeat, high = a long trail of repeats. Only audible while Echo is above 0%."),
+    "混响" to Help(
+        "The sound of a room around you.",
+        "Higher values put you further away in a bigger-sounding space. 0% = dry.",
+        "Room sets the size of the space."),
+    "房间" to Help(
+        "Size of the reverb space.",
+        "Left = small room with a short tail, right = hall with a long tail. Only audible while Reverb is above 0%."),
+    "总输出" to Help(
+        "Final output level of the sound card, in decibels.",
+        "Up is louder, down is quieter. A limiter keeps peaks from clipping."),
+    "低音炮" to Help(
+        "Extra deep bass, like a club subwoofer.",
+        "Higher values boost everything below the sub-bass frequency.",
+        "Phone speakers cannot play it; judge it on headphones."),
+    "全损" to Help(
+        "Deliberately bad audio quality.",
+        "Higher values lower the sample rate and the number of loudness steps and narrow the sound, like a cheap old microphone."),
+    "爆音" to Help(
+        "An overloaded microphone.",
+        "Amplifies the voice and cuts off the peaks hard. The further right, the more it crackles and blows out.",
+        "It also gets louder. Lower the volume gain first."),
+    "语调起伏" to Help(
+        "How much the pitch goes up and down while you talk.",
+        "0% = one flat note (robot), 100% = your natural melody, 200% = exaggerated.",
+        "80% sounds more serious, 130% more lively."),
+    "颤音深度" to Help(
+        "Vibrato: a regular wave in the pitch, as singers use.",
+        "Sets how far the pitch swings, up to ±1 semitone. 0 = off.",
+        "Above 0.3 it is clearly audible in speech."),
+    "颤音速度" to Help(
+        "Speed of the vibrato wave.",
+        "5–6 Hz sounds like singing, 2–3 Hz seasick, 8–9 Hz nervous. Only audible while vibrato depth is above 0."),
+    "音高抖动" to Help(
+        "Small random errors in the pitch.",
+        "Higher values make the voice unsteady: old, ill, scared or nervous.",
+        "Real voices have a little of this; 10–20% stays natural."),
+    "气声" to Help(
+        "Breath noise that follows your voice.",
+        "Higher values sound airy, soft or intimate, up to short of breath."),
+    "耳语" to Help(
+        "Replaces the vocal-cord sound with noise, which is what a whisper is.",
+        "0% = normal voice, 50% = half whispered, 100% = full whisper with no pitch at all.",
+        "It removes pitch and melody completely, so it also helps anonymity. Adds about 30 ms of delay."),
+    "粗糙度（振幅抖动）" to Help(
+        "Fast irregular loudness changes, called shimmer.",
+        "Higher values sound rough and hoarse, like a sore throat or a smoker."),
+    "气泡音（嘎吱声）" to Help(
+        "Vocal fry: the low creak at the bottom of the voice.",
+        "Higher values add more creak, as when you are tired or have just woken up."),
+    "发声力度（柔和 ↔ 用力）" to Help(
+        "How hard the voice is pushed.",
+        "Left is soft and relaxed with less treble, right is pressed and tense with more treble.",
+        "It changes the character, not the actual volume."),
+    "泛音丰富度" to Help(
+        "Extra overtones generated in the treble.",
+        "Higher values make a dull voice sound richer and brighter."),
+    "共振峰（声道长度）" to Help(
+        "Moves all resonances of the throat and mouth together, as if the speaker were bigger or smaller.",
+        "Right = smaller, younger, more female. Left = bigger, deeper, more male. The pitch does not change.",
+        "±2 to ±3 is believable. Adds about 30 ms of delay while in use."),
+    "保留原声音色" to Help(
+        "Keeps your throat resonances in place when the pitch is shifted.",
+        "0% = resonances move with the pitch (chipmunk or giant), 100% = only the pitch changes and the voice stays human.",
+        "40–70% is a good range for changing gender. For anonymity keep it low: your resonances are part of your voiceprint. It compensates the pitch slider and emotions, not the pitch-habit replacement."),
+    "F1 频率（张嘴程度）" to Help(
+        "First resonance, around 250–1000 Hz. It follows how far the mouth is open.",
+        "Right sounds more open (towards \"ah\"), left more closed (towards \"ee\" or \"oo\")."),
+    "F2 频率（舌位）" to Help(
+        "Second resonance, around 800–2500 Hz. It follows the tongue.",
+        "Right moves the tongue forward (brighter, towards \"ee\"), left moves it back (darker, towards \"oo\")."),
+    "F3 频率（唇形 / 喉部）" to Help(
+        "Third resonance, around 1800–3500 Hz, shaped by lips and throat.",
+        "Changes personal character more than the vowels. Left gives a slight \"r\" colour."),
+    "F4+ 频率（高频共振）" to Help(
+        "Fourth resonance and everything above it.",
+        "Carries a lot of personal character and hardly affects which words are understood, so it is useful for disguise."),
+    "F1 强度" to Help("Loudness of the first resonance.", "Right makes the voice fuller, left thinner and hollow."),
+    "F2 强度" to Help("Loudness of the second resonance.", "Right makes vowels more distinct, left makes speech more mumbled."),
+    "F3 强度" to Help("Loudness of the third resonance.", "Right adds presence and clarity, left makes the voice more distant."),
+    "F4+ 强度" to Help("Loudness of the upper resonances.", "Right adds brightness and detail, left muffles the voice as if through cloth."),
+    "共振峰清晰度" to Help(
+        "How sharply the resonances stand out.",
+        "Below 100% they blur (mumbling), above 100% they become sharper (over-articulated, slightly ringing)."),
+    "鼻音（鼻塞 ↔ 鼻音重）" to Help(
+        "How much of the sound goes through the nose.",
+        "Left = blocked nose, as with a cold. Right = talking through the nose."),
+    "穿透力（约 3 kHz）" to Help(
+        "The ring around 3 kHz that lets trained voices carry.",
+        "Right cuts through noise better but can get sharp, left is softer and more distant."),
+    "颤抖（音量起伏）" to Help(
+        "A regular wobble in loudness.",
+        "Higher values sound like shivering, crying or an old voice."),
+    "齿音（去齿音 ↔ 加强）" to Help(
+        "Level of \"s\" and \"sh\" sounds.",
+        "Left tames hissing \"s\" sounds, right makes them crisper (ASMR style)."),
+    "语速" to Help(
+        "Playback speed of a recording, without changing its pitch.",
+        "Below 100% is slower, above is faster. Recordings only."),
+    "停顿长度" to Help(
+        "Length of the silences between words and sentences.",
+        "Below 100% shortens them (hurried), above lengthens them (thoughtful). Recordings only."),
+    "金属感（环形调制）" to Help(
+        "Multiplies the voice with a steady tone.",
+        "Higher values sound metallic and alien, the classic film-robot effect."),
+    "环形调制频率" to Help(
+        "Pitch of the tone used for the metallic effect.",
+        "Low (20–60 Hz) rattles, high (150+ Hz) rings like a bell. Only audible while Metallic is above 0%."),
+    "高切（电话 / 收音机）" to Help(
+        "A filter that removes high sounds.",
+        "Everything above the chosen frequency is taken out. About 3400 Hz sounds like a phone line. Far right = off.",
+        "Recognition software also uses high frequencies, so a lower cut gives it a little less to work with."),
+    "低频频点" to Help("Where the bass control works.", "Chest resonance boosts or cuts everything below this frequency.", "Lower for deep male voices, higher for light voices."),
+    "中频频点" to Help("Centre of the mid band.", "Clarity boosts or cuts around this frequency.", "500 Hz sounds boxy, 1500 Hz clear, 3000 Hz sharp."),
+    "中频 Q 值" to Help("Width of the mid band.", "Low = a wide, gentle change; high = only a narrow band around the centre."),
+    "高频频点" to Help("Where the treble control works.", "Brightness boosts or cuts everything above this frequency."),
+    "噪声门释放" to Help(
+        "How fast the gate closes after you stop talking.",
+        "Short = closes at once (may clip word endings), long = fades out gently (lets more room noise through)."),
+    "压缩起音" to Help("How fast compression reacts to a loud sound.", "Short catches every peak, long lets the start of words punch through."),
+    "压缩释放" to Help("How fast compression lets go afterwards.", "Short sounds dense and may pump, long is smoother."),
+    "合唱速度" to Help("Speed of the chorus movement.", "Slow is a gentle wave, fast is a wobble. Only audible while Chorus is above 0%."),
+    "合唱深度" to Help("How far the chorus copies drift.", "Low is subtle, high sounds out of tune. Only audible while Chorus is above 0%."),
+    "混响预延迟" to Help("Gap between your voice and the start of the reverb.", "Longer keeps words clear and makes the space feel bigger."),
+    "混响音色（暗 ↔ 亮）" to Help("Tone of the reverb.", "Left = soft, carpeted room. Right = tiled, bright room."),
+    "低音炮频点" to Help("Upper limit of the sub-bass boost.", "Everything below this frequency is boosted by Sub bass."),
+    "音高检测下限" to Help(
+        "The lowest voice pitch the tracker looks for.",
+        "Intonation, fry, emphasis and pitch-habit replacement rely on this tracker.",
+        "Lower it for very deep voices; raise it if rumble is mistaken for a voice."),
+    "音高检测上限" to Help(
+        "The highest voice pitch the tracker looks for.",
+        "Raise it for children or shouting, lower it if the pitch suddenly jumps an octave up."),
+    "情绪音高偏移" to Help("How far an emotion, style or condition moves your pitch.", "Set by the layer you choose, not by a slider. It is added to the pitch slider."),
+    "语调跟随平滑" to Help(
+        "How quickly melody changes are followed.",
+        "Short follows every syllable, long glides between them (drawling, drunk, sing-song)."),
+    "抖动速度" to Help("How often the random pitch error changes.", "Slow = swaying, fast = trembling. Only audible while pitch jitter is above 0%."),
+    "变调颗粒（越小延迟越低）" to Help(
+        "Length of the sound pieces the pitch shifter works with.",
+        "Small = less delay but rougher, especially for deep voices. Large = smoother but more delay.",
+        "Keep 40 ms unless delay bothers you."),
+    "气声频段" to Help("Centre of the added breath noise.", "Low sounds like wheezing, high like an airy whisper."),
+    "粗糙速度" to Help("Speed of the roughness.", "Slow = fluttering, fast = raspy."),
+    "力度转折频率" to Help("The point vocal effort tilts around.", "Above it treble is raised or lowered, below it the opposite happens."),
+    "泛音起始频率" to Help("Where added overtones begin.", "Lower adds warmth and grit, higher only adds air."),
+    "F1 位置" to Help("Centre frequency the F1 controls act on.", "Set it to where your own first resonance is, for precise control.", "Men are typically around 500 Hz, women and children higher."),
+    "F2 位置" to Help("Centre frequency the F2 controls act on.", "Set it to where your own second resonance is, for precise control."),
+    "F3 位置" to Help("Centre frequency the F3 controls act on.", "Set it to where your own third resonance is, for precise control."),
+    "F4 位置" to Help("Frequency from which the F4+ controls act.", "Everything above follows the F4+ settings."),
+    "鼻音频点" to Help("Centre of the nasal resonance.", "Lower sounds like a big nose or a horn, higher like a child with a cold."),
+    "穿透力频点" to Help("Centre of the projection ring.", "Around 2800 Hz suits low voices, 3200 Hz high voices."),
+    "颤抖速度" to Help("Speed of the loudness wobble.", "2–3 Hz = panting, 5–6 Hz = trembling, 9+ Hz = shivering. Only audible while tremolo is above 0%."),
+    "齿音频点" to Help("Where \"s\" sounds are detected.", "Lower for deep voices, higher for bright ones."),
+    "最短停顿" to Help("Silences shorter than this are left alone.", "Keeps the tiny gaps inside words intact when pause length is changed. Recordings only."),
+    "语尾升降（下降 ↔ 上扬 / 疑问）" to Help(
+        "Pitch movement towards the end of each phrase.",
+        "Left falls (certain, tired, commanding), right rises (questions, uptalk)."),
+    "重音强调（越响音越高）" to Help("Links pitch to loudness.", "The louder a syllable, the higher it goes. Makes stressed words stand out."),
+    "音量起伏（平淡 ↔ 夸张）" to Help(
+        "Difference between your quiet and loud moments.",
+        "0% = everything equally loud, 100% = natural, 200% = dramatic."),
+    "破音（声音断裂）" to Help("Random short jumps to a higher pitch.", "Higher values crack more often, as in puberty or when crying."),
+
+    // ---- voiceprint protection
+    "McAdams 变形（100% = 关）" to Help(
+        "A known voice-anonymisation method that bends the resonances of your voice unevenly.",
+        "100% = off. Below 100% moves them up, above 100% down. The further from 100%, the less it sounds like you, and the less natural.",
+        "70–85% or 115–130% is the useful range. On its own it fools a recogniser only a little; combine it with pitch-habit replacement. Adds about 30 ms of delay."),
+    "通用嗓音（抹去个人音色）" to Help(
+        "Pulls the average tone colour of your voice towards a generic speaker.",
+        "0% = your own colour, 100% = fully replaced. It needs a second or two of speech to learn your average.",
+        "It changes what people hear. In our measurement it hardly affected the recogniser, so do not rely on it alone. Adds about 30 ms of delay."),
+    "替换音高习惯（平均音高与起伏）" to Help(
+        "Replaces how high you usually speak and how much your pitch moves.",
+        "0% = your own habits, 100% = the target average and range below. At 100% the pitch slider no longer has any effect.",
+        "This is the strongest single control for anonymity, because everybody ends up with the same average pitch."),
+    "目标平均音高" to Help(
+        "The average pitch the voice is moved to.",
+        "About 110–120 Hz sounds male, 165 Hz neutral, 200–220 Hz female.",
+        "Choose a value well away from your own pitch: the bigger the move, the harder you are to recognise. With an AI voice, choose what suits that voice."),
+    "目标音高起伏" to Help(
+        "How lively the replaced melody is, in semitones.",
+        "Low = monotone, high = expressive. 2–3 is normal speech."),
+    "每次随机嗓音" to Help(
+        "Adds a small random change of resonance, pitch and tone that is drawn anew for every session.",
+        "0% = the same voice every time, 100% = clearly different each time you press Start.",
+        "Makes it harder to tell that two calls came from the same person."),
+
+    // ================================================================== AI mode
+    "AI 变声" to Help(
+        "Turns your voice into another voice with an AI model (RVC) running on this phone.",
+        "Start sends the changed voice to the target apps. The model keeps your words and timing and replaces the timbre.",
+        "Needs a voice model and the base models, and adds a quarter to half a second of delay. Hold the button below Start to record and hear yourself."),
+    "普通变声" to Help(
+        "Changes your own voice with signal processing: pitch, resonance, breath and effects.",
+        "Start sends the changed voice to the target apps. No model is needed, the delay is tiny and every characteristic can be adjusted below.",
+        "Hold the button below Start to record and hear yourself."),
+    "虚拟声卡" to Help(
+        "A mixing desk for your real voice: reverb, echo, equaliser, compressor.",
+        "Does not change who you sound like, only how the sound is processed.",
+        "Use Basic or AI if you want a different voice. This mode gives no anonymity."),
+    "语音转写变声" to Help(
+        "Your speech is turned into text and read out by a synthetic voice.",
+        "The other side hears only the synthetic voice, never your microphone.",
+        "The most anonymous mode, because nothing of your voice is sent. It answers a sentence late and may mishear words."),
+    "音高偏移" to Help(
+        "How far your pitch is moved before the AI voice speaks, in semitones.",
+        "Match it to the voice: man → female voice about +12, same gender 0, woman → male voice about −12. The three buttons set these values.",
+        "If the voice sounds squeaky or hollow, move 1–3 semitones towards 0. It has no effect while pitch habits are replaced at 100%."),
+    "后期效果" to Help(
+        "Runs the AI voice through a second stage.",
+        "None = the AI voice as it is. Basic = adds the effect part of your Basic page (EQ, dynamics, space; no pitch or voice character). Sound card = adds the sound card settings.",
+        "Changes on those pages are heard at once."),
+    "档位" to Help(
+        "How much sound the AI works on at a time.",
+        "Short tiers (0.25 s) react faster but need a fast phone, long tiers (0.5 s) are easier on the phone but answer later. Auto tests your phone and picks one.",
+        "If the voice stutters, choose 0.5 s."),
+    "显示延迟数值" to Help("What the status line shows while the voice changer runs.", "On = exact milliseconds. Off = just \"Smooth\" or \"Slow\"; long-press the line to see the numbers for 5 seconds."),
+    "特征线程" to Help(
+        "CPU threads for the step that works out what you are saying.",
+        "More can be faster, up to the number of fast cores; too many slow everything down.",
+        "Leave it at 3 unless Benchmark suggests otherwise."),
+    "合成线程" to Help(
+        "CPU threads for the step that creates the new voice.",
+        "More can be faster, up to the number of fast cores; too many slow everything down.",
+        "Leave it at 4 unless Benchmark suggests otherwise."),
+    "静音门限" to Help(
+        "Sound quieter than this is treated as silence and not sent to the AI.",
+        "Right removes more background noise but may swallow quiet words. Left lets everything through.",
+        "Default −60 dB. Lower it if words go missing."),
+    "检索比例（index）" to Help(
+        "How much the AI looks up similar sounds from the voice's own training recordings.",
+        "Higher = closer to the target voice and less of your accent and your own features leaking through, but pronunciation may blur.",
+        "Default 0.30. For anonymity use 0.75 or more. Needs an .index file that belongs to the voice."),
+    "无声段保护" to Help(
+        "Protects consonants and breathing from the index lookup.",
+        "Lower = more protection and clearer consonants. 0.50 = off.",
+        "Protected parts keep more of your own sound, so anonymity is better at 0.50. No effect when the index ratio is 0."),
+    "输入降噪" to Help("Removes steady noise (fan, hum) before the AI hears it.", "Stops the model from turning noise into singing or mumbling.", "Try it in noisy rooms; leave it off in quiet ones."),
+    "输出降噪" to Help("Removes hiss from the finished AI voice.", "Cleaner sound, but it may become slightly dull."),
+    "检索条数上限（导入时）" to Help(
+        "How many entries of an .index file are kept when you import it.",
+        "More entries sound closer to the original voice and use more memory, about 30 MB per 10,000.",
+        "Only applies to files imported after the change."),
+    "声码器" to Help(
+        "The last step of the AI, which turns its result into sound.",
+        "Auto tests all available methods and uses the fastest. ORT = standard, NEON = optimised CPU code, NPU = Snapdragon AI chip.",
+        "Keep Auto unless a voice sounds wrong."),
+    "音高算法" to Help(
+        "The method used to read the pitch of your voice.",
+        "RMVPE is the most reliable. FCPE is about four times faster with slightly different pitch and needs its own model file.",
+        "Switch back to RMVPE if a voice sounds off."),
+    "HuBERT 用 NPU" to Help("Runs speech analysis on the Snapdragon AI chip.", "Can free the CPU. Preparing the model takes 10–20 seconds the first time; it stays on the CPU if that is faster."),
+    "NPU 组件" to Help("Qualcomm's library that lets the app use the AI chip.", "Without it the NPU options fall back to the CPU. This offline build imports it from a file instead of downloading it."),
+    "响度跟随" to Help("Makes the AI voice follow your own loudness.", "0 = the AI decides, 1 = exactly as loud or quiet as you are.", "Raise it if whispers come out too loud."),
+    "共振峰" to Help("Makes the AI voice sound thinner or thicker without changing its pitch.", "Right = thinner, brighter, smaller speaker. Left = thicker, deeper, bigger speaker."),
+    "共振峰算法" to Help("How the formant slider above is calculated.", "PSOLA only touches voiced sounds and costs no delay. Envelope also covers consonants, but needs more CPU and adds about 30 ms."),
+    "相位锁定" to Help("Lines up the pieces of sound the AI produces.", "Can remove a faint ticking between pieces. Switching reloads the model."),
+    "首句缓冲保护（实验）" to Help("Keeps a little more sound in reserve during silence.", "Helps if the first words after a pause are cut off. Adds a short delay at the start of a sentence."),
+    "NEON 合并计算（实验）" to Help("Combines several calculation steps of the NEON vocoder into one.", "May reduce stutter. The result is checked first and the normal method is used if it differs."),
+    "实验：CPU／NEON 联合测速（默认不需要）" to Help(
+        "A longer speed test that tries combinations of threads, cores and vocoder.",
+        "Uses the smoothest combination for this voice and these settings. Stop the voice changer first.",
+        "If it gets worse, clear the result to return to automatic."),
+    "调度方式" to Help(
+        "How the AI work is spread over the processor cores.",
+        "Auto uses what works best for your chip family. The other two force one of the known strategies.",
+        "Only change it to track down stuttering."),
+    "输入积压处理" to Help(
+        "What happens when the phone cannot keep up and sound piles up.",
+        "Off = nothing is skipped and the delay grows. 1.5 or 3 blocks = pauses are shortened first, then the oldest speech is dropped."),
+    "推理绑大核（允许测速比较核心分配）" to Help("Keeps the AI on the fast processor cores.", "Usually smoother but warmer. Off = Android decides."),
+    "性能提示收紧目标（ADPF）" to Help("Asks Android to keep the processor fast.", "On = fewer slowdowns, more heat. Off = Android saves more power."),
+    "NPU 校验不够时退 NEON" to Help("What to do if the AI chip's result is slightly inaccurate.", "On = use the more accurate NEON method if the phone is fast enough. Only matters with the NPU vocoder."),
+    "音色独立配置" to Help(
+        "Remembers settings separately for every voice.",
+        "On = pitch, gain, formant, index and so on switch together with the voice. Off = all voices share one set."),
+    "AI 匿名方案" to Help(
+        "One-tap settings that remove your speaking habits from the AI voice.",
+        "The AI replaces your timbre, but your average pitch and melody stay and can identify you. These replace both, and also raise the index ratio when the voice has an index file. Pick the one that matches the gender of the AI voice. Off keeps your own melody.",
+        "Use the anonymity check below to test the result. Your words, accent and phrasing still come through."),
+    "本地音色" to Help(
+        "The AI voices stored on this phone.",
+        "Tap one to use it, hold ⋮⋮ and drag to reorder. Import adds .zip, .pth, .onnx or .index files. Benchmark measures how fast this phone is. Blend mixes two .pth voices into a new one that belongs to nobody.",
+        "Only use voices you are allowed to use. A blended voice avoids imitating a real person."),
+    "混合比例" to Help(
+        "How much each of the two voices contributes to the new one.",
+        "0% = only the first voice, 100% = only the second, 50% = an equal mix.",
+        "Around 50% is furthest from both originals."),
+    "文件变声" to Help("Converts a whole recording with an AI voice.", "Slower than live but better quality, because the AI sees the entire recording."),
+    "文字转语音" to Help("Reads typed text aloud with a synthetic voice (Chinese only).", "The result can be played to the other side through the microphone."),
+    "同时打包基础模型" to Help("Adds the shared AI models to the exported file.", "Only needed if the receiver has no voices yet. Makes the file about 210 MB bigger."),
+    "附带该音色的配置" to Help("Adds your settings for this voice to the file.", "The receiver gets the same pitch, formant and index settings."),
+
+    // ================================================================== Sound card
+    "场景预设" to Help("Ready-made sound card settings.", "Tap one to set all knobs and faders at once; the line underneath says what it does.", "Save keeps your own mix."),
+    "精细调节" to Help("Fine controls for the effects above.", "Each one only changes how an effect behaves, so you hear nothing while that effect is at 0."),
+
+    // ================================================================== Speech mode
+    "打字让它念" to Help("Type something instead of saying it.", "The synthetic voice reads it to the other side."),
+    "语音模型" to Help(
+        "The files that recognise speech and the files that speak.",
+        "You need one recognition model (Whisper) and at least one voice (Piper or Kokoro). Copy the unpacked folder to the phone and import it."),
+    "识别模型" to Help("The model that turns your speech into text.", "Smaller (tiny) is faster, larger (base) makes fewer mistakes."),
+    "默认语音" to Help("The synthetic voice others hear.", "Used whenever no voice for the detected language is installed."),
+    "说话语言" to Help("The language you speak.", "Automatic detects it per sentence. Choosing one is faster and more accurate if you only use that language."),
+    "说话人编号（多说话人语音）" to Help("Some voice files contain several speakers.", "Each number is a different speaker. 0 is the first; single-speaker voices ignore it."),
+    "speech:语速" to Help("How fast the synthetic voice talks.", "1.00 = normal, 2.00 = twice as fast.", "A slightly faster voice helps it keep up with you."),
+    "停顿多久算一句" to Help(
+        "How long you must be silent before a sentence counts as finished.",
+        "Short = quicker answers but sentences may be split. Long = complete sentences but more delay."),
+
+    // ================================================================== Sounds page
+    "音效包" to Help(
+        "Sound effects you can play into the microphone, grouped in packs.",
+        "Tap a tile to hear it yourself, tap \"Send to mic\" to play it to the others. The switch beside a pack hides or shows it in the floating window.",
+        "A pack is a .mim3 file. Create one from your own audio, import one from others, or export a group to share it."),
+    "本地音频" to Help("Music or recordings from this phone.", "Work like sound effects: tap to preview, \"Send to mic\" to play to the others."),
+    "sfx:音量" to Help("Loudness of sounds sent to the microphone.", "100% = original, up to 150%. Your voice is not affected."),
+    "送麦时循环" to Help("Repeats the sound until you stop it.", "Useful for background music."),
+    "送麦时外放" to Help("Lets you hear the sound too.", "Plays through the speaker or headphones at media volume. Without headphones the microphone may pick it up again."),
+
+    // ================================================================== Settings
+    "变声设置" to Help("Where the changed voice goes and how the microphone is read.", "Choose the target apps and the microphone, clean up the sound, listen to yourself and control the floating window."),
+    "生效范围" to Help(
+        "Which apps receive the changed voice.",
+        "Automatic = every app that records. Manual = only the apps you pick.",
+        "Choose Manual if another app should hear your real voice."),
+    "目标应用" to Help("The apps that receive the changed voice in manual mode.", "Tick every app you want to use it in. All others hear your normal microphone."),
+    "输入通道" to Help(
+        "Which microphone is used.",
+        "Automatic prefers a connected headset. Phone = always the built-in one. Bluetooth = call quality, and music turns mono while it is active.",
+        "The built-in microphone usually sounds best."),
+    "按需占用" to Help("Uses the Bluetooth microphone only while an app is recording.", "On = music stays in stereo the rest of the time, but the first second of speech comes from the phone's microphone."),
+    "降噪模式" to Help("Uses Android's call processing.", "On = less echo and noise, lower quality. Off = raw microphone, best quality.", "Switch it on when you use the loudspeaker."),
+    "回声消除" to Help("The app's own echo remover (experimental).", "Removes your monitored voice when the microphone picks it up again. It cannot remove the other person's voice; use headphones for that."),
+    "实时耳返" to Help("Lets you hear your changed voice.", "Plays it to your headphones with a slight delay.", "Do not use it on the loudspeaker: it will feed back."),
+    "紧急静音" to Help("Sends silence at once.", "The voice changer keeps running, but the others hear nothing. The floating window has the same button.", "Safer than pressing Stop in a call, because Stop can let your real voice through."),
+    "通话接管" to Help("Watches for calls where the others suddenly hear nothing.", "Reconnects the changed voice automatically."),
+    "兼容录音" to Help("A second way to read the microphone.", "Used automatically when the normal way fails. On = always use it.", "Only switch it on if recording keeps failing."),
+    "悬浮窗开关" to Help(
+        "A small ball over other apps to control the voice changer.",
+        "Tap it to open the panel: start and stop each mode, monitor, noise reduction, mute, presets, emotions and sounds. Double-tap opens the app, long-press closes it."),
+    "悬浮球大小" to Help("Size of the floating ball.", "Right is bigger and easier to hit, left covers less of the screen."),
+    "悬浮球不透明度" to Help("How solid the ball looks.", "Left is more see-through, right is solid."),
+    "控制窗内容缩放" to Help("Size of text and buttons in the floating panel.", "Right is bigger, left fits more on the screen."),
+    "控制窗不透明度" to Help("How solid the floating panel looks.", "Left is more see-through, right is solid."),
+    "收起后自动贴边半隐藏" to Help("Tucks the ball half into the screen edge after 3 seconds.", "Touch it to bring it back."),
+    "声纹模式" to Help(
+        "Makes the AI voice changer listen to you only.",
+        "Off = everything the microphone hears is changed. Gate = speech that does not sound like you is turned down by 20 dB. Focus = your voice is separated from others before it is changed.",
+        "This protects against other people being heard. It does not make you anonymous."),
+    "录入声纹" to Help("Teaches the app what your real voice sounds like.", "Speak normally for about 10 seconds. The voiceprint stays on this phone.", "Record it while the voice changer is running for the best match."),
+    "删除声纹" to Help("Deletes your stored voiceprint.", "The voiceprint gate is switched off as well."),
+    "注册声纹（Alkove）" to Help("Teaches voice focus what you sound like.", "Optional. Without it, the closest and loudest voice is kept."),
+    "删除声纹（Alkove）" to Help("Deletes the voiceprint used by voice focus.", "Focus then keeps the closest voice."),
+    "放行阈值" to Help(
+        "How similar a voice must be to count as you.",
+        "Right = stricter: others are blocked more reliably, but some of your own words may be too. Left = more lenient.",
+        "Use the suggested value that appears after you have talked for a while."),
+    "运行模式" to Help(
+        "How the changed voice gets into other apps.",
+        "Shizuku = live, no root needed. ROOT = the same with root. Basic = no permission needed, but only \"record, then play on the speaker\", so others may hear your real voice too."),
+    "系统权限模式" to Help("Uses the MicMask Magisk / KernelSU module.", "The app gets the audio permission itself and needs neither Shizuku nor root prompts. For phones where Shizuku injection is blocked."),
+    "进程内供音（模块）" to Help("Feeds the changed voice directly inside the target app.", "Works where the normal way is blocked. Needs the module.", "Games with anti-cheat may detect it."),
+    "进程内供音目标应用" to Help("The apps the in-process method is loaded into.", "Only ticked apps are touched. Running apps must be restarted."),
+    "模块自救" to Help("Appears when the module switched itself off after a failed start of the phone.", "Lets you turn its parts back on one at a time."),
+    "清除我的声音数据" to Help(
+        "Deletes everything that contains your real voice.",
+        "Recordings, clips, converted files, voiceprints, logs and caches are removed. Voice models, settings and presets stay.",
+        "Cannot be undone. Files you saved to Music/MicMask are not touched."),
+    "外观" to Help("Colours, dark mode, language and bottom bar.", "Opens the appearance page."),
+    "日志" to Help("The app's technical diary.", "Helps to find errors. Stays on the phone unless you export it."),
+    "音频还原" to Help("Gives the microphone back to other apps.", "Use it if an app has no sound after the voice changer was stopped."),
+    "停止注入" to Help("Forces the voice changer to stop.", "Use it when the Stop button does not work."),
+    "重置换源" to Help("Forgets which recording methods failed in which app.", "They are tested again the next time you start. Use it if one app stays silent."),
+    "使用教程" to Help("The complete manual.", "Installation, all modes and common problems."),
+    "电池白名单" to Help("Stops Android from closing the app in the background.", "Keeps the app and the floating window alive. The voice changer itself runs separately and is not affected."),
+    "备份与恢复" to Help("Saves your settings to a file, or loads them again.", "Includes presets, sounds and your voiceprint; models are not included.", "The file contains your voiceprint, so keep it private."),
+    "关于 MicMask" to Help("Version, licences and credits.", "Opens the about page."),
+
+    // ---- appearance
+    "界面语言" to Help("Language of the app.", "The app restarts its screen when you change it. This help is only available in English."),
+    "深浅色" to Help("Light or dark screen.", "\"Follow system\" switches together with the phone."),
+    "纯黑背景" to Help("Uses real black in dark mode.", "Saves a little battery on OLED screens."),
+    "莫奈取色" to Help("Builds the app's colours from one colour.", "Off = the standard blue look."),
+    "主色" to Help("The colour the theme is built from.", "\"Wallpaper\" takes it from your home screen."),
+    "液态玻璃" to Help("The see-through effect of the bottom bar.", "Off = a simple blur, which is easier on slower phones."),
+
+    // ================================================================== File conversion
+    "加载模型" to Help("Loads the conversion models into memory.", "Takes a few seconds once. Tap again to free the memory."),
+    "从手机导入模型" to Help("Adds model files from this phone.", "Accepts a .zip or single .onnx / .bin files."),
+    "删除句级模型" to Help("Deletes the models used only for file conversion.", "Live voice changing keeps working."),
+    "在线下载句级模型" to Help("Downloads the conversion models.", "Not available in the offline build."),
+    "历史录音" to Help("Recordings you made earlier.", "Tap to choose one to convert. They contain your real voice."),
+    "导入到历史录音" to Help("Copies audio files into the recording list.", "Several can be chosen at once."),
+    "自动删除录音" to Help("Deletes your recordings after 24 hours.", "Recordings are your real, unchanged voice, so this is a privacy safeguard."),
+    "变调" to Help("How far the pitch is moved, in semitones.", "Man → female voice about +8 to +12, the other way about −8 to −12, same gender 0."),
+    "音色检索" to Help("Looks up similar sounds in the voice's index file.", "Closer to the target voice, slightly slower."),
+    "检索混合比例" to Help("How much of the looked-up sound is used.", "Higher = closer to the target voice, but pronunciation may blur."),
+    "file:无声段保护" to Help("Protects consonants and breathing from the index lookup.", "Lower = stronger protection. 0.50 = off. Default 0.33."),
+    "显示高级参数" to Help("Shows the expert controls.", "They keep working with their current values while hidden."),
+    "说话人 ID" to Help("Chooses a speaker inside a multi-speaker model.", "Single-speaker models always use 0."),
+    "拼接重叠" to Help("How much neighbouring pieces of a long recording overlap.", "More = smoother joins, slightly slower."),
+    "推理线程" to Help("CPU threads used for the conversion.", "0 = automatic. Load the model again after changing it."),
+    "历史结果" to Help("Files you converted earlier.", "Play, export or delete them."),
+
+    // ================================================================== Text to speech
+    "语气" to Help("The mood the text is read in.", "Each one imitates the rhythm of a short reference recording; the voice stays the same."),
+    "tts:语速" to Help("Reading speed.", "1.00x = normal, higher is faster."),
+    "采样温度" to Help("How freely the AI varies its reading.", "Low = steady but flat, high = lively but more likely to go wrong."),
+    "Top-K" to Help("How many candidates the AI may choose from at each step.", "Low = predictable, high = more varied."),
+    "Top-P" to Help("Limits the choice to the most likely candidates.", "Lower = safer, higher = more varied. Works together with Top-K."),
+    "重复惩罚" to Help("Stops the AI from repeating itself.", "Higher = fewer stretched or repeated sounds; too high may skip sounds."),
+    "删除合成模型" to Help("Deletes the text-to-speech models.", "Saved phrases stay. Import the models again to use the page."),
+    "常用语音" to Help("Phrases you already created.", "Play them again or send them to the microphone without waiting. Rarely used ones are removed automatically."),
+)
+
+/** One line per emotion / style / condition: what it sounds like. The parameter changes are listed automatically from its values. */
+internal val EXPR_ABOUT: Map<String, String> = mapOf(
+    // emotions
+    "开心" to "Bright and friendly, with a smile in the voice.",
+    "兴奋" to "High, loud and fast, hardly able to wait.",
+    "大笑" to "Talking while laughing.",
+    "温柔" to "Soft and caring, close to the ear.",
+    "调情" to "Low, breathy and slow.",
+    "感激" to "Warm and thankful.",
+    "感动" to "Close to happy tears, slightly shaky.",
+    "平静" to "Even and relaxed.",
+    "释然" to "A long breath out after worry.",
+    "自信" to "Low, firm and clear.",
+    "坚定" to "Strong stress and falling endings.",
+    "得意" to "Self-satisfied, with a drawn-out melody.",
+    "调皮" to "Light, bouncy and teasing.",
+    "好奇" to "Interested, with rising endings.",
+    "困惑" to "Hesitant, with longer pauses.",
+    "惊讶" to "Sudden jump up in pitch, with a gasp.",
+    "惊叹" to "Quiet wonder, slow and breathy.",
+    "害怕" to "High, trembling and breathless.",
+    "焦虑" to "Tense and quick, with an unsteady pitch.",
+    "担心" to "Careful, with a slight waver.",
+    "悲伤" to "Low, quiet and slow, with little melody.",
+    "哭腔" to "Sobbing, with cracks and a blocked nose.",
+    "失望" to "Sinking, tired endings.",
+    "内疚" to "Small, quiet and flat.",
+    "委屈" to "Begging, high and breathy.",
+    "害羞" to "Very quiet and held back.",
+    "生气" to "Hard, sharp and loud.",
+    "暴怒" to "Shouting with a growl.",
+    "烦躁" to "Short and pressed, out of patience.",
+    "厌恶" to "Nasal and drawn out.",
+    "不屑" to "Flat and creaky, looking down on someone.",
+    "无聊" to "Monotone and sleepy.",
+    "严肃" to "Low and controlled.",
+    "阴险" to "Deep, slow and whispery villain.",
+    // styles
+    "喊叫" to "Calling across a street.",
+    "尖叫" to "A high, distorted scream.",
+    "耳语" to "Full whisper without any voice.",
+    "轻声细语" to "Talking quietly so nobody wakes up.",
+    "ASMR" to "Close whisper with crisp \"s\" sounds.",
+    "演讲" to "A speaker in front of an audience.",
+    "新闻播音" to "Even, clear and neutral.",
+    "电台主播" to "Deep, dense late-night radio voice.",
+    "体育解说" to "Fast, high and excited.",
+    "客服腔" to "Polite and upbeat, with rising endings.",
+    "讲故事" to "Wide melody and well-placed pauses.",
+    "鬼故事" to "Slow, hushed and echoing.",
+    "戏剧腔" to "Big gestures, as on a stage.",
+    "唱歌腔" to "Speech that almost sings.",
+    "哄小孩" to "High and exaggerated, as if talking to a baby.",
+    "发号施令" to "Short, strong commands.",
+    "说教" to "Slow, with every point stressed.",
+    "正式" to "Controlled and businesslike.",
+    "随意聊天" to "Loose and quick, between friends.",
+    "疑问上扬" to "Every sentence sounds like a question.",
+    "单调朗读" to "All melody removed, like a machine.",
+    "慵懒拖腔" to "Slow, sliding and creaky.",
+    "急促" to "In a hurry, hardly any pauses.",
+    "慢条斯理" to "Slow and careful.",
+    // conditions
+    "感冒鼻塞" to "Blocked nose, dull sound.",
+    "喉咙痛" to "Rough and careful, hurting to talk.",
+    "声音嘶哑" to "Raspy and half voiceless.",
+    "失声" to "Almost no voice left.",
+    "喊哑了" to "The day after a concert.",
+    "发烧虚弱" to "Weak, quiet and slow.",
+    "恶心反胃" to "Holding back, with pauses.",
+    "冷得发抖" to "Shivering with cold.",
+    "气喘吁吁" to "Out of breath after stairs.",
+    "边跑边说" to "Bouncing in step while running.",
+    "喘鸣" to "Wheezing, low breath noise.",
+    "疲惫困倦" to "Low, creaky and slow.",
+    "刚睡醒" to "Morning voice, deep and rough.",
+    "刚哭过" to "Stuffy nose and shaky pitch.",
+    "醉酒" to "Slurred and swaying.",
+    "烟嗓" to "Deep and rough from years of smoking.",
+    "变声期" to "Voice cracks of a teenager.",
+    "老年声颤" to "Trembling voice of an old person.",
+    "鼻音过重" to "Everything goes through the nose.",
+    "嘴里含东西" to "Mumbling with a full mouth.",
+    "戴口罩" to "Muffled by cloth.",
+)
+
+/** One line per built-in voice preset (basic mode; the anonymity profiles included) */
+internal val PRESET_ABOUT: Map<String, String> = mapOf(
+    "原声" to "Your own voice, nothing changed.",
+    "男变女" to "Quick, light female voice from a male one.",
+    "萝莉" to "Very high cartoon girl.",
+    "御姐" to "Slightly higher, smooth and grown-up.",
+    "女变男" to "Deeper voice from a female one.",
+    "大叔" to "Deep, middle-aged man.",
+    "怪兽" to "One octave down with growl and a big room.",
+    "机器人" to "Doubled, buzzing robot.",
+    "电话音" to "Thin and narrow, like an old phone.",
+    "自然女声" to "Female voice that keeps human resonances.",
+    "自然男声" to "Male voice that keeps human resonances.",
+    "儿童" to "High, light and lively.",
+    "老人" to "Trembling, breathy and unsteady.",
+    "开心" to "Lively melody and a brighter tone.",
+    "悲伤" to "Lower, softer and flatter.",
+    "愤怒" to "Pressed, loud and gritty.",
+    "耳语" to "Full whisper, no pitch at all.",
+    "金属机器人" to "Flat pitch with a metallic ring.",
+    "收音机" to "Narrow, slightly distorted radio sound.",
+    "轻度匿名" to "The smallest change to your voice. Software will often still recognise you.",
+    "匿名（防声纹识别）" to "A neutral voice, moderately changed. Medium protection.",
+    "高音匿名" to "High, small voice, the opposite of Deep. Pick the one further away from your own pitch.",
+    "电话匿名" to "Neutral voice through a narrow phone line. Less detail for software to work with.",
+    "机器匿名" to "Flat, metallic voice without any melody. Clearly artificial.",
+    "低沉匿名" to "Deep, big voice with a normal melody. Strong protection without special effects.",
+    "耳语匿名" to "A disguised whisper without pitch or melody. Best in quiet places; hard to hear in noise.",
+    "最强匿名" to "Everything combined: deep, flat, half whispered and muffled. The least natural and, with Ghost whisper, the hardest to recognise.",
+)
+
+/** One line per sound card scene */
+internal val CARD_ABOUT: Map<String, String> = mapOf(
+    "原声" to "All effects off.",
+    "KTV" to "Karaoke room: reverb with a light echo.",
+    "唱歌" to "Reverb, a touch of chorus and more treble.",
+    "喊麦" to "Strong echo and compression for shouting over music.",
+    "炸房" to "Everything overloaded on purpose. Very loud.",
+    "主播" to "Clean, even voice with the noise gate on.",
+    "大厅" to "Large hall with a long tail.",
+)

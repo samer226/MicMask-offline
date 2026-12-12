@@ -225,7 +225,7 @@ For "AI voice + reverb / EQ effects" you don't need to run two at once: on the A
 - **Environment & effects**: ring modulator (metallic/robot), high cut (telephone/radio), chorus, echo, reverb and bit crush.
 - **Emotion, speaking style and condition** buttons shape several of these at once (for example happy, sad, angry, calm, whispering, shouting, sick, tired); the individual sliders stay editable afterwards.
 
-Every card has an "Advanced" expander with the finer settings (filter frequencies, rates, attack/release and so on). Tap a value to type an exact number; double-tap a label to reset that slider to its default. These controls apply to Basic Voice only; AI Voice and the sound card don't use them.
+Every group is folded; tap its title to open it (the title shows how many values you changed). Every slider, switch and section has a "?" button that explains what it is and what it does. Every card has an "Advanced" expander with the finer settings (filter frequencies, rates, attack/release and so on). Tap a value to type an exact number; tap "Reset", shown once a slider was changed, to put it back to its default. These controls apply to Basic Voice only; AI Voice and the sound card don't use them.
 
 ### Virtual sound card
 
@@ -519,6 +519,7 @@ Supported and limitations:
 Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-latency pitch shifting plus voice character effects; no AI model needed, and light on the phone.
 
 - **Voice presets**: Original, Male to female, Cute girl, Mature woman, Female to male, Older man, Monster, Robot, Telephone. This build adds Natural female, Natural male, Child, Elderly, Happy, Sad, Angry, Whisper, Metallic robot and Radio. Switch between "▦ Grid / ☰ List" display.
+- **Anonymity profiles** (this build): Light, Balanced, High, Phone line, Flat robot, Deep, Ghost whisper, Maximum. The shields show how well each one fooled a speaker recogniser (CAM++) with recordings of 26 people: it still named the right person about 44% (Light), 27% (Balanced), 21–23% (High, Phone line) or 8–13% (the rest) of the time. Unchanged voices were always recognised. This is no guarantee: words, accent and phrasing still identify you. The AI page has its own profiles that replace your average pitch and melody.
 - **Pitch and volume**: pitch (semitones) and volume gain.
 - **Voice character**: body (lows), clarity (mids), brightness (highs), de-muffle (low cut), rasp (exciter), ambience (reverb), noise suppression (noise gate). This build adds the full set of voice character controls described under [Basic voice changer](#basic-voice-changer) above.
 - **Save as preset**: saves the current parameters as your own preset (★). Long-press a ★ preset to share, rename or delete it; share codes start with `MICMASK-PRESET:` and can be pasted straight into a chat for a friend, who taps "Import". Presets with the same name get (2)(3) added automatically.

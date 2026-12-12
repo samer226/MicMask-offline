@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -24,7 +23,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,8 +42,8 @@ import kotlin.math.ln
 import kotlin.math.roundToInt
 
 /*
- * Generic controls for every parameter in FxSpec: one slider per value, tap the number to type an exact value,
- * double-tap the name to reset it. Frequencies use a logarithmic slider so low frequencies get fine control.
+ * Generic controls for every parameter in FxSpec: one slider per value with a help button, tap the number to type an exact value,
+ * "Reset" appears once it differs from the default. Frequencies use a logarithmic slider so low frequencies get fine control.
  */
 
 private val Pad = PaddingValues(horizontal = 12.dp)
@@ -72,7 +70,7 @@ internal fun specShow(s: Spec, v: Float): String = when (s.unit) {
     else -> "%.2f".format(v)
 }
 
-private fun unitName(s: Spec): String = when (s.unit) {
+internal fun unitName(s: Spec): String = when (s.unit) {
     "%", "x" -> "%"; "st" -> tr("半音"); "dB", "gate" -> "dB"; "ms", "ms1" -> "ms"; "q" -> "Q"; else -> "Hz"
 }
 
@@ -91,11 +89,7 @@ internal fun SpecSlider(vm: MainViewModel, values: List<Float>, mode: Int, s: Sp
     val v = values.getOrElse(s.idx) { s.def }
     var input by remember { mutableStateOf(false) }
     Column(Modifier.padding(vertical = 5.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(tr(s.label), Modifier.weight(1f).pointerInput(s.idx, mode) { detectTapGestures(onDoubleTap = { vm.setFx(mode, s.idx, s.def) }) }, fontSize = 14.sp)
-            Text(specShow(s, v), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                modifier = Modifier.clickable { input = true })
-        }
+        ControlHead(s.label, specShow(s, v), onReset = if (v != s.def) ({ vm.setFx(mode, s.idx, s.def) }) else null) { input = true }
         Slider(value = toNorm(s, v), onValueChange = { vm.setFx(mode, s.idx, fromNorm(s, it)) })
     }
     if (input) NumberInputDialog(tr(s.label), unitName(s), specToDisplay(s, v), specToDisplay(s, s.min), specToDisplay(s, s.max), specStep(s),
@@ -104,7 +98,7 @@ internal fun SpecSlider(vm: MainViewModel, values: List<Float>, mode: Int, s: Sp
 
 /**
  * Card with every parameter of [group] (main ones first, the rest under "Advanced"), plus optional [extra]
- * content and a footnote. "Reset" puts the whole group back to its defaults.
+ * content and a footnote. "Reset" puts the whole group back to its defaults and is shown once something was changed.
  */
 @Composable
 internal fun SpecCard(vm: MainViewModel, values: List<Float>, mode: Int, group: Int, note: String? = null,
@@ -120,11 +114,13 @@ internal fun SpecCard(vm: MainViewModel, values: List<Float>, mode: Int, group: 
                 Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(if (open) tr("▾ 高级设置") else tr("▸ 高级设置"), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.primary)
-                    Text(tr("本组全部复位"), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary,
-                        modifier = Modifier.clickable { vm.setFxMany(mode, specs.associate { it.idx to it.def }) })
                 }
                 if (open) adv.forEach { SpecSlider(vm, values, mode, it) }
             }
+            // The individual formants sit inside the resonance card, so they are reset with it
+            val resettable = if (group == FxSpec.G_RESONANCE) specs + FxSpec.ALL.filter { it.group == FxSpec.G_FORMANTS } else specs
+            if (resettable.any { values.getOrElse(it.idx) { _ -> it.def } != it.def }) Text(tr("本组全部复位"), Modifier.fillMaxWidth()
+                .clickable { vm.setFxMany(mode, resettable.associate { it.idx to it.def }) }.padding(vertical = 8.dp), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
             if (note != null) { Spacer(Modifier.height(4.dp)); Text(note, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
         }
     }
@@ -135,12 +131,15 @@ internal fun SpecCard(vm: MainViewModel, values: List<Float>, mode: Int, group: 
 internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, title: String, group: Int) {
     var open by rememberSaveable(title, mode) { mutableStateOf(false) }
     Column(Modifier.animateContentSize()) {
-        Text(if (open) "▾ $title" else "▸ $title", Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp),
-            fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.primary)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(if (open) "▾ ${tr(title)}" else "▸ ${tr(title)}", Modifier.weight(1f).clickable { open = !open }.padding(vertical = 8.dp),
+                fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.primary)
+            HelpIcon(title)
+        }
         if (open) {
             FxSpec.ALL.filter { it.group == group && !it.adv }.forEach { SpecSlider(vm, values, mode, it) }
             FxSpec.ALL.filter { it.group == group && it.adv }.forEach { SpecSlider(vm, values, mode, it) }
-            Text(tr("每个共振峰可单独调整：频率偏移（半音）、强度（dB）、中心位置（Hz）。双击名称复位，点数值可直接输入。"),
+            Text(tr("每个共振峰可单独调整：频率偏移（半音）、强度（dB）、中心位置（Hz）。点数值可直接输入。"),
                 fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }
@@ -155,7 +154,14 @@ internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, tit
 internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel) {
     val primary = MiuixTheme.colorScheme.primary
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    @Composable fun Head(text: String) = Text(text, Modifier.padding(top = 10.dp, bottom = 6.dp), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+    @Composable fun Head(help: String, list: List<Expr>) = Row(Modifier.padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr(help), Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+        HelpIcon(help) { exprHelp(list) }
+    }
+    /** What the chosen ones sound like, so nobody has to open the help for it */
+    @Composable fun About(keys: Collection<String>) = keys.forEach {
+        Text("${tr(it)}: ${EXPR_ABOUT[it].orEmpty()}", Modifier.padding(top = 6.dp), fontSize = 12.sp, color = summary)
+    }
     @Composable fun Grid(list: List<Expr>, isOn: (String) -> Boolean, onTap: (String) -> Unit) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             list.forEach { e ->
@@ -168,26 +174,22 @@ internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel) {
         }
     }
     @Composable fun Amount(v: Float, onChange: (Float) -> Unit) {
-        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(tr("强度"), Modifier.weight(1f), fontSize = 13.sp)
-            Text("${(v * 100).roundToInt()}%", fontSize = 13.sp, color = summary,
-                modifier = Modifier.pointerInput(Unit) { detectTapGestures(onDoubleTap = { onChange(1f) }) })
-        }
+        ControlHead("强度", "${(v * 100).roundToInt()}%", Modifier.padding(top = 8.dp), onReset = if (v != 1f) ({ onChange(1f) }) else null)
         Slider(value = v, onValueChange = { onChange(snapTo(it, 0.05f)) }, valueRange = 0f..Expression.MAX_AMT)
     }
     Card(Modifier.fillMaxWidth().padding(Pad).animateContentSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Head(tr("情绪"))
+            Head("情绪", Expression.EMOTIONS)
             Grid(Expression.EMOTIONS, { it == sel.emo }) { k -> vm.setExpr(sel.copy(emo = if (k == sel.emo) "" else k)) }
-            if (sel.emo.isNotEmpty()) Amount(sel.emoAmt) { vm.setExpr(sel.copy(emoAmt = it)) }
-            Head(tr("说话风格"))
+            if (sel.emo.isNotEmpty()) { About(listOf(sel.emo)); Amount(sel.emoAmt) { vm.setExpr(sel.copy(emoAmt = it)) } }
+            Head("说话风格", Expression.STYLES)
             Grid(Expression.STYLES, { it == sel.style }) { k -> vm.setExpr(sel.copy(style = if (k == sel.style) "" else k)) }
-            if (sel.style.isNotEmpty()) Amount(sel.styleAmt) { vm.setExpr(sel.copy(styleAmt = it)) }
-            Head(tr("身体状况（可多选）"))
+            if (sel.style.isNotEmpty()) { About(listOf(sel.style)); Amount(sel.styleAmt) { vm.setExpr(sel.copy(styleAmt = it)) } }
+            Head("身体状况（可多选）", Expression.CONDITIONS)
             Grid(Expression.CONDITIONS, { it in sel.cond }) { k -> vm.setExpr(sel.copy(cond = if (k in sel.cond) sel.cond - k else sel.cond + k)) }
-            if (sel.cond.isNotEmpty()) Amount(sel.condAmt) { vm.setExpr(sel.copy(condAmt = it)) }
+            if (sel.cond.isNotEmpty()) { About(sel.cond); Amount(sel.condAmt) { vm.setExpr(sel.copy(condAmt = it)) } }
             Spacer(Modifier.height(8.dp))
-            Text(tr("点一下选择，再点一下取消；强度 100% 为标准，最高 150%，双击百分比回到 100%。效果叠加在下面的滑块之上（滑块数值不变），会改变语调、语尾、重音、音量起伏、气息、力度、音色等；语速和停顿只对录音变声生效。"),
+            Text(tr("点一下选择，再点一下取消；强度 100% 为标准，最高 150%。效果叠加在下面的滑块之上（滑块数值不变），会改变语调、语尾、重音、音量起伏、气息、力度、音色等；语速和停顿只对录音变声生效。"),
                 fontSize = 12.sp, color = summary)
             if (sel.active) Text(tr("全部清除"), Modifier.padding(top = 8.dp).clickable { vm.setExpr(ExprSel()) }, fontSize = 14.sp, color = primary)
         }

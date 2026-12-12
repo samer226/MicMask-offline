@@ -53,8 +53,6 @@ import top.yukonga.miuix.kmp.basic.LinearProgressIndicator
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.preference.ArrowPreference
-import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.window.WindowDialog
 import java.io.File
@@ -101,19 +99,19 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                     }
                 }
             }
-            ArrowPreference(title = when { st.loadingEngine -> tr("加载中…"); st.engineLoaded -> tr("取消加载模型"); else -> tr("加载模型") },
+            ArrowPreference(help = "加载模型", title = when { st.loadingEngine -> tr("加载中…"); st.engineLoaded -> tr("取消加载模型"); else -> tr("加载模型") },
                 summary = if (st.engineLoaded) tr("已在内存里，点击释放内存") else if (st.modelsReady) tr("加载一次会一直留在内存") else tr("缺模型，先导入"),
                 onClick = { if (st.engineLoaded) vm.unloadEngine() else if (st.modelsReady && !st.loadingEngine) vm.loadEngine() })
-            ArrowPreference(title = if (st.importing) tr("导入中 {0}/{1}", st.importDone, st.importTotal) else tr("从手机导入模型"),
+            ArrowPreference(help = "从手机导入模型", title = if (st.importing) tr("导入中 {0}/{1}", st.importDone, st.importTotal) else tr("从手机导入模型"),
                 summary = tr("zip 或 .onnx / .bin"), onClick = { if (!st.importing) modelPicker.launch(arrayOf("*/*")) })
             val delBytes = remember(st.modelItems) { vm.fileModelBytes() }
-            if (delBytes > 0) ArrowPreference(title = tr("删除句级模型"),
+            if (delBytes > 0) ArrowPreference(title = tr("删除句级模型"), help = "删除句级模型",
                 summary = tr("合成器 + 检索索引，约 {0} MB；实时变声共用的特征/音高模型保留", "%.0f".format(delBytes / 1048576.0)),
                 onClick = { delFileOpen = true })
             val idxMissing = st.modelItems.any { it.name == ModelStore.INDEX && !it.present }
             if (!st.modelsReady || idxMissing || st.dlId == "file") {
                 val dl = st.dlId == "file"
-                ArrowPreference(title = if (dl) tr("下载中 {0}%", (st.dlProgress * 100).toInt()) else tr("在线下载句级模型"),
+                ArrowPreference(help = "在线下载句级模型", title = if (dl) tr("下载中 {0}%", (st.dlProgress * 100).toInt()) else tr("在线下载句级模型"),
                     summary = if (dl) st.dlName.ifBlank { tr("准备中…") } else tr("约 75 MB（合成器 + 检索索引），基础文件缺了一起下"),
                     onClick = { if (st.dlId == null) vm.downloadFileModel() })
             }
@@ -159,9 +157,9 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                         onClick = { clip.toggle(ctx, "rec", st.recFile!!) }, modifier = Modifier.fillMaxWidth())
                 }
             }
-            if (st.recCount > 0) ArrowPreference(title = tr("历史录音"), summary = tr("{0} 条", st.recCount), onClick = { recList = vm.listRecordings() })
-            ArrowPreference(title = tr("导入到历史录音"), summary = tr("用文件选择器选音频，可多选"), onClick = { impPicker.launch(arrayOf("audio/*")) })
-            SwitchPreference(checked = st.recAutoDel, onCheckedChange = { vm.setRecAutoDelete(it) }, title = tr("自动删除录音"),
+            if (st.recCount > 0) ArrowPreference(title = tr("历史录音"), help = "历史录音", summary = tr("{0} 条", st.recCount), onClick = { recList = vm.listRecordings() })
+            ArrowPreference(title = tr("导入到历史录音"), help = "导入到历史录音", summary = tr("用文件选择器选音频，可多选"), onClick = { impPicker.launch(arrayOf("audio/*")) })
+            SwitchPreference(checked = st.recAutoDel, onCheckedChange = { vm.setRecAutoDelete(it) }, title = tr("自动删除录音"), help = "自动删除录音",
                 summary = tr("录音是你没变过的真实声音：满 24 小时自动删除"))
         }
 
@@ -170,25 +168,25 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             // Round 6: ±24 semitones, 0.1 precision; tap the value to type it in
             var pitchInput by remember { mutableStateOf(false) }
-            LabeledSlider(tr("变调"), tr("{0} 半音", fmtSigned(st.pitchShift)), tr("男声转女声一般 +8 ~ +12"), st.pitchShift, -24f..24f, onValueClick = { pitchInput = true }) { vm.setPitch(snapTo(it, 0.1f)) }
+            LabeledSlider("变调", tr("{0} 半音", fmtSigned(st.pitchShift)), tr("男声转女声一般 +8 ~ +12"), st.pitchShift, -24f..24f, onValueClick = { pitchInput = true }) { vm.setPitch(snapTo(it, 0.1f)) }
             if (pitchInput) NumberInputDialog(tr("变调"), tr("半音"), st.pitchShift, -24f, 24f, 0.1f, { pitchInput = false }) { vm.setPitch(it) }
             if (kotlin.math.abs(st.pitchShift) > 12f) Text(tr("超过 ±12 半音：音高超出模型常见范围，可能失真、发虚"), fontSize = 12.sp, color = MiuixTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 16.dp))
-            SwitchPreference(checked = st.useIndex, onCheckedChange = { vm.setUseIndex(it) }, title = tr("音色检索"),
+            SwitchPreference(checked = st.useIndex, onCheckedChange = { vm.setUseIndex(it) }, title = tr("音色检索"), help = "音色检索",
                 summary = tr("更像目标音色，慢一点；需要检索文件"))
-            if (st.useIndex) LabeledSlider(tr("检索混合比例"), "%.2f".format(st.indexRate), null, st.indexRate, 0f..1f) { vm.setIndexRate(it) }
-            LabeledSlider(tr("无声段保护"), "%.2f".format(st.protect), tr("越小越贴近检索音色，太小静音段易出杂音，默认 0.33"), st.protect, 0f..0.5f) { vm.setProtect(it) }
+            if (st.useIndex) LabeledSlider("检索混合比例", "%.2f".format(st.indexRate), null, st.indexRate, 0f..1f) { vm.setIndexRate(it) }
+            LabeledSlider("file:无声段保护", "%.2f".format(st.protect), tr("越小越贴近检索音色，太小静音段易出杂音，默认 0.33"), st.protect, 0f..0.5f) { vm.setProtect(it) }
         }
         // ---- Advanced parameters (same style as the text-to-speech page: switch to expand, off by default) ----
         var advOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
         SmallTitle(tr("高级参数"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
-            SwitchPreference(checked = advOpen, onCheckedChange = { advOpen = it }, title = tr("显示高级参数"),
+            SwitchPreference(checked = advOpen, onCheckedChange = { advOpen = it }, title = tr("显示高级参数"), help = "显示高级参数",
                 summary = tr("说话人 ID / 拼接重叠 / 推理线程，不熟的话保持默认"))
             if (advOpen) {
-                LabeledSlider(tr("说话人 ID"), "${st.sid}", tr("单人模型保持 0"), st.sid.toFloat(), 0f..108f, 107) { vm.setSid(it.roundToInt()) }
-                LabeledSlider(tr("拼接重叠"), tr("{0} 帧", st.overlap), tr("长音频分块拼接的平滑程度"), st.overlap.toFloat(), 0f..256f, 15) { vm.setOverlap(it.roundToInt()) }
-                LabeledSlider(tr("推理线程"), if (st.threads == 0) tr("自动") else "${st.threads}", tr("本机 {0} 核，0 = 自动；改后需重新加载", Runtime.getRuntime().availableProcessors()),
+                LabeledSlider("说话人 ID", "${st.sid}", tr("单人模型保持 0"), st.sid.toFloat(), 0f..108f, 107) { vm.setSid(it.roundToInt()) }
+                LabeledSlider("拼接重叠", tr("{0} 帧", st.overlap), tr("长音频分块拼接的平滑程度"), st.overlap.toFloat(), 0f..256f, 15) { vm.setOverlap(it.roundToInt()) }
+                LabeledSlider("推理线程", if (st.threads == 0) tr("自动") else "${st.threads}", tr("本机 {0} 核，0 = 自动；改后需重新加载", Runtime.getRuntime().availableProcessors()),
                     st.threads.toFloat(), 0f..8f, 7) { vm.setThreads(it.roundToInt()) }
             }
         }
@@ -262,7 +260,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
 
         val resCount = remember(st.resultFile, resList) { vm.listResults().size }
         if (resCount > 0) Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp)) {
-            ArrowPreference(title = tr("历史结果"), summary = tr("{0} 条，保留最近 {1} 条", resCount, MainViewModel.MAX_RESULTS), onClick = { resList = vm.listResults() })
+            ArrowPreference(title = tr("历史结果"), help = "历史结果", summary = tr("{0} 条，保留最近 {1} 条", resCount, MainViewModel.MAX_RESULTS), onClick = { resList = vm.listResults() })
         }
     }
 
