@@ -26,7 +26,8 @@ import java.util.concurrent.LinkedBlockingQueue
  * The audio thread only copies ([feed] / [read]); one worker thread does the rest. Transcripts stay in memory ([last]) and
  * are never logged: the log gets timings and lengths only.
  *
- * Config (JSON from the app, paths relative to [root]): asr, asrLang ("" = detect), voices [{rel, kind, lang}], def, sid, speed, pause.
+ * Config (JSON from the app, paths relative to [root]): asr, asrLang ("" = detect), voices [{rel, kind, lang}], def, sid, speed, pause,
+ * fillers (drop um/uh…), replace ("old = new" lines, see [SpeechFilter]).
  */
 class SpeechChanger(private val root: File, cfgJson: String, private val log: (Char, String) -> Unit) {
     private class Voice(val rel: String, val kind: String, val lang: String)
@@ -43,6 +44,8 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     @Volatile private var speed = cfg.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f)
     @Volatile private var pause = cfg.optDouble("pause", 0.6).toFloat().coerceIn(0.2f, 2f)
     @Volatile private var vadDirty = false
+    @Volatile private var fillers = cfg.optBoolean("fillers")
+    @Volatile private var rules = SpeechFilter.rules(cfg.optString("replace"))
 
     fun update(json: String) {
         val c = JSONObject(json)
@@ -50,6 +53,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         speed = c.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f)
         val p = c.optDouble("pause", 0.6).toFloat().coerceIn(0.2f, 2f)
         if (p != pause) { pause = p; vadDirty = true }
+        fillers = c.optBoolean("fillers"); rules = SpeechFilter.rules(c.optString("replace"))
     }
 
     private val inRing = ShortRing(SR * 30)
@@ -91,7 +95,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
             val mic = ShortArray(SR / 10); val f16 = FloatArray(SR / 30 + 2); val dec = Decim3()
             while (running) {
                 val typed = says.poll()
-                if (typed != null) { speak(typed, asrLang, System.nanoTime(), 0); continue }
+                if (typed != null) { SpeechFilter.clean(typed, fillers, rules).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { speak(it, asrLang, System.nanoTime(), 0) }; continue }
                 if (vadDirty) { vadDirty = false; vad?.release(); vad = newVad() }
                 val k = inRing.read(mic, 0, mic.size)
                 if (k == 0) { Thread.sleep(20); continue }
@@ -149,7 +153,8 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val s = r.createStream()
         val res = try { s.acceptWaveform(pcm16k, 16000); r.decode(s); r.getResult(s) } finally { s.release() }
         // Whisper marks non-speech as [BLANK_AUDIO], (music)…: drop those, and anything without a letter or digit
-        val text = res.text.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").trim()
+        // ...and the user's word filter: what is shown and spoken is the cleaned text
+        val text = SpeechFilter.clean(res.text.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").trim(), fillers, rules)
         if (text.none { it.isLetterOrDigit() }) return
         val lang = asrLang.ifEmpty { SpeechModels.normLang(res.lang) }
         last = SpeechLine(++seq, lang, text)

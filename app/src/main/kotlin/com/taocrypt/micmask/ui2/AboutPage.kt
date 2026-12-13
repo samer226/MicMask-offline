@@ -2,7 +2,6 @@ package com.taocrypt.micmask.ui2
 
 import androidx.compose.ui.graphics.luminance
 import com.taocrypt.micmask.tr
-import com.taocrypt.micmask.QqLinks
 
 import android.content.Context
 import android.content.Intent
@@ -53,22 +52,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import com.taocrypt.micmask.BuildConfig
-import com.taocrypt.micmask.Offline
 import com.taocrypt.micmask.MainViewModel
-import com.taocrypt.micmask.update.Updater
 import androidx.compose.runtime.collectAsState
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.net.HttpURLConnection
-import java.net.URL
 
 /** All external links of the About page are collected here; to change an address, touch only this place. */
 object AboutLinks {
@@ -80,28 +72,6 @@ object AboutLinks {
     /** Standalone module download page on the website (site/module/index.html: full disclaimer to read + download only after a countdown) */
     const val SITE_MODULE = "${SITE}module/"
     val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"
-    const val QQ_GROUP = "https://qm.qq.com/q/WHDZb3bXws"
-    const val QQ_GROUP_NAME = "MicMask用户交流群"
-    const val QQ_GROUP_NO = "780988679"
-    /** Directly launches the QQ/TIM group profile card (just tap "Join group chat"); falls back to a web link if QQ is not installed. */
-    const val QQ_GROUP_APP = "mqqapi://card/show_pslcard?src_type=internal&version=1&uin=$QQ_GROUP_NO&card_type=group&source=qrcode"
-    /**
-     * Web address of the Tencent channel (backup entry for when the QQ group is often full): "Join channel" first opens it in QQ via `mqqapi://forward/url`
-     * (same as the "Join channel" button on the QQ web page; launching via `mqqguild://` showed a blank screen in testing and is no longer used), and falls back to the browser if launching fails.
-     * mqqguild / pd.qq.com links delivered remotely (announcements / recommendation slots, etc.) are handled the same way, see [openQqWeb].
-     */
-    const val QQ_CHANNEL = QqLinks.CHANNEL_WEB
-    const val QQ_CHANNEL_NAME = "MicMask唯一"
-    const val QQ_CHANNEL_NO = "MicMask001"
-    /** Donation link: the order page of the Afdian "MicMask Sponsor" plan; if empty, "Coming soon" is shown. */
-    const val DONATE_PLAN = "5a2e6d94e42011f18ad35254001e7c00"
-    const val DONATE = "https://afdian.com/order/create?plan_id=$DONATE_PLAN&product_type=0"
-    const val DONATE_HOME = "https://afdian.com/a/taocrypt"
-    /** Donation wall list (generated periodically from Afdian by a GitHub Action), tried in order. */
-    val SPONSORS = listOf(
-        "https://raw.githubusercontent.com/Taocrypt/MicMask/main/sponsors/sponsors.json",
-        "https://cdn.jsdelivr.net/gh/Taocrypt/MicMask@main/sponsors/sponsors.json",
-    )
 
     /** Reference projects (shared by the About summary and the reference projects page; same order as the README credits): mobile-rvc comes before RVC-Android, FCPE after GPT-SoVITS, Alkove right after FCPE */
     val REFS get() = listOf(
@@ -118,72 +88,21 @@ object AboutLinks {
     )
 }
 
-internal fun openUrl(ctx: Context, url0: String) {
-    // QQ channel / voice room (mqqguild:// or pd.qq.com web page): first launch QQ to open the web page, fall back to the browser on failure
-    QqLinks.channelWeb(url0)?.let { openQqWeb(ctx, it); return }
-    openBrowser(ctx, url0)
-}
-
-private fun openBrowser(ctx: Context, url: String): Boolean {
+/** Hands a link to the browser (this app itself never connects) */
+internal fun openUrl(ctx: Context, url: String) {
     val ok = runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
     if (!ok) Toast.makeText(ctx, tr("没有可打开链接的应用"), Toast.LENGTH_SHORT).show()
-    return ok
 }
 
-/**
- * Channel / voice room web page: first launch QQ via `mqqapi://forward/url` (when QQ / TIM is installed, hand it to the specified package first),
- * open the web page in the browser when no app can handle it or launching throws (ActivityNotFound / Security). Returns whether any of them was opened.
- */
-internal fun openQqWeb(ctx: Context, web: String, quietFail: Boolean = false): Boolean {
-    val app = QqLinks.forward(web, System.currentTimeMillis())
-    val pm = ctx.packageManager
-    fun intent(pkg: String?) = Intent(Intent.ACTION_VIEW, Uri.parse(app)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).apply { if (pkg != null) setPackage(pkg) }
-    val installed = QqLinks.QQ_PACKAGES.filter { runCatching { pm.getPackageInfo(it, 0) }.isSuccess }
-    for (pkg in installed + listOf<String?>(null)) {
-        val i = intent(pkg)
-        if (runCatching { i.resolveActivity(pm) }.getOrNull() == null) continue
-        if (runCatching { ctx.startActivity(i) }.isSuccess) {
-            com.taocrypt.micmask.L.i("Join channel: launched QQ (${pkg ?: i.resolveActivity(pm)?.packageName ?: "?"}) → $web")
-            return true
-        }
-    }
-    com.taocrypt.micmask.L.i("Join channel: launching QQ failed (installed ${installed.ifEmpty { listOf("none") }.joinToString()}), opening the web page in the browser instead → $web")
-    if (quietFail) return runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(web)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-    return openBrowser(ctx, web)
-}
-
-internal fun openQqGroup(ctx: Context) {
-    val ok = runCatching {
-        ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(AboutLinks.QQ_GROUP_APP)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    }.isSuccess
-    if (!ok) openUrl(ctx, AboutLinks.QQ_GROUP)
-}
-
-/** Open the Tencent channel: first launch QQ to open the channel web page, fall back to the browser; if neither can open it, copy the channel number and show a hint. */
-internal fun openQqChannel(ctx: Context) {
-    if (!openQqWeb(ctx, AboutLinks.QQ_CHANNEL, quietFail = true)) {
-        runCatching {
-            ctx.getSystemService(android.content.ClipboardManager::class.java)
-                ?.setPrimaryClip(android.content.ClipData.newPlainText(tr("频道号"), AboutLinks.QQ_CHANNEL_NO))
-        }
-        Toast.makeText(ctx, tr("已复制频道号 {0}，请在 QQ 里搜索加入", AboutLinks.QQ_CHANNEL_NO), Toast.LENGTH_LONG).show()
-    }
-}
 
 @Composable
-fun AboutPage(vm: MainViewModel, openLogs: () -> Unit, openMirrors: () -> Unit = {}, openDisclaimer: () -> Unit = {}, openRefs: () -> Unit = {}, openPrivacy: () -> Unit = {}, openFeedback: () -> Unit = {}) {
+fun AboutPage(openDisclaimer: () -> Unit = {}, openRefs: () -> Unit = {}, openPrivacy: () -> Unit = {}, openFeedback: () -> Unit = {}) {
     val ctx = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val upd by Updater.state.collectAsState()
-    var auto by remember { mutableStateOf(Updater.autoCheck(ctx)) }
     val icon = remember {
         runCatching { ctx.packageManager.getApplicationIcon(ctx.packageName).toBitmap(288, 288).asImageBitmap() }.getOrNull()
     }
-    LaunchedEffect(Unit) { if (!Offline.BUILD && (upd is Updater.State.Idle || upd is Updater.State.Fail)) Updater.check(ctx, silent = true) }
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
     val pad = PaddingValues(horizontal = 12.dp)
-    var stars by remember { mutableStateOf(com.taocrypt.micmask.Prefs.main(ctx).getInt("gh_stars", -1).takeIf { it >= 0 }) }
-    if (!Offline.BUILD) LaunchedEffect(Unit) { fetchStars()?.let { stars = it; com.taocrypt.micmask.Prefs.main(ctx).edit().putInt("gh_stars", it).apply() } }
     var boom by remember { mutableStateOf(0) }   // Easter egg: tap the icon for fireworks
     if (boom > 0) Fireworks(boom) { boom = 0 }
 
@@ -207,7 +126,7 @@ fun AboutPage(vm: MainViewModel, openLogs: () -> Unit, openMirrors: () -> Unit =
                         androidx.compose.ui.graphics.lerp(c, if (dark) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black, if (dark) 0.25f else 0.15f)
                 val (vb, vf) = tone(cs.primary); val (gb, gf) = tone(gray); val (wb, wf) = tone(logo)
                 Pill(com.taocrypt.micmask.R.drawable.ic_tag, "v${BuildConfig.VERSION_NAME}", vb, vf) { openUrl(ctx, AboutLinks.RELEASE_TAG) }
-                Pill(com.taocrypt.micmask.R.drawable.ic_github, stars?.let { "★ $it" } ?: "GitHub", gb, gf) { openUrl(ctx, AboutLinks.HOME) }
+                Pill(com.taocrypt.micmask.R.drawable.ic_github, "GitHub", gb, gf) { openUrl(ctx, AboutLinks.HOME) }
                 Pill(com.taocrypt.micmask.R.drawable.ic_globe, "Website", wb, wf) { openUrl(ctx, AboutLinks.SITE) }
             }
         }
@@ -215,32 +134,8 @@ fun AboutPage(vm: MainViewModel, openLogs: () -> Unit, openMirrors: () -> Unit =
         // ---- Version info (update + device info, device info collapsed by default) ----
         SmallTitle(tr("版本信息"))
         Card(Modifier.fillMaxWidth().padding(pad)) {
-          if (Offline.BUILD) ArrowPreference(title = tr("离线版本"),
-              summary = tr("此版本永不联网：没有网络权限，不检查更新、不统计、不下载。模型和组件请用「导入」从本地文件添加。"), onClick = {})
-          else {
-            val (t, s) = when (val u = upd) {
-                Updater.State.Idle -> tr("检查更新") to tr("点此检查")
-                Updater.State.Checking -> tr("检查更新") to tr("正在检查…")
-                is Updater.State.Latest -> tr("已是最新版") to tr("最新发布 {0}", u.tag)
-                is Updater.State.Newer -> tr("发现新版本 {0}", u.r.tag) to tr("点此查看更新内容")
-                is Updater.State.Downloading -> tr("正在下载 {0}", u.r.tag) to (if (u.total > 0) "${u.got * 100 / u.total}% · ${u.source}" else u.source)
-                is Updater.State.Downloaded -> tr("{0} 已下载", u.r.tag) to tr("点此安装")
-                is Updater.State.Fail -> tr("检查更新") to u.msg
-            }
-            ArrowPreference(title = t, summary = s, onClick = {
-                when (upd) {
-                    is Updater.State.Newer, is Updater.State.Downloading, is Updater.State.Downloaded -> Updater.dialog.value = true
-                    Updater.State.Checking -> Unit
-                    else -> Updater.check(ctx)
-                }
-            })
-            var beta by remember { mutableStateOf(Updater.betaChannel(ctx)) }
-            SwitchPreference(checked = beta, onCheckedChange = { beta = it; Updater.setBetaChannel(ctx, it); Updater.check(ctx) }, title = tr("接收测试版"),
-                summary = if (beta) tr("测试版通道：alpha / beta / rc 和正式版都会推送，新功能先到，可能不稳定") else tr("稳定版通道：只推送正式版"))
-            SwitchPreference(checked = auto, onCheckedChange = { auto = it; Updater.setAutoCheck(ctx, it) }, title = tr("启动时检查"),
-                summary = tr("关闭后仍会检查强制更新"))
-            ArrowPreference(title = tr("下载镜像"), summary = tr("GitHub 不通时自动测速选择镜像"), onClick = openMirrors)
-          }
+            ArrowPreference(title = tr("离线版本"),
+                summary = tr("此版本永不联网：没有网络权限，不检查更新、不统计、不下载。模型和组件请用「导入」从本地文件添加。"), onClick = {})
             val abi = Build.SUPPORTED_ABIS.firstOrNull() ?: "-"
             Collapsible("Android ${Build.VERSION.RELEASE} · ${Build.MANUFACTURER} ${Build.MODEL} · $abi") {
                 InfoRow(tr("系统"), "Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})")
@@ -256,41 +151,13 @@ fun AboutPage(vm: MainViewModel, openLogs: () -> Unit, openMirrors: () -> Unit =
         // ---- Feedback ----
         SmallTitle(tr("交流反馈"))
         Card(Modifier.fillMaxWidth().padding(pad)) {
-            ArrowPreference(title = tr("加群交流"), summary = tr("加入MicMask用户交流Q群"), onClick = { openQqGroup(ctx) })
-            ArrowPreference(title = tr("加入频道"), summary = tr("群满请加入频道{0}", AboutLinks.QQ_CHANNEL_NO), onClick = { openQqChannel(ctx) })
-            ArrowPreference(title = tr("反馈问题"), summary = if (com.taocrypt.micmask.BeaconHub.enabled) tr("描述问题，可附带日志和截图")
-                else tr("QQ 群 {0} · 频道 {1} · GitHub Issues", AboutLinks.QQ_GROUP_NO, AboutLinks.QQ_CHANNEL_NO), onClick = openFeedback)
-        }
-        val liveOn = vm.state.collectAsState().value.liveOn
-        if (!Offline.BUILD) BeaconSlotCard("about", liveOn, Modifier.fillMaxWidth().padding(pad).padding(top = 12.dp))
-
-        // ---- Donation (the sponsor list needs the network, not shown in the offline build) ----
-        if (!Offline.BUILD) {
-        SmallTitle(tr("支持开发"))
-        var donateDlg by remember { mutableStateOf(false) }
-        SponsorWall {
-            val ready = AboutLinks.DONATE.isNotBlank()
-            ArrowPreference(title = tr("赞赏支持"), summary = when {
-                !ready -> tr("即将开放，感谢关注")
-                com.taocrypt.micmask.BeaconHub.isSponsor -> tr("感谢支持！推广已隐藏")
-                com.taocrypt.micmask.BeaconHub.enabled -> tr("爱发电 · ¥5/月，赞助期内关闭推广")
-                else -> tr("爱发电 · ¥5/月，请作者喝杯奶茶")
-            }, enabled = ready, onClick = {
-                if (!ready) Unit
-                else if (com.taocrypt.micmask.BeaconHub.enabled) donateDlg = true
-                else openUrl(ctx, AboutLinks.DONATE)
-            })
-        }
-        SponsorDialog(donateDlg) { donateDlg = false }
+            ArrowPreference(title = tr("反馈问题"), summary = tr("GitHub Issues，附上日志更快定位"), onClick = openFeedback)
         }
 
         // ---- Other: anonymous statistics, privacy notice, disclaimer, reference projects ----
         SmallTitle(tr("其他"))
         Card(Modifier.fillMaxWidth().padding(pad)) {
-            val hub = com.taocrypt.micmask.BeaconHub
-            if (hub.enabled) SwitchPreference(checked = hub.analytics, onCheckedChange = { hub.setAnalytics(it) }, title = tr("匿名统计"),
-                summary = if (hub.analytics) tr("已开：上报版本、机型、功能使用与崩溃信息，不含录音") else tr("已关：只上报基础统计（启动、公告与推荐的曝光点击）"))
-            ArrowPreference(title = tr("隐私说明"), summary = if (hub.enabled) tr("收集什么、不收集什么") else tr("当前版本未启用统计"), onClick = openPrivacy)
+            ArrowPreference(title = tr("隐私说明"), summary = tr("当前版本未启用统计"), onClick = openPrivacy)
             ArrowPreference(title = tr("免责声明"), summary = tr("版权归属、使用准则与隐私"), onClick = openDisclaimer)
             ArrowPreference(title = tr("参考项目"), summary = AboutLinks.REFS.joinToString(" · ") { it.first }, onClick = openRefs)
         }
@@ -324,18 +191,6 @@ internal fun Collapsible(summary: String, content: @Composable () -> Unit) {
     }
 }
 
-/** GitHub star count (anonymous API, returns null on failure, the UI uses the cache) */
-private suspend fun fetchStars(): Int? = withContext(Dispatchers.IO) {
-    runCatching {
-        if (Offline.BUILD) Offline.deny()
-        val c = (URL("https://api.github.com/repos/Taocrypt/MicMask").openConnection() as HttpURLConnection).apply {
-            connectTimeout = 6000; readTimeout = 6000
-            setRequestProperty("Accept", "application/vnd.github+json")
-            setRequestProperty("User-Agent", "MicMask/${BuildConfig.VERSION_NAME}")
-        }
-        if (c.responseCode != 200) null else JSONObject(c.inputStream.bufferedReader().readText()).optInt("stargazers_count", -1).takeIf { it >= 0 }
-    }.getOrNull()
-}
 
 @Composable
 private fun Pill(icon: Int, text: String, bg: androidx.compose.ui.graphics.Color, fg: androidx.compose.ui.graphics.Color, onClick: (() -> Unit)? = null) {

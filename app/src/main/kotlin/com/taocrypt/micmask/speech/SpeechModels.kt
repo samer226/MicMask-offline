@@ -18,7 +18,8 @@ data class SpeechModel(val kind: SpeechKind, val name: String, val lang: String)
 data class SpeechLine(val seq: Int, val lang: String, val text: String)
 
 /** Speech mode settings (prefs sp_*): [asr] / [voice] = [SpeechModel.rel] ("" = first installed), [lang] = recogniser language ("" = detect) */
-data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: String = "", val sid: Int = 0, val speed: Float = 1f, val pause: Float = 0.6f)
+data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: String = "", val sid: Int = 0, val speed: Float = 1f, val pause: Float = 0.6f,
+                       val fillers: Boolean = false, val replace: String = "")
 
 /**
  * Speech mode models (sherpa-onnx formats), imported offline as whole folders the user unpacked on a PC:
@@ -87,6 +88,7 @@ object SpeechModels {
             .put("voices", org.json.JSONArray(voices.map { org.json.JSONObject().put("rel", it.rel).put("kind", it.kind.dir).put("lang", it.lang) }))
             .put("def", voices.indexOfFirst { it.rel == p.voice }.coerceAtLeast(0)).put("sid", p.sid)
             .put("speed", p.speed.toDouble()).put("pause", p.pause.toDouble())
+            .put("fillers", p.fillers).put("replace", p.replace)
         return (listOf(asr) + voices) to json.toString()
     }
 

@@ -36,7 +36,7 @@
 
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <!-- Offline build: no network access at all. tools:node="remove" also strips INTERNET when a library
-         (beacon, AARs) merges it back in, so the OS blocks every socket to the network. -->
+         (ONNX Runtime does) merges it back in, so the OS blocks every socket to the network. -->
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
@@ -45,11 +45,6 @@
         <package android:name="com.tencent.tim" />
         <package android:name="com.tencent.mm" />
         <package android:name="moe.shizuku.privileged.api" />
-        <!-- Join channel: mqqapi://forward/url launches QQ (resolveActivity checks whether any app can handle it) -->
-        <intent>
-            <action android:name="android.intent.action.VIEW" />
-            <data android:scheme="mqqapi" />
-        </intent>
     </queries>
 
     <application
@@ -62,12 +57,6 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.MicMask">
         <uses-native-library android:name="libcdsprpc.so" android:required="false" />
-        <!-- Link QR-code pairing: the zxing-android-embedded scan UI locks landscape by default; changed to follow the sensor (so portrait can scan too) -->
-        <activity
-            android:name="com.journeyapps.barcodescanner.CaptureActivity"
-            android:screenOrientation="fullSensor"
-            tools:replace="android:screenOrientation" />
-
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -112,26 +101,10 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.taocrypt.micmask.crash"
             android:theme="@style/Theme.MicMask.Crash" />
-        <!-- Tailscale plugin host: the plugin .so is loaded only into the :ts process, so a crash does not affect the app -->
-        <service
-            android:name=".link.TsService"
-            android:exported="false"
-            android:process=":ts" />
-
         <!-- QQ voice relay: watches QQ entering the recording state and automatically plays the synthesized voice through the speaker -->
-        <!-- In-app update download: a foreground service keeps the notification persistent and progress updating live -->
         <!-- File voice changing: a foreground service shows segmented progress and can be cancelled -->
         <service
             android:name=".FileVcService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-        <service
-            android:name=".update.UpdateService"
-            android:exported="false"
-            android:foregroundServiceType="dataSync" />
-        <!-- Model / TTS download: a foreground service keeps it from being interrupted when sent to the background (alpha.7) -->
-        <service
-            android:name=".repo.DownloadService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
 
@@ -160,11 +133,6 @@
             android:name=".LiveService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback|microphone" />
-        <!-- Link: LAN audio send/receive (networking is done inside the app process), starts only when the user enables it on the "Link" page -->
-        <service
-            android:name=".link.LinkService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback|microphone|dataSync" />
         <!-- Shizuku: get shell identity without root and run the microphone injection service -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
@@ -178,6 +146,11 @@
             android:authorities="${applicationId}.shellbinder"
             android:exported="true"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <!-- ONNX Runtime starts a Microsoft telemetry client through this provider; without it the native side reports telemetry as unavailable and runs normally -->
+        <provider
+            android:name="ai.onnxruntime.TelemetryInitializer"
+            android:authorities="${applicationId}.onnxruntime_telemetry_initializer"
+            tools:node="remove" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

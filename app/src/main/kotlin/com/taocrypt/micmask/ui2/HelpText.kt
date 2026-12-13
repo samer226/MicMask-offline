@@ -16,7 +16,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "匿名方案" to Help(
         "Voice presets built to stop people and speaker-recognition software from matching the changed voice to you.",
         "A voiceprint is made of your pitch, your melody and the shape of your throat and mouth. Each profile changes all three to a different degree. The shields show a measured strength: recordings of 26 people went through each profile, and a recogniser had to name the person. It was right for 🛡 nearly half, 🛡🛡 a quarter, 🛡🛡🛡 a fifth and 🛡🛡🛡🛡 a tenth of the time. Unchanged voices were always recognised; guessing would give 1 in 26.",
-        "No profile is a guarantee. Your words, accent and phrasing still identify you, other software may do better, and two recordings made with the same profile can often be matched to each other. For the strongest protection use Speech mode, where the other side hears a synthetic voice and never yours."),
+        "No profile is a guarantee. Your words, accent and phrasing still identify you, other software may do better, and two recordings made with the same profile can often be matched to each other (Unlinkable makes that less likely: 23 % instead of 38 % in our test). For the strongest protection use Speech mode, where the other side hears a synthetic voice and never yours."),
     "音调" to Help(
         "How high or low the voice is, in semitones (12 semitones = one octave).",
         "Right makes the voice higher, left makes it lower. Your throat resonances move along with it, so large shifts start to sound like a chipmunk or a giant.",
@@ -302,6 +302,10 @@ internal val HELP: Map<String, Help> = mapOf(
     "目标音高起伏" to Help(
         "How lively the replaced melody is, in semitones.",
         "Low = monotone, high = expressive. 2–3 is normal speech."),
+    "每次换一个完全不同的嗓音" to Help(
+        "Every session (each start of voice changing, or each recording) uses one of five clearly different voices, from deep to high, drawn at random, plus a small random change on top.",
+        "It overrides the pitch habits, voice size and McAdams settings above. Two sessions get the same base voice only 1 time in 5.",
+        "Makes separate calls or recordings harder to link to each other: in our test a recogniser matched two sessions of the same person 23 % of the time, against 38 % with the random voice alone (guessing: 4 %). The Unlinkable profile adds emotion masking and a phone band: the recogniser named the right person 10 % of the time, and linked sessions 23 % of the time."),
     "每次随机嗓音" to Help(
         "Adds a small random change of resonance, pitch and tone that is drawn anew for every session.",
         "0% = the same voice every time, 100% = clearly different each time you press Start.",
@@ -512,7 +516,6 @@ internal val HELP: Map<String, Help> = mapOf(
     "加载模型" to Help("Loads the conversion models into memory.", "Takes a few seconds once. Tap again to free the memory."),
     "从手机导入模型" to Help("Adds model files from this phone.", "Accepts a .zip or single .onnx / .bin files."),
     "删除句级模型" to Help("Deletes the models used only for file conversion.", "Live voice changing keeps working."),
-    "在线下载句级模型" to Help("Downloads the conversion models.", "Not available in the offline build."),
     "历史录音" to Help("Recordings you made earlier.", "Tap to choose one to convert. They contain your real voice."),
     "导入到历史录音" to Help("Copies audio files into the recording list.", "Several can be chosen at once."),
     "自动删除录音" to Help("Deletes your recordings after 24 hours.", "Recordings are your real, unchanged voice, so this is a privacy safeguard."),
@@ -535,6 +538,107 @@ internal val HELP: Map<String, Help> = mapOf(
     "重复惩罚" to Help("Stops the AI from repeating itself.", "Higher = fewer stretched or repeated sounds; too high may skip sounds."),
     "删除合成模型" to Help("Deletes the text-to-speech models.", "Saved phrases stay. Import the models again to use the page."),
     "常用语音" to Help("Phrases you already created.", "Play them again or send them to the microphone without waiting. Rarely used ones are removed automatically."),
+    // ================================================================== Music effects, touch pad, per-app voices, output filter, emotion masking
+    "音乐效果" to Help(
+        "Musical effects for the basic voice: pitch correction, extra harmony voices and a robot vocoder.",
+        "They work live and in recordings. Each one starts at 0 (off).",
+        "Try the Choir, Robot singer and Auto-tuned pop presets to hear what they do."),
+    "音准修正（自动修音）" to Help(
+        "Pulls your pitch onto the notes of a musical key and scale.",
+        "100% lands exactly on the nearest note of the scale; lower values only pull part of the way.",
+        "With retune speed 0 you get the hard, robotic pop-song sound; 50–100 ms sounds like gentle tuning."),
+    "调" to Help(
+        "The key the pitch correction uses (the root note of the scale).",
+        "C, C♯ … B. Combined with the scale it decides which notes are allowed.",
+        "If you sing along with a song, use the song's key."),
+    "音阶" to Help(
+        "Which notes of the key are allowed.",
+        "Chromatic allows all 12 notes, Major and Minor 7, Pentatonic 5 and Blues 6.",
+        "Fewer notes = bigger jumps between them and a more obvious effect."),
+    "修音速度（0 = 机械感）" to Help(
+        "How fast the correction moves your pitch to the target note, in milliseconds.",
+        "0 jumps instantly (robotic steps between notes); 200 ms glides slowly and keeps most of your own melody.",
+        "Around 20 ms is a clear but not extreme effect."),
+    "和声" to Help(
+        "Adds up to three extra copies of your voice at other pitches, as a duet or choir.",
+        "This slider sets how loud the extra voices are; the voices themselves are set under Advanced.",
+        "+4 and +7 semitones give a major chord; −12 adds a voice one octave below."),
+    "和声声部 1" to Help(
+        "Pitch of the first extra voice, in semitones from your own.",
+        "0 switches this voice off. +12 is an octave up, −12 an octave down.",
+        "Thirds (+3, +4) and fifths (+7) sound the most musical."),
+    "和声声部 2" to Help(
+        "Pitch of the second extra voice, in semitones from your own.",
+        "0 switches this voice off.",
+        "+7 (a fifth) goes with almost everything."),
+    "和声声部 3" to Help(
+        "Pitch of the third extra voice, in semitones from your own.",
+        "0 switches this voice off.",
+        "−12 (an octave down) makes the result fuller and darker."),
+    "声码器（机器人和弦）" to Help(
+        "A classic vocoder: your words shape a synthesizer chord, the famous robot singer sound.",
+        "100% replaces your voice with the synth; lower values mix both. Consonants are passed through so you stay understandable.",
+        "Combine with pitch correction so the robot sings in tune."),
+    "声码器音高" to Help(
+        "Which note the vocoder's synthesizer plays.",
+        "“Follows your voice” uses your own (changed) pitch; any other value plays that fixed note, a monotone robot.",
+        "Low notes (C2–C3) sound like a classic robot, higher ones like a sci-fi computer."),
+    "声码器和弦" to Help(
+        "What the vocoder's synthesizer plays on that note.",
+        "A single note, an octave, a power fifth, or a full major or minor chord.",
+        "Single note is the most intelligible; chords sound the most musical."),
+    "对讲机提示音" to Help(
+        "Plays the short two-tone beep and static burst of a walkie-talkie when you finish a message.",
+        "It comes half a second after at least 0.4 s of talking, not during short pauses or after a cough. The slider sets its volume.",
+        "Used by the Walkie-talkie and Space helmet presets."),
+    "触控板" to Help(
+        "A pad you play while talking: slide up/down to bend the pitch and left/right to change the voice size.",
+        "Up to ±12 semitones each way. The voice springs back when you lift your finger, unless Hold is on. The floating window has the same pad under “Touch pad”.",
+        "Great for comedy, singing effects and quick reactions. It only works in Basic voice changing."),
+    "触控板保持" to Help(
+        "Keeps the touch pad where your finger left it.",
+        "Off: the voice springs back to normal when you let go. On: it stays bent until you move it again or switch this off.",
+        "Switching it off also resets the bend."),
+    "触控板音高" to Help(
+        "The pitch bend the touch pad is applying right now.",
+        "Set by the pad, never saved.",
+        ""),
+    "触控板声音大小" to Help(
+        "The voice-size bend the touch pad is applying right now.",
+        "Set by the pad, never saved.",
+        ""),
+    "按应用切换声音" to Help(
+        "Gives an app its own voice: for example Discord gets one preset and WhatsApp another.",
+        "While live Basic voice changing is on, the voice switches as soon as that app starts using the mic. When it stops, the voice you had before comes back, unless you edited the voice in the meantime.",
+        "Use “Set a voice for … (recording now)” to pick the app that is recording at the moment without searching for it."),
+    "情绪遮蔽（隐藏情绪起伏）" to Help(
+        "Hides how you feel: evens out the melody, loudness bursts, shakiness and vocal effort that give your mood away.",
+        "At 100% the pitch swings drop to about a third, loudness swings to about half, a shaky voice is steadied by about half, and brightness changes from pressing harder are cancelled.",
+        "Emotion and style layers still add their own fixed changes on top. Your choice of words can still reveal your mood."),
+    "输出滤波" to Help(
+        "Limits the sound that leaves MicMask to a frequency band, for example a real phone line.",
+        "It is the very last step, after every effect, in every mode, and also applies to soundboard sounds.",
+        "On its own it does not hide who you are: in our test a speaker recogniser still named 96–98 % of people through any of the phone bands. Combined with an anonymity profile it helps."),
+    "输出频带" to Help(
+        "Ready-made bands.",
+        "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled.",
+        "Pick Custom by moving the sliders below."),
+    "输出低切（高通）" to Help(
+        "Removes everything below this frequency from the final output.",
+        "Off at the left end. Phone lines cut at 300 Hz, which removes the chest and boom of a voice.",
+        ""),
+    "输出高切（低通）" to Help(
+        "Removes everything above this frequency from the final output.",
+        "Off at the right end. Phone lines cut at 3400 Hz; very steep, so nothing above gets through.",
+        "Below about 2600 Hz speech gets hard to understand."),
+    "去掉口头禅" to Help(
+        "Drops filler sounds before the synthetic voice speaks.",
+        "Um, uh, er, hmm, äh, euh and standalone 嗯 / 呃 / 额 are removed; real words that contain them stay.",
+        "Fillers are personal habits, so removing them also makes you harder to recognise."),
+    "替换词语" to Help(
+        "Words the synthetic voice says differently, for example to hide names and places.",
+        "One rule per line: word = replacement. Whole words only, any capitalisation. “word =” with nothing after it deletes the word. Chinese and Japanese are replaced wherever they appear.",
+        "The transcript shows what was actually spoken."),
 )
 
 /** One line per emotion / style / condition: what it sounds like. The parameter changes are listed automatically from its values. */
@@ -644,6 +748,18 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
     "耳语" to "Full whisper, no pitch at all.",
     "金属机器人" to "Flat pitch with a metallic ring.",
     "收音机" to "Narrow, slightly distorted radio sound.",
+    "外星人" to "Higher, wobbling and metallic: a small creature from far away.",
+    "恶魔" to "Deep voice with a second voice an octave below, growl and a dark hall.",
+    "花栗鼠" to "Very high and fast-sounding cartoon animal.",
+    "巨人" to "Very deep, slow melody, booming in a big hall.",
+    "水下" to "Muffled and wobbling, as if talking under water.",
+    "扩音喇叭" to "Loud, honky and distorted, like a bullhorn.",
+    "山洞" to "Big echoing cave with a dark tail.",
+    "太空头盔" to "Small metallic helmet sound with a radio beep after each message.",
+    "对讲机" to "Narrow, crunchy radio with the beep when you stop talking.",
+    "合唱团" to "Your voice plus a third, a fifth and an octave below, in a hall.",
+    "机器人歌手" to "Vocoder robot singing a major chord on your own (auto-tuned) pitch.",
+    "电音修音" to "Hard auto-tune in C major: the pop-song effect.",
     "轻度匿名" to "The smallest change to your voice. Software will often still recognise you.",
     "匿名（防声纹识别）" to "A neutral voice, moderately changed. Medium protection.",
     "高音匿名" to "High, small voice, the opposite of Deep. Pick the one further away from your own pitch.",
@@ -651,6 +767,7 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
     "机器匿名" to "Flat, metallic voice without any melody. Clearly artificial.",
     "低沉匿名" to "Deep, big voice with a normal melody. Strong protection without special effects.",
     "耳语匿名" to "A disguised whisper without pitch or melody. Best in quiet places; hard to hear in noise.",
+    "防关联匿名" to "A clearly different voice every session, a hidden mood and a phone-line sound, so separate calls are hard to link to each other or to you.",
     "最强匿名" to "Everything combined: deep, flat, half whispered and muffled. The least natural and, with Ghost whisper, the hardest to recognise.",
 )
 

@@ -42,7 +42,6 @@ class LatencyAdvisorTest {
         assertEquals(LatTip.FASTER_TIER, r.tips.first())
         assertEquals(3, r.fasterTier)                       // standard → advanced 0.25s
         assertFalse(LatTip.CHIP_UPGRADE in r.tips)          // 8 Gen 3 is not advised to change phones
-        assertFalse(LatTip.USE_LINK in r.tips)
     }
 
     @Test fun highRtfMeansComputeBoundAndNoFasterTier() {
@@ -50,7 +49,6 @@ class LatencyAdvisorTest {
         assertEquals(LatVerdict.COMPUTE_BOUND, r.verdict)
         assertEquals(LatTip.CHIP_UPGRADE, r.tips.first())   // real-time rate close to 1: changing phones goes on top
         assertFalse(LatTip.FASTER_TIER in r.tips)
-        assertTrue(LatTip.USE_LINK in r.tips)
         assertTrue(LatTip.LIGHT_VOICE in r.tips)
         assertTrue(LatTip.CLEAR_BG in r.tips)
         assertEquals(-1, r.fasterTier)
@@ -62,7 +60,7 @@ class LatencyAdvisorTest {
 
     @Test fun mediatekLowRtfChipTipAfterFasterTier() {
         val r = LatencyAdvisor.evaluate(live(0.5f, soc = "MT6989"))
-        assertEquals(listOf(LatTip.FASTER_TIER, LatTip.CHIP_UPGRADE, LatTip.USE_LINK), r.tips.take(3))
+        assertEquals(listOf(LatTip.FASTER_TIER, LatTip.CHIP_UPGRADE), r.tips.take(2))
     }
 
     @Test fun tipsAreUnique() {

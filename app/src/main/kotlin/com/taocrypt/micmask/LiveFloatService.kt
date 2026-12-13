@@ -71,6 +71,9 @@ class LiveFloatService : Service() {
     private lateinit var panel: LinearLayout
     private lateinit var stat: TextView
     private lateinit var modeRow: LinearLayout
+    /** Touch pad (basic mode): shown by the "Pad" chip */
+    private lateinit var padView: View
+    private var padOn = false
     private lateinit var presetRow: LinearLayout
     /** after-211: when "Post" is on in AI mode, list the matching Basic Voice / Sound Card presets under the voice */
     private lateinit var postRow: LinearLayout
@@ -156,6 +159,7 @@ class LiveFloatService : Service() {
         }
         recBtn = recButton()
         playBtn = playButton()
+        padView = touchPad().apply { visibility = if (padOn) View.VISIBLE else View.GONE }
         recRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
             addView(recBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { topMargin = sdp(8) })
@@ -180,6 +184,7 @@ class LiveFloatService : Service() {
             // after-211: the mode row can scroll horizontally (buttons are no longer squeezed flat when the window is dragged narrow); default width / double-tap restore still follow the full row of button widths (fitDefaultWidth)
             addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; isFillViewport = true
                 (modeRow.parent as? ViewGroup)?.removeView(modeRow); addView(modeRow) })
+            addView(padView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sdp(120)).apply { topMargin = sdp(8) })
             addView(recRow)
             addView(space(8)); addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; addView(presetRow) })
             addView(postWrap)
@@ -463,6 +468,29 @@ class LiveFloatService : Service() {
 
     private fun vm(): MainViewModel? = MainViewModel.current
 
+    /** Up/down = pitch, left/right = voice size (left bigger), like the basic page's pad; springs back unless Hold is on there */
+    private fun touchPad(): View = object : View(this) {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = dp(1).toFloat() }
+        override fun onDraw(c: android.graphics.Canvas) {
+            val w = width.toFloat(); val hgt = height.toFloat()
+            paint.color = 0x22FFFFFF; c.drawRoundRect(0f, 0f, w, hgt, dp(10).toFloat(), dp(10).toFloat(), paint)
+            paint.color = 0x55FFFFFF; c.drawLine(w / 2, 0f, w / 2, hgt, paint); c.drawLine(0f, hgt / 2, w, hgt / 2, paint)
+            val st = vm()?.state?.value ?: return
+            paint.color = ACCENT; c.drawCircle((st.bendFmt / 24f + 0.5f) * w, (0.5f - st.bendPitch / 24f) * hgt, dp(7).toFloat(), paint)
+        }
+        override fun onTouchEvent(e: MotionEvent): Boolean {
+            val vm = vm() ?: return false
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)   // the panel's scroll view must not take the drag
+                    vm.setBend((0.5f - (e.y / height).coerceIn(0f, 1f)) * 24f, ((e.x / width).coerceIn(0f, 1f) - 0.5f) * 24f)
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> vm.releaseBend()
+            }
+            invalidate(); return true
+        }
+    }
+
     private fun openApp() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
     }
@@ -509,6 +537,11 @@ class LiveFloatService : Service() {
             // Panic mute: red while on; the target apps get silence
             val muted = st?.liveMuted == true
             modeRow.addView(chip(tr("静音"), if (muted) 0xFFE5484D.toInt() else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.togglePanicMute() })
+            if (mode == 1) modeRow.addView(chip(tr("触控板"), if (padOn) ACCENT else 0x33FFFFFF, R1) {
+                padOn = !padOn; padView.visibility = if (padOn) View.VISIBLE else View.GONE; refresh(true) })
+        }
+        if (mode != 1 && padOn) { padOn = false; padView.visibility = View.GONE }
+        if (!speaker) {
             // after-211: the "Post" button in AI mode, each tap cycles Post (none) → Basic → Sound Card, taking effect immediately during voice changing
             if (mode == 0) {
                 val pf = st?.aiPostFx ?: 0

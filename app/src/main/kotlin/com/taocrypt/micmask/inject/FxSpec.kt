@@ -24,6 +24,12 @@ object FxSpec {
     /** Shown only in the sound card's rack (output gain is the basic mode's own gain slider) */
     const val G_HIDDEN = 7
     const val G_PRIVACY = 8
+    const val G_MUSIC = 9
+
+    val SCALES = listOf(intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), intArrayOf(0, 2, 4, 5, 7, 9, 11), intArrayOf(0, 2, 3, 5, 7, 8, 10),
+        intArrayOf(0, 2, 4, 7, 9), intArrayOf(0, 3, 5, 6, 7, 10))
+    /** Semitones above the root of each chord choice of [F.P_VOC_CHORD] */
+    val CHORDS = listOf(intArrayOf(0), intArrayOf(0, 12), intArrayOf(0, 7), intArrayOf(0, 4, 7), intArrayOf(0, 3, 7))
 
     val ALL: List<Spec> = listOf(
         // ---- original 17 (ranges = what the UI could produce; P_OUT also carries the user gain) ----
@@ -79,7 +85,7 @@ object FxSpec {
         // ---- environment ----
         Spec(F.P_RINGMOD, "金属感（环形调制）", 0f, 1f, 0f, "%", G_ENV),
         Spec(F.P_RINGMOD_HZ, "环形调制频率", 20f, 400f, 80f, "Hz", G_ENV, adv = true),
-        Spec(F.P_HICUT, "高切（电话 / 收音机）", 2000f, 20000f, 20000f, "hicut", G_ENV),
+        Spec(F.P_HICUT, "高切（电话 / 收音机）", 500f, 20000f, 20000f, "hicut", G_ENV),
         // ---- granular: existing effects (also used by the sound card) ----
         Spec(F.P_LOW_HZ, "低频频点", 40f, 500f, 120f, "Hz", G_RESONANCE, adv = true),
         Spec(F.P_MID_HZ, "中频频点", 300f, 5000f, 1500f, "Hz", G_RESONANCE, adv = true),
@@ -125,6 +131,25 @@ object FxSpec {
         Spec(F.P_F0_TGT, "目标平均音高", 70f, 400f, 165f, "Hz", G_PRIVACY, adv = true),
         Spec(F.P_F0_SPREAD, "目标音高起伏", 0.5f, 6f, 2.5f, "st", G_PRIVACY, adv = true),
         Spec(F.P_RANDOM, "每次随机嗓音", 0f, 1f, 0f, "%", G_PRIVACY),
+        // ---- music effects ----
+        Spec(F.P_TUNE, "音准修正（自动修音）", 0f, 1f, 0f, "%", G_MUSIC),
+        Spec(F.P_TUNE_KEY, "调", 0f, 11f, 0f, "key", G_MUSIC),
+        Spec(F.P_TUNE_SCALE, "音阶", 0f, 4f, 1f, "scale", G_MUSIC),
+        Spec(F.P_TUNE_SPEED, "修音速度（0 = 机械感）", 0f, 200f, 20f, "ms", G_MUSIC),
+        Spec(F.P_HARMONY, "和声", 0f, 1f, 0f, "%", G_MUSIC),
+        Spec(F.P_HARM_V1, "和声声部 1", -24f, 24f, 4f, "st", G_MUSIC, adv = true),
+        Spec(F.P_HARM_V2, "和声声部 2", -24f, 24f, 7f, "st", G_MUSIC, adv = true),
+        Spec(F.P_HARM_V3, "和声声部 3", -24f, 24f, 0f, "st", G_MUSIC, adv = true),
+        Spec(F.P_VOCODER, "声码器（机器人和弦）", 0f, 1f, 0f, "%", G_MUSIC),
+        Spec(F.P_VOC_NOTE, "声码器音高", 0f, 72f, 0f, "note", G_MUSIC, adv = true),
+        Spec(F.P_VOC_CHORD, "声码器和弦", 0f, 4f, 0f, "chord", G_MUSIC, adv = true),
+        Spec(F.P_ROGER, "对讲机提示音", 0f, 1f, 0f, "%", G_ENV),
+        Spec(F.P_BEND_PITCH, "触控板音高", -12f, 12f, 0f, "st", G_HIDDEN),
+        Spec(F.P_BEND_FMT, "触控板声音大小", -12f, 12f, 0f, "st", G_HIDDEN),
+        Spec(F.P_EMO_MASK, "情绪遮蔽（隐藏情绪起伏）", 0f, 1f, 0f, "%", G_PRIVACY),
+        Spec(F.P_OUT_HP, "输出低切（高通）", 20f, 1000f, 20f, "lowcut", G_HIDDEN),
+        Spec(F.P_OUT_LP, "输出高切（低通）", 1000f, 20000f, 20000f, "hicut", G_HIDDEN),
+        Spec(F.P_VOICE_SLOTS, "每次换一个完全不同的嗓音", 0f, 1f, 0f, "onoff", G_PRIVACY),
     ).sortedBy { it.idx }
 
     init {

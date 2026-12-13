@@ -52,22 +52,16 @@ import androidx.compose.ui.unit.sp
 import com.taocrypt.micmask.BuildConfig
 import com.taocrypt.micmask.L
 import com.taocrypt.micmask.tr
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import java.io.File
 
 /**
  * Settings → Other → User Guide.
- * Content source priority: filesDir cache (fetched online last time and not older than the built-in one) → assets/manual.md (copied from docs/manual.md at build time, see copyManual in app/build.gradle.kts).
- * When the page opens, the latest manual from the GitHub main branch is fetched in the background (direct → mirror, reusing Updater); on success it replaces the display and is written to the cache.
+ * Content: assets/manual.md (copied from docs/manual.md at build time, see copyManual in app/build.gradle.kts); never fetched online.
  */
 object ManualStore {
-    const val URL = "https://raw.githubusercontent.com/Taocrypt/MicMask/main/docs/manual.md"
-    private fun cache(ctx: Context) = File(ctx.filesDir, "manual.md")
-    private fun cacheVer(ctx: Context) = File(ctx.filesDir, "manual.ver")
+    fun local(ctx: Context): String = bundled(ctx)
 
     /** round11: machine-readable revision number after the manual's first line `<!-- manual-rev: 2026120101 -->` (incremented on every manual change); no marker = 0 (old manual) */
     private val revRe = Regex("<!--\\s*manual-rev:\\s*(\\d+)\\s*-->")
@@ -89,47 +83,12 @@ object ManualStore {
         return target.getOrNull(i) ?: anchor
     }
 
-    /** Version that can be shown locally right away: fromCache=true means it came from the last online cache (the cache is used only if its revision is not lower than the built-in one) */
-    fun local(ctx: Context): Pair<String, Boolean> {
-        val c = cache(ctx)
-        val ver = runCatching { cacheVer(ctx).readText().trim().toInt() }.getOrDefault(0)
-        val b = bundled(ctx)
-        if (c.isFile && ver >= BuildConfig.VERSION_CODE) runCatching { c.readText() }.getOrNull()?.takeIf { valid(it) && rev(it) >= rev(b) }?.let { return it to true }
-        return b to false
-    }
-
-    /** Rough check: it is a Markdown manual, not an error page returned by a mirror */
-    fun valid(t: String) = t.length > 500 && t.trimStart().startsWith("#") && !t.contains("<html", ignoreCase = true)
-
-    /**
-     * Fetch the latest manual. round11: a mirror may return a stale cached manual (previously the first result to pass validation was taken and cached, so the app kept showing the old guide).
-     * Now: the URL carries a timestamp to defeat caching; only results whose revision is not lower than "built-in / currently shown" are accepted, the mirror with the highest revision wins; a qualifying direct result is used immediately.
-     */
-    suspend fun fetch(ctx: Context, current: String? = null): String? {
-        val floor = maxOf(rev(bundled(ctx)), current?.let { rev(it) } ?: 0L)
-        val url = URL + "?t=" + System.currentTimeMillis() / 60_000
-        val t = com.taocrypt.micmask.update.Updater.fetchGhBest(ctx, url, { valid(it) }, { rev(it) }, minScore = floor, enough = floor) ?: return null
-        L.i("User guide: got revision ${rev(t)} (built-in / current not lower than $floor)")
-        withContext(Dispatchers.IO) {
-            runCatching { cache(ctx).writeText(t); cacheVer(ctx).writeText(BuildConfig.VERSION_CODE.toString()) }
-                .onFailure { L.w("User guide: failed to write cache ${it.message}") }
-        }
-        return t
-    }
 }
 
 @Composable
 fun ManualPage(jump: String? = null) {
     val ctx = LocalContext.current
-    val first = remember { ManualStore.local(ctx) }
-    var text by remember { mutableStateOf(first.first) }
-    // 0 fetching, 1 up to date, 2 fetch failed (showing local)
-    var net by remember { mutableStateOf(if (com.taocrypt.micmask.Offline.BUILD) 3 else 0) }
-    if (!com.taocrypt.micmask.Offline.BUILD) LaunchedEffect(Unit) {
-        val t = runCatching { ManualStore.fetch(ctx.applicationContext, first.first) }.getOrNull()
-        if (t != null) { if (t != text) text = t; net = 1; L.i("User guide: fetched latest version (${t.length} chars)") }
-        else { net = 2; L.i("User guide: fetch of latest version failed, showing ${if (first.second) "cached" else "built-in"} version") }
-    }
+    val text = remember { ManualStore.local(ctx) }
     val blocks = remember(text) { Md.parse(text) }
     val anchors = remember(blocks) {
         val m = HashMap<String, Int>()
@@ -152,12 +111,7 @@ fun ManualPage(jump: String? = null) {
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
         item(key = "status") {
-            Text(when (net) {
-                0 -> tr("正在获取最新版…")
-                1 -> tr("已是最新版")
-                3 -> tr("离线版本：显示内置手册")
-                else -> if (first.second) tr("网络不通，显示上次获取的版本") else tr("网络不通，显示内置版本")
-            }, fontSize = 12.sp, color = summary, modifier = Modifier.padding(bottom = 8.dp))
+            Text(tr("离线版本：显示内置手册"), fontSize = 12.sp, color = summary, modifier = Modifier.padding(bottom = 8.dp))
         }
         if (blocks.isEmpty()) item(key = "empty") { Text(tr("教程内容为空"), color = summary) }
         itemsIndexed(blocks) { _, b -> MdBlock(b, onLink, 0) }

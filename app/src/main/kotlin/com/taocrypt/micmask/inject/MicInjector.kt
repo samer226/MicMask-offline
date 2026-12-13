@@ -891,7 +891,7 @@ object MicInjector {
         private set
 
     /** Start live voice changing: real mic → pitch change → continuous injection into [targetPkg] (comma-separated for several). [status] is the callback for running-state text. */
-    fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, linkRx: Boolean = false, speech: Boolean = false, status: (String) -> Unit) {
+    fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, speech: Boolean = false, status: (String) -> Unit) {
         val app = ctx.applicationContext
         val uids0 = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
             .map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray().let { if (scopeAuto) IntArray(0) else it }
@@ -922,8 +922,6 @@ object MicInjector {
         }
         ensureBound(app) {
             Thread {
-                // The Link receive-mode switch is sent every time (an old shell does not recognize it and ignores it), so that Basic Voice / AI voice changing never inherits the previous receive setting
-                runCatching { call(InjectorService.TX_LINK, { it.writeInt(1); it.writeInt(if (linkRx) 1 else 0) }) { } }
                 selectSink()
                 val err = runCatching {
                     call(InjectorService.TX_LIVE_START, {
@@ -936,7 +934,7 @@ object MicInjector {
                     if (ShellRouteGate.isRoutingErr(err) && !privMode) rememberShellNoRoute(app)
                     main.post { status(tr("启动失败：{0}", err)) }; setPhase(Phase.ERROR, tr("实时变声启动失败：{0}", err)); return@Thread
                 }
-                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false
+                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; appNow = ""
                 latReset()
                 liveOn = true
                 if (muted) setMuted(true)
@@ -950,6 +948,7 @@ object MicInjector {
                         // stopLive() clears liveOn before disarming, so still-true here = it stopped without the user (error, shell died)
                         if (liveOn) { L.w("MicInjector voice changing stopped unexpectedly"); main.post { onUnexpectedStop?.invoke() } }
                         liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null; speechState = ""; speechSeq = 0
+                        if (appNow.isNotEmpty()) { appNow = ""; main.post { onTargetApp?.invoke("") } }
                         val e = kv["err"].orEmpty()
                         main.post { status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
                         setPhase(if (e.isNotEmpty()) Phase.ERROR else Phase.IDLE, if (e.isNotEmpty()) e else tr("实时变声已停止"))
@@ -965,6 +964,8 @@ object MicInjector {
                     val leak = kv["leak"] == "1"
                     if (leak && !leakNow) { L.w("MicInjector injection process reports a real-voice leak"); main.post { onLeak?.invoke() } }
                     leakNow = leak
+                    val app = kv["app"].orEmpty()
+                    if (app != appNow) { appNow = app; main.post { onTargetApp?.invoke(app) } }
                     if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { onEchoRisk?.invoke() } }
                     if (kv["stuck"] == "1" && !stuckFired) { stuckFired = true; L.w("MicInjector injection process reports inference loading stuck, restarting the injection process automatically"); main.post { onEngineStuck?.invoke() } }
                     benchNow = kv["bench"].orEmpty()
@@ -993,9 +994,12 @@ object MicInjector {
     @Volatile var onEchoRisk: (() -> Unit)? = null
     /** Main thread: a target app has been hearing the real mic (not our injection) for 2 s; fires once per episode */
     @Volatile var onLeak: (() -> Unit)? = null
+    /** Per-app voices: the recording app changed (package, "" = none) */
+    @Volatile var onTargetApp: ((String) -> Unit)? = null
     /** Main thread: live voice changing ended without the user stopping it, so recording apps now get the real voice */
     @Volatile var onUnexpectedStop: (() -> Unit)? = null
     @Volatile private var leakNow = false
+    @Volatile private var appNow = ""
 
     // ------------------------------------------------------------ memory of the shell lacking audio routing permission (alpha.32)
 
@@ -1311,28 +1315,6 @@ object MicInjector {
         runCatching { call(InjectorService.TX_LIVE_PUSH, { it.writeByteArray(bytes) }) { } }
     }
 
-    /** Link send tap-point switch (the shell copies the pre-injection tapBuf); returns whether the shell supports it */
-    fun linkTap(on: Boolean): Boolean = runCatching {
-        call(InjectorService.TX_LINK, { it.writeInt(2); it.writeInt(if (on) 1 else 0) }) { r -> r.dataAvail() >= 4 && r.readInt() == InjectorService.LINK_MAGIC }
-    }.getOrDefault(false)
-
-    /** Link receive: adaptively change the shell-side pre-buffer (ms) according to the link; returns whether the shell supports it */
-    fun linkPrime(ms: Int): Boolean = runCatching {
-        call(InjectorService.TX_LINK, { it.writeInt(4); it.writeInt(ms) }) { r -> r.dataAvail() >= 8 && r.readInt() == InjectorService.LINK_MAGIC && r.readInt() == 1 }
-    }.getOrDefault(false)
-
-    /** Link send tap-point source: true = the real mic recorded by the shell (used when receiving injection, to prevent loopback), false = pre-injection output; returns whether the shell supports it */
-    fun linkTapMic(on: Boolean): Boolean = runCatching {
-        call(InjectorService.TX_LINK, { it.writeInt(5); it.writeInt(if (on) 1 else 0) }) { r -> r.dataAvail() >= 8 && r.readInt() == InjectorService.LINK_MAGIC && r.readInt() == 1 }
-    }.getOrDefault(false)
-
-    /** Link: pull the tap-point PCM (48k mono); returns null if unsupported/not connected, an empty array if there is no data yet */
-    fun linkPull(max: Int): ShortArray? = runCatching {
-        call(InjectorService.TX_LINK, { it.writeInt(3); it.writeInt(max) }) { r ->
-            if (r.dataAvail() < 4 || r.readInt() != InjectorService.LINK_MAGIC) null
-            else { val b = r.createByteArray() ?: ByteArray(0); ShortArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() } }
-        }
-    }.getOrNull()
 
     /** Change voice during voice changing: first send the new synthesizer with [sendLiveModels], then call this to make the shell restart inference; returns whether it took effect */
     /** Current engine generation: ask the status directly once, without waiting for polling */

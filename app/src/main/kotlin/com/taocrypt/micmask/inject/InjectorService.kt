@@ -58,6 +58,8 @@ class InjectorService : Binder {
     private val fx = FxChain(SR)
     /** Basic-mode voice characteristics (formants, intonation, breath, …); same parameter array as [fx] */
     private val shaper = VoiceShaper(SR)
+    /** Global output band limit (phone-call quality etc.), last stage of every mode incl. the soundboard; same array as [fx] */
+    private val outF = OutFilter(SR)
     /** Basic mode: how much of the speaker's voiceprint survives (status field anon=); needs the voiceprint model */
     private val anon = com.taocrypt.micmask.AnonMeter { models[com.taocrypt.micmask.SpeakerEmbedder.MODEL] }
     @Volatile private var fxLast: FloatArray? = null
@@ -130,13 +132,6 @@ class InjectorService : Binder {
         const val VP_ENROLL_MAGIC = 0x56504531
         /** TX_VP_ENROLL op=3 (after-211): marker for the similarity list at the end of the reply; old shells do not know op=3, treat it as a query and do not write this part */
         const val VP_SCORES_MAGIC = 0x56505331
-        /**
-         * Link (2.1.1-alpha.11): op(int) 1 = receive-mode switch on(int) (set before TX_LIVE_START; affects pre-buffering and backlog trimming);
-         * 2 = send tap switch on(int) (copies tapBuf, taken before writing to the injection track, into linkRing); 3 = pull tapped PCM max(int) -> byte[] (48k mono s16le).
-         * The reply first writes [LINK_MAGIC], from which the app tells whether the shell supports this (an old service does not know this transaction code, so the reply is empty).
-         */
-        const val TX_LINK = 27
-        const val LINK_MAGIC = 0x4C4E4B31
         /**
          * Feed mode (2.1.1-alpha.16, in-process feeding): replies with [SINK_MAGIC] (an old service does not know this transaction code and cannot reply; the app falls back to AudioPolicy accordingly).
          * op(int) 1 = select: want(int) (0 AudioPolicy injection, 1 in-process feeding /dev/micmask) + whitelist (String?, when non-null also writes targets.txt)
@@ -353,27 +348,6 @@ class InjectorService : Binder {
                     reply?.writeNoException()
                     return true
                 }
-                TX_LINK -> {
-                    reply?.writeNoException()
-                    reply?.writeInt(LINK_MAGIC)
-                    when (data.readInt()) {
-                        1 -> { linkRx = data.readInt() == 1 }
-                        2 -> { val on = data.readInt() == 1; linkRing.clear(); if (on != linkTap) slog('I', "Link: send tap ${if (on) "on" else "off"}"); linkTap = on }
-                        // 2.1.1-alpha.13: when receiving over Link, adapt the pre-buffer to the link (20-400 ms, only effective in Link receive mode, applies immediately to the next frame)
-                        4 -> { val ms = data.readInt().coerceIn(20, 400); if (linkRx && ms != livePrimeMs) { slog('I', "Link: receive pre-buffer ${livePrimeMs}ms → ${ms}ms (adapts to jitter / transport)"); livePrimeMs = ms }; reply?.writeInt(1) }
-                        // 2.1.1-alpha.13: send tap source: 0 = pre-injection output (the voice-changed sound), 1 = real mic (used when Link receive is injecting, to avoid sending the received sound back)
-                        5 -> { val m = data.readInt() == 1; if (m != linkTapMic) { linkRing.clear(); slog('I', "Link: send tap source → ${if (m) "real mic (receive injecting, loop prevention)" else "pre-injection output"}") }; linkTapMic = m; reply?.writeInt(1) }
-                        3 -> {
-                            val max = data.readInt().coerceIn(0, SR)
-                            val tmp = ShortArray(minOf(max, linkRing.size()))
-                            val k = linkRing.read(tmp, 0, tmp.size)
-                            val bytes = ByteArray(k * 2)
-                            for (i in 0 until k) { val v = tmp[i].toInt(); bytes[2 * i] = v.toByte(); bytes[2 * i + 1] = (v shr 8).toByte() }
-                            reply?.writeByteArray(bytes)
-                        }
-                    }
-                    return true
-                }
                 TX_SINK -> {
                     reply?.writeNoException()
                     reply?.writeInt(SINK_MAGIC)
@@ -587,7 +561,7 @@ class InjectorService : Binder {
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 128)
                     val a = FloatArray(n) { data.readFloat() }
-                    fx.set(a); shaper.set(a); fxLast = a
+                    fx.set(a); shaper.set(a); outF.set(a); fxLast = a
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
@@ -2254,12 +2228,11 @@ class InjectorService : Binder {
     private val SLOW_VALLEY_MS = 150
     private val micRing = ShortRing(SR * 3)
     private val outRing = ShortRing(SR * 3)
-    /** Link receive mode: outRing holds remote audio (pushed in packet by packet by the app via TX_LIVE_PUSH), backlog trimming uses tighter thresholds for drift correction */
-    @Volatile private var linkRx = false
-    /** Link send tap: tapBuf (what the target app actually hears) is copied for the app to pull and send out; at most 0.5 s is accumulated, the oldest is dropped when the app is frozen */
-    @Volatile private var linkTap = false
-    @Volatile private var linkTapMic = false
-    private val linkRing = ShortRing(SR / 2)
+    // Link receive / send tap (removed with the network code): always off now.
+    // shortcut: the linkRx branches in the injection loop are unreachable but left in place; delete them once the loop can be re-tested on a phone
+    private val linkRx = false
+    private val linkTap = false
+    private val linkTapMic = false
     /** Whether this TX_LIVE_START runs RVC in the shell (false for Link receive); the engine object is kept across sessions, so engine != null cannot be used to tell */
     @Volatile private var liveRvcHere = false
     /**
@@ -4221,7 +4194,7 @@ class InjectorService : Binder {
                     }
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
-                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop)
+                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                     for (i in 0 until hop) {
                         var v = (fxBuf[i] * 32767f).toInt().coerceIn(-32768, 32767)
                         if (v == 0) v = rnd.nextInt(5) - 2
@@ -4230,7 +4203,6 @@ class InjectorService : Binder {
                         val o = i * FRAME_BYTES
                         outBytes[o] = lo; outBytes[o + 1] = hi; outBytes[o + 2] = lo; outBytes[o + 3] = hi
                     }
-                    if (linkTap) linkRing.write(if (linkTapMic) mic else tapBuf, 0, hop)
                     val tw0 = System.nanoTime()
                     if (!writeOutLive(outBytes, tapBuf)) break
                     wrMax = maxOf(wrMax, System.nanoTime() - tw0)
@@ -4266,7 +4238,7 @@ class InjectorService : Binder {
                 if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop)
                 }
-                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop)
+                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                 for (i in 0 until hop) {
                     val y = fxBuf[i]
                     // Faint dither, to avoid whole stretches of pure 0 (WeChat judges it as a recording anomaly)
@@ -4277,7 +4249,6 @@ class InjectorService : Binder {
                     val o = i * FRAME_BYTES
                     outBytes[o] = lo; outBytes[o + 1] = hi; outBytes[o + 2] = lo; outBytes[o + 3] = hi
                 }
-                if (linkTap) linkRing.write(tapBuf, 0, hop)
                 liveLevelDb = (10 * Math.log10(e / hop + 1e-12)).toFloat()
                 liveFrames++
                 val tw1 = System.nanoTime()
@@ -5037,6 +5008,8 @@ class InjectorService : Binder {
             "mic=$micHint",
             "echo=${if (echoFlag) 1 else 0}",
             "leak=${if (leakFlag) 1 else 0}",
+            // per-app voices: the app that is recording now (the UI switches voices by it)
+            "app=${if (phase == "LIVE") recordingTargets().map { it.second }.firstOrNull { it.isNotEmpty() }.orEmpty() else ""}",
             "slow=${slowApps.statusValue()}",
             "note=${outHint.ifEmpty { if (tuneFocus != 0 && liveExternal) focus.note else "" }.ifEmpty { engine?.tierNote.orEmpty() }}",
             "err=$lastError",

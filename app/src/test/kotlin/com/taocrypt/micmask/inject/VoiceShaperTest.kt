@@ -233,4 +233,92 @@ class VoiceShaperTest {
         println("VoiceShaper everything-on: %.1f µs per 10 ms block".format(us))
         assertTrue(us < 10000)
     }
+
+    // ------------------------------------------------------------------ music effects, emotion masking, touch pad
+
+    /** Harmonic tone whose f0 follows [f0At] (Hz at sample i) */
+    private fun tone(sec: Float, f0At: (Int) -> Double): FloatArray { var ph = 0.0
+        return FloatArray((SR * sec).toInt()) { i -> ph += f0At(i) / SR; var s = 0.0; for (k in 1..20) s += sin(2 * PI * k * ph) / k; (0.15 * s).toFloat() } }
+    private fun f0List(y: FloatArray, from: Int): List<Float> { val t = PitchTracker(SR); val f = ArrayList<Float>(); var i = from
+        while (i + HOP <= y.size) { t.push(y, i, HOP); if (t.voiced) f.add(t.f0); i += HOP }; return f }
+    private fun midi(f: Float) = 69f + 12f * kotlin.math.ln(f / 440f) / kotlin.math.ln(2f)
+    private fun sd(l: List<Float>): Double { val m = l.average(); return sqrt(l.sumOf { (it - m) * (it - m) } / l.size) }
+    /** Energy within ±[bw] Hz of [f] (grain pitch shifting spreads a tone into a few close sidebands) */
+    private fun bandLevel(y: FloatArray, f: Double, a: Int, b: Int, bw: Double = 12.0): Double {
+        var e = 0.0; var g = f - bw
+        while (g <= f + bw) { var re = 0.0; var im = 0.0
+            for (i in a until b) { re += y[i] * kotlin.math.cos(2 * PI * g * i / SR); im += y[i] * sin(2 * PI * g * i / SR) }
+            e += (re * re + im * im); g += 1.0 }
+        return sqrt(e) * 2 / (b - a)
+    }
+
+    @Test fun pitchCorrectionSnapsToTheScaleAndSpeedSetsHowHard() {
+        val glide = tone(3f) { i -> 200.0 * 2.0.pow(i / (SR * 3.0) * 4.5 / 12) }      // slides through notes and the gaps between them
+        fun offNote(p: FloatArray) = f0List(run(p, glide), SR / 4).map { midi(it) }.map { abs(it - Math.round(it)) }.average()
+        val dry = offNote(FxChain.neutral())
+        val hard = offNote(params(FxChain.P_TUNE to 1f, FxChain.P_TUNE_SPEED to 0f))
+        val soft = offNote(params(FxChain.P_TUNE to 1f, FxChain.P_TUNE_SPEED to 200f))
+        println("pitch correction: off-note dry %.3f hard %.3f soft %.3f st".format(dry, hard, soft))
+        assertTrue(dry > 0.2 && hard < 0.03 && soft > hard * 3)
+        val major = intArrayOf(0, 2, 4, 5, 7, 9, 11)
+        val notes = f0List(run(params(FxChain.P_TUNE to 1f, FxChain.P_TUNE_SPEED to 0f), glide), SR / 4).map { Math.round(midi(it)) }
+        assertTrue("C major only", notes.count { Math.floorMod(it, 12) in major } >= notes.size * 0.97)
+    }
+
+    @Test fun harmonizerAddsTheIntervalsAndVoiceZeroIsOff() {
+        val x = tone(1.5f) { 200.0 }
+        val y = run(params(FxChain.P_HARMONY to 1f, FxChain.P_HARM_V1 to 4f, FxChain.P_HARM_V2 to 7f, FxChain.P_HARM_V3 to 0f), x)
+        val a = SR / 2; val b = SR * 3 / 2
+        for (st in listOf(4.0, 7.0)) {
+            val f = 200 * 2.0.pow(st / 12)
+            assertTrue("+$st st: ${bandLevel(y, f, a, b)} vs dry ${bandLevel(x, f, a, b)}", bandLevel(y, f, a, b) > 0.03 && bandLevel(x, f, a, b) < 0.005)
+        }
+        assertTrue(y.all { it.isFinite() })
+        assertArrayEquals(x, run(params(FxChain.P_HARMONY to 1f, FxChain.P_HARM_V1 to 0f, FxChain.P_HARM_V2 to 0f), x), 0f)
+    }
+
+    @Test fun vocoderSingsOnItsNoteOrFollowsTheVoice() {
+        val x = tone(1.5f) { 200.0 }
+        val fixed = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f), x)       // A2 = 110 Hz
+        assertEquals(110f, f0List(fixed, SR / 2).sorted().let { it[it.size / 2] }, 2f)
+        val follow = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 0f), x)
+        assertEquals(200f, f0List(follow, SR / 2).sorted().let { it[it.size / 2] }, 4f)
+        for (c in 0..4) {
+            val y = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 57f, FxChain.P_VOC_CHORD to c.toFloat()), x)
+            val ratio = rms(y, SR / 2, x.size) / rms(x, SR / 2, x.size)
+            assertTrue("chord $c level ×$ratio", y.all { it.isFinite() } && ratio in 0.5..3.0)
+        }
+    }
+
+    @Test fun rogerBeepComesAfterAMessageAndNeverDuringSpeech() {
+        val x = tone(1f) { 150.0 } + FloatArray(SR) + tone(0.2f) { 150.0 } + FloatArray(SR)
+        val y = run(params(FxChain.P_ROGER to 1f), x)
+        for (i in 0 until SR) assertEquals(x[i], y[i], 0f)
+        val loud = (SR until 2 * SR step HOP).filter { rms(y, it, it + HOP) > 0.01 }
+        assertTrue("beep 0.5 s after the message, ~180 ms long: $loud", loud.size in 15..20 && loud.first() - SR in SR / 2..SR * 6 / 10)
+        // a 0.2 s burst is too short to be a message
+        val tail = (SR * 2 + SR / 5 + HOP until x.size - HOP step HOP).filter { rms(y, it, it + HOP) > 0.01 }
+        assertTrue("short burst: $tail", tail.isEmpty())
+    }
+
+    @Test fun emotionMaskingFlattensMelodyShakeAndLoudness() {
+        val x0 = tone(6f) { i -> 160.0 * 2.0.pow((4 * sin(2 * PI * 0.7 * i / SR) + 0.6 * sin(2 * PI * 6.0 * i / SR)) / 12) }
+        val x = FloatArray(x0.size) { x0[it] * (0.6f + 0.4f * sin(2 * PI * 0.5 * it / SR).toFloat()) }
+        fun stats(m: Float): Triple<Double, Double, Double> {
+            val y = run(params(FxChain.P_EMO_MASK to m), x)
+            val st = f0List(y, 2 * SR).map { midi(it) }
+            val shake = st.indices.drop(5).dropLast(5).map { st[it] - st.subList(it - 5, it + 6).average().toFloat() }
+            val lv = (2 * SR until x.size - HOP step HOP).map { (20 * kotlin.math.log10(rms(y, it, it + HOP) + 1e-9)).toFloat() }
+            return Triple(sd(st), sd(shake), sd(lv))
+        }
+        val off = stats(0f); val on = stats(1f)
+        println("emotion masking: pitch sd ${off.first}→${on.first} st, shake ${off.second}→${on.second}, loudness ${off.third}→${on.third} dB")
+        assertTrue(on.first < off.first * 0.5 && on.second < off.second * 0.8 && on.third < off.third * 0.7)
+    }
+
+    @Test fun touchPadBendsPitch() {
+        val x = tone(1.2f) { 200.0 }
+        assertEquals(200f * 2f.pow(5f / 12f), f0Of(run(params(FxChain.P_BEND_PITCH to 5f), x), SR / 2, x.size), 3f)
+        assertTrue(run(params(FxChain.P_BEND_FMT to -6f), x).all { it.isFinite() })
+    }
 }

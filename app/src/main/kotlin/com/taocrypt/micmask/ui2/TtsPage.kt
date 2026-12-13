@@ -102,39 +102,26 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
     val ctx = LocalContext.current
     val clip = remember { ClipPlayer() }
     DisposableEffect(Unit) { onDispose { clip.stop() } }
-    LaunchedEffect(Unit) { vm.refreshTtsModels(); vm.refreshLibrary(); if (st.repoTtsSize == 0L && st.repoUrl.isNotBlank()) vm.refreshRepo() }
+    LaunchedEffect(Unit) { vm.refreshTtsModels(); vm.refreshLibrary() }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importTtsFiles(it) }
     var delOpen by remember { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
         // ---- Model status ----
-        val dl = st.dlId == "tts"
-        if (!st.ttsReady || dl) {
+        if (!st.ttsReady) {
             SmallTitle(tr("模型"))
             Card(Modifier.fillMaxWidth().padding(Pad2)) {
                 Column(Modifier.padding(16.dp)) {
                     Text(tr("合成模型未就绪"), fontWeight = FontWeight.SemiBold)
                     val miss = st.ttsMissing.size + (RefFeatureStore.EMOTIONS.size - st.ttsRefsReady.size)
-                    Text(if (com.taocrypt.micmask.Offline.BUILD) tr("还缺 {0} 个文件。离线版本不能下载：把模型 zip / 文件拷到手机后点「从手机导入」。", miss)
-                        else tr("还缺 {0} 个文件。从模型仓库一键下载（只下缺的），或导入模型 zip / 文件。", miss), fontSize = 13.sp, color = Dim)
-                    if (dl) {
-                        Spacer(Modifier.height(10.dp))
-                        LinearProgressIndicator(progress = st.dlProgress)
-                        Text("%.0f%%  %s".format(st.dlProgress * 100, st.dlName), fontSize = 12.sp, color = Dim)
-                    }
+                    Text(tr("还缺 {0} 个文件。离线版本不能下载：把模型 zip / 文件拷到手机后点「从手机导入」。", miss), fontSize = 13.sp, color = Dim)
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (!com.taocrypt.micmask.Offline.BUILD) TextButton(
-                            when { dl -> tr("下载中…"); st.repoTtsSize > 0 -> tr("从仓库下载（%.0f MB）").format(st.repoTtsSize / 1048576f); st.repoLoading -> tr("读取仓库…"); else -> tr("从仓库下载") },
-                            onClick = { vm.downloadTts() }, enabled = st.dlId == null && !st.repoLoading,
-                            modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                         TextButton(if (st.importing) tr("导入 {0}…", st.importDone) else tr("从手机导入"), onClick = { picker.launch(arrayOf("*/*")) },
-                            enabled = !st.importing && st.dlId == null, modifier = Modifier.weight(1f))
+                            enabled = !st.importing, modifier = Modifier.weight(1f))
                     }
                 }
             }
-            // Recommendation slot model_download: shown below the progress card while the TTS model downloads, collapses automatically when the download ends
-            if (dl && !com.taocrypt.micmask.Offline.BUILD) BeaconSlotCard("model_download", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
         }
 
         // ---- Text ----
@@ -242,7 +229,6 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        if (st.ttsResultFile != null) BeaconSlotCard("file_result", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
         // ---- Common voices ----
         HelpTitle("常用语音", tr("常用语音  {0}/{1}", st.library.size, TtsLibrary.MAX))
@@ -269,7 +255,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
 
         // ---- Model management ----
         val delBytes = remember(st.ttsModelItems, st.ttsReady) { vm.ttsModelBytes() }
-        if (delBytes > 0 && !dl) {
+        if (delBytes > 0) {
             SmallTitle(tr("模型管理"))
             Card(Modifier.fillMaxWidth().padding(Pad2)) {
                 ArrowPreference(title = tr("删除合成模型"), help = "删除合成模型",

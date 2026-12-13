@@ -8,6 +8,7 @@ import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
+import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.tanh
@@ -17,10 +18,11 @@ import kotlin.math.tanh
  *
  * Per 10 ms block, in this order:
  *  1. [begin] with the dry mic block: pitch tracking (intonation range, vocal fry), formant settings.
- *  2. [ratio] per sample → PitchShifter: base pitch × intonation offset × vibrato × jitter.
+ *  2. [ratio] per sample → PitchShifter: base pitch × intonation offset × vibrato × jitter × pitch correction × touch-pad bend.
  *  3. [process] on the shifted block: formants (overall, F1–F4 position/strength, definition, natural-timbre
- *     compensation) and whisper via FormantEnvShifter (+30 ms latency only while active) → breath, roughness,
- *     fry, tremolo → harmonic exciter → effort tilt, nasality, ring, sibilance → ring modulation, high cut.
+ *     compensation) and whisper via FormantEnvShifter (+30 ms latency only while active) → harmonizer → vocoder →
+ *     breath, roughness, fry, tremolo → harmonic exciter → effort tilt, nasality, ring, sibilance → emotion-mask
+ *     effort leveling → ring modulation, high cut → walkie-talkie beep.
  * Then FxChain runs as before. Neutral settings cost (almost) nothing.
  * Voiceprint protection: McAdams warp and generic-speaker morph (formant engine), pitch-habit replacement (running
  * mean/spread of f0 mapped to a target) and a random voice drawn per session ([reset] / constructor [seed]).
@@ -34,16 +36,23 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
     fun set(params: FloatArray) { pending = FxSpec.sanitize(params) }
 
     // Random voice per session: fixed draws in −1..1, scaled by P_RANDOM whenever settings change; new draws on reset
-    private val rv = FloatArray(8)
+    private val rv = FloatArray(10)
     private var rndSt = 0f
     private fun draw(seed: Long) {
         var r = seed xor 0x5DEECE66DL; if (r == 0L) r = 1L
         for (i in rv.indices) { r = r xor (r shl 13); r = r xor (r ushr 7); r = r xor (r shl 17); rv[i] = ((r ushr 40).toInt() / 8388608f) - 1f }
     }
     private fun randomized(n: FloatArray): FloatArray {
-        val a = n[F.P_RANDOM]
+        val slots = n[F.P_VOICE_SLOTS] >= 0.5f
+        val a = if (slots) maxOf(n[F.P_RANDOM], 0.5f) else n[F.P_RANDOM]
         if (a <= 0f) { rndSt = 0f; return n }
         val q = n.copyOf()
+        if (slots) {
+            // Unlinkable: each session becomes one of a few clearly different voices (plus the jitter below), so two sessions
+            // usually don't share a voice at all. Measured (tools/anoneval): sessions linked 12–15 % vs 38 % with jitter alone.
+            val (f0, mc, fm) = SLOTS[((rv[8] + 1f) * 0.5f * SLOTS.size).toInt().coerceIn(0, SLOTS.lastIndex)]
+            q[F.P_F0_MAP] = 1f; q[F.P_F0_TGT] = f0; q[F.P_MCADAMS] = mc; q[F.P_FORMANT] = fm; q[F.P_F0_SPREAD] = 2.5f + rv[9]
+        }
         q[F.P_FORMANT] += rv[0] * 2.5f * a
         q[F.P_F1] += rv[1] * 1.5f * a; q[F.P_F2] += rv[2] * 1.5f * a; q[F.P_F3] += rv[3] * 1.5f * a
         q[F.P_MCADAMS] += rv[4] * 0.1f * a
@@ -71,9 +80,21 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
     private var shapeDirty = true; private var shapeSemis = Float.NaN
     private var trackOn = false; private var postOn = false
 
+    // Music effects and emotion masking
+    private val harm = Harmonizer(sr); private val voc = Vocoder(sr)
+    private var tuneNote = Float.NaN; private var tuneTarget = 0f; private var tuneOff = 0f; private var tuneA = 1f
+    private var shakeSm = Float.NaN; private var shakeTarget = 0f; private var shakeOff = 0f; private val shakeA = 1f - exp(-1f / (0.005f * sr))
+    private var vocFollow = false; private var vocRoot = 0f
+    private var dynK = 1f
+    private var emoLp = 0f; private var tiltAvg = Float.NaN; private val emoLo = Bq(); private val emoHi = Bq()
+    private var rogSpeak = 0; private var rogQuiet = 0; private var rogPos = -1
+
     fun reset(seed: Long = System.nanoTime()) {
         draw(seed); apply(raw)
         hab.reset(); mapOff = 0f
+        harm.reset(); voc.reset()
+        tuneNote = Float.NaN; tuneTarget = 0f; tuneOff = 0f; shakeSm = Float.NaN; shakeTarget = 0f; shakeOff = 0f
+        emoLp = 0f; tiltAvg = Float.NaN; emoLo.clear(); emoHi.clear(); rogSpeak = 0; rogQuiet = 0; rogPos = -1
         fenv.reset(); trk.reset()
         intOff = 0f; intTarget = 0f; centre = Float.NaN; vibPh = 0.0; jit = 0f; jitTarget = 0f; jitCnt = 0
         envF = 0f; raspM = 0f; raspT = 0f; raspCnt = 0; fryPh = 0.0; tremPh = 0.0; rmPh = 0.0
@@ -90,14 +111,21 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         semis = semitones
         if (trackOn) trk.push(mic, 0, n)
         val voiced = trk.voiced
-        var target = p[F.P_EXPR_PITCH]
-        // intonation: deviation from a running centre, scaled by (k − 1); decays to 0 when unvoiced
-        val k = p[F.P_INTONATION]
+        var target = p[F.P_EXPR_PITCH] + p[F.P_BEND_PITCH]
+        // intonation: deviation from a running centre, scaled by (k − 1); decays to 0 when unvoiced. Emotion masking flattens it too.
+        val mask = p[F.P_EMO_MASK]
+        val k = p[F.P_INTONATION] * (1f - 0.75f * mask)
         if (abs(k - 1f) > 0.005f && voiced) {
             val st = trk.semis(trk.f0)
             if (centre.isNaN()) centre = st else centre += (st - centre) * 0.005f   // ~2 s memory
             target += ((k - 1f) * (st - centre)).coerceIn(-12f, 12f)
         }
+        // emotion masking, shaky voice: cancel the fast wobble around a ~120 ms smoothed contour (own fast path, not the intonation smoothing)
+        if (mask > 0f && voiced) {
+            val st = trk.semis(trk.f0)
+            shakeSm = if (shakeSm.isNaN()) st else shakeSm + (st - shakeSm) * 0.08f
+            shakeTarget = (-mask * (st - shakeSm)).coerceIn(-1.5f, 1.5f)
+        } else { shakeTarget = 0f; if (!voiced) shakeSm = Float.NaN }
         // inflection: pitch glides up (questioning / uptalk) or down (declarative / tired) over each phrase;
         // a phrase restarts after 250 ms without voice, so the end of a phrase carries the most glide
         if (voiced) { phraseT += n.toFloat() / sr; gapBlocks = 0 } else if (++gapBlocks > 25) phraseT = 0f
@@ -122,6 +150,14 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         if (map > 0f) target += mapOff
         target += rndSt
         intTarget = target
+        // pitch correction: snap the expected output note to the chosen key/scale; the correction is held through unvoiced gaps
+        if (p[F.P_TUNE] > 0f && voiced) {
+            val out = 69f + 12f * log2(trk.f0 / 440f) + semis + target + shakeTarget
+            val near = nearestNote(out)
+            if (tuneNote.isNaN() || (near != tuneNote && abs(out - near) + 0.3f < abs(out - tuneNote))) tuneNote = near
+            tuneTarget = (tuneNote - out) * p[F.P_TUNE]
+        }
+        if (vocFollow) vocRoot = if (voiced) trk.f0 * lastRatio else 0f
         // voice cracks: brief random upward breaks while voiced
         val ck = p[F.P_CRACK]
         if (ck > 0f && voiced && crackLeft <= 0 && (rand() + 1f) * 0.5f < ck * 0.025f) {
@@ -131,7 +167,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         // at keep = 0 an emotion costs no formant stage, so no extra latency). Only rebuilt on change.
         if (!shapeDirty && semitones == shapeSemis) return
         shapeDirty = false; shapeSemis = semitones
-        val base = p[F.P_FORMANT] - p[F.P_FMT_KEEP] * (semis + p[F.P_EXPR_PITCH])
+        val base = p[F.P_FORMANT] + p[F.P_BEND_FMT] - p[F.P_FMT_KEEP] * (semis + p[F.P_EXPR_PITCH])
         fenv.setShape(
             floatArrayOf(base + p[F.P_F1], base + p[F.P_F2], base + p[F.P_F3], base + p[F.P_F4]),
             floatArrayOf(p[F.P_F1_DB], p[F.P_F2_DB], p[F.P_F3_DB], p[F.P_F4_DB]),
@@ -154,7 +190,9 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
     fun ratio(base: Float): Float {
         if (!movesPitch) { lastRatio = base; return base }
         intOff += (intTarget - intOff) * intA
-        var st = intOff
+        tuneOff += (tuneTarget - tuneOff) * tuneA
+        shakeOff += (shakeTarget - shakeOff) * shakeA
+        var st = intOff + tuneOff + shakeOff
         val depth = p[F.P_VIB_DEPTH]
         if (depth > 0f) { vibPh += vibStep; if (vibPh > 2 * PI) vibPh -= 2 * PI; st += depth * sin(vibPh).toFloat() }
         val ja = p[F.P_JITTER]
@@ -207,11 +245,19 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         p = n
         shapeDirty = true
         grainMs = n[F.P_GRAIN].toInt()
+        val mask = n[F.P_EMO_MASK]
+        vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f
+            n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f || rndSt != 0f
+            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f
+        if (n[F.P_TUNE] <= 0f) { tuneTarget = 0f; tuneNote = Float.NaN }
+        tuneA = if (n[F.P_TUNE_SPEED] < 0.5f) 1f else 1f - exp(-1f / (n[F.P_TUNE_SPEED] / 1000f * sr))
+        harm.set(n[F.P_HARMONY], n[F.P_HARM_V1], n[F.P_HARM_V2], n[F.P_HARM_V3])
+        voc.set(n[F.P_VOCODER], FxSpec.CHORDS[n[F.P_VOC_CHORD].toInt().coerceIn(0, FxSpec.CHORDS.lastIndex)])
+        if (!vocFollow) vocRoot = 440f * 2f.pow((n[F.P_VOC_NOTE] - 69f) / 12f)
+        dynK = n[F.P_DYN_EXPR] * (1f - 0.6f * mask)
         if (trackOn) trk.setRange(n[F.P_TRK_MIN], n[F.P_TRK_MAX])
         intA = 1f - exp(-1f / (n[F.P_INTON_SPEED] / 1000f * sr))
         vibStep = 2 * PI * n[F.P_VIB_RATE] / sr
@@ -229,15 +275,42 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         hcOn = n[F.P_HICUT] < 19900f
         if (hcOn) { setLp(hc1, n[F.P_HICUT], 0.5412); setLp(hc2, n[F.P_HICUT], 1.3066) }
         eqOn = tilt != 0f || ns != 0f || n[F.P_RING] != 0f || n[F.P_SIBILANCE] != 0f
-        dynOn = abs(n[F.P_DYN_EXPR] - 1f) > 0.005f
+        dynOn = abs(dynK - 1f) > 0.005f
         postOn = dynOn || n[F.P_BREATH] > 0f || n[F.P_RASP] > 0f || n[F.P_FRY] > 0f || n[F.P_TREMOLO] > 0f || n[F.P_HARMONICS] > 0f ||
-            eqOn || n[F.P_RINGMOD] > 0f || hcOn
+            eqOn || n[F.P_RINGMOD] > 0f || hcOn || mask > 0f || n[F.P_ROGER] > 0f
+        if (n[F.P_ROGER] <= 0f) rogPos = -1
+    }
+
+    private fun log2(v: Float) = (kotlin.math.ln(v.toDouble()) / kotlin.math.ln(2.0)).toFloat()
+
+    /** Nearest MIDI note of the chosen key and scale */
+    private fun nearestNote(m: Float): Float {
+        val key = p[F.P_TUNE_KEY].toInt().coerceIn(0, 11)
+        val scale = FxSpec.SCALES[p[F.P_TUNE_SCALE].toInt().coerceIn(0, FxSpec.SCALES.lastIndex)]
+        var best = m.roundToInt().toFloat(); var d = Float.MAX_VALUE
+        for (c in m.toInt() - 3..m.toInt() + 4) if (Math.floorMod(c - key, 12) in scale && abs(c - m) < d) { d = abs(c - m); best = c.toFloat() }
+        return best
+    }
+
+    /** Emotion masking, vocal effort: measure this block's brightness (energy above / below ~1 kHz) and counter its deviation from the ~5 s average */
+    private fun effortLevel(x: FloatArray, n: Int) {
+        var lo = 1e-9; var hi = 1e-9
+        for (i in 0 until n) { emoLp += (x[i] - emoLp) * EMO_LP_A; lo += emoLp * emoLp; val h = x[i] - emoLp; hi += h * h }
+        if (lo + hi < n * 1e-6) return   // silence: keep the current correction
+        val t = (10 * kotlin.math.log10(hi / lo)).toFloat()
+        tiltAvg = if (tiltAvg.isNaN()) t else tiltAvg + (t - tiltAvg) * 0.002f
+        val db = (-p[F.P_EMO_MASK] * (t - tiltAvg)).coerceIn(-6f, 6f)
+        setShelf(emoLo, 1000f, -db, false); setShelf(emoHi, 1000f, db, true)
     }
 
     /** In place, after the pitch shifter */
     fun process(x: FloatArray, n: Int) {
         fenv.process(x, 0, n)
+        harm.process(x, n)
+        voc.process(x, n, vocRoot)
         if (!postOn) return
+        val mask = p[F.P_EMO_MASK]; val roger = p[F.P_ROGER]
+        if (mask > 0f) effortLevel(x, n)
         val breath = p[F.P_BREATH]; val rasp = p[F.P_RASP]; val fry = p[F.P_FRY]; val trem = p[F.P_TREMOLO]
         val harm = p[F.P_HARMONICS]; val sib = p[F.P_SIBILANCE]; val rm = p[F.P_RINGMOD]
         val fryStep = if (fry > 0f && trk.voiced) PI * trk.f0 * lastRatio / sr else 0.0   // f0/2 of the output voice
@@ -247,7 +320,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
             if (dynOn) {
                 // loudness expressiveness: scale each moment's level relative to the ~1.5 s average ((fast/slow)^(k−1))
                 dynFast += (a - dynFast) * fastA; dynSlow += (a - dynSlow) * slowA
-                val tg = if (dynSlow > 1e-4f) ((dynFast + 1e-5f) / dynSlow).pow(p[F.P_DYN_EXPR] - 1f).coerceIn(0.25f, 4f) else 1f
+                val tg = if (dynSlow > 1e-4f) ((dynFast + 1e-5f) / dynSlow).pow(dynK - 1f).coerceIn(0.25f, 4f) else 1f
                 dynG += (tg - dynG) * gA; s *= dynG
             }
             if (breath > 0f) s += brBp.run(rand()) * envF * breath * 3f
@@ -272,10 +345,40 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
                     s += b * k * (if (sib < 0f) sib * 0.9f else sib * 1.5f)
                 }
             }
+            if (mask > 0f) s = emoHi.run(emoLo.run(s))
             if (rm > 0f) { rmPh += rmStep; if (rmPh > 2 * PI) rmPh -= 2 * PI; s *= (1f - rm) + rm * sin(rmPh).toFloat() }
             if (hcOn) s = hc2.run(hc1.run(s))
+            if (roger > 0f) s += rogerSample(roger)
             x[i] = if (s.isNaN()) 0f else s
         }
+    }
+
+    /**
+     * Walkie-talkie beep: after ≥ 0.4 s of speech followed by 0.5 s of quiet (end of a message, not a pause between words),
+     * 60 ms at 1.2 kHz, 60 ms at 1.6 kHz, then a 60 ms fading noise burst (the squelch tail). Uses the output envelope [envF].
+     */
+    private fun rogerSample(level: Float): Float {
+        if (rogPos >= 0) {
+            val t = rogPos++; val len = sr * 6 / 100
+            if (rogPos >= len * 3) { rogPos = -1; rogSpeak = 0; rogQuiet = 0 }
+            val a = level * 0.25f
+            return when {
+                t < len -> a * sin(2 * PI * 1200 * t / sr).toFloat()
+                t < 2 * len -> a * sin(2 * PI * 1600 * t / sr).toFloat()
+                else -> a * 0.6f * rand() * (1f - (t - 2 * len).toFloat() / len)
+            }
+        }
+        if (envF > ROGER_TH) { rogSpeak++; rogQuiet = 0 } else rogQuiet++
+        if (rogQuiet >= sr / 2) { if (rogSpeak >= sr * 4 / 10) rogPos = 0 else rogSpeak = 0 }   // short bursts (a cough) are not a message
+        return 0f
+    }
+
+    private companion object {
+        /** Voice slots: target pitch Hz, McAdams, formant st; spread over low/high pitch and dark/bright resonance */
+        val SLOTS = listOf(Triple(100f, 1.32f, -3f), Triple(125f, 1.2f, -2f), Triple(160f, 1.12f, -1f), Triple(195f, 0.82f, 2f), Triple(240f, 0.68f, 4f))
+        const val ROGER_TH = 0.015f
+        /** ~1 kHz one-pole split for the effort measurement at 48 kHz */
+        const val EMO_LP_A = 0.12f
     }
 
     init { draw(seed); apply(raw) }

@@ -52,6 +52,10 @@ private val Pad = PaddingValues(horizontal = 12.dp)
 internal fun specToDisplay(s: Spec, v: Float): Float = when (s.unit) { "%", "x" -> v * 100f; else -> v }
 internal fun specFromDisplay(s: Spec, d: Float): Float = when (s.unit) { "%", "x" -> d / 100f; else -> d }
 private fun specStep(s: Spec): Float = when (s.unit) { "st", "hz1", "ms1", "q" -> 0.1f; "dB" -> 0.5f; else -> 1f }
+
+private val NOTE_NAMES = listOf("C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B")
+private val SCALE_NAMES = listOf("半音阶（全部音）", "大调", "小调", "五声音阶", "布鲁斯")
+private val CHORD_NAMES = listOf("单音", "八度", "五度（强力和弦）", "大三和弦", "小三和弦")
 private fun isLog(s: Spec) = s.unit == "Hz" || s.unit == "hicut"
 
 internal fun specShow(s: Spec, v: Float): String = when (s.unit) {
@@ -67,11 +71,16 @@ internal fun specShow(s: Spec, v: Float): String = when (s.unit) {
     "gate" -> if (v <= -79f) tr("关") else "${v.roundToInt()} dB"
     "lowcut" -> if (v <= 25f) tr("关") else "${v.roundToInt()} Hz"
     "hicut" -> if (v >= 19900f) tr("关") else "${v.roundToInt()} Hz"
+    "key" -> NOTE_NAMES[v.roundToInt().coerceIn(0, 11)]
+    "scale" -> tr(SCALE_NAMES[v.roundToInt().coerceIn(0, SCALE_NAMES.lastIndex)])
+    "chord" -> tr(CHORD_NAMES[v.roundToInt().coerceIn(0, CHORD_NAMES.lastIndex)])
+    "onoff" -> if (v >= 0.5f) tr("开") else tr("关")
+    "note" -> v.roundToInt().let { if (it < 36) tr("跟随你的音高") else NOTE_NAMES[it % 12] + (it / 12 - 1) }
     else -> "%.2f".format(v)
 }
 
 internal fun unitName(s: Spec): String = when (s.unit) {
-    "%", "x" -> "%"; "st" -> tr("半音"); "dB", "gate" -> "dB"; "ms", "ms1" -> "ms"; "q" -> "Q"; else -> "Hz"
+    "%", "x" -> "%"; "st" -> tr("半音"); "dB", "gate" -> "dB"; "ms", "ms1" -> "ms"; "q" -> "Q"; "key", "scale", "chord", "note", "onoff" -> ""; else -> "Hz"
 }
 
 private fun toNorm(s: Spec, v: Float): Float =

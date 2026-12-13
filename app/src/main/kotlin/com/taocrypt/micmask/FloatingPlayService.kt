@@ -92,7 +92,7 @@ class FloatingPlayService : Service() {
         /** Whether the floating window permission has been granted (when not granted, startForegroundService is silently rejected by the system) */
         // round8: canDrawOverlays + appops fallback + an addView probe on the main thread, logged on every check (HyperOS already allows it yet still prompts for the permission)
         fun canDraw(ctx: Context, why: String = "悬浮窗"): Boolean =
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) com.taocrypt.micmask.link.OverlayPerm.granted(ctx, why)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) OverlayPerm.granted(ctx, why)
             else true
     }
 

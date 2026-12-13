@@ -42,8 +42,6 @@ class MainActivity : ComponentActivity() {
         L.init(applicationContext)
         I18n.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)
-        // Startup check: also runs when the switch is off, only for forced updates (Updater shows a dialog only when forced)
-        if (!Offline.BUILD) com.taocrypt.micmask.update.Updater.check(applicationContext, silent = true)
         setContent {
             val vm: MainViewModel = viewModel()
             vmRef = vm
@@ -60,7 +58,6 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: android.content.Intent?) {
-        if (i?.getBooleanExtra("open_update", false) == true) com.taocrypt.micmask.update.Updater.dialog.value = true
         // Coming in from QQ/WeChat/file manager "Share" or "Open with" (borrowed from mobile-rvc): hand off to the UI to route by file extension
         val uris = when (i?.action) {
             android.content.Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(i, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))
@@ -83,8 +80,6 @@ class MainActivity : ComponentActivity() {
         vmRef?.refreshInjectState()
         vmRef?.refreshFloatingState()
         vmRef?.refreshLiveFloat()
-        // Link "auto connect": on returning to the foreground, resume receiving / reconnect to the paired receiver (the switch is under Link "Advanced", on by default)
-        if (!CrashGuard.safeMode && !Offline.BUILD) com.taocrypt.micmask.link.LinkHub.onForeground()
     }
 }
 

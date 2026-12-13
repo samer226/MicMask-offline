@@ -173,7 +173,7 @@ enum class LatVerdict { NO_DATA, BUFFER_BOUND, MARGINAL, COMPUTE_BOUND }
 enum class LatTip {
     /** 2.1.4-alpha.2: a target app has many dropped blocks and frequency-capped big cores while recording in the foreground */
     APP_THROTTLED,
-    THROTTLED, FASTER_TIER, CHIP_UPGRADE, USE_LINK, POWER_SAVE_OFF, COOL_DOWN, CHARGE, CLEAR_BG,
+    THROTTLED, FASTER_TIER, CHIP_UPGRADE, POWER_SAVE_OFF, COOL_DOWN, CHARGE, CLEAR_BG,
     BG_LOCK_RECENTS, BATTERY_OPT, BG_FLOAT, BG_GAME_QUALITY, LIGHT_VOICE, WIRED,
 }
 
@@ -312,7 +312,6 @@ object LatencyAdvisor {
         if (high && chipLimited) tips += LatTip.CHIP_UPGRADE           // real-time factor near / above 1: "get a new phone" goes first
         if (fasterOk) tips += LatTip.FASTER_TIER
         if (chipLimited) tips += LatTip.CHIP_UPGRADE
-        if (high || chipLimited || bw || (rtf != null && rtf >= LatencyRules.RTF_UNKNOWN_CHIP)) tips += LatTip.USE_LINK
         if (s.powerSave == true) tips += LatTip.POWER_SAVE_OFF
         if (tl == LatLevel.WARN || tl == LatLevel.BAD) tips += LatTip.COOL_DOWN
         if (LatReason.BATTERY_LOW in pr || (high && s.charging == false)) tips += LatTip.CHARGE

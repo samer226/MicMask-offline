@@ -39,11 +39,6 @@ object Voiceprint {
     fun modelFile(ctx: Context): File? = ModelStore.locate(ctx, SpeakerEmbedder.MODEL)?.takeIf { it.length() == SpeakerEmbedder.SIZE }
     fun modelReady(ctx: Context) = modelFile(ctx) != null
 
-    /** Download the model (tries mirrors in turn, sha256 verified); throws on failure, the message is shown to the user */
-    fun download(ctx: Context, progress: (Float) -> Unit) {
-        val dst = File(ModelStore.internalDir(ctx), SpeakerEmbedder.MODEL)
-        com.taocrypt.micmask.repo.ModelRepo.downloadDirect(SpeakerEmbedder.URLS, dst, SpeakerEmbedder.SHA256, SpeakerEmbedder.SIZE, progress)
-    }
 
     // ---------------------------------------------------------------- Load / save
     class Data(val emb: FloatArray, val time: Long, val consistency: Float, val windows: Int, val source: Int = SRC_APP)

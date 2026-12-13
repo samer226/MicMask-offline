@@ -1,0 +1,47 @@
+import com.taocrypt.micmask.inject.FxChain
+import com.taocrypt.micmask.inject.FxChain.Companion as F
+import kotlin.math.pow
+
+/** A profile to test: settings, base pitch slider, and optionally its own per-session variation */
+class Cand(val name: String, val semis: Float, val p: FloatArray, val perturb: ((FloatArray, Long) -> FloatArray)? = null)
+
+fun p(vararg kv: Pair<Int, Float>) = FxChain.neutral().also { a -> kv.forEach { (k, v) -> a[k] = v } }
+
+/** Like the app's per-session random (VoiceShaper.randomized), with every spread scaled by [k] */
+fun uniform(k: Float) = { q: FloatArray, seed: Long ->
+    val r = java.util.Random(seed * 31 + 7); fun u() = r.nextFloat() * 2 - 1
+    q[F.P_FORMANT] += u() * 2.5f * k; q[F.P_F1] += u() * 1.5f * k; q[F.P_F2] += u() * 1.5f * k; q[F.P_F3] += u() * 1.5f * k
+    q[F.P_MCADAMS] += u() * 0.1f * k; q[F.P_TILT] += u() * 0.3f * k; q[F.P_NASAL] += u() * 0.25f * k
+    if (q[F.P_F0_MAP] > 0f) q[F.P_F0_TGT] *= 2f.pow(u() * 2f * k / 12f) else q[F.P_EXPR_PITCH] += u() * 2f * k
+    q
+}
+
+/** Well-separated voices (target pitch Hz, McAdams, formant st); a session picks one and adds a small uniform jitter */
+val SLOTS5 = listOf(Triple(100f, 1.32f, -3f), Triple(125f, 1.2f, -2f), Triple(160f, 1.12f, -1f), Triple(195f, 0.82f, 2f), Triple(240f, 0.68f, 4f))
+val SLOTS8 = listOf(Triple(100f, 1.32f, -3f), Triple(115f, 1.15f, -1f), Triple(135f, 1.28f, -2.5f), Triple(160f, 1.05f, 0f),
+    Triple(175f, 0.85f, 1.5f), Triple(200f, 0.75f, 2.5f), Triple(230f, 0.9f, 1f), Triple(250f, 0.66f, 4f))
+fun slots(jitter: Float = 0.5f, set: List<Triple<Float, Float, Float>> = SLOTS5) = { q: FloatArray, seed: Long ->
+    val r = java.util.Random(seed * 131 + 3)
+    val (f0, mc, fm) = set[r.nextInt(set.size)]
+    q[F.P_F0_MAP] = 1f; q[F.P_F0_TGT] = f0; q[F.P_MCADAMS] = mc; q[F.P_FORMANT] = fm; q[F.P_F0_SPREAD] = 1.5f + 2f * r.nextFloat()
+    uniform(jitter)(q, seed)
+}
+
+val BAL = p(F.P_F0_MAP to 1f, F.P_F0_TGT to 135f, F.P_MCADAMS to 1.25f, F.P_FORMANT to -2f)
+fun with(base: FloatArray, vararg kv: Pair<Int, Float>) = base.copyOf().also { a -> kv.forEach { (k, v) -> a[k] = v } }
+
+// The app's own per-session draw (VoiceShaper.randomized), no perturbation from this harness
+val UNLINK = p(F.P_VOICE_SLOTS to 1f)
+
+val CAND: List<Cand> = listOf(
+    Cand("dry", 0f, p()),
+    Cand("dry phone 300-3400", 0f, p(F.P_OUT_HP to 300f, F.P_OUT_LP to 3400f)),
+    Cand("dry narrow 300-3000", 0f, p(F.P_OUT_HP to 300f, F.P_OUT_LP to 3000f)),
+    Cand("dry narrowest 250-2600", 0f, p(F.P_OUT_HP to 250f, F.P_OUT_LP to 2600f)),
+    Cand("dry emo mask", 0f, p(F.P_EMO_MASK to 1f)),
+    Cand("anon preset (r.4)", 0f, with(BAL, F.P_RANDOM to 0.4f)),
+    Cand("slots j.5 (harness draw)", 0f, BAL, slots(0.5f)),
+    Cand("app unlinkable", 0f, UNLINK),
+    // the shipped "Unlinkable" preset (V2App pitchPresets)
+    Cand("preset unlinkable", 0f, p(F.P_VOICE_SLOTS to 1f, F.P_EMO_MASK to 1f, F.P_LOWCUT to 300f, F.P_HICUT to 3400f)),
+)

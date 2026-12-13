@@ -245,24 +245,19 @@ private fun ExportLogDialog(onDismiss: () -> Unit, onConfirm: (String, String, S
         Column {
             Text(tr("问题类型（选填）"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 4.dp, bottom = 4.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf("延迟高" to tr("延迟高"), "下载慢或中断" to tr("下载慢或中断"), "断音卡顿" to tr("断音卡顿"), "对方听不到" to tr("对方听不到"), "其他" to tr("其他")).forEach { (k, t) ->
+                listOf("延迟高" to tr("延迟高"), "断音卡顿" to tr("断音卡顿"), "对方听不到" to tr("对方听不到"), "其他" to tr("其他")).forEach { (k, t) ->
                     val on = kind == k
                     Text(t, fontSize = 12.sp, maxLines = 1, color = if (on) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryContainer)
                             .clickable {
                                 kind = if (on) "" else k
                                 if (!on) L.i("Log export: problem type → $k")
-                                if (!on && k == "下载慢或中断") com.taocrypt.micmask.repo.DownloadNetHint.open()
                             }.padding(horizontal = 10.dp, vertical = 6.dp))
                 }
             }
             if (kind == "延迟高") Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("先做一次延迟自检，结果会自动附进日志"), Modifier.weight(1f).padding(start = 4.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
                 TextButton(tr("延迟自检"), onClick = { LatencyHelpUi.open() })
-            }
-            if (kind == "下载慢或中断") Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(tr("通常是网络问题，与 App 无关；仍可继续导出"), Modifier.weight(1f).padding(start = 4.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-                TextButton(tr("查看办法"), onClick = { com.taocrypt.micmask.repo.DownloadNetHint.open() })
             }
             Spacer(Modifier.height(8.dp))
             TextField(value = title, onValueChange = { title = it.replace('\n', ' ').take(60) }, label = tr("标题（必填）"),

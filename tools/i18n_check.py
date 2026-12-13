@@ -29,7 +29,10 @@ DATA = [
     re.compile(r'\b(?:specSection|SpecExpander)\([^"\n]*' + LIT),
 ]
 LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)', re.S)
-DYNAMIC = ['自定义']  # special value of fxPreset; displayed with tr(st.fxPreset)
+DYNAMIC = ['自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
+           # VoiceControls SCALE_NAMES / CHORD_NAMES and OutFilter.PROFILES, shown with tr(list[i])
+           '半音阶（全部音）', '大调', '小调', '五声音阶', '布鲁斯', '单音', '八度', '五度（强力和弦）', '大三和弦', '小三和弦',
+           '电话（300–3400 Hz）', '窄带电话（300–3000 Hz）', '最窄（250–2600 Hz）']
 HAN = re.compile(r'[\u4e00-\u9fff]')
 
 

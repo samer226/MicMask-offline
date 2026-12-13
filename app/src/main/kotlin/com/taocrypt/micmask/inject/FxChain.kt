@@ -55,7 +55,19 @@ class FxChain(private val sr: Int = 48000) {
         // ---- Voiceprint protection (VoiceShaper) ----
         const val P_MCADAMS = 82; const val P_MORPH = 83; const val P_F0_MAP = 84; const val P_F0_TGT = 85; const val P_F0_SPREAD = 86
         const val P_RANDOM = 87
-        const val N = 88
+        // ---- Music effects (VoiceShaper / Harmonizer / Vocoder) ----
+        const val P_TUNE = 88; const val P_TUNE_KEY = 89; const val P_TUNE_SCALE = 90; const val P_TUNE_SPEED = 91
+        const val P_HARMONY = 92; const val P_HARM_V1 = 93; const val P_HARM_V2 = 94; const val P_HARM_V3 = 95
+        const val P_VOCODER = 96; const val P_VOC_NOTE = 97; const val P_VOC_CHORD = 98
+        /** Walkie-talkie beep at the end of each message (VoiceShaper) */
+        const val P_ROGER = 99
+        /** Touch pad bends: not saved, set live by the pad (VoiceShaper) */
+        const val P_BEND_PITCH = 100; const val P_BEND_FMT = 101
+        const val P_EMO_MASK = 102
+        /** Global output filter: the app writes it into every mode's array, the shell's OutFilter runs it last */
+        const val P_OUT_HP = 103; const val P_OUT_LP = 104
+        const val P_VOICE_SLOTS = 105
+        const val N = 106
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

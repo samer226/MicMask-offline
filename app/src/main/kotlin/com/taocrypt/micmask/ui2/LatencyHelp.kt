@@ -142,7 +142,6 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
     LatTip.THROTTLED -> tr("手机发热降频：建议先降温、关掉后台不用的应用，再看延迟")
     LatTip.FASTER_TIER -> tr("换更快档位：算力有余，块长越短延迟越低")
     LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上可在 1000 ms 以内）")
-    LatTip.USE_LINK -> tr("用传音：把变声交给电脑或另一台手机")
     LatTip.POWER_SAVE_OFF -> tr("关闭省电模式")
     LatTip.COOL_DOWN -> tr("降温：摘手机壳、别边充边玩、远离热源")
     LatTip.CHARGE -> tr("插上充电器")
@@ -157,7 +156,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
 
 /** "Latency too high?" dialog: plain explanation → common factors → on-device check → suggestions; at the bottom "Still feels high" */
 @Composable
-internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> Unit) {
+internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState) {
     var show by LatencyHelpUi.show
     if (!show) return
     val ctx = LocalContext.current
@@ -180,8 +179,7 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> U
             return@WindowDialog
         }
         Column(Modifier.fillMaxWidth().heightIn(max = 520.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(tr("AI 变声完全在手机本地运行，不上传云端，所以很吃性能，建议用旗舰机。打大型游戏等高消耗场景，建议用「传音」把变声交给电脑或另一台手机，本机只收发声音。"), fontSize = 14.sp)
-            TextButton(tr("打开传音"), onClick = { close(); openLink() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            Text(tr("AI 变声完全在手机本地运行，不上传云端，所以很吃性能，建议用旗舰机。"), fontSize = 14.sp)
 
             Text(tr("常见因素"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
             listOf(
@@ -221,7 +219,6 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openLink: () -> U
                                 L.i("Latency self-check: one-tap tier change → ${rep.fasterTier}")
                                 vm.setAiTune(tier = rep.fasterTier); vm.commitAiTune(); close()
                             }, modifier = Modifier.fillMaxWidth())
-                            LatTip.USE_LINK -> TextButton(tr("打开传音"), onClick = { close(); openLink() }, modifier = Modifier.fillMaxWidth())
                             LatTip.APP_THROTTLED -> if (vm.aiSchedMode() != com.taocrypt.micmask.RvcSched.AUTO || vm.aiBacklog() != com.taocrypt.micmask.RvcBacklog.CAP_3)
                                 TextButton(tr("调度改自动、积压 3 块"), onClick = {
                                     L.i("Latency self-check: throttled-app one-tap → scheduling auto, backlog 3 blocks")

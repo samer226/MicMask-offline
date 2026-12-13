@@ -101,15 +101,10 @@ android {
     if (bundleModels) {
         sourceSets["main"].assets.srcDir("${rootProject.projectDir}/model_assets")
     }
-    // Remote connection (Tailscale, experimental, round 5): the plugin's Kotlin loader + the adapter layer to the Link protocol (plugins/tailscale/kotlin, sharing the same source with the PC version);
-    // the plugin library itself (.so) is downloaded online and not packaged into the APK
-    // AGP built-in Kotlin does not compile .kt in java source directories: it must be added to the kotlin source directory (in round 5 the files were only copied into app/src in the bt copy to compile, and CI exposed it)
-    sourceSets["main"].kotlin.srcDir("${rootProject.projectDir}/plugins/tailscale/kotlin")
 }
 
 dependencies {
     implementation(project(":core"))
-    implementation(project(":beacon"))
     // Speech mode: sherpa-onnx 2.0.4 Kotlin API (Apache-2.0), vendored by tools/sherpa_vendor.py together with its JNI library
     implementation(files("libs/sherpa-onnx-2.0.4-classes.jar"))
 
@@ -137,24 +132,18 @@ dependencies {
 
     // ONNX Runtime Android (the version with the QNN EP, arm64-v8a only).
     // The Qualcomm QNN runtime (com.qualcomm.qti:qnn-runtime) is not distributed with the app: its license does not allow separate distribution and conflicts with GPL combined distribution;
-    // when the user needs the NPU, it is downloaded on demand from the official Maven repository after they accept the license in the app (QnnPack.kt).
+    // when the user needs the NPU, they import the official AAR themselves (QnnPack.installFromAar).
     implementation("com.microsoft.onnxruntime:onnxruntime-android-qnn:1.29.0") { exclude(group = "com.qualcomm.qti") }
 
     // Software echo cancellation (WebRTC AEC3, optional feature, off by default): Kotlin/JNI binding, pinned to a non-rolling version.
     // Note that the coordinate cn.enaium.webrtc:webrtc-aec3-kmp written in the README does not exist; the AAR carries .so for 4 ABIs, the abiFilters above keep only arm64-v8a,
     // the published .so carries debug sections (about 12 MB), and with the NDK installed in CI the AGP strip brings it down to about 1.5 MB. See NOTICE.md for the license
     implementation("cn.enaium.webrtc.aec3:webrtc-aec3-kmp-android:1.0.3")
-    // Opus codec for Link, MicMask's own protocol: Concentus (a pure Java port of libopus, BSD-3-Clause), shared with the PC version
-    implementation("io.github.jaredmdobson:concentus:1.0.2")
 
     // Voiceprint focus (Alkove Focus, optional feature, off by default, Apache-2.0): pinned to 0.5.0. The AAR carries two .so for arm64-v8a / x86_64, abiFilters keep only arm64-v8a.
-    // The model (.alk) is not bundled; at runtime it is downloaded by the revision pinned in AlkoveStore; when upgrading the SDK, update AlkoveStore.MODELS in sync. See NOTICE.md for the license
+    // The model (.alk) is not bundled; the user imports it (sizes pinned in AlkoveStore.MODELS, update them when upgrading the SDK). See NOTICE.md for the license
     implementation("ai.alkove:alkove:0.5.0")
 
-    // Link QR-code pairing (Apache-2.0): zxing core generates / decodes QR codes; zxing-android-embedded provides the scan UI (Camera1 preview, small size, does not pull in CameraX).
-    // embedded 4.3.0 depends on core 3.4.1 by default; 3.5.3 is pinned explicitly here (same API, fixes several decoding problems). See NOTICE.md for the license
-    implementation("com.google.zxing:core:3.5.3")
-    implementation("com.journeyapps:zxing-android-embedded:4.3.0") { isTransitive = false }
 
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")

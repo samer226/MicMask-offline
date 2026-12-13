@@ -1,11 +1,7 @@
 package com.taocrypt.micmask
 
 import java.io.File
-import java.io.RandomAccessFile
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
-import java.util.zip.Inflater
 
 /**
  * Snapdragon NPU (QNN HTP) runtime libraries: downloaded on demand from the official Maven repository, not shipped with the App and not hosted by this project.
@@ -17,17 +13,8 @@ import java.util.zip.Inflater
  */
 object QnnPack {
     const val VERSION = "2.42.0"
-    /** File name of the official package on Maven Central (imported from local storage in the offline build) */
+    /** File name of the official package on Maven Central, which the user imports from local storage */
     const val AAR_NAME = "qnn-runtime-$VERSION.aar"
-    const val LICENSE_URL = "https://softwarecenter.qualcomm.com/api/download/software/licenses/ai_model_hub/v1/LICENSE.pdf"
-    private const val PATH = "com/qualcomm/qti/qnn-runtime/$VERSION/qnn-runtime-$VERSION.aar"
-    /** Several public mirrors of the same official AAR (identical sha1: ab1009dfc48ead8c096543a72d41a0e8ecd77d32) */
-    val MIRRORS = listOf(
-        "https://maven.aliyun.com/repository/central",
-        "https://repo.huaweicloud.com/repository/maven",
-        "https://mirrors.cloud.tencent.com/nexus/repository/maven-public",
-        "https://repo1.maven.org/maven2",
-    )
     private val SHA256 = mapOf(
         "libQnnHtp.so" to "429b74453f3dc95c6b94ca20894b4e5f08fbf8604bf339e37ef30fc17819e542",
         "libQnnHtpPrepare.so" to "6db1ae82a43610030e3be326f36cf5f5323ed0f2adf4bb9222e5445e98b86e03",
@@ -44,12 +31,6 @@ object QnnPack {
         "libQnnHtpV79Stub.so" to "9954e242900de0b40cc7a13c1d28696a3e867aa7584a00afaff8191a12f002eb",
         "libQnnHtpV81Skel.so" to "62b289888051553ae9d8d9eb3e37c3db0dc020dffe13e447176d72ec24d134e7",
         "libQnnHtpV81Stub.so" to "2428bc53fe0c1108ab2a0aef784c294755d69caaccbf4f15a7ecedd585a3f62e",
-    )
-    /** Compressed size (bytes, used to show download volume) */
-    private val ZSIZE = mapOf(
-        "libQnnHtp.so" to 982010L, "libQnnHtpPrepare.so" to 33969994L, "libQnnSystem.so" to 967800L,
-        "V68" to 3021828L + 228120L, "V69" to 3430102L + 228119L, "V73" to 3677710L + 230401L,
-        "V75" to 3697261L + 230409L, "V79" to 3781239L + 230395L, "V81" to 4078025L + 259335L,
     )
 
     /** SoC → HTP architecture. Only V75 (Snapdragon 8 Gen 3) was verified on a real device, the rest are guesses */
@@ -71,7 +52,6 @@ object QnnPack {
     fun verified(arch: String) = arch == "V75"
 
     fun files(arch: String) = listOf("libQnnSystem.so", "libQnnHtp${arch}Stub.so", "libQnnHtpV${arch.removePrefix("V")}Skel.so", "libQnnHtp.so", "libQnnHtpPrepare.so")
-    fun downloadBytes(arch: String) = (ZSIZE["libQnnHtp.so"]!! + ZSIZE["libQnnHtpPrepare.so"]!! + ZSIZE["libQnnSystem.so"]!! + (ZSIZE[arch] ?: 0L))
     fun dirName(arch: String) = "qnn-$VERSION-$arch"
     private const val MARK = "ok.txt"
 
@@ -135,11 +115,7 @@ object QnnPack {
         return dir
     }
 
-    // ------------------------------------------------------------ Download
-
-    class Progress(val done: Long, val total: Long, val mirror: String, val file: String)
-
-    @Volatile var cancel = false
+    // ------------------------------------------------------------ Install directory
 
     /**
      * The component directory cannot be created (gone=false) or was deleted externally during download (gone=true). This is a local storage problem and switching mirrors will not help: abort the download directly.
@@ -187,196 +163,11 @@ object QnnPack {
         }
     }
 
-    /**
-     * Download and install into dir. Resumable (each library's compressed data is first written to .part); if a mirror fails the next one is tried automatically (except directory errors, which abort directly).
-     * [recreate]: makes the system rebuild the external directory when it cannot be created; [storageState]: external storage state (for logs).
-     */
-    fun download(primary: File, arch: String, fallback: File? = null, recreate: () -> Unit = {}, storageState: () -> String = { "?" }, onProgress: (Progress) -> Unit): File {
-        cancel = false
-        com.taocrypt.micmask.repo.DownloadNetHint.begin()
-        L.i("QNN download: starting, ${dirState(primary, runCatching(storageState).getOrDefault("?"))}")
-        val dir = pickDir(primary, fallback, recreate) { L.w("$it; ${dirState(primary, runCatching(storageState).getOrDefault("?"))}") }
-        val logDir: (String) -> Unit = { L.w("$it; ${dirState(dir, runCatching(storageState).getOrDefault("?"))}") }
-        val reDir: () -> Unit = if (dir == primary) recreate else ({})
-        File(dir, MARK).delete()
-        val mirrors = rankMirrors()
-        L.i("QNN download: mirror order ${mirrors.joinToString { host(it.first) + " " + it.second + "ms" }}")
-        if (mirrors.isEmpty()) throw IllegalStateException("所有镜像都连不上")
-        var lastErr: Throwable? = null
-        for ((base, _) in mirrors) {
-            try {
-                val url = "$base/$PATH"
-                val entries = centralDir(url)
-                val want = files(arch)
-                val total = want.sumOf { n -> entries[n]?.csize ?: throw IllegalStateException("官方包里没有 $n") }
-                var doneBefore = 0L
-                for (n in want) {
-                    val e = entries.getValue(n)
-                    val out = File(dir, n)
-                    if (out.isFile && out.length() == e.usize && sha256(out) == SHA256[n]) { doneBefore += e.csize; onProgress(Progress(doneBefore, total, host(base), n)); continue }
-                    ensureDir(dir, reDir, logDir)   // Re-check before writing each file's .part (a cleaner app may delete it mid-download)
-                    val part = File(dir, "$n.part")
-                    val start = dataStart(url, e)
-                    fetchTo(url, start, e.csize, part) { got -> onProgress(Progress(doneBefore + got, total, host(base), n)) }
-                    inflateTo(part, e, out)
-                    val h = sha256(out)
-                    if (h != SHA256[n]) { out.delete(); part.delete(); throw SecurityException("$n 校验不符（$h）") }
-                    part.delete()
-                    out.setReadable(true, false)
-                    doneBefore += e.csize
-                    L.i("QNN download: $n done (${e.usize shr 10} KB, source ${host(base)})")
-                }
-                // Verify everything once more before writing ok.txt (a cleaner app may have deleted some files mid-download)
-                verifyFiles(dir, want)?.let { bad ->
-                    if (!dir.isDirectory) throw DirUnavailable(dir, gone = true, why = bad)
-                    throw IllegalStateException("下载完成后校验失败：$bad")
-                }
-                File(dir, MARK).writeText("qnn-runtime $VERSION $arch\n" + want.joinToString("\n") { "$it ${SHA256[it]}" })
-                if (dir != primary) L.w("QNN 下载：已装到内部备用目录 ${dir.path}（外部目录不可用；仅系统权限模式能用）")
-                return dir
-            } catch (t: Throwable) {
-                if (cancel) throw InterruptedException("已取消")
-                if (t is DirUnavailable) { logDir("QNN 下载：$t"); throw t }
-                // The directory vanished mid-download (ENOENT while writing / extracting): other mirrors would fail the same way, so abort with an explanation
-                if (!dir.isDirectory) { logDir("QNN 下载：目录被删除（$t）"); throw DirUnavailable(dir, gone = true) }
-                lastErr = t
-                L.w("QNN download: ${host(base)} failed, switching to the next mirror: $t")
-            }
-        }
-        throw lastErr ?: IllegalStateException("下载失败")
-    }
 
     fun delete(dir: File) = dir.deleteRecursively()
     /** Delete in both places (external + internal fallback); returns true if everything was removed (or nothing existed) */
     fun deleteAll(dirs: List<File>) = dirs.map { !it.exists() || it.deleteRecursively() }.all { it }
 
-    private fun host(u: String) = runCatching { URL(u).host }.getOrDefault(u)
-
-    /** Probe every mirror concurrently (fetch 1 KB), sort by latency, drop the unreachable ones */
-    private fun rankMirrors(): List<Pair<String, Long>> {
-        val res = java.util.concurrent.ConcurrentHashMap<String, Long>()
-        val ts = MIRRORS.map { m ->
-            Thread {
-                runCatching {
-                    val t = System.nanoTime()
-                    val b = range("$m/$PATH", 0, 1024)
-                    if (b.size == 1024) res[m] = (System.nanoTime() - t) / 1_000_000
-                }.onFailure { L.w("QNN mirror ${host(m)} unavailable: $it") }
-            }.also { it.start() }
-        }
-        ts.forEach { it.join(12_000) }
-        return res.entries.sortedBy { it.value }.map { it.key to it.value }
-    }
-
-    private class Entry(val name: String, val method: Int, val csize: Long, val usize: Long, val lho: Long)
-
-    private fun open(url: String, from: Long, to: Long): HttpURLConnection =
-        if (Offline.BUILD) Offline.deny() else (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 10_000; readTimeout = 20_000
-            setRequestProperty("Range", "bytes=$from-$to")
-            setRequestProperty("User-Agent", "MicMask")
-        }
-
-    private fun range(url: String, from: Long, len: Int): ByteArray {
-        val c = open(url, from, from + len - 1)
-        try {
-            if (c.responseCode != 206) throw IllegalStateException("不支持分段下载（HTTP ${c.responseCode}）")
-            return c.inputStream.use { it.readBytes() }
-        } finally { c.disconnect() }
-    }
-
-    private fun totalSize(url: String): Long {
-        val c = open(url, 0, 0)
-        try {
-            if (c.responseCode != 206) throw IllegalStateException("HTTP ${c.responseCode}")
-            return c.getHeaderField("Content-Range")?.substringAfter('/')?.trim()?.toLongOrNull() ?: throw IllegalStateException("没有 Content-Range")
-        } finally { c.disconnect() }
-    }
-
-    private fun u16(b: ByteArray, o: Int) = (b[o].toInt() and 0xff) or ((b[o + 1].toInt() and 0xff) shl 8)
-    private fun u32(b: ByteArray, o: Int) = u16(b, o).toLong() or (u16(b, o + 2).toLong() shl 16)
-
-    /** Read the zip central directory: file name (path stripped) → entry */
-    private fun centralDir(url: String): Map<String, Entry> {
-        val size = totalSize(url)
-        val tailLen = minOf(size, 65_557L).toInt()
-        val tail = range(url, size - tailLen, tailLen)
-        var p = tailLen - 22
-        while (p >= 0 && u32(tail, p) != 0x06054b50L) p--
-        if (p < 0) throw IllegalStateException("不是 zip")
-        val cdSize = u32(tail, p + 12); val cdOff = u32(tail, p + 16)
-        val cd = range(url, cdOff, cdSize.toInt())
-        val m = HashMap<String, Entry>()
-        var q = 0
-        while (q + 46 <= cd.size && u32(cd, q) == 0x02014b50L) {
-            val method = u16(cd, q + 10); val cs = u32(cd, q + 20); val us = u32(cd, q + 24)
-            val nl = u16(cd, q + 28); val xl = u16(cd, q + 30); val cl = u16(cd, q + 32); val lho = u32(cd, q + 42)
-            val name = String(cd, q + 46, nl, Charsets.UTF_8)
-            if (name.startsWith("jni/arm64-v8a/")) { val n = name.substringAfterLast('/'); m[n] = Entry(n, method, cs, us, lho) }
-            q += 46 + nl + xl + cl
-        }
-        return m
-    }
-
-    private fun dataStart(url: String, e: Entry): Long {
-        val h = range(url, e.lho, 30)
-        if (u32(h, 0) != 0x04034b50L) throw IllegalStateException("本地文件头不对")
-        return e.lho + 30 + u16(h, 26) + u16(h, 28)
-    }
-
-    /** Download [start, start+len) to part in 4 MB chunks, resuming what already exists; each chunk is retried at most 3 times */
-    private fun fetchTo(url: String, start: Long, len: Long, part: File, prog: (Long) -> Unit) {
-        RandomAccessFile(part, "rw").use { raf ->
-            if (raf.length() > len) raf.setLength(0)
-            var got = raf.length()
-            raf.seek(got)
-            val buf = ByteArray(64 * 1024)
-            while (got < len) {
-                if (cancel) throw InterruptedException("已取消")
-                val end = minOf(len, got + 4L * 1024 * 1024)
-                var ok = false; var err: Throwable? = null
-                for (attempt in 0 until 3) {
-                    try {
-                        val c = open(url, start + got, start + end - 1)
-                        try {
-                            if (c.responseCode != 206) throw IllegalStateException("HTTP ${c.responseCode}")
-                            c.inputStream.use { ins ->
-                                while (got < end) {
-                                    if (cancel) throw InterruptedException("已取消")
-                                    val k = ins.read(buf, 0, minOf(buf.size.toLong(), end - got).toInt())
-                                    if (k < 0) break
-                                    raf.write(buf, 0, k); got += k; prog(got)
-                                    com.taocrypt.micmask.repo.DownloadNetHint.bytes(k.toLong())
-                                }
-                            }
-                        } finally { c.disconnect() }
-                        if (got >= end) { ok = true; break }
-                    } catch (t: InterruptedException) { throw t } catch (t: Throwable) { err = t; com.taocrypt.micmask.repo.DownloadNetHint.retry(t); Thread.sleep(500L * (attempt + 1)) }
-                }
-                if (!ok) throw err ?: IllegalStateException("下载中断")
-            }
-        }
-    }
-
-    private fun inflateTo(part: File, e: Entry, out: File) {
-        val tmp = File(out.path + ".tmp")
-        part.inputStream().buffered().use { ins ->
-            tmp.outputStream().buffered().use { os ->
-                if (e.method == 0) ins.copyTo(os)
-                else if (e.method == 8) {
-                    val inf = Inflater(true); val ib = ByteArray(64 * 1024); val ob = ByteArray(256 * 1024)
-                    try {
-                        while (!inf.finished()) {
-                            if (inf.needsInput()) { val k = ins.read(ib); if (k < 0) break; inf.setInput(ib, 0, k) }
-                            val n = inf.inflate(ob); if (n > 0) os.write(ob, 0, n)
-                        }
-                    } finally { inf.end() }
-                } else throw IllegalStateException("不支持的压缩方式 ${e.method}")
-            }
-        }
-        if (tmp.length() != e.usize) { tmp.delete(); throw IllegalStateException("${e.name} 解压后大小不符") }
-        out.delete(); if (!tmp.renameTo(out)) throw IllegalStateException("写入 ${out.name} 失败")
-    }
 
     fun sha256(f: File): String {
         val md = MessageDigest.getInstance("SHA-256")

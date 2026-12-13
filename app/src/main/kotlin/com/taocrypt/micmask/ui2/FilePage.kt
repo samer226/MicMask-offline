@@ -68,7 +68,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
     val ctx = LocalContext.current
     val clip = remember { ClipPlayer() }
     DisposableEffect(Unit) { onDispose { clip.stop() } }
-    LaunchedEffect(Unit) { vm.refreshModels(); if (!vm.state.value.modelsReady) vm.refreshRepo() }
+    LaunchedEffect(Unit) { vm.refreshModels() }
     val impPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> vm.importRecordings(uris) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -108,17 +108,8 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             if (delBytes > 0) ArrowPreference(title = tr("删除句级模型"), help = "删除句级模型",
                 summary = tr("合成器 + 检索索引，约 {0} MB；实时变声共用的特征/音高模型保留", "%.0f".format(delBytes / 1048576.0)),
                 onClick = { delFileOpen = true })
-            val idxMissing = st.modelItems.any { it.name == ModelStore.INDEX && !it.present }
-            if (!st.modelsReady || idxMissing || st.dlId == "file") {
-                val dl = st.dlId == "file"
-                ArrowPreference(help = "在线下载句级模型", title = if (dl) tr("下载中 {0}%", (st.dlProgress * 100).toInt()) else tr("在线下载句级模型"),
-                    summary = if (dl) st.dlName.ifBlank { tr("准备中…") } else tr("约 75 MB（合成器 + 检索索引），基础文件缺了一起下"),
-                    onClick = { if (st.dlId == null) vm.downloadFileModel() })
-            }
             if (st.engineLog.isNotBlank()) Text(st.engineLog, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 11.sp, color = Dim)
         }
-        // Recommendation slot model_download: shown below the model card while sentence-level/base models download, auto-collapses when the download ends
-        if (st.dlId == "file") BeaconSlotCard("model_download", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
         // ---- Input ----
         SmallTitle(tr("输入"))
@@ -255,8 +246,6 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             }
         }
 
-        // alpha91: shown as soon as voice changing starts (the same one during conversion and after completion; BeaconHub picks only once per position per launch)
-        if (st.fileVcStarted || st.resultFile != null) BeaconSlotCard("file_result", st.liveOn, Modifier.fillMaxWidth().padding(Pad2).padding(top = 12.dp))
 
         val resCount = remember(st.resultFile, resList) { vm.listResults().size }
         if (resCount > 0) Card(Modifier.fillMaxWidth().padding(horizontal = 12.dp).padding(top = 12.dp)) {

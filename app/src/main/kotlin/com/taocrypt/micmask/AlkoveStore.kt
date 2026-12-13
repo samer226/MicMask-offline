@@ -11,14 +11,13 @@ import android.media.MediaRecorder
 import java.io.File
 
 /**
- * Voiceprint focus (Alkove Focus, app process side): on-demand model download, Timbre voiceprint learning, voiceprint JSON storage.
+ * Voiceprint focus (Alkove Focus, app process side): imported models, Timbre voiceprint learning, voiceprint JSON storage.
  * Design based on the Alkove integration proposal the user forwarded (alkove-micmask.patch), rewritten for the current state of this repository.
  *
- *  - Models: only the three .alk files Focus / Cue / Timbre are downloaded (about 4.5 MB in total); not in the repository, not in the APK.
+ *  - Models: the three .alk files Focus / Cue / Timbre (about 4.5 MB in total), imported by the user; not in the APK.
  *    Cue is required by models.need("focus","cue") when ai.alkove.Live is constructed; Timbre is required for Focus voiceprints / remote recognition.
- *    URLs are pinned to the revision of the SDK 0.5.0 built-in manifest (crates/core/models.json), not main; sha256 matches the official HF repository's
- *    alkove-*.json manifests. Tried in order hf-mirror.com → huggingface.co (ModelRepo.downloadDirect, size + sha256 verified),
- *    stored in ModelStore.internalDir under the original file name. When real-time voice changing starts they go to the shell with the other models via TX_LIVE_MODELS (ModelStore.liveNames).
+ *    Sizes are pinned to the SDK 0.5.0 built-in manifest (crates/core/models.json); sha256 matches the official HF repository's
+ *    alkove-*.json manifests. Stored in ModelStore.internalDir under the original file name. When real-time voice changing starts they go to the shell with the other models via TX_LIVE_MODELS (ModelStore.liveNames).
  *  - Voiceprint: built-in mic 48 kHz recording → Alkove Resampler down to 16 kHz → one 1.5 s window at a time fed to VoiceprintLearner,
  *    done once 4 mutually consistent voiced windows are collected (about 6 s of speech), recording at most [ENROLL_MAX_S] seconds. The recording is not saved;
  *    only Voiceprint.toJson() is stored in the app's private directory and handed to the shell for persistence at the end of the tune Parcel.
@@ -39,40 +38,12 @@ object AlkoveStore {
     val FILES: List<String> get() = MODELS.map { it.file }
     val TOTAL_BYTES: Long get() = MODELS.sumOf { it.size }
 
-    /** Download URLs for the same file, tried in order: hf-mirror first (mainland China), fixed revision */
-    fun urls(s: Spec) = listOf(
-        "https://hf-mirror.com/alkove-ai/${s.repo}/resolve/${s.revision}/${s.file}",
-        "https://huggingface.co/alkove-ai/${s.repo}/resolve/${s.revision}/${s.file}",
-    )
 
     // ---------------------------------------------------------------- Models
     fun modelFile(ctx: Context, s: Spec): File? = ModelStore.locate(ctx, s.file)?.takeIf { it.length() == s.size }
     fun modelsReady(ctx: Context) = MODELS.all { modelFile(ctx, it) != null }
 
-    /** Download missing models (trying mirrors in turn, sha256 verified); [progress] is the combined progress of all three. Throws on failure, the message is shown to the user */
-    fun download(ctx: Context, progress: (Float) -> Unit) {
-        val total = TOTAL_BYTES.toFloat()
-        var before = 0L
-        for (s in MODELS) {
-            if (modelFile(ctx, s) == null) {
-                val dst = File(ModelStore.internalDir(ctx), s.file)
-                com.taocrypt.micmask.repo.ModelRepo.downloadDirect(urls(s), dst, s.sha256, s.size) { p -> progress((before + p * s.size) / total) }
-            }
-            before += s.size
-        }
-        checkManifest()
-        progress(1f)
-    }
 
-    /** If the SDK's embedded manifest differs from the values pinned above (SDK upgraded without updating this), log a warning; skipped when the native library can't be read */
-    private fun checkManifest() = runCatching {
-        @Suppress("UNCHECKED_CAST")
-        val m = Models.MANIFEST["models"] as? Map<String, Any?> ?: return@runCatching
-        for (s in MODELS) {
-            val sha = (m[s.key] as? Map<*, *>)?.get("sha256") as? String
-            if (sha != null && sha != s.sha256) L.w("Alkove SDK manifest: sha256 of ${s.key} differs from the one pinned in AlkoveStore; update it from the new models.json")
-        }
-    }.onFailure { L.w("Alkove manifest check skipped: ${it.message}") }
 
     // ---------------------------------------------------------------- Voiceprint storage
     fun printFile(ctx: Context) = File(File(ctx.filesDir, "voiceprint"), "alkove-voiceprint.json")
