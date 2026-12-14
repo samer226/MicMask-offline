@@ -200,6 +200,7 @@ object AudioIo {
         baseName: String,
         normalize: Boolean = true,
         maxGain: Float = Float.MAX_VALUE,
+        bits: Int = 16,
     ): File {
         val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, subDir).also { it.mkdirs() }
         val f = File(dir, "$baseName.wav")
@@ -207,7 +208,7 @@ object AudioIo {
         // Pass peak = the actual peak, so that Wav.write does not normalize again internally and erase the maxGain limit
         var mx = 1e-9f
         for (s in data) if (abs(s) > mx) mx = abs(s)
-        Wav.write(f, data, sampleRate, peak = minOf(0.95f, mx))
+        Wav.write(f, data, sampleRate, peak = minOf(0.95f, mx), bits = bits)
         return f
     }
 
@@ -223,8 +224,8 @@ object AudioIo {
     class SaveResult(val file: File, val displayPath: String, val mediaUri: Uri?)
 
     /** Save a 40k mono WAV. Always saved to a local file first (for playback/sharing), then try copying it into the system "Music/MicMask". */
-    fun saveWav(ctx: Context, samples: FloatArray, sampleRate: Int, baseName: String): SaveResult {
-        val bytes = buildWav(samples, sampleRate, 0.95f)
+    fun saveWav(ctx: Context, samples: FloatArray, sampleRate: Int, baseName: String, bits: Int = 16): SaveResult {
+        val bytes = Wav.bytes(samples, sampleRate, 0.95f, bits)
         val fileName = "$baseName.wav"
 
         val dir = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "output").also { it.mkdirs() }
@@ -251,26 +252,6 @@ object AudioIo {
             }
         }
         return SaveResult(f, display, uri)
-    }
-
-    private fun buildWav(samples: FloatArray, sampleRate: Int, peak: Float): ByteArray {
-        var maxAbs = 1e-9f
-        for (s in samples) if (abs(s) > maxAbs) maxAbs = abs(s)
-        val gain = peak / maxAbs
-        val dataLen = samples.size * 2
-        val bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN)
-        bb.put("RIFF".toByteArray(Charsets.US_ASCII)); bb.putInt(36 + dataLen)
-        bb.put("WAVE".toByteArray(Charsets.US_ASCII))
-        bb.put("fmt ".toByteArray(Charsets.US_ASCII)); bb.putInt(16)
-        bb.putShort(1); bb.putShort(1)
-        bb.putInt(sampleRate); bb.putInt(sampleRate * 2)
-        bb.putShort(2); bb.putShort(16)
-        bb.put("data".toByteArray(Charsets.US_ASCII)); bb.putInt(dataLen)
-        for (s in samples) {
-            val v = (s * gain).coerceIn(-1f, 1f)
-            bb.putShort((v * 32767f).toInt().toShort())
-        }
-        return bb.array()
     }
 
     // ---------------------------------------------------------------- file voice-changing experience (P3)
@@ -312,10 +293,10 @@ object AudioIo {
     }
 
     /**
-     * WAV -> M4A (AAC-LC mono 128 kbps), using the system MediaCodec + MediaMuxer, no third-party encoder library.
+     * WAV -> M4A (AAC-LC mono), using the system MediaCodec + MediaMuxer, no third-party encoder library.
      * AAC does not support 40 kHz, so resample to 48 kHz first.
      */
-    fun encodeM4a(src: File, dst: File, bitRate: Int = 128_000) {
+    fun encodeM4a(src: File, dst: File, bitRate: Int) {
         val w = Wav.read(src)
         val sr = 48000
         val pcm = if (w.sampleRate == sr) w.samples else micmask.core.Resampler.convert(w.samples, w.sampleRate, sr)

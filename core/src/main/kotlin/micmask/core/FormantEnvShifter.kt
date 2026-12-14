@@ -19,8 +19,8 @@ import kotlin.math.sqrt
  *  - True envelope: cepstral low-pass of log|X| (keep cepstral orders 0..lifter); iterate [iters] rounds, each round first raising the spectral valleys to the previous round's envelope
  *    (max(log|X|, env)) and then low-passing, so the curve climbs round by round onto the envelope of the harmonic peaks. A single cepstrum lands in the harmonic valleys and jitters with pitch.
  *  - Shift: env'(f) = env(f/α), α = 2^(semitones/12); each bin is multiplied by exp(env' − env), and the phase and excitation (harmonic structure) are kept as is → the fundamental is unchanged.
- *    Then the mean of (env' − env) is subtracted so the overall loudness stays the same (shifting the source tilt along with it would cause an overall gain change of over ten dB);
- *    if the frame energy still grows (an energy-concentrated band got raised), the whole frame is pressed back to the original energy (only pressed down, never raised) to avoid clipping.
+ *    Each frame is then scaled back to its original energy (raised by at most [MAKEUP]), so a formant change never sounds like a volume change and never clips.
+ *  - Per-formant shifts ([setShape]): [FormantTracker] finds where F1–F4 really are in each frame, and the warp moves exactly those points.
  *  - When shifting down (α<1), f/α crosses the Nyquist: only in the segment that would go out of range (0.7·α·Nyquist ~ α·Nyquist) a raised cosine brings the offset to 0,
  *    and above that it is left untouched, so the highs (sibilants, unvoiced consonants) are not frozen into a flat line. Shifting up never goes out of range and matches the plain f/α.
  *  - Inter-frame envelope smoothing [smooth] (first-order recursion) suppresses single-frame estimation jitter.
@@ -46,10 +46,12 @@ class FormantEnvShifter(
     val lifter: Int = (sampleRate / 1000.0).roundToInt().coerceAtLeast(8),
     val iters: Int = 20,
     val smooth: Double = 0.6,
+    /** Above [lifter]: envelope detail follows the pitch, up to this cepstral order (see [pitchLifter]) */
+    val lifterMax: Int = lifter,
 ) {
     init {
         require(hop in 1..nFft && nFft % 4 == 0) { "nFft 必须是 4 的倍数且 ≥ hop" }
-        require(lifter in 1 until nFft / 4)
+        require(lifter in 1 until nFft / 4 && lifterMax in lifter until nFft / 4)
     }
 
     companion object {
@@ -62,6 +64,8 @@ class FormantEnvShifter(
         /** Per-bin gain limit ±24 dB (prevents blow-ups when the envelope estimate is abnormal) */
         private const val GAIN_LIM = 24.0 / 20.0 * 2.302585092994046
         private const val QUIET = 1e-3f
+        /** Most a frame is raised to restore its energy: +6 dB (a consonant whose energy was moved away must not lift the rumble) */
+        private const val MAKEUP = 2.0
     }
 
     private val m = nFft / 2
@@ -131,12 +135,17 @@ class FormantEnvShifter(
         val noGain = db.all { abs(it) < 0.05f }
         val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
             abs(mcadams - 1f) < 0.005f && morph < 0.005f
+        /** The formants differ from each other, so it matters where they are */
+        val tracked = !uniform || !noGain
         fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams
     }
     @Volatile private var cfg = uniformCfg(0f)
     /** Settings of the block being processed (frames use the same ones the warp was prepared for) */
     private var cur = cfg
     private var warpCfg: Cfg? = null
+    private val tracker = FormantTracker(sampleRate.toDouble() / nFft)
+    /** Formant positions the current warp was built for / where they end up */
+    private val warpHz = DoubleArray(4); private val warpTo = DoubleArray(4)
     /** Semitones actually used while running (taken from the setting at block start; for segmented shaping, the value of the F1 anchor) */
     var semitones = 0f; private set
     /** Whether not in bypass (output carries a delay of [latencySamples]) */
@@ -156,7 +165,7 @@ class FormantEnvShifter(
 
     /**
      * Per-formant shaping (basic voice changer). [st]: 4 anchor shifts in semitones; [db]: 4 anchor levels in dB;
-     * [hz]: 4 anchor frequencies (sorted and spaced here); [sharp]: 0..2 formant definition; [whisper]: 0..1;
+     * [hz]: 4 expected formant positions (sorted and spaced here), the starting point and range centre of the tracking; [sharp]: 0..2 formant definition; [whisper]: 0..1;
      * [mcadams]: 0.5..1.5 (1 = off); [morph]: 0..1 generic-speaker morph.
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
@@ -175,7 +184,7 @@ class FormantEnvShifter(
     fun reset() {
         mode = Mode.BYPASS; total = 0L; nextEnd = 0L
         ring.fill(0f); acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L
-        envPrevOk = false; semitones = 0f; ltaN = 0
+        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset()
     }
 
     /** Process buf[off, off+len) in place; output has the same length as the input */
@@ -187,7 +196,7 @@ class FormantEnvShifter(
         val st = c.st[0]
         if (mode == Mode.BYPASS) {
             if (identity) { record(buf, off, len); return }
-            semitones = st; prepareWarp(c)
+            semitones = st
             activate()
             val y = runActive(buf, off, len, false)
             // fade from passthrough to the processed signal within one frame shift
@@ -197,7 +206,7 @@ class FormantEnvShifter(
         }
         // ACTIVE
         semitones = if (identity) 0f else st
-        if (!identity) { identityHeld = 0L; prepareWarp(c); val y = runActive(buf, off, len, false); System.arraycopy(y, 0, buf, off, len); return }
+        if (!identity) { identityHeld = 0L; val y = runActive(buf, off, len, false); System.arraycopy(y, 0, buf, off, len); return }
         // semitones back to 0: find a quiet point to switch back to bypass
         if (quiet(buf, off, len)) { record(buf, off, len); toBypass(); return }
         val y = runActive(buf, off, len, true)
@@ -302,23 +311,30 @@ class FormantEnvShifter(
     }
 
     /**
-     * Settings → per-bin envelope sampling position (recomputed only when the warp changes).
-     * Uniform shift (setSemitones) takes exactly the original single-α path, so AI mode output is bit-identical.
-     * Per-formant shifts: log-shift interpolated in log-frequency between anchors with a raised cosine,
-     * position kept monotonic inside the anchor range so the envelope never folds.
+     * Settings (and tracked formants) → per-bin envelope sampling position; recomputed only when one of them changes.
+     * Uniform shift: one ratio for all bins. Per-formant shifts: formant i at h_i is to appear at d_i = h_i·2^(st_i/12), so in
+     * log-frequency the position is the straight line between the points (d_i, h_i), with constant ratios below F1 and above F4;
+     * as both are ascending the envelope never folds.
      */
     private fun prepareWarp(c: Cfg) {
-        if (warpCfg?.sameWarp(c) == true) return
+        if (c.tracked) tracker.hz.let { h ->
+            if (warpCfg?.sameWarp(c) == true && (0..3).all { abs(h[it] / warpHz[it] - 1) < 0.01 }) return
+            System.arraycopy(h, 0, warpHz, 0, 4)
+        } else if (warpCfg?.sameWarp(c) == true) return
         warpCfg = c
         val lnS = DoubleArray(4) { ln(2.0.pow(c.st[it] / 12.0)) }
-        val alpha = 2.0.pow(c.st[3] / 12.0)     // top anchor governs the Nyquist taper
+        if (c.tracked) for (i in 0 until 4) {
+            warpTo[i] = warpHz[i] * exp(lnS[i])
+            if (i > 0) warpTo[i] = maxOf(warpTo[i], warpTo[i - 1] * 1.1)   // a formant pushed past its neighbour pushes it along
+            lnS[i] = ln(warpTo[i] / warpHz[i])
+        }
+        val alpha = 2.0.pow(c.st[3] / 12.0)     // top formant governs the Nyquist taper
         val binHz = sampleRate.toDouble() / nFft
         val gLn = DoubleArray(4) { c.db[it] / 20.0 * 2.302585092994046 }
-        var prev = 0.0
         for (k in 0 until nb) {
             // in bins: fmax = α·Nyquist = α·m
             val f = k * binHz
-            var shift = if (c.uniform) lnS[0] else anchorInterp(c.hz, lnS, f)
+            var shift = if (c.uniform) lnS[0] else between(warpTo, lnS, f, false)
             if (alpha < 1.0) {
                 val fmax = alpha * m; val lo = 0.7 * fmax
                 if (k >= fmax) shift = 0.0
@@ -328,22 +344,20 @@ class FormantEnvShifter(
             // McAdams over 0..8 kHz (its usual 16 kHz definition, so α means the same as in the literature):
             // f_out = 8k·(f_src/8k)^α, i.e. the envelope is read at kRef·(pos/kRef)^(1/α); continuous and monotonic, 8 kHz up untouched
             if (c.mcadams != 1f && pos < mcRef) pos = mcRef * (pos / mcRef).pow(1.0 / c.mcadams)
-            if (!c.uniform && f <= c.hz[3]) { if (pos < prev) pos = prev; prev = pos }
             val i0 = minOf(pos.toInt(), m - 1)
             wI0[k] = i0; wFr[k] = pos - i0
-            gainLn[k] = if (c.noGain) 0.0 else anchorInterp(c.hz, gLn, f)
+            gainLn[k] = if (c.noGain) 0.0 else between(warpTo, gLn, f, true)
         }
     }
 
-    /** Value at frequency [f]: anchor values [v] at [hz], flat outside, raised-cosine in log-frequency between */
-    private fun anchorInterp(hz: FloatArray, v: DoubleArray, f: Double): Double {
+    /** Value at frequency [f]: [v] at [hz], flat outside, in between linear in log-frequency or ([round]) a raised cosine */
+    private fun between(hz: DoubleArray, v: DoubleArray, f: Double, round: Boolean): Double {
         if (f <= hz[0]) return v[0]
         if (f >= hz[3]) return v[3]
         var i = 0
         while (f >= hz[i + 1]) i++
-        val t = ln(f / hz[i]) / ln(hz[i + 1].toDouble() / hz[i])
-        val w = 0.5 - 0.5 * cos(PI * t)
-        return v[i] + (v[i + 1] - v[i]) * w
+        val t = ln(f / hz[i]) / ln(hz[i + 1] / hz[i])
+        return v[i] + (v[i + 1] - v[i]) * (if (round) 0.5 - 0.5 * cos(PI * t) else t)
     }
 
     /** Cepstral low-pass: keep orders 0..lifter (src → dst, may be the same array) */
@@ -353,6 +367,17 @@ class FormantEnvShifter(
         dct.transform(cep, dst)
         val g = 2.0 / m
         for (k in 0 until nb) dst[k] *= g
+    }
+
+    /**
+     * Envelope detail for this frame: a true envelope can resolve formants up to cepstral order ≈ half the pitch period without
+     * following the single harmonics, so low voices get more than [lifter] (which is safe up to 500 Hz). The period is the cepstral peak.
+     */
+    private fun pitchLifter(): Int {
+        dct.transform(lm, cep)
+        var best = 2 * lifter
+        for (q in 2 * lifter..minOf(sampleRate / 60, m - 1)) if (cep[q] > cep[best]) best = q
+        return (best / 2).coerceIn(lifter, lifterMax)
     }
 
     /** One frame ending at input position end, accumulated into acc (acc[0] aligned to end − nFft) */
@@ -369,12 +394,15 @@ class FormantEnvShifter(
         var ms = 0.0
         if (c.morph >= 0.005f) { for (i in 0 until nFft) ms += fr[i] * fr[i]; ms /= winPow }
         rfft.forward(fr, sRe, sIm)
+        if (c.tracked) { tracker.setExpected(c.hz); tracker.update(sRe, sIm, 1e-5 * winPow * m) }   // about −50 dBFS
+        prepareWarp(c)
         for (k in 0 until nb) lm[k] = ln(sqrt(sRe[k] * sRe[k] + sIm[k] * sIm[k]) + 1e-8)
         // true envelope
-        lowpass(lm, env)
+        val lift = if (lifterMax > lifter) pitchLifter() else lifter
+        lowpass(lm, env, lift)
         repeat(iters) {
             for (k in 0 until nb) tmp[k] = if (lm[k] > env[k]) lm[k] else env[k]
-            lowpass(tmp, env)
+            lowpass(tmp, env, lift)
         }
         if (smooth > 0.0) {
             if (envPrevOk) for (k in 0 until nb) env[k] = smooth * envPrev[k] + (1.0 - smooth) * env[k]
@@ -397,19 +425,16 @@ class FormantEnvShifter(
             if (mw > 0.0) v += mw * genW[k] * (genLn[k] - (lta[i0] + (lta[i0 + 1] - lta[i0]) * f))
             nenv[k] = v; mean += v - env[k]
         }
-        mean /= nb
+        mean /= nb   // centres the gain limit; the level itself is set by the energy below
         var ex = 0.0; var ey = 0.0
         for (k in 0 until nb) {
-            val d = (nenv[k] - env[k] - mean).coerceIn(-GAIN_LIM, GAIN_LIM)
-            val g = exp(d)
+            val g = exp((nenv[k] - env[k] - mean).coerceIn(-GAIN_LIM, GAIN_LIM))
             val p2 = sRe[k] * sRe[k] + sIm[k] * sIm[k]
             ex += p2; ey += p2 * g * g
             tmp[k] = g
         }
-        // Zeroing the log mean only guarantees a "mean gain" of 0 dB; when an energy-concentrated band is raised the whole frame gets louder (measured −6 semitones peak +3.8 dB → clipping).
-        // if this frame's energy grows, press it back to the original energy (only down, never up); if the energy shrinks, leave it as is
-        val cap = if (ey > ex && ey > 0.0) sqrt(ex / ey) else 1.0
-        for (k in 0 until nb) { val g = tmp[k] * cap; sRe[k] *= g; sIm[k] *= g }
+        val fit = if (ey > 0.0) minOf(sqrt(ex / ey), MAKEUP * exp(maxOf(mean, 0.0))) else 1.0   // undoing the centring is not a boost
+        for (k in 0 until nb) { val g = tmp[k] * fit; sRe[k] *= g; sIm[k] *= g }
         if (c.whisper >= 0.005f) whisper(c.whisper.toDouble(), mean)
         // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0

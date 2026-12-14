@@ -104,6 +104,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.taocrypt.micmask.MainViewModel
+import com.taocrypt.micmask.RecFormat
 import com.taocrypt.micmask.UiState
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBar
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBarItem
@@ -263,6 +264,7 @@ fun V2App(vm: MainViewModel) {
                     "mim3" -> SubPage(tr("制作音效包"), { sub = null }) { Mim3Page(vm, st) }
                     "feedback" -> SubPage(tr("反馈问题"), { sub = null }) { FeedbackPage() }
                     "privacy" -> SubPage(tr("隐私说明"), { sub = null }) { PrivacyPage() }
+                    "guide" -> SubPage(tr("自制声音与匿名指南"), { sub = null }) { GuidePage() }
                     "manual" -> SubPage(tr("使用教程"), { sub = null; manualJump = null }) { ManualPage(manualJump) }
                     else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { sub = it }
                 }
@@ -729,21 +731,32 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
     val entries = buildList {
         builtins.forEachIndexed { i, n -> add(Tile(tr(n), selected == n) { onBuiltin(i) }) }
         mine.forEach { p -> add(Tile("★ " + p.name, selected == p.name, onLong = { menu = p }) { vm.applyUserPreset(p) }) }
-        add(Tile(tr("保存"), false, accent = true) { saving = true })
+        add(Tile(tr("＋ 新建配置"), false, accent = true) { saving = true })
         add(Tile(tr("导入"), false, accent = true) { vm.importPresetFromClipboard() })
     }
     TileGroup(entries, st.gridLayout)
     if (about != null) Text("${tr(selected)}: $about", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), fontSize = 12.sp, color = Summary)
+    // The ★ preset being adjusted, once something differs from what is stored
+    val base = mine.firstOrNull { it.name == if (selected == "自定义") st.fxBase[mode] else selected }
+    if (base != null && !base.sounds(vm.currentPreset(mode, base.name, st))) TextButton(tr("把修改保存到 ★ {0}", base.name), onClick = { vm.updateUserPreset(mode, base.name) },
+        modifier = Modifier.fillMaxWidth().padding(PagePad).padding(vertical = 6.dp), colors = ButtonDefaults.textButtonColorsPrimary())
     if (mine.isNotEmpty()) Text(tr("长按 ★ 预设可分享、重命名、删除"), Modifier.padding(horizontal = 24.dp, vertical = 4.dp), fontSize = 11.sp, color = Summary)
     if (saving) {
-        var text by remember { mutableStateOf(if (selected == "自定义" || selected in builtins) "" else selected) }
-        WindowDialog(show = true, title = tr("保存为预设"), summary = tr("保存当前{0}参数", if (mode == 1) tr("音调和音色") else tr("全部旋钮推子")), onDismissRequest = { saving = false }) {
+        var text by remember { mutableStateOf("") }
+        var from by remember { mutableIntStateOf(0) }
+        // null = the current settings; a built-in voice starts without extra volume or emotion layers
+        val starts = remember { listOf<com.taocrypt.micmask.UserPreset?>(null) + mine + (if (mode == 2) cardPresets.map { (n, f) -> com.taocrypt.micmask.UserPreset(n, 2, 0f, f.toList()) }
+            else pitchPresets.map { com.taocrypt.micmask.UserPreset(it.name, 1, it.semis, it.fx.toList(), 0f, com.taocrypt.micmask.inject.ExprSel().encode()) }) }
+        WindowDialog(show = true, title = tr("新建配置"), summary = if (mode == 1) tr("保存音调、音量、情绪和这一页的全部滑块。建好后直接调滑块，再点「把修改保存到」。")
+            else tr("保存全部旋钮推子。建好后直接调整，再点「把修改保存到」。"), onDismissRequest = { saving = false }) {
             Column {
-                TextField(value = text, onValueChange = { text = it.take(24) }, label = tr("预设名称"), singleLine = true)
+                TextField(value = text, onValueChange = { text = it.take(24) }, label = tr("名称"), singleLine = true)
+                WindowDropdownPreference(items = starts.mapIndexed { i, p -> if (p == null) tr("当前设置") else if (i <= mine.size) "★ " + p.name else tr(p.name) },
+                    selectedIndex = from, title = tr("从哪里开始"), help = "从哪里开始", onSelectedIndexChange = { from = it })
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(tr("取消"), onClick = { saving = false }, modifier = Modifier.weight(1f))
-                    TextButton(tr("保存"), onClick = { vm.saveCurrentPreset(mode, text); saving = false }, modifier = Modifier.weight(1f),
+                    TextButton(tr("保存"), onClick = { vm.createPreset(mode, text, starts[from]); saving = false }, modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.textButtonColorsPrimary())
                 }
             }
@@ -770,7 +783,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
 
 private fun LazyListScope.voicePage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item(key = "mode_switch") { ModeSwitch(vm, st) }
-    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st); 2 -> soundCardPage(vm, st); else -> speechPage(vm, st) }
+    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st, open); 2 -> soundCardPage(vm, st); else -> speechPage(vm, st) }
 }
 
 @Composable
@@ -1682,6 +1695,10 @@ private fun AnonProfiles(vm: MainViewModel, st: UiState) {
     }
 }
 
+@Composable
+private fun GuideRow(open: (String) -> Unit) = ArrowPreference(title = tr("自制声音与匿名指南"), help = "自制声音与匿名指南",
+    summary = tr("怎么做自己的声音、怎样最匿名又听得清、每个嗓音特征是什么"), onClick = { open("guide") })
+
 /** Foldable group of the basic page; folded, it still shows how many values were changed */
 private fun LazyListScope.specSection(vm: MainViewModel, st: UiState, title: String, group: Int, note: (() -> String)? = null, extra: (@Composable () -> Unit)? = null) =
     item(key = "spec_$group") {
@@ -1693,8 +1710,9 @@ private fun LazyListScope.specSection(vm: MainViewModel, st: UiState, title: Str
         }
     }
 
-private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState) {
+private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item { HeroCard(vm, st, 1) }
+    item { Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 8.dp)) { GuideRow(open) } }
     item { HelpTitle("匿名方案") { pitchPresets.filter { it.shields > 0 }.map { presetHelp(it.name, "🛡".repeat(it.shields) + " " + PRESET_ABOUT[it.name].orEmpty(), it.fx, it.semis) } } }
     item { AnonProfiles(vm, st) }
     val voices = pitchPresets.filter { it.shields == 0 }
@@ -2260,7 +2278,7 @@ private fun FloatLookSettings() {
 
 /** Collapsible group title (borrowed from mobile-rvc): when collapsed, a summary of the current value is shown next to the title; the collapsed state is stored in ui prefs fold_<key> */
 @Composable
-private fun FoldTitle(key: String, title: String, summary: String, folded: Boolean, help: String? = null, onToggle: (Boolean) -> Unit) {
+internal fun FoldTitle(key: String, title: String, summary: String, folded: Boolean, help: String? = null, onToggle: (Boolean) -> Unit) {
     val ctx = LocalContext.current
     Row(Modifier.fillMaxWidth().clickable {
             val f = !folded; ctx.getSharedPreferences("ui", 0).edit().putBoolean("fold_$key", f).apply(); onToggle(f)
@@ -2275,7 +2293,7 @@ private fun FoldTitle(key: String, title: String, summary: String, folded: Boole
 }
 
 @Composable
-private fun rememberFold(key: String, default: Boolean = false): androidx.compose.runtime.MutableState<Boolean> {
+internal fun rememberFold(key: String, default: Boolean = false): androidx.compose.runtime.MutableState<Boolean> {
     val ctx = LocalContext.current
     return remember { mutableStateOf(ctx.getSharedPreferences("ui", 0).getBoolean("fold_$key", default)) }
 }
@@ -2481,6 +2499,25 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             }
         }
     }
+    item(key = "recfmt") {
+        var f by rememberFold("recfmt", true)
+        var r by remember { mutableStateOf(vm.recFormat()) }
+        fun set(n: RecFormat) { r = n; vm.setRecFormat(n) }
+        val wavKbps = r.rate * r.bits / 1000
+        Column {
+            FoldTitle("recfmt", tr("录音质量"), tr("{0} Hz · {1} 位 · {2} kbps", r.rate, r.bits, wavKbps), f, help = "录音质量") { f = it }
+            if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
+                WindowDropdownPreference(items = listOf(tr("标准"), tr("通话（降噪最强）"), tr("语音识别"), tr("原始（不处理）")), selectedIndex = r.source, title = tr("录音来源"), help = "录音来源",
+                    summary = tr("录音里有沙沙声时，选「通话」；「原始」噪声最多。"), onSelectedIndexChange = { set(r.copy(source = it)) })
+                WindowDropdownPreference(items = RecFormat.RATES.map { "$it Hz" }, selectedIndex = RecFormat.RATES.indexOf(r.rate), title = tr("采样率"), help = "采样率",
+                    summary = tr("只影响录音；实时变声固定 48000 Hz。"), onSelectedIndexChange = { set(r.copy(rate = RecFormat.RATES[it])) })
+                WindowDropdownPreference(items = listOf(tr("16 位"), tr("24 位"), tr("32 位浮点")), selectedIndex = RecFormat.BITS.indexOf(r.bits), title = tr("位深"), help = "位深",
+                    summary = tr("录音和保存的 AI 结果（WAV）。当前录音码率 {0} kbps。", wavKbps), onSelectedIndexChange = { set(r.copy(bits = RecFormat.BITS[it])) })
+                WindowDropdownPreference(items = RecFormat.KBPS.map { "$it kbps" }, selectedIndex = RecFormat.KBPS.indexOf(r.m4aKbps), title = tr("M4A 码率"), help = "M4A 码率",
+                    summary = tr("导出为 M4A 时使用。"), onSelectedIndexChange = { set(r.copy(m4aKbps = RecFormat.KBPS[it])) })
+            }
+        }
+    }
     item {
         var f by rememberFold("vp")
         var mode by remember { mutableIntStateOf(vm.vpMode()) }
@@ -2529,6 +2566,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                     TextButton(tr("重置"), onClick = { askReset = false; vm.clearSwitchRecords() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
             }
+            GuideRow(open)
             ArrowPreference(title = tr("使用教程"), help = "使用教程", summary = tr("安装、模式、AI 变声与常见问题"), onClick = { open("manual") })
             var bw by remember { mutableStateOf(vm.batteryWhitelisted()) }
             ArrowPreference(title = tr("电池白名单"), help = "电池白名单", summary = if (bw) tr("已加入。只影响 App 进程（界面、悬浮窗），不影响 shell 注入进程里的变声推理") else tr("未加入，点此一键加入。只影响 App 进程（界面、悬浮窗），对 shell 注入进程里的变声推理无效，切后台卡顿通常不是它造成的"),

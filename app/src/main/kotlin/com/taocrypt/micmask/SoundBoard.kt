@@ -344,17 +344,18 @@ object SoundBoard {
                     }
                 }
             } finally { runCatching { codec.stop() }; codec.release() }
-            // Linear-interpolation resampling to 48k
-            val outN = (n.toLong() * SR / sr).toInt().coerceAtMost(SR * MAX_SEC)
-            val step = sr.toDouble() / SR
-            var peak = 1e-6f
-            for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(mono[i]))
-            val norm = if (peak > 0.99f) 0.99f / peak else 1f
-            return ShortArray(outN) { i ->
-                val x = i * step; val j = x.toInt(); val fr = (x - j).toFloat()
-                val a = mono[j.coerceAtMost(n - 1)]; val b = mono[(j + 1).coerceAtMost(n - 1)]
-                ((a + (b - a) * fr) * norm * 32767f).toInt().coerceIn(-32768, 32767).toShort()
-            }
+            return to48k(mono, n, sr)
         } finally { ex.release() }
+    }
+
+    /** First [n] samples at [sr] → 48k PCM16. Band-limited: linear interpolation left mirror images above the source's range, heard as static on 16 kHz recordings */
+    fun to48k(x: FloatArray, n: Int, sr: Int): ShortArray {
+        var peak = 1e-6f
+        for (i in 0 until n) peak = maxOf(peak, kotlin.math.abs(x[i]))
+        val norm = if (peak > 0.99f) 0.99f / peak else 1f
+        val rs = if (sr == SR) null else micmask.core.Resampler(sr, SR)
+        return ShortArray((n.toLong() * SR / sr).toInt().coerceAtMost(SR * MAX_SEC)) { i ->
+            ((rs?.at(x, n, i) ?: x[i]) * norm * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+        }
     }
 }

@@ -23,34 +23,40 @@ class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
 
     // anti-aliasing cutoff (relative to the source Nyquist)
     private val cutoff = if (up) 1.0 else ratio
-    private val beta = kaiserBeta(8.0)
+    /** Kaiser window, about 80 dB stop band */
+    private val beta = 8.0
     private val kernelHalf: Double = if (up) taps.toDouble() else (taps / ratio)
 
-    /** The tap count and step of each output sample both vary with the ratio; a floating-point phase version is done directly here. */
+    /** Output position i sits at i·dn/up input samples, so only [up] different kernels exist; each is computed once, on first use */
+    private val g = java.math.BigInteger.valueOf(srcRate.toLong()).gcd(java.math.BigInteger.valueOf(dstRate.toLong())).toInt()
+    private val dn = srcRate / g
+    private val phases = dstRate / g
+    private val kernels = arrayOfNulls<DoubleArray>(phases)
+    /** Weights of inputs ceil(frac − half) … floor(frac + half) relative to the integer position, summing to 1 */
+    private fun kernel(phase: Int): DoubleArray = kernels[phase] ?: run {
+        val frac = phase.toDouble() / phases
+        val j0 = first(phase); val j1 = kotlin.math.floor(frac + kernelHalf).toInt()
+        val w = DoubleArray(j1 - j0 + 1) { val d = frac - (j0 + it); cutoff * sinc(cutoff * d) * kaiserWindow(d / kernelHalf) }
+        val sum = w.sum()
+        if (sum != 0.0) for (i in w.indices) w[i] /= sum
+        w.also { kernels[phase] = it }
+    }
+    private fun first(phase: Int) = kotlin.math.ceil(phase.toDouble() / phases - kernelHalf).toInt()
+
     fun resample(x: FloatArray): FloatArray {
         val outLen = (x.size.toLong() * dstRate / srcRate).toInt()
         val out = FloatArray(max(outLen, 1))
-        val invRatio = 1.0 / ratio
-
-        for (i in 0 until outLen) {
-            // source signal position corresponding to output point i
-            val center = i * invRatio
-            val i0 = kotlin.math.ceil(center - kernelHalf).toInt()
-            val i1 = kotlin.math.floor(center + kernelHalf).toInt()
-            var acc = 0.0
-            var wsum = 0.0
-            var j = i0
-            while (j <= i1) {
-                val t = (center - j) / kernelHalf   // -1..1
-                val w = cutoff * sinc(cutoff * (center - j)) * kaiserWindow(t)
-                val s = if (j < 0 || j >= x.size) 0.0 else x[j].toDouble()
-                acc += s * w
-                wsum += w
-                j++
-            }
-            out[i] = (if (wsum != 0.0) acc / wsum else acc).toFloat()
-        }
+        for (i in 0 until outLen) out[i] = at(x, x.size, i)
         return out
+    }
+
+    /** Output sample [i] of the first [n] samples of [x] (for long files: no second buffer needed) */
+    fun at(x: FloatArray, n: Int, i: Int): Float {
+        val t = i.toLong() * dn
+        val phase = (t % phases).toInt(); val w = kernel(phase); val at = (t / phases).toInt() + first(phase)
+        var acc = 0.0
+        for (k in max(0, -at) until min(w.size, n - at)) acc += x[at + k] * w[k]
+        return acc.toFloat()
     }
 
     private fun sinc(v: Double): Double {
@@ -66,11 +72,6 @@ class Resampler(val srcRate: Int, val dstRate: Int, tapsPerZero: Int = 16) {
     }
 
     companion object {
-        private fun kaiserBeta(atten: Double): Double {
-            // empirical formula: 8 dB margin, atten ≈ 80 dB -> beta ≈ 8
-            return if (atten > 50) 0.1102 * (atten - 8.7) else 0.0
-        }
-
         private fun besselI0(x: Double): Double {
             var sum = 1.0
             var term = 1.0

@@ -243,6 +243,8 @@ data class UiState(
     /** Effect chain parameters (FxChain.P_*) and the current preset name */
     val fx: List<Float> = com.taocrypt.micmask.inject.FxChain.neutral().toList(),
     val fxPreset: String = "原声",
+    /** mode → the preset that was selected before the sliders were moved ("自定义"), so the changes can be saved back to it */
+    val fxBase: Map<Int, String> = emptyMap(),
     /** Emotion / style / condition layers on top of the basic-mode sliders */
     val expr: com.taocrypt.micmask.inject.ExprSel = com.taocrypt.micmask.inject.ExprSel(),
     /** 0 = AI, 1 = pitch, 2 = sound card: the three modes are independent (pitch and effect parameters do not affect each other) */
@@ -1022,7 +1024,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch {
             val res = kotlinx.coroutines.withContext(Dispatchers.Default) {
                 runCatching {
-                    val x = SoundBoard.decode(null, raw)
+                    val x = Wav.read(File(raw)).let { SoundBoard.to48k(it.samples, it.samples.size, it.sampleRate) }
                     val y: ShortArray = if (mode == 0) {
                         val voice = ModelStore.currentVoice(ctx) ?: throw IllegalStateException(tr("还没有音色，先在变声页下载"))
                         val tu = _state.value
@@ -1233,21 +1235,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         while ("$base ($n)" in taken) n++
         return "$base ($n)"
     }
-    fun saveCurrentPreset(mode: Int, name: String) {
-        val st = _state.value
-        val p = UserPreset(uniquePresetName(mode, name.trim().ifEmpty { tr("我的预设") }), mode, if (mode == 1) st.pitchSemis else 0f, if (mode == 2) st.fxCard else st.fx)
-        saveUserPresets(mode, st.userPresets[mode].orEmpty() + p)
-        if (mode == 2) _state.value = _state.value.copy(fxCardPreset = p.name) else _state.value = _state.value.copy(fxPreset = p.name)
-        _state.value = _state.value.copy(toast = tr("已保存「{0}」", p.name))
+    /** The settings of the page as they are now, as a preset called [name] */
+    fun currentPreset(mode: Int, name: String, st: UiState = _state.value) =
+        if (mode == 2) UserPreset(name, 2, 0f, st.fxCard) else UserPreset(name, 1, st.pitchSemis, st.fx, st.pitchGain, st.expr.encode())
+    /** New profile from [start] (null = the current settings), selected right away so the sliders adjust it */
+    fun createPreset(mode: Int, name: String, start: UserPreset?) {
+        val p = (start ?: currentPreset(mode, "")).copy(name = uniquePresetName(mode, name.trim().ifEmpty { tr("我的预设") }))
+        saveUserPresets(mode, _state.value.userPresets[mode].orEmpty() + p)
+        applyUserPreset(p)
+        toast(tr("已保存「{0}」", p.name))
+    }
+    /** Overwrite the ★ preset [name] with the current settings */
+    fun updateUserPreset(mode: Int, name: String) {
+        val p = currentPreset(mode, name)
+        saveUserPresets(mode, _state.value.userPresets[mode].orEmpty().map { if (it.name == name) p else it })
+        applyUserPreset(p)
+        toast(tr("已保存「{0}」", name))
     }
     fun deleteUserPreset(mode: Int, name: String) = saveUserPresets(mode, _state.value.userPresets[mode].orEmpty().filter { it.name != name })
     fun renameUserPreset(mode: Int, old: String, new: String) {
         if (new.isBlank()) return
         val nm = uniquePresetName(mode, new.trim(), except = old)
         saveUserPresets(mode, _state.value.userPresets[mode].orEmpty().map { if (it.name == old) it.copy(name = nm) else it })
+        // Everything that refers to the preset by name follows
+        val st = _state.value
+        if (st.fxBase[mode] == old) _state.value = st.copy(fxBase = st.fxBase + (mode to nm))
+        if ((if (mode == 2) st.fxCardPreset else st.fxPreset) == old) applyFxPreset(mode, nm, (if (mode == 2) st.fxCard else st.fx).toFloatArray())
+        if (mode == 1) st.appVoices.filterValues { it == old }.keys.forEach { setAppVoice(it, nm) }
     }
     fun applyUserPreset(p: UserPreset) {
         if (p.mode == 1) setPitchSemis(p.semis)
+        p.gain?.let { setGain(1, it) }
+        p.expr?.let { setExpr(com.taocrypt.micmask.inject.ExprSel.decode(it)) }
         applyFxPreset(p.mode, p.name, p.fx.toFloatArray())
     }
     fun sharePreset(p: UserPreset) {
@@ -1359,6 +1378,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setFx(mode: Int, i: Int, v: Float) = setFxMany(mode, mapOf(i to v))
     /** Several values at once (one save, one push); used by "reset group" */
     fun setFxMany(mode: Int, kv: Map<Int, Float>) {
+        _state.value.let { s -> (if (mode == 2) s.fxCardPreset else s.fxPreset).let { if (it != "自定义") _state.value = s.copy(fxBase = s.fxBase + (mode to it)) } }
         if (mode == 2) { val l = _state.value.fxCard.toMutableList(); kv.forEach { (i, v) -> if (i in l.indices) l[i] = v }
             _state.value = _state.value.copy(fxCard = l, fxCardPreset = "自定义"); prefs.edit().putString("fx_card", l.joinToString(",")).putString("fx_card_preset", "自定义").apply()
         } else { val l = _state.value.fx.toMutableList(); kv.forEach { (i, v) -> if (i in l.indices) l[i] = v }
@@ -1402,7 +1422,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     // ---- Per-app voices (basic mode)
-    private var appSnap: Triple<List<Float>, String, Float>? = null
+    private var appSnap: UserPreset? = null
+    /** What the app's voice looked like right after switching: gain and emotions the user changed since then are kept */
+    private var appAfter: UserPreset? = null
     private var appApplied: String? = null
     fun setAppVoice(pkg: String, preset: String?) {
         val m = _state.value.appVoices.toMutableMap().apply { if (preset == null) remove(pkg) else put(pkg, preset) }
@@ -1429,11 +1451,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (pkg.isNotEmpty() && !(st.liveOn && st.liveMode == 1)) return   // switching only in live basic mode; giving the voice back always works
         when (val a = AppVoices.decide(pkg, st.appVoices, appApplied, st.fxPreset)) {
             is AppVoices.Act.Apply -> {
-                if (appSnap == null) appSnap = Triple(st.fx, st.fxPreset, st.pitchSemis)
-                if (applyNamedPreset(a.preset)) { appApplied = a.preset; L.i("Per-app voice: switched for the recording app"); toast(tr("{0}：已切换到「{1}」", appLabel(pkg), tr(a.preset))) }
+                if (appSnap == null) appSnap = currentPreset(1, st.fxPreset)
+                if (applyNamedPreset(a.preset)) { appApplied = a.preset; appAfter = currentPreset(1, a.preset); L.i("Per-app voice: switched for the recording app"); toast(tr("{0}：已切换到「{1}」", appLabel(pkg), tr(a.preset))) }
             }
             AppVoices.Act.Restore -> {
-                appSnap?.let { (fx, name, semis) -> setPitchSemis(semis); applyFxPreset(1, name, fx.toFloatArray()); toast(tr("已恢复「{0}」", tr(name))) }
+                appSnap?.let { s ->
+                    applyUserPreset(s.copy(gain = s.gain.takeIf { appAfter?.gain == st.pitchGain }, expr = s.expr.takeIf { appAfter?.expr == st.expr.encode() }))
+                    toast(tr("已恢复「{0}」", tr(s.name)))
+                }
                 appSnap = null; appApplied = null; L.i("Per-app voice: previous voice restored")
             }
             AppVoices.Act.Forget -> { appSnap = null; appApplied = null }
@@ -3447,6 +3472,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) ==
             PackageManager.PERMISSION_GRANTED
 
+    fun recFormat() = RecFormat.load(prefs)
+    fun setRecFormat(f: RecFormat) { f.save(prefs); L.i("UI recording quality → $f") }
+
     fun startRecording() {
         val s = _state.value
         if (s.recording) return
@@ -3454,7 +3482,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = s.copy(error = tr("需要麦克风权限才能录音"))
             return
         }
-        val err = recorder.start()
+        val err = recorder.start(recFormat())
         if (err != null) _state.value = _state.value.copy(error = err)
     }
 
@@ -4165,7 +4193,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val ms = System.currentTimeMillis() - t0
                 val stamp = SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
                 val base = (s.srcName ?: "audio").substringBeforeLast('.') + "_micmask_$stamp"
-                val saved = AudioIo.saveWav(ctx, out, 40000, base)
+                val saved = AudioIo.saveWav(ctx, out, 40000, base, recFormat().bits)
                 AudioIo.pruneOutputs(ctx, MAX_RESULTS).let { if (it > 0) L.i("Result history exceeds $MAX_RESULTS entries, deleted the oldest $it (in-App copies)") }
                 val srcSec = audio.size / 16000f
                 L.i("Done: output ${out.size} samples @40k, file ${saved.file.absolutePath}, took ${ms}ms, RTF=${"%.3f".format(ms / 1000.0 / srcSec)}")
@@ -4268,8 +4296,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun exportResult(f: File, m4a: Boolean) {
         viewModelScope.launch(Dispatchers.Default) {
             try {
-                val src = if (m4a) File(AudioIo.outputDir(ctx), f.nameWithoutExtension + ".m4a").also { dst ->
-                    if (!dst.exists()) { val t = System.currentTimeMillis(); AudioIo.encodeM4a(f, dst); L.i("Export m4a ${dst.length() shr 10}KB took ${System.currentTimeMillis() - t}ms") }
+                val kbps = recFormat().m4aKbps
+                val src = if (m4a && f.extension != "m4a") File(AudioIo.outputDir(ctx), "${f.nameWithoutExtension}_${kbps}k.m4a").also { dst ->
+                    if (!dst.exists()) { val t = System.currentTimeMillis(); AudioIo.encodeM4a(f, dst, kbps * 1000); L.i("Export m4a ${dst.length() shr 10}KB took ${System.currentTimeMillis() - t}ms") }
                 } else f
                 val where = AudioIo.copyToMusic(ctx, src, if (m4a) "audio/mp4" else "audio/wav") ?: src.absolutePath
                 _state.value = _state.value.copy(toast = tr("已导出到 {0}", where))

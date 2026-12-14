@@ -267,7 +267,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
         WindowDialog(show = true, title = tr("导出"), summary = tr("存进「音乐/MicMask」，或直接分享"), onDismissRequest = { expOpen = null }) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(tr("WAV（无损，体积大）"), onClick = { vm.exportResult(f, m4a = false); expOpen = null }, modifier = Modifier.fillMaxWidth())
-                TextButton(tr("M4A（AAC 128kbps，约小 5 倍）"), onClick = { vm.exportResult(f, m4a = true); expOpen = null }, modifier = Modifier.fillMaxWidth(),
+                TextButton(tr("M4A（AAC {0} kbps，体积小）", vm.recFormat().m4aKbps), onClick = { vm.exportResult(f, m4a = true); expOpen = null }, modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.textButtonColorsPrimary())
                 TextButton(tr("分享 WAV"), onClick = { vm.shareResult(f); expOpen = null }, modifier = Modifier.fillMaxWidth())
                 TextButton(tr("取消"), onClick = { expOpen = null }, modifier = Modifier.fillMaxWidth())

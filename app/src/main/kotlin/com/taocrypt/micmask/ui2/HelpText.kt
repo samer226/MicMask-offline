@@ -12,7 +12,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "声线预设" to Help(
         "Ready-made voices. Each one sets the pitch and all the sliders on this page at once.",
         "Tap one to load it; the line underneath says what it sounds like. Moving any slider afterwards turns it into \"Custom\" and the preset itself stays unchanged.",
-        "Use Save to keep your own version. Long-press a ★ preset to rename, share or delete it."),
+        "New profile keeps your own version as a ★ preset. After changing sliders, tap \"Save changes to\" to update it. Long-press a ★ preset to rename, share or delete it."),
     "匿名方案" to Help(
         "Voice presets built to stop people and speaker-recognition software from matching the changed voice to you.",
         "A voiceprint is made of your pitch, your melody and the shape of your throat and mouth. Each profile changes all three to a different degree. The shields show a measured strength: recordings of 26 people went through each profile, and a recogniser had to name the person. It was right for 🛡 nearly half, 🛡🛡 a quarter, 🛡🛡🛡 a fifth and 🛡🛡🛡🛡 a tenth of the time. Unchanged voices were always recognised; guessing would give 1 in 26.",
@@ -264,10 +264,10 @@ internal val HELP: Map<String, Help> = mapOf(
     "粗糙速度" to Help("Speed of the roughness.", "Slow = fluttering, fast = raspy."),
     "力度转折频率" to Help("The point vocal effort tilts around.", "Above it treble is raised or lowered, below it the opposite happens."),
     "泛音起始频率" to Help("Where added overtones begin.", "Lower adds warmth and grit, higher only adds air."),
-    "F1 位置" to Help("Centre frequency the F1 controls act on.", "Set it to where your own first resonance is, for precise control.", "Men are typically around 500 Hz, women and children higher."),
-    "F2 位置" to Help("Centre frequency the F2 controls act on.", "Set it to where your own second resonance is, for precise control."),
-    "F3 位置" to Help("Centre frequency the F3 controls act on.", "Set it to where your own third resonance is, for precise control."),
-    "F4 位置" to Help("Frequency from which the F4+ controls act.", "Everything above follows the F4+ settings."),
+    "F1 位置" to Help("Where the app starts looking for your first resonance.", "The F1 controls follow your real resonance as you speak; this is the centre of the range it is searched in.", "Men are typically around 500 Hz, women and children higher."),
+    "F2 位置" to Help("Where the app starts looking for your second resonance.", "The F2 controls follow your real resonance as you speak; this is the centre of the range it is searched in.", "Men are typically around 1500 Hz, women and children higher."),
+    "F3 位置" to Help("Where the app starts looking for your third resonance.", "The F3 controls follow your real resonance as you speak; this is the centre of the range it is searched in."),
+    "F4 位置" to Help("Where the app starts looking for your fourth resonance.", "Everything above follows the F4+ settings."),
     "鼻音频点" to Help("Centre of the nasal resonance.", "Lower sounds like a big nose or a horn, higher like a child with a cold."),
     "穿透力频点" to Help("Centre of the projection ring.", "Around 2800 Hz suits low voices, 3200 Hz high voices."),
     "颤抖速度" to Help("Speed of the loudness wobble.", "2–3 Hz = panting, 5–6 Hz = trembling, 9+ Hz = shivering. Only audible while tremolo is above 0%."),
@@ -499,6 +499,13 @@ internal val HELP: Map<String, Help> = mapOf(
     "音频还原" to Help("Gives the microphone back to other apps.", "Use it if an app has no sound after the voice changer was stopped."),
     "停止注入" to Help("Forces the voice changer to stop.", "Use it when the Stop button does not work."),
     "重置换源" to Help("Forgets which recording methods failed in which app.", "They are tested again the next time you start. Use it if one app stays silent."),
+    "从哪里开始" to Help(
+        "The voice your new profile is copied from.",
+        "Current settings = everything exactly as it is now. A ready-made voice starts clean from that voice, without extra volume or emotion layers. One of your ★ profiles makes a copy of it.",
+        "Starting from a voice that is already close saves most of the work."),
+    "自制声音与匿名指南" to Help(
+        "A page that teaches how to build your own voice and how to stay anonymous while still being understood.",
+        "It has step-by-step recipes, what helps on phone calls with measured numbers, and an explanation of every vocal feature."),
     "使用教程" to Help("The complete manual.", "Installation, all modes and common problems."),
     "电池白名单" to Help("Stops Android from closing the app in the background.", "Keeps the app and the floating window alive. The voice changer itself runs separately and is not affected."),
     "备份与恢复" to Help("Saves your settings to a file, or loads them again.", "Includes presets, sounds and your voiceprint; models are not included.", "The file contains your voiceprint, so keep it private."),
@@ -619,6 +626,25 @@ internal val HELP: Map<String, Help> = mapOf(
         "Limits the sound that leaves MicMask to a frequency band, for example a real phone line.",
         "It is the very last step, after every effect, in every mode, and also applies to soundboard sounds.",
         "On its own it does not hide who you are: in our test a speaker recogniser still named 96–98 % of people through any of the phone bands. Combined with an anonymity profile it helps."),
+    "录音质量" to Help(
+        "How \"record first, then play\" and the File page record your voice.",
+        "Choose the microphone processing, sample rate, bit depth and the bit rate of M4A exports. A WAV's bit rate follows from sample rate × bit depth and is shown in the title.",
+        "Live voice changing is not affected: it always runs at 48000 Hz."),
+    "录音来源" to Help(
+        "How much the phone cleans up the microphone before recording.",
+        "Standard is what live voice changing uses. Call removes the most background noise. Voice recognition and Raw leave the sound untouched, so hiss stays in.",
+        "Hearing static? Try Call. Raw is only worth it in a very quiet room."),
+    "采样率" to Help(
+        "How many sound samples are recorded per second.",
+        "Higher keeps more treble: 48000 Hz records everything you can hear, 16000 Hz only up to 8000 Hz, like a good phone call.",
+        "Keep 48000 Hz unless you need small files. If the phone can't do the chosen rate, the nearest working one is used."),
+    "位深" to Help(
+        "How finely loudness is stored.",
+        "16 bit is CD quality. 24 and 32 bit keep more detail in very quiet recordings but make files 1.5 to 2 times bigger.",
+        "The result of \"record first, then play\" is always 16 bit."),
+    "M4A 码率" to Help(
+        "Size and quality of results exported as M4A.",
+        "Higher = better and bigger. 128 kbps is already very good for speech; 256 kbps is close to the maximum the format allows for one channel."),
     "输出频带" to Help(
         "Ready-made bands.",
         "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled.",

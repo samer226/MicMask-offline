@@ -66,7 +66,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
 
     // 6 true-envelope iterations instead of 20: 2.4× cheaper on the real-time thread, harmonics within ~0.7 dB of the
     // 20-iteration result (measured on a synthetic vowel). AI mode keeps its own instance at 20.
-    private val fenv = FormantEnvShifter(sr, iters = 6)
+    // lifterMax 2.5 ms: without it F1 and F2 blur into one hump for low voices and can't be moved separately; smooth 0.3: 0.6 lags behind the vowels.
+    private val fenv = FormantEnvShifter(sr, iters = 6, smooth = 0.3, lifterMax = sr / 400)
     private val trk = PitchTracker(sr)
 
     /** Pitch-shifter grain the caller should use (ms) */
@@ -168,10 +169,11 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         if (!shapeDirty && semitones == shapeSemis) return
         shapeDirty = false; shapeSemis = semitones
         val base = p[F.P_FORMANT] + p[F.P_BEND_FMT] - p[F.P_FMT_KEEP] * (semis + p[F.P_EXPR_PITCH])
+        val shifted = 2f.pow((semis + p[F.P_EXPR_PITCH]) / 12f)   // the pitch shifter has already moved the formants along
         fenv.setShape(
             floatArrayOf(base + p[F.P_F1], base + p[F.P_F2], base + p[F.P_F3], base + p[F.P_F4]),
             floatArrayOf(p[F.P_F1_DB], p[F.P_F2_DB], p[F.P_F3_DB], p[F.P_F4_DB]),
-            floatArrayOf(p[F.P_F1_HZ], p[F.P_F2_HZ], p[F.P_F3_HZ], p[F.P_F4_HZ]),
+            floatArrayOf(p[F.P_F1_HZ] * shifted, p[F.P_F2_HZ] * shifted, p[F.P_F3_HZ] * shifted, p[F.P_F4_HZ] * shifted),
             p[F.P_FMT_SHARP], p[F.P_WHISPER], p[F.P_MCADAMS], p[F.P_MORPH])
     }
 

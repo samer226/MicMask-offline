@@ -2,6 +2,7 @@ package com.taocrypt.micmask
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.SharedPreferences
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
@@ -18,23 +19,42 @@ import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.sqrt
 
+/** Recording quality chosen by the user (Settings → Recording quality). [source] indexes [SOURCES]; [bits] also applies to saved AI results, [m4aKbps] to M4A exports */
+data class RecFormat(val rate: Int = 48000, val bits: Int = 16, val source: Int = 0, val m4aKbps: Int = 128) {
+    fun save(p: SharedPreferences) = p.edit().putInt("rec_rate", rate).putInt("rec_bits", bits).putInt("rec_source", source).putInt("m4a_kbps", m4aKbps).apply()
+
+    companion object {
+        // shortcut: no 96 kHz, everything after the recording runs at 48 kHz or less
+        val RATES = listOf(16000, 24000, 32000, 44100, 48000)
+        val BITS = listOf(16, 24, 32)
+        /** AAC-LC allows at most 288 kbps for mono at 48 kHz */
+        val KBPS = listOf(64, 96, 128, 192, 256)
+        val SOURCES = listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.UNPROCESSED)
+
+        /** Values that aren't on offer (an edited backup) become the default */
+        fun load(p: SharedPreferences) = RecFormat().let { d ->
+            fun pick(key: String, all: List<Int>, def: Int) = p.getInt(key, def).takeIf { it in all } ?: def
+            RecFormat(pick("rec_rate", RATES, d.rate), pick("rec_bits", BITS, d.bits), pick("rec_source", SOURCES.indices.toList(), d.source), pick("m4a_kbps", KBPS, d.m4aKbps))
+        }
+    }
+}
+
 /**
  * Microphone recording.
  *
- * The goal is not "record nice-sounding audio" but "record material that can be fed straight into the RVC pipeline",
- * so there are three hard constraints:
+ * Sample rate, bit depth and microphone source are the user's choice ([RecFormat]). The defaults are 48 kHz (the basic voice
+ * changer works at 48 kHz; a 16 kHz recording has nothing above 8 kHz) and the standard microphone, which live voice changing
+ * uses too: the raw sources skip the phone's noise reduction, and normalizing their low level turned the hiss up with it.
+ * The AI models' 16 kHz input is resampled from that.
  *
- * 1. **Capture 16 kHz directly**. The pipeline front end is 16k anyway (input sample rate of HuBERT / RMVPE);
- *    getting 16k straight from the hardware saves one resampling and avoids the anti-aliasing loss of 48k→16k.
- *    If the device doesn't support it, fall back in the order 44100 → 48000, then resample back to 16k uniformly.
- * 2. **Use the UNPROCESSED / VOICE_RECOGNITION source**, bypassing system AGC, noise reduction and echo cancellation.
- *    `MIC` has AGC on many devices, which flattens the volume and destroys the dynamics RVC needs.
- * 3. **Preprocessing identical to file input** ([AudioIo.preprocess16k] DC removal + peak normalization),
- *    otherwise the same person "recorded in" and "picked as a file" would give features of different amplitude, and results wouldn't match.
+ * Preprocessing is identical to file input ([AudioIo.preprocess16k] DC removal + peak normalization),
+ * otherwise the same person "recorded in" and "picked as a file" would give features of different amplitude, and results wouldn't match.
  *
  * Threading model: the read loop runs on its own thread; [state] is the only outlet to the UI (duration / level).
  */
 class Recorder(private val ctx: Context) {
+    private var bits = 16
 
     data class State(
         val recording: Boolean = false,
@@ -78,11 +98,11 @@ class Recorder(private val ctx: Context) {
     val activeSampleRate: Int get() = srcRate
 
     /**
-     * Start recording. Returns null on success; non-null is an error reason for the user.
+     * Start recording with the user's settings [fmt]; what the device can't do falls back to the nearest thing that works. Returns null on success; non-null is an error reason for the user.
      * The caller must ensure the RECORD_AUDIO permission has already been granted.
      */
     @SuppressLint("MissingPermission")
-    fun start(): String? {
+    fun start(fmt: RecFormat): String? {
         if (running) return tr("已经在录音了")
         chunks.clear()
         collected = 0
@@ -91,27 +111,22 @@ class Recorder(private val ctx: Context) {
         var created: AudioRecord? = null
         var chosenRate = 0
 
-        // UNPROCESSED is cleanest but few devices support it; VOICE_RECOGNITION is widely available and usually has no AGC; MIC is the fallback.
-        val sources = intArrayOf(
-            MediaRecorder.AudioSource.UNPROCESSED,
-            MediaRecorder.AudioSource.VOICE_RECOGNITION,
-            MediaRecorder.AudioSource.MIC,
-        )
-        val rates = intArrayOf(16000, 44100, 48000)
+        val sources = listOf(RecFormat.SOURCES[fmt.source], MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC).distinct()
+        val rates = listOf(fmt.rate, 48000, 44100, 16000).distinct()
+        // more than 16 bits are captured as float
+        val encodings = if (fmt.bits > 16) listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT) else listOf(AudioFormat.ENCODING_PCM_16BIT)
 
         outer@ for (src in sources) {
-            for (rate in rates) {
-                val minSz = AudioRecord.getMinBufferSize(
-                    rate, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
-                )
+            for (rate in rates) for (enc in encodings) {
+                val minSz = AudioRecord.getMinBufferSize(rate, AudioFormat.CHANNEL_IN_MONO, enc)
                 if (minSz <= 0) continue
-                val bufBytes = max(minSz * 2, rate / 5 * 2)   // at least 200ms, to avoid underrun clicks
+                val bufBytes = max(minSz * 2, rate / 5 * (if (enc == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2))   // at least 200ms, to avoid underrun clicks
                 val r = try {
                     AudioRecord.Builder()
                         .setAudioSource(src)
                         .setAudioFormat(
                             AudioFormat.Builder()
-                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setEncoding(enc)
                                 .setSampleRate(rate)
                                 .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
                                 .build()
@@ -124,7 +139,7 @@ class Recorder(private val ctx: Context) {
                 if (r != null && r.state == AudioRecord.STATE_INITIALIZED) {
                     created = r
                     chosenRate = rate
-                    L.i("Recording ready: source=$src rate=$rate buf=${bufBytes}B")
+                    L.i("Recording ready: source=$src rate=$rate encoding=${if (enc == AudioFormat.ENCODING_PCM_FLOAT) "float" else "16-bit"} buf=${bufBytes}B (wanted $fmt)")
                     break@outer
                 }
                 try { r?.release() } catch (_: Exception) {}
@@ -147,6 +162,7 @@ class Recorder(private val ctx: Context) {
 
         record = rec
         srcRate = chosenRate
+        bits = if (rec.audioFormat == AudioFormat.ENCODING_PCM_FLOAT) fmt.bits else 16
         running = true
         _state.value = State(recording = true, sampleRate = chosenRate)
 
@@ -158,10 +174,11 @@ class Recorder(private val ctx: Context) {
     }
 
     private fun readLoop(rec: AudioRecord) {
-        val frame = ShortArray(1024)
+        val float = rec.audioFormat == AudioFormat.ENCODING_PCM_FLOAT
+        val frame = ShortArray(if (float) 0 else 1024); val frameF = FloatArray(if (float) 1024 else 0)
         val rate = srcRate
         while (running) {
-            val n = rec.read(frame, 0, frame.size)
+            val n = if (float) rec.read(frameF, 0, frameF.size, AudioRecord.READ_BLOCKING) else rec.read(frame, 0, frame.size)
             if (n <= 0) {
                 if (n < 0) {
                     L.e("AudioRecord.read returned $n, recording thread exits")
@@ -173,7 +190,7 @@ class Recorder(private val ctx: Context) {
             var peak = 0f
             var sum2 = 0.0
             for (i in 0 until n) {
-                val v = frame[i] / 32768f
+                val v = if (float) frameF[i] else frame[i] / 32768f
                 out[i] = v
                 val a = abs(v)
                 if (a > peak) peak = a
@@ -217,9 +234,11 @@ class Recorder(private val ctx: Context) {
         val all = FloatArray(total)
         var p = 0
         synchronized(chunks) {
-            for (c in chunks) {
+            for (i in chunks.indices) {
+                val c = chunks[i]
                 System.arraycopy(c, 0, all, p, c.size)
                 p += c.size
+                chunks[i] = NONE   // free as we go: 48 kHz recordings are three times the size of 16 kHz ones
             }
             chunks.clear()
         }
@@ -228,15 +247,14 @@ class Recorder(private val ctx: Context) {
         AudioIo.preprocess16k(at16k, maxGain = GAIN_CAP)
 
         val stamp = SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
-        val file = AudioIo.saveLocalWav(
-            ctx, all, rate, "recordings", "rec_$stamp", maxGain = GAIN_CAP
-        )
+        AudioIo.preprocess16k(all, maxGain = GAIN_CAP)
+        val file = AudioIo.saveLocalWav(ctx, all, rate, "recordings", "rec_$stamp", normalize = false, bits = bits)
 
         val clipped = peakAbs >= 0.985f
         val tooQuiet = peakAbs < QUIET_THRESHOLD
         L.i(
             "Recording ended: %.2f s @%dHz -> %s, peak=%.5f%s%s".format(
-                total.toFloat() / rate, rate, file.name, peakAbs,
+                total.toFloat() / rate, rate, "${file.name} ($bits-bit)", peakAbs,
                 if (clipped) "（可能削波）" else "",
                 if (tooQuiet) "（几乎没收到声音）" else "",
             )
@@ -268,6 +286,7 @@ class Recorder(private val ctx: Context) {
     }
 
     companion object {
+        private val NONE = FloatArray(0)
         /** Normalized gain cap (about +30dB). Prevents a "no sound" recording from amplifying the noise floor into full-scale noise. */
         private const val GAIN_CAP = 32f
 

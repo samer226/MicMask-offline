@@ -10,7 +10,7 @@ import kotlin.math.abs
 /**
  * Minimal WAV read/write.
  * Read: supports PCM 8/16/24/32-bit integer and IEEE float32, mono/multichannel (automatically downmixed to mono).
- * Write: 16-bit PCM.
+ * Write: 16 / 24-bit PCM or 32-bit float.
  */
 object Wav {
 
@@ -82,33 +82,43 @@ object Wav {
         return Data(out, sampleRate)
     }
 
-    /** Write 16-bit PCM mono WAV */
-    fun write(file: File, samples: FloatArray, sampleRate: Int, peak: Float = 0.95f) {
+    /** Write a mono WAV scaled to [peak]; [bits] = 16 or 24 (PCM) or 32 (float) */
+    fun write(file: File, samples: FloatArray, sampleRate: Int, peak: Float = 0.95f, bits: Int = 16) {
+        file.parentFile?.mkdirs()
+        file.writeBytes(bytes(samples, sampleRate, peak, bits))
+    }
+
+    fun bytes(samples: FloatArray, sampleRate: Int, peak: Float = 0.95f, bits: Int = 16): ByteArray {
+        require(bits == 16 || bits == 24 || bits == 32) { "bits $bits" }
         var maxAbs = 1e-12f
         for (s in samples) if (abs(s) > maxAbs) maxAbs = abs(s)
         val gain = peak / maxAbs
 
-        val dataLen = samples.size * 2
+        val bytesPer = bits / 8
+        val dataLen = samples.size * bytesPer
         val bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN)
         bb.put("RIFF".toByteArray(Charsets.US_ASCII))
         bb.putInt(36 + dataLen)
         bb.put("WAVE".toByteArray(Charsets.US_ASCII))
         bb.put("fmt ".toByteArray(Charsets.US_ASCII))
         bb.putInt(16)
-        bb.putShort(1)            // PCM
+        bb.putShort(if (bits == 32) 3 else 1)   // IEEE float / PCM
         bb.putShort(1)            // mono
         bb.putInt(sampleRate)
-        bb.putInt(sampleRate * 2)
-        bb.putShort(2)
-        bb.putShort(16)
+        bb.putInt(sampleRate * bytesPer)
+        bb.putShort(bytesPer.toShort())
+        bb.putShort(bits.toShort())
         bb.put("data".toByteArray(Charsets.US_ASCII))
         bb.putInt(dataLen)
         for (s in samples) {
             val v = (s * gain).coerceIn(-1f, 1f)
-            bb.putShort(((v * 32767f).toInt()).toShort())
+            when (bits) {
+                16 -> bb.putShort((v * 32767f).toInt().toShort())
+                24 -> { val i = (v * 8388607f).toInt(); bb.put(i.toByte()); bb.put((i shr 8).toByte()); bb.put((i shr 16).toByte()) }
+                else -> bb.putFloat(v)
+            }
         }
-        file.parentFile?.mkdirs()
-        file.writeBytes(bb.array())
+        return bb.array()
     }
 
     // ---- raw binary helpers (for aligning with baselines exported from Python) ----

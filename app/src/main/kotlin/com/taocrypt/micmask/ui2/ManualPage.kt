@@ -134,7 +134,7 @@ private fun MdText(s: String, onLink: (String) -> Unit, style: TextStyle, modifi
 }
 
 @Composable
-private fun MdBlock(b: Md.Block, onLink: (String) -> Unit, depth: Int) {
+internal fun MdBlock(b: Md.Block, onLink: (String) -> Unit, depth: Int) {
     val cs = MiuixTheme.colorScheme
     when (b) {
         is Md.Block.Heading -> {

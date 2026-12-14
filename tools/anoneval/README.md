@@ -47,3 +47,19 @@ What these numbers mean:
 - Random jitter alone does little to stop two sessions being linked.
 - Picking one of five well-separated voices per session works better.
 - The harness's own slot draw reached 12–15 % link in earlier rounds. That gap is within the noise for 26 speakers and depends on how often both sessions land on the same slot (about 1 in 5).
+
+These numbers were measured before the formant engine was rewritten (2026-12-14) and have not been repeated since.
+
+## Over a 3G call (`call/call.sh`)
+
+Measures anonymity and intelligibility together: every profile goes through Android's own AMR encoder and decoder (on the emulator), then CAM++ names the speaker and the small Vosk English model writes down the words. CAM++ learns each speaker from three unchanged calls over the same codec. `call.sh` lists what it needs.
+
+Partial results (2026-12-14, AMR-NB 12.2 kbit/s; the other profiles and codecs have not been scored):
+
+| profile | top1% | link% | words misheard % |
+|---|---|---|---|
+| unchanged | 98 | 100 | 13 |
+| Light | 17 | 50 | 46 |
+| Anonymous (shown as "Balanced") | 6 | 31 | 90 |
+
+Vosk was trained on ordinary voices, so the last column says how much harder a changed voice is for a machine, not how much a person misses.

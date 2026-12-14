@@ -459,6 +459,14 @@ Location: **Settings → Voice settings**.
 - **Compatibility recording**: on some phones MicMask's recording fails, and compatibility recording is then enabled automatically; turning this switch on always uses the compatible method. Try it if you see "no microphone data after starting voice changing".
 - **Floating window switch**: see [Floating window](#floating-window).
 
+### Recording quality (this build)
+
+Location: **Settings → Recording quality**. Applies to record-then-play and saved recordings; live voice changing always runs at 48000 Hz.
+
+- **Recording source**: Standard (default), Call (strongest noise reduction), Speech recognition, or Raw (no processing). If recordings contain hiss or static, try **Call**; Raw has the most noise.
+- **Sample rate**: 16000 to 48000 Hz (default 48000). **Bit depth**: 16 bit, 24 bit or 32-bit float, for recordings and saved WAV files. If the phone can't record with a setting, the closest one that works is used.
+- **M4A bitrate**: 64 to 256 kbps, used when you export as M4A.
+
 ### Voiceprint recognition
 
 Location: **Settings → Voiceprint recognition**; only applies to AI real-time voice changing. Choose one of three modes: Off (default) / Voiceprint gate / Voice focus (Alkove). *(In the offline build, the voiceprint model and the Alkove files are added with "Import model".)*
@@ -522,7 +530,8 @@ Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-lat
 - **Anonymity profiles** (this build): Light, Balanced, High, Phone line, Flat robot, Deep, Ghost whisper, Maximum. The shields show how well each one fooled a speaker recogniser (CAM++) with recordings of 26 people: it still named the right person about 44% (Light), 27% (Balanced), 21–23% (High, Phone line) or 8–13% (the rest) of the time. Unchanged voices were always recognised. This is no guarantee: words, accent and phrasing still identify you. The AI page has its own profiles that replace your average pitch and melody.
 - **Pitch and volume**: pitch (semitones) and volume gain.
 - **Voice character**: body (lows), clarity (mids), brightness (highs), de-muffle (low cut), rasp (exciter), ambience (reverb), noise suppression (noise gate). This build adds the full set of voice character controls described under [Basic voice changer](#basic-voice-changer) above.
-- **Save as preset**: saves the current parameters as your own preset (★). Long-press a ★ preset to share, rename or delete it; share codes start with `MICMASK-PRESET:` and can be pasted straight into a chat for a friend, who taps "Import". Presets with the same name get (2)(3) added automatically.
+- **New profile** (this build): tap **＋ New profile**, give it a name and choose where to start: the current settings, any ready-made voice, or a copy of one of your own profiles. A profile (★) keeps the pitch, volume gain, emotion layers and every slider on the page. After you change something, **Save changes to ★ …** appears and updates it. Long-press a ★ profile to share, rename or delete it; share codes start with `MICMASK-PRESET:` and can be pasted straight into a chat for a friend, who taps "Import". Names that are already taken get (2)(3) added automatically.
+- **Create voices & stay anonymous** (this build): a guide page at the top of Basic Voice and in **Settings → Other**. It teaches how to build a voice, how to stay anonymous and still be understood on phone calls, and explains every vocal feature.
 
 These parameters only apply to Basic Voice mode and don't affect the sound card. When the AI Voice page's "Post effect" is set to "Basic Voice", the AI output also gets this page's voice character (not the pitch).
 

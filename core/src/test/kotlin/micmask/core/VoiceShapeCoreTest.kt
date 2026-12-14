@@ -84,6 +84,82 @@ class VoiceShapeCoreTest {
         assertTrue("F2 应上移", f2Out > f2In + f0 - 1)
     }
 
+    /** Vowel with resonances at [fs]; excited by pulses, so the phases are natural */
+    private fun vowelAt(f0: Double, fs: DoubleArray, seconds: Double = 1.0): FloatArray {
+        val n = (sr * seconds).toInt(); var y = DoubleArray(n); var ph = 0.0; var lp = 0.0
+        for (i in 0 until n) { ph += f0 / sr; var e = 0.0; if (ph >= 1) { ph -= 1; e = 1.0 }; lp += (e - lp) * 0.1; y[i] = lp }
+        for ((i, f) in (fs + doubleArrayOf(4700.0)).withIndex()) {
+            val r = exp(-PI * (70.0 + 30 * i) / sr); val a1 = 2 * r * cos(2 * PI * f / sr); val a2 = -r * r; val z = DoubleArray(n)
+            for (t in 0 until n) z[t] = (1 - a1 - a2) * y[t] + (if (t > 0) a1 * z[t - 1] else 0.0) + (if (t > 1) a2 * z[t - 2] else 0.0)
+            y = z
+        }
+        val mx = y.maxOf { abs(it) }; return FloatArray(n) { (y[it] / mx * 0.5).toFloat() }
+    }
+
+    /** Formants of the steady part of [x], looked for around [near] */
+    private fun formantsOf(x: FloatArray, near: FloatArray = FormantEnvShifter.DEF_HZ): List<Double> {
+        val t = FormantTracker(25.0); val fft = RealFft(1920); val re = DoubleArray(961); val im = DoubleArray(961)
+        t.setExpected(near)
+        for (j in 0 until 30) { fft.forward(DoubleArray(1920) { x[x.size / 2 + j * 480 + it] * (0.5 - 0.5 * cos(2 * PI * it / 1920)) }, re, im); t.update(re, im, 1.0) }
+        return t.hz.toList()
+    }
+    private val vowels = listOf("ee" to doubleArrayOf(280.0, 2100.0, 2900.0, 3700.0), "ah" to doubleArrayOf(720.0, 1150.0, 2500.0, 3500.0), "oo" to doubleArrayOf(320.0, 900.0, 2250.0, 3400.0))
+
+    @Test fun trackerFindsTheFormants() {
+        for ((name, fs) in vowels) {
+            val got = formantsOf(vowelAt(120.0, fs)); println("$name ${fs.toList()} tracked as ${got.map { it.toInt() }}")
+            for (i in 0..3) assertTrue("$name F${i + 1} ${fs[i]} tracked as ${got[i]}", abs(got[i] / fs[i] - 1) < 0.15)
+        }
+        val t = FormantTracker(25.0); t.setExpected(FormantEnvShifter.DEF_HZ); t.update(DoubleArray(961), DoubleArray(961), 1.0)
+        assertTrue("silence keeps the expected positions", (0..3).all { abs(t.hz[it] - FormantEnvShifter.DEF_HZ[it]) < 1 })
+    }
+
+    /** The bug: with fixed positions, "F2" missed the F2 of every vowel that isn't near 1500 Hz and moved almost nothing */
+    @Test fun eachFormantSliderMovesThatFormantInEveryVowel() {
+        // Averaged over voice pitches: at a single one the measured peak sticks to the nearest harmonic, even for a vowel really spoken that way
+        val voices = listOf(90.0, 100.0, 110.0, 125.0, 140.0)
+        for ((name, fs) in vowels) {
+            val dry = voices.map { vowelAt(it, fs).let { x -> x to formantsOf(x) } }
+            for (i in 0..2) for (want in floatArrayOf(2f, -2f)) {
+                val moved = DoubleArray(4)
+                for ((x, before) in dry) {
+                    val y = run(FormantEnvShifter(sr, iters = 6, smooth = 0.3, lifterMax = 120).also { s -> s.setShape(FloatArray(4) { if (it == i) want else 0f }, FloatArray(4)) }, x)
+                    formantsOf(y, FloatArray(4) { before[it].toFloat() }).forEachIndexed { j, f -> moved[j] += 12 * kotlin.math.ln(f / before[j]) / kotlin.math.ln(2.0) / voices.size }
+                }
+                println("$name F${i + 1} $want st: moved ${moved.map { "%.1f".format(it) }}")
+                assertTrue("$name: F${i + 1} $want st moved it only ${moved[i]} st", moved[i] / want > 0.25)
+                for (j in 0..2) if (j != i) assertTrue("$name: F${i + 1} also moved F${j + 1} by ${moved[j]} st", abs(moved[j]) < 1)
+            }
+        }
+    }
+
+    @Test fun formantChangesKeepTheLoudness() {
+        val x = vowelAt(120.0, doubleArrayOf(500.0, 1500.0, 2500.0, 3500.0))
+        fun rms(v: FloatArray) = sqrt(v.drop(v.size / 2).sumOf { it.toDouble() * it } / (v.size / 2))
+        for (st in listOf(floatArrayOf(4f, 4f, 4f, 4f), floatArrayOf(0f, 0f, 0f, 6f), floatArrayOf(-4f, 0f, 0f, 0f))) {
+            val db = 20 * kotlin.math.log10(rms(run(FormantEnvShifter(sr).also { it.setShape(st, FloatArray(4)) }, x)) / rms(x))
+            assertTrue("${st.toList()}: level changed by $db dB", abs(db) < 1.5)
+        }
+    }
+
+    @Test fun resamplerLeavesNoMirrorImages() {
+        // 16 kHz → 48 kHz: a 5 kHz tone must not come back at 16 − 5 = 11 kHz (linear interpolation: −18 dB)
+        val x = FloatArray(16000) { (0.5 * sin(2 * PI * 5000 * it / 16000)).toFloat() }
+        val y = Resampler.convert(x, 16000, 48000)
+        assertTrue(amp(y, 12000, 9600, 11000.0) < amp(y, 12000, 9600, 5000.0) * 1e-3)
+        val r = Resampler(44100, 48000); val z = r.resample(x)
+        for (i in z.indices step 97) assertEquals(z[i], r.at(x, x.size, i), 0f)
+    }
+
+    @Test fun wavRoundTripsInEveryBitDepth() {
+        val x = FloatArray(1000) { (0.8 * sin(it * 0.1)).toFloat() }; val pk = x.maxOf { abs(it) }
+        for ((bits, tol) in listOf(16 to 1e-4f, 24 to 1e-6f, 32 to 1e-7f)) {
+            val b = Wav.bytes(x, 44100, pk, bits); val d = Wav.read(b)
+            assertEquals(44 + 1000 * bits / 8, b.size); assertEquals(44100, d.sampleRate)
+            assertArrayEquals("$bits bit", x, d.samples, tol)
+        }
+    }
+
     @Test fun formantGainBoostsItsBand() {
         val f0 = 120.0; val x = vowel(f0, 1.5)
         val s = FormantEnvShifter(sr).also { it.setShape(FloatArray(4), floatArrayOf(0f, 0f, 9f, 0f)) }
