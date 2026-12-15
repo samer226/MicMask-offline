@@ -90,18 +90,21 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     // The tier is decided by the selected synthesizer: standard LEN=35 (0.3 s per step) / power saving LEN=55 (0.5 s per step, latency +0.2 s, about 40% less compute)
     @Volatile var LEN = 35; private set
+    /** Frames dropped per step for the short-step tiers 3/4/5 (only with the standard 35-frame synthesizer) */
+    private fun cutFor(t: Int, len: Int) = if (len != 35) 0 else when (t) { 3 -> 5; 4 -> 10; 5 -> 15; else -> 0 }
     /** after-211: manual tier but this voice has no synthesizer of that block length (measured: on OnePlus "Advanced 0.25s" was chosen but only b50 existed, latency 1.4 s) -> hint in the UI status line; empty = no hint */
     @Volatile var tierNote = ""; private set
     private fun updateTierNote() {
         val blk = (LEN - XF_FR) * 10
         tierNote = when {
-            (tier == 1 || tier == 3) && blk > 300 -> "此音色缺标准档（0.3 s）模型，已按 0.5 s 块长运行，延迟偏高；可重新下载该音色"
+            (tier == 1 || tier >= 3) && blk > 300 -> "此音色缺标准档（0.3 s）模型，已按 0.5 s 块长运行，延迟偏高；可重新下载该音色"
             tier == 2 && blk <= 300 -> "此音色缺省电档（0.5 s）模型，已按标准档运行"
             else -> ""
         }
         if (tierNote.isNotEmpty()) L.w("live $tierNote")
     }
-    /** Advanced 0.25s: still uses the standard-tier synthesizer, advancing only 25 frames per step, dropping the first CUT frames of the output (output is aligned to the window end, so the oldest part is dropped) */
+    /** Advanced 0.25s / low latency 0.2s / fastest 0.15s: still the standard-tier synthesizer, advancing only 25 / 20 / 15 frames per step and dropping the first CUT frames
+     *  of the output (output is aligned to the window end, so the oldest part is dropped). Shorter steps = less delay but proportionally more computing */
     @Volatile var CUT = 0; private set
     /** Output frames actually used per block = block length + crossfade */
     val OUT get() = LEN - CUT
@@ -215,7 +218,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
     // ---- Compatibility mode: whole-segment model exported by w-okada (feats/p_len/pitch/pitchf/sid -> whole waveform at the model sample rate)
     /** Each block takes the last compatFrames frames and resamples to 48k; 35 frames on manual standard tier, 55 otherwise (whole-segment inference is slow, leave headroom) */
-    private val compatFrames get() = if (tier == 1 || tier == 3) 35 else 55
+    private val compatFrames get() = if (tier == 1 || tier >= 3) 35 else 55
     private class Compat(val sr: Int, val hop: Int, val up: Int, val dn: Int, val h: FloatArray) {
         /** Polyphase FIR resampling sr->48k (same design as convert_rvc.py: UP*24-tap Kaiser-sinc) */
         fun to48k(x: FloatArray): FloatArray {
@@ -270,7 +273,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private val f0Habits = micmask.core.F0Habits()
 
     // ---- Advanced (adjustable under "Advanced" on the live voice changing page)
-    /** 0=auto (benchmark picks) 1=standard 2=power saving 3=advanced 0.25s (the standard-tier model pushes every 0.25 s, manual selection only) */
+    /** 0=auto (benchmark picks) 1=standard 2=power saving 3=advanced 0.25s 4=low latency 0.2s 5=fastest 0.15s (3–5: the standard-tier model pushes more often, manual selection only) */
     @Volatile var tier = 0
     /** Silence threshold in dBFS: blocks with loudness below it skip inference */
     @Volatile var gateDb = GATE_DB
@@ -934,7 +937,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
             // Manual tier: select only among the matching block lengths, fall back to all if none
             val pool = when (tier) {
-                1, 3 -> cands.filter { it.blockMs <= 300 }   // blockMs is in milliseconds (mistakenly written as frames since alpha33, so the standard tier never matched)
+                1, 3, 4, 5 -> cands.filter { it.blockMs <= 300 }   // blockMs is in milliseconds (mistakenly written as frames since alpha33, so the standard tier never matched)
                 2 -> cands.filter { it.blockMs > 300 }
                 else -> cands
             }.ifEmpty { if (tier != 0) L.w("live this voice has no ${if (tier == 2) "power-saving" else "standard"} tier model, switching to auto"); cands }
@@ -966,10 +969,10 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (hubWant && !hubertNpu) runCatching { featMs = tryNpuHubert(featMs) }.onFailure { L.e("live NPU HuBERT failed, staying on CPU", it) }
         LEN = if (sameSession && fixed == null) pick.blockMs / 10 + XF_FR
               else synExec.measure { runNetG(phFor(netG!!), pi, pf).size / UPP }
-        CUT = if (tier == 3 && LEN == 35) 5 else 0
+        CUT = cutFor(tier, LEN)
         updateTierNote()
         if (fixed != null && fixed.blockMs != BLOCK * 10) throw RvcBlockMismatch(BLOCK * 10)
-        if (tier == 3 && CUT == 0) L.w("live 高级 0.25s 需要标准档（0.3 s）合成器，当前块长 ${(LEN - XF_FR) * 10}ms，按原块长运行")
+        if (tier in 3..5 && CUT == 0) L.w("live the ${300 - cutFor(tier, 35) * 10} ms tier needs the standard (0.3 s) synthesizer; block length now ${(LEN - XF_FR) * 10} ms, running at that")
         // Vocoder: ORT first-half graph + native NEON fp16 / Snapdragon NPU running dec (stay on the ORT whole graph on failure or if not worthwhile)
         onLog("验证声码器 …")
         var synMs = pick.ortMs
@@ -1146,9 +1149,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
     }
 
-    /** Advanced 0.25s cannot keep up: reset CUT to zero on the synthesis thread, return to the standard 0.3s (valid for this run) */
+    /** A short-step tier (0.25 / 0.2 / 0.15 s) cannot keep up: reset CUT to zero on the synthesis thread, return to the standard 0.3s (valid for this run) */
     private fun upBlock(src: String) {
-        L.w("live Advanced 0.25s: $src → falling back to standard 0.3s")
+        L.w("live short-step tier (${BLOCK * 10} ms): $src → falling back to standard 0.3s")
         synExec.execute {
             try {
                 if (!running) return@execute
@@ -1319,8 +1322,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         health.reset(); noB50Logged = false; speechGate.reset(); phAcc = 0f; lastLagMs = 0
         awaitingSpeechAfterQuiet = true
         startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
-        // Last run Advanced 0.25s could not keep up and fell back to standard: restore it on restart
-        if (tier == 3 && LEN == 35 && CUT == 0 && netG != null) { CUT = 5; L.i("live Advanced 0.25s: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
+        // Last run a short-step tier could not keep up and fell back to standard: restore it on restart
+        if (cutFor(tier, LEN) > 0 && CUT == 0 && netG != null) { CUT = cutFor(tier, LEN); L.i("live short-step tier: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
         history.clear(); fresh = 0; sinceSub = 0; pulledTotal = 0; dnFresh = true; tgIn.reset(); tgOut.reset(); prevTail = null; fenv.reset(); fenvLatMs = 0; synchronized(stFenv) { stFenv.clear() }; dropped = 0; gated = 0; blkSeq = 0; synchronized(this) { wWork.clear(); wFeat.clear(); wSyn.clear(); wLag.clear(); stFeat.clear(); stSyn.clear(); stLag.clear(); stPre.clear(); stDec.clear(); nBlocks = 0; nOver = 0
             stQueue.clear(); stWait.clear(); stLagIn.clear(); stCapDrops = 0; stCapMs = 0; capDrops = 0; capDroppedSamples = 0
             stSilMs = 0; silenceTrimmedSamples = 0; admitDrops = 0; wAdm.clear(); twDrop0 = 0; twGated0 = 0 }
@@ -1607,7 +1610,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     discardStandard(); originalStandard = null; tierTrial.reset()
                     resetRuntimeSchedule()
                     val blk0 = BLOCK
-                    LEN = nl; CUT = if (tier == 3 && nl == 35) 5 else 0
+                    LEN = nl; CUT = cutFor(tier, nl)
                     updateTierNote()
                     bindHintPools(ortHints)
                     health.reset(); startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }

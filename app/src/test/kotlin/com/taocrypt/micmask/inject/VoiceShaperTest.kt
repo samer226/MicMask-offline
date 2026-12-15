@@ -316,6 +316,134 @@ class VoiceShaperTest {
         assertTrue(on.first < off.first * 0.5 && on.second < off.second * 0.8 && on.third < off.third * 0.7)
     }
 
+    /** Bursts of voice with a quiet room-noise floor (band-limited, nothing above 4 kHz) in between */
+    private fun burstsWithRoomNoise(): FloatArray {
+        val g = java.util.Random(3); var l1 = 0.0; var l2 = 0.0
+        val x = (tone(0.6f) { 150.0 } + FloatArray(SR * 6 / 10)).let { b -> b + b + b + b }
+        for (i in x.indices) { l1 += (g.nextGaussian() - l1) * 0.25; l2 += (l1 - l2) * 0.25; x[i] += (l2 * 0.0035).toFloat() }
+        return x
+    }
+    private fun hfLevel(y: FloatArray): Double {   // energy above ~9 kHz relative to all (dB): clicks and zipper noise
+        var a = 0.0; var b = 0.0; var p1 = 0f; var p2 = 0f
+        for (i in SR / 2 until y.size) { val d2 = y[i] - 2 * p1 + p2; p2 = p1; p1 = y[i]; a += d2 * d2; b += y[i] * y[i] }   // 2nd difference ≈ +12 dB/oct
+        return 10 * kotlin.math.log10(a / b)
+    }
+
+    @Test fun emotionMaskingAddsNoStaticAndLeavesThePausesAlone() {
+        val x = burstsWithRoomNoise(); val seg = SR * 6 / 10
+        fun pauseDb(y: FloatArray) = (1..3).map { k -> val c = (2 * k + 1) * seg + seg / 4; 20 * kotlin.math.log10(rms(y, c, c + seg / 2) / rms(x, c, c + seg / 2)) }.average()
+        val base = run(params(FxChain.P_EXPR_PITCH to 0.01f), x)          // the pitch shifter alone
+        val masked = run(params(FxChain.P_EMO_MASK to 1f), x)
+        println("emotion masking: pause level %+.1f dB (shifter alone %+.1f), clicks %.1f dB (shifter alone %.1f)".format(pauseDb(masked), pauseDb(base), hfLevel(masked), hfLevel(base)))
+        assertTrue("room noise pumped up between words", pauseDb(masked) < pauseDb(base) + 2.0)
+        assertTrue("clicks", hfLevel(masked) < hfLevel(base) + 2.0)
+    }
+
+    @Test fun irreversibleChangesEachPhraseWithASecretNoSeedRepeats() {
+        val x = (tone(0.8f) { 150.0 } + FloatArray(SR * 4 / 10)).let { b -> b + b + b + b }
+        val p = params(FxChain.P_IRREV to 1f)
+        val r1 = ArrayList<Float>(); val a = run(p, x, ratios = r1, seed = 1); val b = run(p, x, seed = 1)
+        assertTrue(a.all { it.isFinite() })
+        assertTrue("the same seed must not give the same output (the secret is not the seed)", a.indices.any { abs(a[it] - b[it]) > 1e-3f })
+        val seg = SR * 12 / 10
+        val perPhrase = (0..3).map { k -> r1[(k * seg + SR / 2) / HOP] }
+        assertTrue("pitch moves per phrase: $perPhrase", perPhrase.toSet().size == 4 && perPhrase.maxOf { it } / perPhrase.minOf { it } > 1.03f)
+    }
+
+    @Test fun irreversibleReplacesTheFineStructureAboveTwoKilohertz() {
+        val x = FloatArray(SR) { i -> var s = 0.0; for (k in 1..40) s += sin(2 * PI * 150 * k * i / SR) / k; (0.2 * s).toFloat() }   // harmonics up to 6 kHz
+        fun peakiness(y: FloatArray, lo: Int, hi: Int): Double {   // max / median of a 5 Hz spectrum over [lo, hi] Hz, dB
+            val a = SR / 2; val n = SR / 2
+            val m = (lo..hi step 5).map { f -> var re = 0.0; var im = 0.0
+                for (i in a until a + n) { val w = 2 * PI * f * i / SR; re += y[i] * kotlin.math.cos(w); im += y[i] * sin(w) }; re * re + im * im }.sorted()
+            return 10 * kotlin.math.log10(m.last() / m[m.size / 2])
+        }
+        val y = run(params(FxChain.P_IRREV to 1f), x)
+        val dryHi = peakiness(x, 3000, 4500); val wetHi = peakiness(y, 3000, 4500); val wetLo = peakiness(y, 300, 900)
+        println("irreversible: harmonic peaks 3–4.5 kHz %.0f → %.0f dB, below 1 kHz still %.0f dB".format(dryHi, wetHi, wetLo))
+        assertTrue(dryHi > 30 && wetHi < dryHi - 15 && wetLo > 25)
+    }
+
+    @Test fun microphoneColouringIsSecretGentleAndOffIsBypass() {
+        val x = burstsWithRoomNoise()
+        val p = params(FxChain.P_MICFP to 1f)
+        val a = run(p, x, seed = 1); val b = run(p, x, seed = 1)
+        assertTrue("a new colouring every session, whatever the seed", a.indices.any { abs(a[it] - b[it]) > 1e-3f })
+        val seg = SR * 6 / 10
+        val db = 20 * kotlin.math.log10(rms(a, seg / 4, seg) / rms(x, seg / 4, seg))
+        assertTrue("gentle: level within ±6 dB ($db)", abs(db) < 6)
+        assertArrayEquals(x, run(params(FxChain.P_MICFP to 0f), x), 0f)
+    }
+
+    @Test fun backgroundRemovalLowersSteadyNoiseAndKeepsTheVoice() {
+        val x = burstsWithRoomNoise(); val seg = SR * 6 / 10
+        val y = run(params(FxChain.P_DENOISE to 1f), x)
+        val lat = (0.03 * SR).toInt()   // the formant engine's delay
+        fun lvl(z: FloatArray, from: Int, shift: Int) = 20 * kotlin.math.log10(rms(z, from + shift, from + shift + seg / 2))
+        val pause = (1..3).map { k -> lvl(y, (2 * k + 1) * seg + seg / 4, lat) - lvl(x, (2 * k + 1) * seg + seg / 4, 0) }.average()
+        val voice = (1..3).map { k -> lvl(y, 2 * k * seg + seg / 4, lat) - lvl(x, 2 * k * seg + seg / 4, 0) }.average()
+        println("background removal: pauses %+.1f dB, voice %+.1f dB".format(pause, voice))
+        assertTrue(pause < -8 && abs(voice) < 2)
+    }
+
+    @Test fun breathGateTurnsDownQuietSoundsBetweenWords() {
+        val g = java.util.Random(4); val seg = SR * 6 / 10
+        // voice, then a "breath" (soft noise, ~25 dB under the voice) in each gap
+        val x = (tone(0.6f) { 150.0 } + FloatArray(seg) { (g.nextGaussian() * 0.006).toFloat() }).let { b -> b + b + b + b }
+        val y = run(params(FxChain.P_BREATH_GATE to 1f), x)
+        fun ratioDb(from: Int, to: Int) = 20 * kotlin.math.log10(rms(y, from, to) / rms(x, from, to))
+        val breath = (1..3).map { k -> ratioDb((2 * k + 1) * seg + seg / 3, (2 * k + 2) * seg) }.average()
+        val voice = (1..3).map { k -> ratioDb(2 * k * seg + seg / 4, (2 * k + 1) * seg) }.average()
+        println("breath gate: breaths %+.1f dB, voice %+.1f dB".format(breath, voice))
+        assertTrue(breath < -12 && abs(voice) < 1)
+    }
+
+    @Test fun articulationNormalisingShrinksTheVowelContrast() {
+        // a 120 Hz pulse through two resonators, switching every 0.3 s between "ah" (700 / 1200 Hz) and "ee" (300 / 2300 Hz)
+        fun res(f: Double, bw: Double): DoubleArray { val r = kotlin.math.exp(-PI * bw / SR); return doubleArrayOf(2 * r * kotlin.math.cos(2 * PI * f / SR), -r * r) }
+        val seg = SR * 3 / 10; val n = seg * 12
+        val x = FloatArray(n); var a1 = 0.0; var a2 = 0.0; var b1 = 0.0; var b2 = 0.0
+        for (i in 0 until n) {
+            val ee = (i / seg) % 2 == 1
+            val r1 = res(if (ee) 300.0 else 700.0, 90.0); val r2 = res(if (ee) 2300.0 else 1200.0, 120.0)
+            val src = if (i % (SR / 120) == 0) 1.0 else 0.0
+            val y1 = src + r1[0] * a1 + r1[1] * a2; a2 = a1; a1 = y1
+            val y2 = y1 + r2[0] * b1 + r2[1] * b2; b2 = b1; b1 = y2
+            x[i] = (y2 * 0.02).toFloat()
+        }
+        fun contrast(y: FloatArray): Double {   // (2.3 kHz vs 1.2 kHz band) in "ee" minus in "ah", dB, last 8 segments
+            fun tilt(s: Int) = 20 * kotlin.math.log10(bandLevel(y, 2280.0, s * seg + seg / 3, (s + 1) * seg, 60.0) / bandLevel(y, 1200.0, s * seg + seg / 3, (s + 1) * seg, 60.0))
+            return (4 until 12).sumOf { s -> if (s % 2 == 1) tilt(s) else -tilt(s) } / 4
+        }
+        val dry = contrast(run(params(FxChain.P_FMT_SHARP to 0.99f), x)); val wet = contrast(run(params(FxChain.P_VNORM to 1f), x))
+        println("articulation normalising: vowel contrast %.1f → %.1f dB".format(dry, wet))
+        assertTrue(wet < dry * 0.7)
+    }
+
+    @Test fun pauseShuffleChangesPausesNeverSpeech() {
+        val seg = SR * 6 / 10
+        val x = burstsWithRoomNoise()
+        fun onsets(y: FloatArray): List<Int> {   // where each burst starts in the output (first 10 ms block above −30 dBFS after quiet)
+            val l = ArrayList<Int>(); var quiet = true; var i = 0
+            while (i + HOP <= y.size) { val loud = rms(y, i, i + HOP) > 0.03; if (loud && quiet) l += i; quiet = !loud; i += HOP }
+            return l
+        }
+        val dry = onsets(x)
+        val a = run(params(FxChain.P_PAUSE_SHUF to 1f), x); val b = run(params(FxChain.P_PAUSE_SHUF to 1f), x)
+        val da = onsets(a).zip(dry).map { (o, d) -> (o - d) * 1000 / SR }; val db = onsets(b).zip(dry).map { (o, d) -> (o - d) * 1000 / SR }
+        println("pause shuffle: extra delay per phrase $da ms / $db ms")
+        assertEquals(dry.size, onsets(a).size)
+        assertTrue("0–250 ms (+ one block)", (da + db).all { it in 0..260 })
+        assertTrue("a secret per pause: the two runs differ", da != db)
+        // inside a phrase the output is the input, only later (found to the sample: the onsets above are 10 ms blocks)
+        val s1 = dry[1] + seg / 4
+        val e = (da[1] * SR / 1000 - HOP..da[1] * SR / 1000 + HOP).filter { it >= 0 }.minOf { d ->
+            (0 until seg / 2).sumOf { k -> (a[s1 + d + k] - x[s1 + k]).toDouble().let { it * it } } }
+        val ref = (0 until seg / 2).sumOf { k -> x[s1 + k].toDouble().let { it * it } }
+        assertTrue("speech unchanged: residual ${10 * kotlin.math.log10(e / ref)} dB", e / ref < 0.01)
+        assertArrayEquals(x, run(params(FxChain.P_PAUSE_SHUF to 0f), x), 0f)
+    }
+
     @Test fun touchPadBendsPitch() {
         val x = tone(1.2f) { 200.0 }
         assertEquals(200f * 2f.pow(5f / 12f), f0Of(run(params(FxChain.P_BEND_PITCH to 5f), x), SR / 2, x.size), 3f)

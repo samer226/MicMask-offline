@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
 import com.taocrypt.micmask.inject.FxChain
 import com.taocrypt.micmask.inject.FxSpec
+import com.taocrypt.micmask.inject.VoicePreset
+import com.taocrypt.micmask.inject.VoicePresets
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -714,7 +716,7 @@ private fun TileGroup(tiles: List<Tile>, grid: Boolean, cols: Int = 3) {
 // ------------------------------------------------------------------ Preset row (built-in + saved + save / import)
 
 @Composable
-private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<String>, about: String?, onBuiltin: (Int) -> Unit) {
+private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<String>, about: String?, subs: List<String>? = null, onBuiltin: (Int) -> Unit) {
     val selected = if (mode == 2) st.fxCardPreset else st.fxPreset
     val mine = st.userPresets[mode].orEmpty()
     var saving by remember { mutableStateOf(false) }
@@ -729,7 +731,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
         }
     }
     val entries = buildList {
-        builtins.forEachIndexed { i, n -> add(Tile(tr(n), selected == n) { onBuiltin(i) }) }
+        builtins.forEachIndexed { i, n -> add(Tile(tr(n), selected == n, sub = subs?.getOrNull(i)?.takeIf { it.isNotEmpty() }) { onBuiltin(i) }) }
         mine.forEach { p -> add(Tile("★ " + p.name, selected == p.name, onLong = { menu = p }) { vm.applyUserPreset(p) }) }
         add(Tile(tr("＋ 新建配置"), false, accent = true) { saving = true })
         add(Tile(tr("导入"), false, accent = true) { vm.importPresetFromClipboard() })
@@ -746,7 +748,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
         var from by remember { mutableIntStateOf(0) }
         // null = the current settings; a built-in voice starts without extra volume or emotion layers
         val starts = remember { listOf<com.taocrypt.micmask.UserPreset?>(null) + mine + (if (mode == 2) cardPresets.map { (n, f) -> com.taocrypt.micmask.UserPreset(n, 2, 0f, f.toList()) }
-            else pitchPresets.map { com.taocrypt.micmask.UserPreset(it.name, 1, it.semis, it.fx.toList(), 0f, com.taocrypt.micmask.inject.ExprSel().encode()) }) }
+            else pitchPresets.map { com.taocrypt.micmask.UserPreset(it.name, 1, it.semisAt(st.presetLevel), it.at(st.presetLevel).toList(), 0f, com.taocrypt.micmask.inject.ExprSel().encode()) }) }
         WindowDialog(show = true, title = tr("新建配置"), summary = if (mode == 1) tr("保存音调、音量、情绪和这一页的全部滑块。建好后直接调滑块，再点「把修改保存到」。")
             else tr("保存全部旋钮推子。建好后直接调整，再点「把修改保存到」。"), onDismissRequest = { saving = false }) {
             Column {
@@ -882,9 +884,11 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     // ① Performance and latency: tier is the most used, threads next, core assignment / ADPF rarely touched
     AdvGroupTitle(tr("性能与延迟"), tr("断音、卡顿或想再快一点时先调这里"))
     ControlHead("档位", modifier = Modifier.padding(top = 8.dp))
+    // Display order: Auto / Fastest 0.15s / Low latency 0.2s, then Advanced 0.25s / Standard 0.3s / Power saving 0.5s;
+    // tier values 0 / 5 / 4 / 3 / 1 / 2 (added later ones got new numbers, old values unchanged)
+    for (row in listOf(listOf(0 to tr("自动"), 5 to tr("极速 0.15s"), 4 to tr("低延迟 0.2s")), listOf(3 to tr("高级 0.25s"), 1 to tr("标准 0.3s"), 2 to tr("省电 0.5s"))))
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Display order: Auto / Advanced 0.25s / Standard 0.3s / Power saving 0.5s; tier values 0 / 3 / 1 / 2 (3 was added later, old values unchanged)
-        listOf(0 to tr("自动"), 3 to tr("高级 0.25s"), 1 to tr("标准 0.3s"), 2 to tr("省电 0.5s")).forEach { (i, t) ->
+        row.forEach { (i, t) ->
             val on = st.aiTier == i
             Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryContainer)
@@ -894,7 +898,8 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
             }
         }
     }
-    Text(when (st.aiTier) { 3 -> tr("比标准再快约 0.1 秒：用标准档模型每 0.25 秒推一次，算力多约 20%。只建议高端旗舰；跟不上会自动退回标准 0.3s"); 1 -> tr("手机跟不上会断音，且不会自动降档"); 2 -> tr("延迟多约 0.2 秒，算力省约 40%，发热少"); else -> tr("按测速选能跑稳的最低延迟档，频繁断音时自动降到省电") },
+    Text(when (st.aiTier) { 5 -> tr("最低延迟：每 0.15 秒推一次，比标准快约 0.3 秒，算力约是标准的两倍。需要很快的手机；配合「音高算法：FCPE」更轻。跟不上会自动退回标准 0.3s")
+        4 -> tr("每 0.2 秒推一次，比标准快约 0.2 秒，算力约多 50%。需要高端手机；配合「音高算法：FCPE」更轻。跟不上会自动退回标准 0.3s"); 3 -> tr("比标准再快约 0.1 秒：用标准档模型每 0.25 秒推一次，算力多约 20%。只建议高端旗舰；跟不上会自动退回标准 0.3s"); 1 -> tr("手机跟不上会断音，且不会自动降档"); 2 -> tr("延迟多约 0.2 秒，算力省约 40%，发热少"); else -> tr("按测速选能跑稳的最低延迟档，频繁断音时自动降到省电") },
         fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
     SwitchPreference(checked = st.showLatNum, onCheckedChange = { vm.setShowLatNum(it) }, title = tr("显示延迟数值"), help = "显示延迟数值",
         summary = tr("关掉后状态行只显示「流畅 / 偏慢」，长按看数字"))
@@ -1595,69 +1600,10 @@ internal fun fx(vararg kv: Pair<Int, Float>): FloatArray = FxChain.neutral().als
 private val cardFineSpecs = listOf(FxChain.P_LOW_HZ, FxChain.P_MID_HZ, FxChain.P_MID_Q, FxChain.P_HIGH_HZ, FxChain.P_SUB_HZ, FxChain.P_GATE_REL,
     FxChain.P_COMP_ATK, FxChain.P_COMP_REL, FxChain.P_CHORUS_RATE, FxChain.P_CHORUS_DEPTH, FxChain.P_REV_PRE, FxChain.P_REV_TONE)
 
-/** [shields] 1–4 = anonymity profile with its measured strength, 0 = ordinary voice */
-internal class VoicePreset(val name: String, val semis: Float, val fx: FloatArray, val shields: Int = 0)
-internal val pitchPresets = listOf(
-    VoicePreset("原声", 0f, fx()),
-    VoicePreset("男变女", 5f, fx(FxChain.P_HIGH to 3f, FxChain.P_LOW to -3f, FxChain.P_LOWCUT to 120f)),
-    VoicePreset("萝莉", 9f, fx(FxChain.P_HIGH to 5f, FxChain.P_LOW to -6f, FxChain.P_LOWCUT to 180f)),
-    VoicePreset("御姐", 3f, fx(FxChain.P_MID to 2f, FxChain.P_REVERB to 0.12f, FxChain.P_COMP to 0.3f)),
-    VoicePreset("女变男", -5f, fx(FxChain.P_LOW to 4f, FxChain.P_HIGH to -2f)),
-    VoicePreset("大叔", -7f, fx(FxChain.P_LOW to 5f, FxChain.P_HIGH to -4f, FxChain.P_COMP to 0.4f)),
-    VoicePreset("怪兽", -12f, fx(FxChain.P_LOW to 6f, FxChain.P_DRIVE to 0.35f, FxChain.P_REVERB to 0.25f, FxChain.P_ROOM to 0.8f)),
-    VoicePreset("机器人", 0f, fx(FxChain.P_CHORUS to 1f, FxChain.P_DRIVE to 0.25f, FxChain.P_ECHO to 0.3f, FxChain.P_ECHO_MS to 60f, FxChain.P_ECHO_FB to 0.6f)),
-    VoicePreset("电话音", 0f, fx(FxChain.P_LOWCUT to 400f, FxChain.P_HIGH to -12f, FxChain.P_MID to 6f, FxChain.P_DRIVE to 0.2f)),
-    // Gender / age / emotion / style built from the individual characteristics (starting points, all editable)
-    VoicePreset("自然女声", 7f, fx(FxChain.P_FMT_KEEP to 0.65f, FxChain.P_BREATH to 0.15f, FxChain.P_TILT to -0.2f, FxChain.P_HIGH to 2f, FxChain.P_LOWCUT to 100f, FxChain.P_INTONATION to 1.2f)),
-    VoicePreset("自然男声", -6f, fx(FxChain.P_FMT_KEEP to 0.65f, FxChain.P_LOW to 3f, FxChain.P_TILT to 0.1f, FxChain.P_RING to 0.2f, FxChain.P_INTONATION to 0.85f)),
-    VoicePreset("儿童", 9f, fx(FxChain.P_FMT_KEEP to 0.45f, FxChain.P_FORMANT to 1f, FxChain.P_LOW to -4f, FxChain.P_HIGH to 2f, FxChain.P_INTONATION to 1.3f)),
-    VoicePreset("老人", -2f, fx(FxChain.P_JITTER to 0.5f, FxChain.P_TREMOLO to 0.25f, FxChain.P_TREM_RATE to 6f, FxChain.P_BREATH to 0.35f, FxChain.P_RASP to 0.25f, FxChain.P_TILT to -0.3f, FxChain.P_VIB_DEPTH to 0.15f)),
-    VoicePreset("开心", 2f, fx(FxChain.P_INTONATION to 1.5f, FxChain.P_TILT to 0.2f, FxChain.P_RING to 0.2f, FxChain.P_HIGH to 2f)),
-    VoicePreset("悲伤", -2f, fx(FxChain.P_INTONATION to 0.6f, FxChain.P_BREATH to 0.25f, FxChain.P_TILT to -0.4f, FxChain.P_TREMOLO to 0.1f, FxChain.P_HIGH to -3f)),
-    VoicePreset("愤怒", -1f, fx(FxChain.P_INTONATION to 1.3f, FxChain.P_TILT to 0.7f, FxChain.P_DRIVE to 0.25f, FxChain.P_RING to 0.4f, FxChain.P_COMP to 0.5f)),
-    VoicePreset("耳语", 0f, fx(FxChain.P_WHISPER to 1f, FxChain.P_BREATH to 0.3f, FxChain.P_HIGH to 3f, FxChain.P_LOWCUT to 150f)),
-    VoicePreset("金属机器人", 0f, fx(FxChain.P_INTONATION to 0f, FxChain.P_RINGMOD to 0.7f, FxChain.P_RINGMOD_HZ to 60f, FxChain.P_CHORUS to 0.3f, FxChain.P_ECHO to 0.2f, FxChain.P_ECHO_MS to 60f)),
-    VoicePreset("收音机", 0f, fx(FxChain.P_LOWCUT to 300f, FxChain.P_HICUT to 3400f, FxChain.P_MID to 5f, FxChain.P_DRIVE to 0.15f, FxChain.P_COMP to 0.5f)),
-    // Characters and places (starting points from the existing controls and the music effects, not tuned by ear).
-    // P_OUT cancels what drive, big rooms and ring modulation do to the level, so switching voices mid-call does not jump in volume
-    VoicePreset("外星人", 3f, fx(FxChain.P_FORMANT to 3f, FxChain.P_RINGMOD to 0.35f, FxChain.P_RINGMOD_HZ to 35f, FxChain.P_VIB_DEPTH to 0.3f, FxChain.P_VIB_RATE to 7f, FxChain.P_CHORUS to 0.3f, FxChain.P_OUT to 8f)),
-    VoicePreset("恶魔", -6f, fx(FxChain.P_FORMANT to -5f, FxChain.P_HARMONY to 0.6f, FxChain.P_HARM_V1 to -12f, FxChain.P_HARM_V2 to 0f, FxChain.P_DRIVE to 0.25f,
-        FxChain.P_REVERB to 0.3f, FxChain.P_ROOM to 0.8f, FxChain.P_LOW to 4f, FxChain.P_OUT to -12f)),
-    VoicePreset("花栗鼠", 9f, fx(FxChain.P_HIGH to 2f, FxChain.P_LOWCUT to 150f, FxChain.P_INTONATION to 1.3f)),
-    VoicePreset("巨人", -9f, fx(FxChain.P_FORMANT to -3f, FxChain.P_REVERB to 0.4f, FxChain.P_ROOM to 1f, FxChain.P_LOW to 4f, FxChain.P_INTONATION to 0.8f, FxChain.P_OUT to -5f)),
-    VoicePreset("水下", 0f, fx(FxChain.P_HICUT to 900f, FxChain.P_VIB_DEPTH to 0.5f, FxChain.P_VIB_RATE to 2.5f, FxChain.P_CHORUS to 0.7f, FxChain.P_CHORUS_DEPTH to 2f,
-        FxChain.P_CHORUS_RATE to 0.4f, FxChain.P_REVERB to 0.3f, FxChain.P_LOW to 3f)),
-    VoicePreset("扩音喇叭", 0f, fx(FxChain.P_LOWCUT to 400f, FxChain.P_HICUT to 3500f, FxChain.P_DRIVE to 0.45f, FxChain.P_MID to 8f, FxChain.P_MID_HZ to 1800f,
-        FxChain.P_MID_Q to 1.2f, FxChain.P_RING to 0.5f, FxChain.P_COMP to 0.5f, FxChain.P_OUT to -6f)),
-    VoicePreset("山洞", 0f, fx(FxChain.P_REVERB to 0.6f, FxChain.P_ROOM to 1f, FxChain.P_ECHO to 0.35f, FxChain.P_ECHO_MS to 380f, FxChain.P_ECHO_FB to 0.45f, FxChain.P_REV_TONE to -0.3f, FxChain.P_OUT to -10f)),
-    VoicePreset("太空头盔", 0f, fx(FxChain.P_LOWCUT to 250f, FxChain.P_HICUT to 5000f, FxChain.P_REVERB to 0.25f, FxChain.P_ROOM to 0.05f, FxChain.P_REV_PRE to 2f,
-        FxChain.P_RING to 0.4f, FxChain.P_CRUSH to 0.1f, FxChain.P_ROGER to 0.6f)),
-    VoicePreset("对讲机", 0f, fx(FxChain.P_LOWCUT to 400f, FxChain.P_HICUT to 2800f, FxChain.P_DRIVE to 0.35f, FxChain.P_CRUSH to 0.25f, FxChain.P_COMP to 0.6f,
-        FxChain.P_ROGER to 1f, FxChain.P_GATE to -45f, FxChain.P_OUT to -4f)),
-    VoicePreset("合唱团", 0f, fx(FxChain.P_HARMONY to 0.7f, FxChain.P_HARM_V1 to 4f, FxChain.P_HARM_V2 to 7f, FxChain.P_HARM_V3 to -12f, FxChain.P_CHORUS to 0.4f,
-        FxChain.P_REVERB to 0.3f, FxChain.P_ROOM to 0.7f)),
-    VoicePreset("机器人歌手", 0f, fx(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 0f, FxChain.P_VOC_CHORD to 3f, FxChain.P_TUNE to 1f, FxChain.P_TUNE_SPEED to 0f, FxChain.P_REVERB to 0.15f)),
-    VoicePreset("电音修音", 0f, fx(FxChain.P_TUNE to 1f, FxChain.P_TUNE_SPEED to 0f, FxChain.P_TUNE_SCALE to 1f, FxChain.P_CHORUS to 0.2f, FxChain.P_REVERB to 0.15f)),
-    // Anonymity profiles. Measured with CAM++ on 26 LibriSpeech dev-clean-2 speakers (2 × 8 s each), 2026-12: how often the recogniser still names the
-    // right person from the changed voice (unchanged 100 %, guessing 4 %): ≤15 % = 4 shields, ≤25 % = 3, ≤40 % = 2, else 1. Not tuned by ear.
-    VoicePreset("轻度匿名", 0f, fx(FxChain.P_F0_MAP to 0.7f, FxChain.P_MCADAMS to 0.88f), 1),   // 44 %
-    VoicePreset("匿名（防声纹识别）", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 135f, FxChain.P_MCADAMS to 1.25f, FxChain.P_FORMANT to -2f,
-        FxChain.P_RANDOM to 0.4f), 2),   // 27 %
-    VoicePreset("高音匿名", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 240f, FxChain.P_F0_SPREAD to 3f, FxChain.P_MCADAMS to 0.65f,
-        FxChain.P_FORMANT to 4f, FxChain.P_RANDOM to 0.4f), 3),   // 21 %
-    VoicePreset("电话匿名", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 130f, FxChain.P_MCADAMS to 1.25f, FxChain.P_FORMANT to -2f,
-        FxChain.P_HICUT to 3400f, FxChain.P_LOWCUT to 300f, FxChain.P_RANDOM to 0.4f), 3),   // 23 %
-    VoicePreset("机器匿名", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 130f, FxChain.P_F0_SPREAD to 0.5f, FxChain.P_MCADAMS to 1.3f,
-        FxChain.P_FORMANT to -2f, FxChain.P_RINGMOD to 0.3f, FxChain.P_RINGMOD_HZ to 50f, FxChain.P_RANDOM to 0.4f), 4),   // 13 %
-    VoicePreset("低沉匿名", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 105f, FxChain.P_MCADAMS to 1.3f, FxChain.P_FORMANT to -3f,
-        FxChain.P_RANDOM to 0.4f), 4),   // 13 %
-    VoicePreset("耳语匿名", 0f, fx(FxChain.P_WHISPER to 1f, FxChain.P_MCADAMS to 1.3f, FxChain.P_FORMANT to -2f, FxChain.P_RANDOM to 0.5f), 4),   // 8 %
-    VoicePreset("最强匿名", 0f, fx(FxChain.P_F0_MAP to 1f, FxChain.P_F0_TGT to 100f, FxChain.P_F0_SPREAD to 0.8f, FxChain.P_MCADAMS to 1.4f,
-        FxChain.P_FORMANT to -4f, FxChain.P_WHISPER to 0.4f, FxChain.P_RINGMOD to 0.25f, FxChain.P_RINGMOD_HZ to 45f, FxChain.P_HICUT to 5000f,
-        FxChain.P_RANDOM to 0.6f), 4),   // 8 %
-    // Also harder to link sessions to each other: 23 % of same-person session pairs matched vs 38 % for 匿名（防声纹识别） (tools/anoneval)
-    VoicePreset("防关联匿名", 0f, fx(FxChain.P_VOICE_SLOTS to 1f, FxChain.P_EMO_MASK to 1f, FxChain.P_LOWCUT to 300f, FxChain.P_HICUT to 3400f), 4),   // 10 %
-)
+/** The built-in basic-mode voices (data in [VoicePresets], shared with tools/anoneval) */
+internal val pitchPresets: List<VoicePreset> get() = VoicePresets.ALL
+/** 🛡 per strength level: measured anonymity 0–4 ("○" = still recognisable, "" = not measured) */
+internal fun shieldText(p: VoicePreset, level: Int): String = p.shields[level.coerceIn(0, 2)].let { if (it < 0) "" else if (it == 0) "○" else "🛡".repeat(it) }
 
 internal val cardPresets = listOf(
     "原声" to fx(),
@@ -1679,14 +1625,23 @@ private fun PresetRow(names: List<String>, selected: String, onPick: (Int) -> Un
     }
 }
 
+/** Light / Medium / Strong for every built-in voice; the one in use is re-applied at once, the 🛡 under each tile follow */
+@Composable
+private fun StrengthRow(vm: MainViewModel, level: Int) {
+    val names = listOf(tr("轻度"), tr("适中"), tr("强烈"))
+    Column {
+        HelpTitle("预设强度")
+        PresetRow(names, names[level.coerceIn(0, 2)]) { vm.setPresetLevel(it) }
+    }
+}
+
 /** Anonymity profiles of the basic mode: tiles with their measured strength, what the active one does, and the live check */
 @Composable
 private fun AnonProfiles(vm: MainViewModel, st: UiState) {
-    val profiles = pitchPresets.filter { it.shields > 0 }
+    val profiles = pitchPresets.filter { it.anon }
     val active = profiles.firstOrNull { it.name == st.fxPreset }
-    fun use(p: VoicePreset) { vm.setPitchSemis(p.semis); vm.applyFxPreset(1, p.name, p.fx) }
-    TileGroup(listOf(Tile(tr("关"), active == null) { if (active != null) use(pitchPresets[0]) }) +
-        profiles.map { p -> Tile(tr(p.name), p === active, sub = "🛡".repeat(p.shields)) { use(p) } }, st.gridLayout)
+    TileGroup(listOf(Tile(tr("关"), active == null) { if (active != null) vm.applyBuiltin(pitchPresets[0]) }) +
+        profiles.map { p -> Tile(tr(p.name), p === active, sub = shieldText(p, st.presetLevel)) { vm.applyBuiltin(p) } }, st.gridLayout)
     Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 6.dp)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (active != null) Text(PRESET_ABOUT[active.name].orEmpty(), Modifier.padding(bottom = 6.dp), fontSize = 13.sp)
@@ -1713,14 +1668,15 @@ private fun LazyListScope.specSection(vm: MainViewModel, st: UiState, title: Str
 private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item { HeroCard(vm, st, 1) }
     item { Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 8.dp)) { GuideRow(open) } }
-    item { HelpTitle("匿名方案") { pitchPresets.filter { it.shields > 0 }.map { presetHelp(it.name, "🛡".repeat(it.shields) + " " + PRESET_ABOUT[it.name].orEmpty(), it.fx, it.semis) } } }
+    val lv = st.presetLevel
+    item { StrengthRow(vm, lv) }
+    item { HelpTitle("匿名方案") { pitchPresets.filter { it.anon }.map { presetHelp(it.name, shieldText(it, lv) + " " + PRESET_ABOUT[it.name].orEmpty(), it.at(lv), it.semisAt(lv)) } } }
     item { AnonProfiles(vm, st) }
-    val voices = pitchPresets.filter { it.shields == 0 }
-    item { SectionHead("声线预设", vm, st) { voices.map { presetHelp(it.name, PRESET_ABOUT[it.name].orEmpty(), it.fx, it.semis) } } }
+    val voices = pitchPresets.filter { !it.anon }
+    item { SectionHead("声线预设", vm, st) { voices.map { presetHelp(it.name, (shieldText(it, lv) + " " + PRESET_ABOUT[it.name].orEmpty()).trim(), it.at(lv), it.semisAt(lv)) } } }
     item {
-        PresetBar(vm, st, 1, voices.map { it.name }, voices.firstOrNull { it.name == st.fxPreset }?.let { PRESET_ABOUT[it.name] }) { i ->
-            val p = voices[i]; vm.setPitchSemis(p.semis); vm.applyFxPreset(1, p.name, p.fx)
-        }
+        PresetBar(vm, st, 1, voices.map { it.name }, voices.firstOrNull { it.name == st.fxPreset }?.let { PRESET_ABOUT[it.name] },
+            subs = voices.map { shieldText(it, lv) }) { i -> vm.applyBuiltin(voices[i]) }
     }
     item { SmallTitle(tr("音调与音量")) }
     item {
@@ -1728,7 +1684,7 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
             Column(Modifier.padding(16.dp)) {
                 var pitchInput by remember { mutableStateOf(false) }
                 // Reset to the current preset's pitch (built-in or custom preset), 0 when there is no matching preset
-                val baseSemis = pitchPresets.firstOrNull { it.name == st.fxPreset }?.semis
+                val baseSemis = pitchPresets.firstOrNull { it.name == st.fxPreset }?.semisAt(st.presetLevel)
                     ?: st.userPresets[1].orEmpty().firstOrNull { it.name == st.fxPreset }?.semis ?: 0f
                 ControlHead("音调", tr("{0} 半音", fmtSigned(st.pitchSemis)), bold = true,
                     onReset = if (st.pitchSemis != baseSemis) ({ vm.setPitchSemis(baseSemis) }) else null) { pitchInput = true }
@@ -2482,8 +2438,10 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         val prof = com.taocrypt.micmask.inject.OutFilter.PROFILES
         val sel = prof.indexOfFirst { it.second.first == st.outHp && it.second.second == st.outLp }
         Column {
-            FoldTitle("outfilter", tr("输出滤波"), if (sel == 0) tr("关") else outBandText(st.outHp, st.outLp), f, help = "输出滤波") { f = it }
+            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0) tr("关") else outBandText(st.outHp, st.outLp)) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
+                SwitchPreference(checked = st.outHum, onCheckedChange = { vm.setOutHum(it) }, title = tr("去除电源嗡声"), help = "去除电源嗡声",
+                    summary = tr("电网嗡声的微小频率漂移会被记录，可用来推断录音的时间和大致地点"))
                 WindowDropdownPreference(items = prof.map { tr(it.first) } + tr("自定义"), selectedIndex = if (sel < 0) prof.size else sel, title = tr("频带"), help = "输出频带",
                     summary = tr("最后一道处理，对所有模式（普通、AI、声卡、语音转写）和音效都生效。"),
                     onSelectedIndexChange = { i -> prof.getOrNull(i)?.second?.let { (h, l) -> vm.setOutFilter(h, l) } })
@@ -2537,6 +2495,8 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item { SmallTitle(tr("隐私")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            SwitchPreference(checked = st.pauseShuffle, onCheckedChange = { vm.setPauseShuffle(it) }, title = tr("打乱停顿节奏"), help = "打乱停顿节奏",
+                summary = tr("普通变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
             var askWipe by remember { mutableStateOf(false) }
             ArrowPreference(title = tr("清除我的声音数据"), help = "清除我的声音数据", summary = tr("录音、声纹、日志等所有带有你真实声音的文件"), onClick = { askWipe = true })
             if (askWipe) WindowDialog(show = true, title = tr("清除我的声音数据"), onDismissRequest = { askWipe = false }) {

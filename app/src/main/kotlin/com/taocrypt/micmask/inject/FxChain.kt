@@ -67,7 +67,16 @@ class FxChain(private val sr: Int = 48000) {
         /** Global output filter: the app writes it into every mode's array, the shell's OutFilter runs it last */
         const val P_OUT_HP = 103; const val P_OUT_LP = 104
         const val P_VOICE_SLOTS = 105
-        const val N = 106
+        /** Irreversible: secret per-phrase variation + replaced fine structure above ~3 kHz, so no inverse transform recovers the real voice */
+        const val P_IRREV = 106
+        /** Mains hum remover (HumNotch): set from Settings like the output filter, rides along in every mode */
+        const val P_HUM = 107
+        /** More voiceprint protection (VoiceShaper / formant engine): secret random microphone colouring per session, background-sound
+         *  removal, breath & mouth-noise gate, articulation (vowel space) normalising */
+        const val P_MICFP = 108; const val P_DENOISE = 109; const val P_BREATH_GATE = 110; const val P_VNORM = 111
+        /** Pause shuffle (VoiceShaper, basic mode): a Settings switch the app writes into the basic mode's array */
+        const val P_PAUSE_SHUF = 112
+        const val N = 113
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

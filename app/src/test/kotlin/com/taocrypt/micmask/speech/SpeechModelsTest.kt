@@ -19,6 +19,23 @@ class SpeechModelsTest {
         assertEquals(listOf("tiny-encoder.int8.onnx", "tiny-decoder.int8.onnx", "tiny-tokens.txt"), keep)
     }
 
+    @Test fun lighterRecognizers() {
+        val moon = listOf("preprocess.onnx", "encode.int8.onnx", "uncached_decode.int8.onnx", "cached_decode.int8.onnx", "tokens.txt")
+        assertEquals(AsrFiles(AsrType.MOONSHINE, moon), SpeechModels.asrFiles(moon + "README.md"))
+        val zip = SpeechModels.asrFiles(listOf("encoder-epoch-99-avg-1.onnx", "encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx",
+            "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt"))
+        assertEquals(AsrFiles(AsrType.TRANSDUCER, listOf("encoder-epoch-99-avg-1.int8.onnx", "decoder-epoch-99-avg-1.onnx", "joiner-epoch-99-avg-1.int8.onnx", "tokens.txt")), zip)
+        val one = listOf("model.onnx", "model.int8.onnx", "tokens.txt", "test_wavs/en.wav")
+        assertEquals(AsrFiles(AsrType.SENSEVOICE, listOf("model.int8.onnx", "tokens.txt")),
+            SpeechModels.asrFiles(one.filter { '/' !in it }, "sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17"))
+        assertEquals(SpeechKind.ASR to listOf("model.int8.onnx", "tokens.txt"), SpeechModels.plan(one, "sherpa-onnx-paraformer-zh-2023-09-14"))
+        assertNull(SpeechModels.plan(one, "my-model"))                                                   // which recogniser? unknown
+        assertNull(SpeechModels.asrFiles(listOf("preprocess.onnx", "encode.onnx", "tokens.txt")))        // Moonshine without its decoders
+        assertNull(SpeechModels.asrFiles(listOf("encoder.onnx", "joiner.onnx", "tokens.txt")))           // transducer without a decoder
+        assertEquals("en", SpeechModels.langOf(SpeechKind.ASR, "sherpa-onnx-moonshine-tiny-en-int8"))
+        assertEquals("en", SpeechModels.langOf(SpeechKind.ASR, "sherpa-onnx-zipformer-en-2023-06-26"))
+    }
+
     @Test fun piperAndKokoroFolders() {
         val (k, keep) = SpeechModels.plan(listOf("en_US-amy-low.onnx", "tokens.txt", "espeak-ng-data/phontab", "espeak-ng-data/voices/!v/m1", "MODEL_CARD"))!!
         assertEquals(SpeechKind.VITS, k)

@@ -17,6 +17,16 @@ data class SpeechModel(val kind: SpeechKind, val name: String, val lang: String)
 /** One recognised sentence (memory only, never logged) */
 data class SpeechLine(val seq: Int, val lang: String, val text: String)
 
+/**
+ * Offline recognisers sherpa-onnx runs. Whisper is the heaviest: it always encodes a 30 s window and writes the text word by word.
+ * Moonshine (English) scales with the sentence length, SenseVoice and Paraformer write the whole sentence in one step, Zipformer
+ * (transducer) is small: all much faster on a phone, so the synthetic voice starts sooner.
+ */
+enum class AsrType { WHISPER, MOONSHINE, SENSEVOICE, PARAFORMER, TRANSDUCER }
+
+/** A recogniser folder: [files] in the order its config takes them, tokens last */
+data class AsrFiles(val type: AsrType, val files: List<String>)
+
 /** Speech mode settings (prefs sp_*): [asr] / [voice] = [SpeechModel.rel] ("" = first installed), [lang] = recogniser language ("" = detect) */
 data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: String = "", val sid: Int = 0, val speed: Float = 1f, val pause: Float = 0.6f,
                        val fillers: Boolean = false, val replace: String = "")
@@ -31,12 +41,13 @@ object SpeechModels {
     const val VAD = "vad/silero_vad.onnx"
 
     // ---------------------------------------------------------------- pure (unit-tested)
-    /** What a folder holds and which of its files (relative, '/'-separated) to keep; null = not a supported model */
-    fun plan(paths: List<String>): Pair<SpeechKind, List<String>>? {
+    /** What a folder holds and which of its files (relative, '/'-separated) to keep; null = not a supported model.
+     *  [folder] = the folder's name (SenseVoice and Paraformer folders hold just model + tokens and are told apart by it) */
+    fun plan(paths: List<String>, folder: String = ""): Pair<SpeechKind, List<String>>? {
         if (paths.any { !safeRel(it) }) return null
         val top = paths.filter { '/' !in it }
         val espeak = paths.filter { it.startsWith("espeak-ng-data/") }
-        asrFiles(top)?.let { return SpeechKind.ASR to it }
+        asrFiles(top, folder)?.let { return SpeechKind.ASR to it.files }
         if ("voices.bin" in top && "tokens.txt" in top && espeak.isNotEmpty()) {
             val model = pickOnnx(top.filter { it.startsWith("model") && it.endsWith(".onnx") }) ?: return null
             return SpeechKind.KOKORO to listOf(model, "voices.bin", "tokens.txt") + espeak +
@@ -47,12 +58,28 @@ object SpeechModels {
         return null
     }
 
-    /** Whisper encoder, decoder, tokens (int8 preferred), or null */
-    fun asrFiles(top: List<String>): List<String>? {
-        val enc = pickOnnx(top.filter { it.contains("encoder") && it.endsWith(".onnx") }) ?: return null
-        val dec = pickOnnx(top.filter { it.contains("decoder") && it.endsWith(".onnx") }) ?: return null
+    /** The recogniser in a folder's top-level files (int8 preferred), by sherpa-onnx's release layouts, or null */
+    fun asrFiles(top: List<String>, folder: String = ""): AsrFiles? {
         val tok = top.firstOrNull { it.endsWith("tokens.txt") } ?: return null
-        return listOf(enc, dec, tok)
+        fun one(f: (String) -> Boolean) = pickOnnx(top.filter { it.endsWith(".onnx") && f(it) })
+        // Moonshine: preprocess, encode, uncached_decode, cached_decode
+        one { it.startsWith("preprocess") }?.let { pre ->
+            val e = one { it.startsWith("encode") } ?: return null
+            val u = one { it.startsWith("uncached_decode") } ?: return null
+            val c = one { it.startsWith("cached_decode") } ?: return null
+            return AsrFiles(AsrType.MOONSHINE, listOf(pre, e, u, c, tok))
+        }
+        val enc = one { "encoder" in it }; val dec = one { "decoder" in it }
+        // Zipformer / transducer: also an encoder and a decoder, so it is checked before Whisper
+        one { "joiner" in it }?.let { j -> return if (enc != null && dec != null) AsrFiles(AsrType.TRANSDUCER, listOf(enc, dec, j, tok)) else null }
+        if (enc != null && dec != null) return AsrFiles(AsrType.WHISPER, listOf(enc, dec, tok))
+        val model = one { it.startsWith("model") } ?: return null
+        val f = folder.lowercase().filter { it.isLetter() }
+        return when {
+            "sensevoice" in f -> AsrFiles(AsrType.SENSEVOICE, listOf(model, tok))
+            "paraformer" in f -> AsrFiles(AsrType.PARAFORMER, listOf(model, tok))
+            else -> null
+        }
     }
 
     private fun pickOnnx(l: List<String>) = l.firstOrNull { it.endsWith(".int8.onnx") } ?: l.minByOrNull { it.length }
@@ -60,7 +87,7 @@ object SpeechModels {
     /** Voice language from the folder name: `vits-piper-de_DE-thorsten-medium` → "de", `vits-coqui-fr-css10` → "fr";
      *  English-only Whisper (`…tiny.en`) → "en"; anything else "" (Kokoro speaks several, multilingual Whisper detects) */
     fun langOf(kind: SpeechKind, folder: String): String = when (kind) {
-        SpeechKind.ASR -> if (Regex("[.-]en(\\b|$)").containsMatchIn(folder)) "en" else ""
+        SpeechKind.ASR -> if (Regex("[.-]en(\\b|$)").containsMatchIn(folder) || "moonshine" in folder.lowercase()) "en" else ""
         SpeechKind.KOKORO -> ""
         SpeechKind.VITS -> Regex("(?:^|[-_])([a-z]{2,3})_[A-Z]{2}(?:[-_]|$)").find(folder)?.groupValues?.get(1)
             ?: Regex("^vits-coqui-([a-z]{2})-").find(folder)?.groupValues?.get(1) ?: ""
@@ -134,7 +161,7 @@ object SpeechModels {
             }
         }
         walk(rootId, "")
-        val (kind, keep) = plan(found.keys.toList()) ?: error(com.taocrypt.micmask.tr("没认出模型：需要 Whisper（encoder、decoder、tokens）、Piper 或 Kokoro 语音（.onnx、tokens.txt、espeak-ng-data）的文件夹"))
+        val (kind, keep) = plan(found.keys.toList(), name) ?: error(com.taocrypt.micmask.tr("没认出模型：需要 Whisper（encoder、decoder、tokens）、Piper 或 Kokoro 语音（.onnx、tokens.txt、espeak-ng-data）的文件夹"))
         val dst = File(File(root(ctx), kind.dir), safeName(name))
         val tmp = File(root(ctx), ".import-" + System.nanoTime())
         try {

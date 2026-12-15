@@ -80,10 +80,13 @@ class LatencyAdvisorTest {
     @Test fun fasterTierMapping() {
         assertEquals(1, LatencyAdvisor.fasterTier(2, 500))
         assertEquals(3, LatencyAdvisor.fasterTier(1, 300))
-        assertEquals(-1, LatencyAdvisor.fasterTier(3, 250))
+        assertEquals(4, LatencyAdvisor.fasterTier(3, 250))
+        assertEquals(5, LatencyAdvisor.fasterTier(4, 200))
+        assertEquals(-1, LatencyAdvisor.fasterTier(5, 150))
         assertEquals(1, LatencyAdvisor.fasterTier(0, 500))
         assertEquals(3, LatencyAdvisor.fasterTier(0, 300))
-        assertEquals(-1, LatencyAdvisor.fasterTier(0, 250))
+        assertEquals(4, LatencyAdvisor.fasterTier(0, 250))
+        assertEquals(-1, LatencyAdvisor.fasterTier(0, 150))
     }
 
     @Test fun noDataWhenNotLive() {

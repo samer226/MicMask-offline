@@ -33,6 +33,10 @@ fun with(base: FloatArray, vararg kv: Pair<Int, Float>) = base.copyOf().also { a
 // The app's own per-session draw (VoiceShaper.randomized), no perturbation from this harness
 val UNLINK = p(F.P_VOICE_SLOTS to 1f)
 
+/** ASCII names for the console and the sample WAV file names (Windows passes neither Chinese arguments nor output intact) */
+val PRESET_EN = mapOf("不可还原匿名" to "irreversible", "匿名女声" to "anonymous woman", "可爱匿名" to "cute", "软萌匿名" to "soft sweet",
+    "温暖匿名" to "warm", "温柔匿名" to "gentle")
+
 val CAND: List<Cand> = listOf(
     Cand("dry", 0f, p()),
     Cand("dry phone 300-3400", 0f, p(F.P_OUT_HP to 300f, F.P_OUT_LP to 3400f)),
@@ -42,6 +46,18 @@ val CAND: List<Cand> = listOf(
     Cand("anon preset (r.4)", 0f, with(BAL, F.P_RANDOM to 0.4f)),
     Cand("slots j.5 (harness draw)", 0f, BAL, slots(0.5f)),
     Cand("app unlinkable", 0f, UNLINK),
-    // the shipped "Unlinkable" preset (V2App pitchPresets)
+    // the shipped "Unlinkable" preset (VoicePresets)
     Cand("preset unlinkable", 0f, p(F.P_VOICE_SLOTS to 1f, F.P_EMO_MASK to 1f, F.P_LOWCUT to 300f, F.P_HICUT to 3400f)),
-)
+    // 2026-12-15: irreversible mode alone and the shipped profiles that use it (Medium strength)
+    Cand("irreversible only", 0f, p(F.P_IRREV to 1f)),
+    // 2026-12-15: the newer basic-mode controls, alone and on top of the Anonymous profile
+    Cand("dry mic colouring", 0f, p(F.P_MICFP to 1f)),
+    Cand("dry background removal", 0f, p(F.P_DENOISE to 1f)),
+    Cand("dry breath gate", 0f, p(F.P_BREATH_GATE to 1f)),
+    Cand("dry articulation .5", 0f, p(F.P_VNORM to 0.5f)),
+    Cand("dry articulation 1", 0f, p(F.P_VNORM to 1f)),
+    Cand("anon preset + mic", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_MICFP to 1f)),
+    Cand("anon preset + articulation .5", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_VNORM to 0.5f)),
+    Cand("anon preset + all four", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_MICFP to 1f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f, F.P_VNORM to 0.5f)),
+) + com.taocrypt.micmask.inject.VoicePresets.ALL.filter { it.fx[F.P_IRREV] > 0f }.map { Cand("preset " + PRESET_EN.getOrDefault(it.name, it.name), it.semis, it.fx) }
+

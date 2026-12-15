@@ -1,0 +1,35 @@
+package com.taocrypt.micmask.inject
+
+import com.taocrypt.micmask.inject.FxChain.Companion as F
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** Light / Medium / Strong scaling of the built-in voices */
+class VoicePresetsTest {
+    private val queen = VoicePresets.ALL.first { it.name == "女王" }
+    private val monster = VoicePresets.ALL.first { it.name == "怪兽" }
+
+    @Test fun mediumIsTheProfileAsDefined() {
+        for (v in VoicePresets.ALL) { assertArrayEquals(v.name, FxSpec.sanitize(v.fx), v.at(1), 0f); assertEquals(v.semis, v.semisAt(1), 0f) }
+    }
+
+    @Test fun amountsScaleSelectionsStay() {
+        val l = queen.at(0); val s = queen.at(2)
+        assertEquals(2.5f * 0.6f, l[F.P_FORMANT], 1e-5f); assertEquals(2.5f * 1.4f, s[F.P_FORMANT], 1e-5f)
+        assertEquals(1f + 0.45f * 0.6f, l[F.P_INTONATION], 1e-5f)                           // from neutral 1, not from 0
+        assertEquals(165f * (205f / 165f).toDouble().pow(0.6).toFloat(), l[F.P_F0_TGT], 0.01f)   // target pitch: geometric
+        for (a in listOf(l, s)) {
+            assertEquals(60f, a[F.P_INTON_SPEED], 0f); assertEquals(110f, a[F.P_LOWCUT], 0f)   // speeds and filter edges as set
+            assertEquals(1f, a[F.P_FMT_KEEP], 0f); assertEquals(3.8f, a[F.P_F0_SPREAD], 0f)
+        }
+        assertEquals(-12f * 0.6f, monster.semisAt(0), 1e-5f)
+        assertEquals(1f, VoicePresets.ALL.first { it.name == "耳语" }.at(2)[F.P_WHISPER], 0f)   // clamped to its range
+    }
+
+    @Test fun shieldScale() {
+        assertEquals(listOf(4, 4, 3, 3, 2, 2, 1, 1, 0), listOf(4f, 15f, 15.1f, 25f, 26f, 40f, 41f, 70f, 71f).map { VoicePresets.shieldsFor(it) })
+    }
+
+    private fun Double.pow(e: Double) = Math.pow(this, e)
+}

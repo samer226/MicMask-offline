@@ -130,7 +130,7 @@ data class LatencySnapshot(
     /** Overall system CPU usage (when /proc/stat is readable) */
     val sysCpuPct: Float? = null,
     val live: Boolean = false,
-    /** Tier setting: 0 auto / 3 advanced 0.25s / 1 standard 0.3s / 2 power saving 0.5s */
+    /** Tier setting: 0 auto / 5 fastest 0.15s / 4 low latency 0.2s / 3 advanced 0.25s / 1 standard 0.3s / 2 power saving 0.5s */
     val tierSetting: Int = 0,
     val blockMs: Int = 0,
     val backend: String = "",
@@ -203,13 +203,17 @@ object LatencyAdvisor {
         }
     }
 
-    /** The next tier faster than the current one (auto / power saving → standard 0.3s; standard → advanced 0.25s; already advanced → -1) */
+    /** The next tier faster than the current one (power saving → standard 0.3s → advanced 0.25s → low latency 0.2s → fastest 0.15s → -1) */
     fun fasterTier(tierSetting: Int, blockMs: Int): Int = when {
-        tierSetting == 3 -> -1
+        tierSetting == 5 -> -1
+        tierSetting == 4 -> 5
+        tierSetting == 3 -> 4
         tierSetting == 1 -> 3
         tierSetting == 2 -> 1
-        // Auto: actual block length above 300 ms (stepped down to power saving) → standard; already 300 → advanced; 250 → none
-        blockMs in 1..250 -> -1
+        // Auto: by the block length actually running
+        blockMs in 1..150 -> -1
+        blockMs in 151..200 -> 5
+        blockMs in 201..250 -> 4
         blockMs in 251..300 -> 3
         else -> 1
     }

@@ -1,8 +1,9 @@
 ## In short
 
 - **To make a voice:** on the Basic page tap **＋ New profile**, start from the ready-made voice that is closest, change one slider at a time, then tap **Save changes to ★**.
-- **To be anonymous:** start from an anonymity profile (🛡), not from a normal voice. Changing only the pitch does not hide you.
-- **For phone calls:** start from **Light** 🛡. Stronger profiles hide you better, but the words get hard to understand over a call. Try one with a friend before you rely on it.
+- **To be anonymous:** start from an anonymity profile with 🛡🛡🛡 or more at the strength you use, not from a normal voice. Changing only the pitch does not hide you: anyone who knows the settings can run it backwards. **Warm & anonymous** has 🛡🛡🛡 even at Light; Unlinkable, Irreversible, Cute, Soft & sweet and Gentle reach 🛡🛡🛡 at Medium.
+- **Strength:** Light / Medium / Strong above the profiles changes every built-in voice at once. The shields under each voice are measured for the strength you chose.
+- **For phone calls:** start at **Light** strength with **Warm & anonymous** (🛡🛡🛡) or **Anonymous woman** (🛡, the clearest). Stronger settings hide you better, but the words get hard to understand over a call. Try one with a friend before you rely on it.
 - **The phone's own dialer can't be changed.** MicMask works in apps that use the microphone (internet calls), not in normal SIM calls. See "Phone calls (3G / UMTS)" below for ways around it.
 
 ## Make your own voice
@@ -19,10 +20,12 @@ These are starting points, not tuned by ear:
 | To sound like | Start from | Then adjust |
 |---|---|---|
 | A deeper man | Natural male | Pitch −4, formants −2 |
-| A woman | Natural female | Pitch +5 to +7, formants +2, a little breath |
+| A woman (from a male voice) | Natural woman (soft, bright or alto) | Nothing at first: they move your average pitch to a female one whatever yours is. Then **Target average pitch** up or down, **Formants** +2 to +3 |
+| A diva / drag voice | Queen, Drama queen, Sweetheart queen | Intonation range and Emphasis for more sass; Breath for softness |
+| Cool, regal or villain | Ice queen, Royal queen, Evil queen | Reverb lower for calls; Vocal fry for more menace |
 | An older person | Elderly | Intonation range 80 %, roughness 35 % |
 | A calm announcer | Original | Pitch −2, intonation range 80 %, compression 40 % |
-| Nobody in particular | Balanced 🛡🛡 | **Target average pitch** far from your own |
+| Nobody in particular | Warm & anonymous or Unlinkable 🛡🛡🛡 | **Target average pitch** far from your own |
 
 Single formants (**F1–F4**) are for fine work. F1 and F2 make the vowels: beyond ±4, "ee" may turn into "ih". F3 and F4 carry personal colour and can move further without hurting the words.
 
@@ -36,14 +39,42 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | The shape of your throat and mouth | **McAdams warp** (115–135 % or 65–85 %) plus **Formants** ±2 to ±3 |
 | The same disguise every time | **A clearly different voice every session**, or **Random voice each session** at 40 % or more |
 | Your mood | **Emotion masking** at 100 % |
-| Your words, accent, pauses and favourite phrases | Only you: short, plain sentences, spoken slower than usual |
-| Background sounds | A quiet room, and **Noise gate** around −50 dB |
+| Someone who knows your settings and runs them backwards | **Irreversible** at 100 %: secret changes every sentence and replaced fine detail that no inverse can bring back |
+| How you shape your vowels | **Normalise articulation** at 30–50 % |
+| Breaths, lip smacks and sighs between words | **Remove breaths and mouth noises** |
+| Your phone and microphone (their own colouring links your calls) | **Hide your microphone** at 50 % or more |
+| Your speaking rhythm (how long you pause) | **Shuffle pause rhythm** (Settings → Privacy): every pause gets randomly up to 0.25 s longer or shorter |
+| Your words, accent and favourite phrases | Only you: short, plain sentences, spoken slower than usual |
+| Background sounds and your room | A quiet room, **Remove background sound**, and **Remove mains hum** (Settings → Output filter), which can date a recording |
 
 1. Load an anonymity profile and tap **＋ New profile** with "Current settings" to make your own copy.
 2. Move **Target average pitch** (under "Advanced") away from your own. The bigger the move, the harder you are to recognise.
 3. Run the **Anonymity check** below the profiles. Below 0.20 is good; 0.35 or more means you would still be recognised.
 4. **Avoid leaks of your real voice.** Use live mode (Shizuku), start MicMask *before* the call, and don't stop it until you have hung up. In Normal mode the other side can also hear you directly.
-5. For the strongest protection use **Speech mode**: it types what you say and a synthetic voice reads it out, so your own voice is never sent.
+5. For the strongest protection use **Speech mode**: it types what you say and a synthetic voice reads it out, so your own voice is never sent. The **AI voice** is next best: it rebuilds speech in another person's voice from what you said and your melody, so there is no simple inverse back to your timbre (some traces of you can remain; replace your pitch habits on the AI page too). Neither has been measured with the undo attack below.
+
+### Can the changed voice be turned back into yours?
+
+Pitch shifts, formant shifts and the McAdams warp are fixed, known transforms. Anyone who knows (or guesses) the profile can apply the opposite settings and get close to your real voice again. We tried exactly that: an attacker who knew the profile's settings and your real average pitch undid them, and then the recogniser had to name the person.
+
+How often a recogniser named the right person among 26, at Medium strength (guessing: 4 %):
+
+| Profile | As it is | After the settings were undone | Words misheard* |
+|---|---|---|---|
+| Male → female | 15 % | 100 % | 25 % |
+| Cute girl | 8 % | 100 % | 62 % |
+| Balanced (anti-voiceprint) | 15 % | 54 % | 82 % |
+| Ghost whisper | 4 % | 69 % | 88 % |
+| Maximum | 4 % | 23 % | 94 % |
+| Unlinkable | 12 % | 15 % | 87 % |
+| **Irreversible** | 19 % | **19 %** | 82 % |
+| **Warm & anonymous** | 8 % | **15 %** | 88 % |
+| **Cute & anonymous** | 19 % | **19 %** | 89 % |
+| Anonymous woman | 15 % | 31 % | 67 % |
+
+\*By a small speech recogniser that struggles with any changed voice: use it only to compare profiles. People will understand more. Every profile's numbers at Light, Medium and Strong are in tools/anoneval/README.md; the shields under each voice come from the worse of the two middle columns.
+
+So a normal anonymity profile protects you from people who don't know what you used, much less from someone who does. **Irreversible** adds what cannot be undone: at every new sentence the resonances, McAdams warp and pitch move by a secret random amount (from the phone's secure random generator, never stored or logged), the fine detail of the voice above about 1.5 kHz is replaced by noise shaped like your speech, your long-term average spectrum is swapped for a generic one and the pitch wobble is smoothed away. The voice changes slightly from sentence to sentence and sounds a little breathier; it adds about 30 ms of delay. The warm and cute anonymity profiles all include it.
 
 ## Phone calls (3G / UMTS)
 
@@ -60,8 +91,8 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | Profile | Speaker named correctly | Two calls matched to the same person | Words misheard |
 |---|---|---|---|
 | No change | 98 % | 100 % | 13 % |
-| Light 🛡 | 17 % | 50 % | 46 % |
-| Balanced 🛡🛡 | 6 % | 31 % | 90 % |
+| Light | 17 % | 50 % | 46 % |
+| Balanced | 6 % | 31 % | 90 % |
 
 So there is a trade-off: the better the disguise, the fewer words get through. The word program was made for ordinary voices, so people may well understand more than it did, but nobody has tested that with listeners yet. The other profiles were not measured over a call.
 

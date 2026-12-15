@@ -243,6 +243,8 @@ data class UiState(
     /** Effect chain parameters (FxChain.P_*) and the current preset name */
     val fx: List<Float> = com.taocrypt.micmask.inject.FxChain.neutral().toList(),
     val fxPreset: String = "原声",
+    /** Strength the built-in voices are applied at: 0 Light, 1 Medium, 2 Strong */
+    val presetLevel: Int = 1,
     /** mode → the preset that was selected before the sliders were moved ("自定义"), so the changes can be saved back to it */
     val fxBase: Map<Int, String> = emptyMap(),
     /** Emotion / style / condition layers on top of the basic-mode sliders */
@@ -267,6 +269,10 @@ data class UiState(
     /** Global output filter (every mode), Hz: high-pass ≤ 25 = off, low-pass ≥ 19900 = off */
     val outHp: Float = 20f,
     val outLp: Float = 20000f,
+    /** Remove mains hum (every mode) */
+    val outHum: Boolean = false,
+    /** Pause shuffle (basic mode) */
+    val pauseShuffle: Boolean = false,
     /** Per-app voices: package → preset name; the app recording now ("" = none) */
     val appVoices: Map<String, String> = emptyMap(),
     val recApp: String = "",
@@ -1046,7 +1052,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         _state.value = _state.value.copy(clipStage = tr("变调"))
                         val p = com.taocrypt.micmask.inject.Expression.apply(FxChain.pad(st0.fx), st0.expr)
-                            .also { it[FxChain.P_OUT_HP] = st0.outHp; it[FxChain.P_OUT_LP] = st0.outLp }
+                            .also { it[FxChain.P_OUT_HP] = st0.outHp; it[FxChain.P_OUT_LP] = st0.outLp; it[FxChain.P_HUM] = if (st0.outHum) 1f else 0f; it[FxChain.P_PAUSE_SHUF] = if (st0.pauseShuffle) 1f else 0f }
                         // Recordings only: speaking rate and pause length (impossible live), applied to the dry take first
                         var dry = FloatArray(x.size) { x[it] / 32768f }
                         dry = micmask.core.TimeStretch.scalePauses(dry, SoundBoard.SR, p[FxChain.P_PAUSE], p[FxChain.P_PAUSE_MIN])
@@ -1303,7 +1309,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
             .also { it[FxChain.P_F0_MAP] = st.aiF0Map; it[FxChain.P_F0_TGT] = st.aiF0Tgt; it[FxChain.P_F0_SPREAD] = st.aiF0Spread }
-    }.also { it[FxChain.P_OUT_HP] = st.outHp; it[FxChain.P_OUT_LP] = st.outLp }   // the output filter rides along in every mode
+    }.also { it[FxChain.P_OUT_HP] = st.outHp; it[FxChain.P_OUT_LP] = st.outLp; it[FxChain.P_HUM] = if (st.outHum) 1f else 0f
+        it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
     private fun aiHabits(st: UiState = _state.value) = floatArrayOf(st.aiF0Map, st.aiF0Tgt, st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
         val prev = _state.value
@@ -1391,6 +1398,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else { _state.value = _state.value.copy(fx = l, fxPreset = name); prefs.edit().putString("fx", l.joinToString(",")).putString("fx_preset", name).apply() }
         L.i("UI effect preset[$mode] → $name"); pushIfActive(mode)
     }
+    /** A built-in basic-mode voice at the chosen strength */
+    fun applyBuiltin(p: com.taocrypt.micmask.inject.VoicePreset) {
+        val l = _state.value.presetLevel
+        setPitchSemis(p.semisAt(l)); applyFxPreset(1, p.name, p.at(l))
+    }
+    /** Light / Medium / Strong; the built-in voice in use (if any) is re-applied at the new strength */
+    fun setPresetLevel(l: Int) {
+        _state.value = _state.value.copy(presetLevel = l.coerceIn(0, 2)); prefs.edit().putInt("preset_level", l.coerceIn(0, 2)).apply()
+        com.taocrypt.micmask.inject.VoicePresets.ALL.firstOrNull { it.name == _state.value.fxPreset }?.let { applyBuiltin(it) }
+    }
     fun setPitchSemis(v: Float) {
         _state.value = _state.value.copy(pitchSemis = v); prefs.edit().putFloat("pitch_semis", v).apply()
         if (_state.value.liveOn && _state.value.liveMode == 1) setLiveSemis(v)
@@ -1421,6 +1438,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
 
+    fun setPauseShuffle(on: Boolean) {
+        _state.value = _state.value.copy(pauseShuffle = on); prefs.edit().putBoolean("pause_shuffle", on).apply()
+        L.i("UI pause shuffle → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setOutHum(on: Boolean) {
+        _state.value = _state.value.copy(outHum = on); prefs.edit().putBoolean("out_hum", on).apply()
+        L.i("UI mains hum removal → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+
     // ---- Per-app voices (basic mode)
     private var appSnap: UserPreset? = null
     /** What the app's voice looked like right after switching: gain and emotions the user changed since then are kept */
@@ -1442,7 +1472,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** A built-in or ★ user preset by name (user presets win on a name clash, like the preset list) */
     private fun applyNamedPreset(name: String): Boolean {
         _state.value.userPresets[1].orEmpty().firstOrNull { it.name == name }?.let { applyUserPreset(it); return true }
-        com.taocrypt.micmask.ui2.pitchPresets.firstOrNull { it.name == name }?.let { setPitchSemis(it.semis); applyFxPreset(1, it.name, it.fx); return true }
+        com.taocrypt.micmask.inject.VoicePresets.ALL.firstOrNull { it.name == name }?.let { applyBuiltin(it); return true }
         return false
     }
     private fun onTargetApp(pkg: String) {
@@ -1471,13 +1501,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(voiceTab = prefs.getInt("voice_tab", 0), sounds = SoundBoard.list(ctx), sfxTab = prefs.getInt("sfx_tab", 0), gridLayout = prefs.getBoolean("grid_layout", true),
             sfxGain = prefs.getFloat("sfx_gain", 0.8f), sfxLoop = prefs.getBoolean("sfx_loop", false),
             sfxMonFx = prefs.getBoolean("sfx_mon_fx", false), sfxMonLocal = prefs.getBoolean("sfx_mon_local", false), fx = loadFx("fx"), fxPreset = prefs.getString("fx_preset", "原声") ?: "原声",
+            presetLevel = prefs.getInt("preset_level", 1).coerceIn(0, 2),
             expr = com.taocrypt.micmask.inject.ExprSel.decode(prefs.getString("expr", null)),
             fxCard = loadFx("fx_card"), fxCardPreset = prefs.getString("fx_card_preset", "原声") ?: "原声",
             aiPostFx = AiPostFx.sanitize(prefs.getInt(AiPostFx.KEY, AiPostFx.NONE)), aiPostFxLast = AiPostFx.sanitizeLast(prefs.getInt(AiPostFx.KEY_LAST, AiPostFx.NORMAL)),
             userPresets = mapOf(1 to loadUserPresets(1), 2 to loadUserPresets(2)),
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
-            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
+            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))

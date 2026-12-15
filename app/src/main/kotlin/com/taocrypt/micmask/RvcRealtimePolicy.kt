@@ -140,7 +140,7 @@ internal class RvcInputPace(private val rate: Int) {
 }
 
 internal fun nextRvcTier(tier: Int, cropped: Boolean, blockMs: Int, protectStandard: Boolean = false): RvcTierStep = when {
-    tier != 0 && tier != 3 && !(tier == 1 && protectStandard) -> RvcTierStep.NONE
+    tier != 0 && tier !in 3..5 && !(tier == 1 && protectStandard) -> RvcTierStep.NONE
     cropped -> RvcTierStep.UNCROP
     blockMs < 500 -> RvcTierStep.LARGER_MODEL
     else -> RvcTierStep.NONE

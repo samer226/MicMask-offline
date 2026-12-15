@@ -32,6 +32,18 @@ class F0HabitsTest {
         assertTrue("spread squeezed toward 1 st: $sd", sd in 0.6f..1.6f)
     }
 
+    @Test fun octaveErrorsDoNotPullTheAverage() {
+        val h = F0Habits(); val tgt = F0Habits.st(200f)
+        val g = java.util.Random(1)
+        // a 95 Hz voice, every 5th estimate an octave too high (a tracker error)
+        repeat(2000) { h.learn(F0Habits.st(if (it % 5 == 4) 190f else 95f * Math.pow(2.0, g.nextGaussian() / 12).toFloat())) }
+        // a running median of that mixture stays within 1 st (a mean sits 2.4 st high)
+        assertEquals(tgt - F0Habits.st(95f), h.mean(1f, tgt, 0f), 1f)
+        // a voice that really moves (another speaker) is followed within a few seconds
+        repeat(800) { h.learn(F0Habits.st(220f)) }
+        assertEquals(tgt - F0Habits.st(220f), h.mean(1f, tgt, 0f), 0.3f)
+    }
+
     @Test fun offLeavesPitchAndUnvoicedAlone() {
         val x = run(0f)
         assertTrue(x.all { it == 0f || it in 90f..160f })

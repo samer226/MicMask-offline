@@ -57,6 +57,8 @@ class FormantEnvShifter(
     companion object {
         /** |semitones| below this counts as 0 (bypass) */
         const val BYPASS_EPS = 0.05f
+        /** The background-noise tracker sits at a low quantile of the smoothed power; this brings it up to the noise's mean */
+        private const val NZ_BIAS = 3.0
         const val MAX_SEMIS = 12f
         const val MAX_DB = 18f
         /** Default formant anchors (Hz): F1, F2, F3, F4+ */
@@ -130,14 +132,14 @@ class FormantEnvShifter(
      * [morph]: 0..1, replaces the speaker's long-term average envelope with a generic one.
      */
     private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
-                      val mcadams: Float = 1f, val morph: Float = 0f) {
+                      val mcadams: Float = 1f, val morph: Float = 0f, val scramble: Float = 0f, val denoise: Float = 0f, val vnorm: Float = 0f) {
         val uniform = st.all { it == st[0] }
         val noGain = db.all { abs(it) < 0.05f }
         val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
-            abs(mcadams - 1f) < 0.005f && morph < 0.005f
-        /** The formants differ from each other, so it matters where they are */
-        val tracked = !uniform || !noGain
-        fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams
+            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f
+        /** The formants differ from each other (or are pulled to their averages), so it matters where they are */
+        val tracked = !uniform || !noGain || vnorm >= 0.005f
+        fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams && vnorm == o.vnorm
     }
     @Volatile private var cfg = uniformCfg(0f)
     /** Settings of the block being processed (frames use the same ones the warp was prepared for) */
@@ -160,31 +162,36 @@ class FormantEnvShifter(
     fun setSemitones(st: Float) {
         val v = clean(st, -MAX_SEMIS, MAX_SEMIS, 0f)
         val c = cfg
-        if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f)) cfg = uniformCfg(v)
+        if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f &&
+                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f)) cfg = uniformCfg(v)
     }
 
     /**
      * Per-formant shaping (basic voice changer). [st]: 4 anchor shifts in semitones; [db]: 4 anchor levels in dB;
      * [hz]: 4 expected formant positions (sorted and spaced here), the starting point and range centre of the tracking; [sharp]: 0..2 formant definition; [whisper]: 0..1;
-     * [mcadams]: 0.5..1.5 (1 = off); [morph]: 0..1 generic-speaker morph.
+     * [mcadams]: 0.5..1.5 (1 = off); [morph]: 0..1 generic-speaker morph;
+     * [scramble]: 0..1 share of the fine structure above ~1.5 kHz replaced by envelope-shaped noise (see [scramble]);
+     * [denoise]: 0..1 background-sound removal (see [denoise]); [vnorm]: 0..1 pulls F1–F3 toward their running averages (vowel space).
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
     fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
-                 mcadams: Float = 1f, morph: Float = 0f) {
+                 mcadams: Float = 1f, morph: Float = 0f, scramble: Float = 0f, denoise: Float = 0f, vnorm: Float = 0f) {
         val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
         val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
         val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
         for (i in 1 until 4) if (h[i] < h[i - 1] * 1.1f) h[i] = h[i - 1] * 1.1f   // keep anchors distinct (interpolation divides by their log ratio)
         val c = cfg
-        val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f))
-        if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph)) cfg = n
+        val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f),
+            clean(scramble, 0f, 1f, 0f), clean(denoise, 0f, 1f, 0f), clean(vnorm, 0f, 1f, 0f))
+        if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph && c.scramble == n.scramble &&
+                c.denoise == n.denoise)) cfg = n
     }
 
     /** Return to bypass and clear all state (called on stop / when voice changing restarts) */
     fun reset() {
         mode = Mode.BYPASS; total = 0L; nextEnd = 0L
         ring.fill(0f); acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L
-        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset()
+        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset(); nzOk = false; fmN = 0
     }
 
     /** Process buf[off, off+len) in place; output has the same length as the input */
@@ -325,6 +332,8 @@ class FormantEnvShifter(
         val lnS = DoubleArray(4) { ln(2.0.pow(c.st[it] / 12.0)) }
         if (c.tracked) for (i in 0 until 4) {
             warpTo[i] = warpHz[i] * exp(lnS[i])
+            // vowel space: F1–F3 move toward where they usually are, so how far you open and front your vowels stops showing
+            if (c.vnorm > 0f && i < 3 && fmN > 20) warpTo[i] *= exp(c.vnorm * (fmLn[i] - ln(warpHz[i])))
             if (i > 0) warpTo[i] = maxOf(warpTo[i], warpTo[i - 1] * 1.1)   // a formant pushed past its neighbour pushes it along
             lnS[i] = ln(warpTo[i] / warpHz[i])
         }
@@ -394,7 +403,11 @@ class FormantEnvShifter(
         var ms = 0.0
         if (c.morph >= 0.005f) { for (i in 0 until nFft) ms += fr[i] * fr[i]; ms /= winPow }
         rfft.forward(fr, sRe, sIm)
-        if (c.tracked) { tracker.setExpected(c.hz); tracker.update(sRe, sIm, 1e-5 * winPow * m) }   // about −50 dBFS
+        if (c.denoise >= 0.005f) denoise(c.denoise.toDouble())
+        if (c.tracked) {
+            tracker.setExpected(c.hz); tracker.update(sRe, sIm, 1e-5 * winPow * m)   // about −50 dBFS
+            if (c.vnorm > 0f) learnFormants()
+        }
         prepareWarp(c)
         for (k in 0 until nb) lm[k] = ln(sqrt(sRe[k] * sRe[k] + sIm[k] * sIm[k]) + 1e-8)
         // true envelope
@@ -436,6 +449,7 @@ class FormantEnvShifter(
         val fit = if (ey > 0.0) minOf(sqrt(ex / ey), MAKEUP * exp(maxOf(mean, 0.0))) else 1.0   // undoing the centring is not a boost
         for (k in 0 until nb) { val g = tmp[k] * fit; sRe[k] *= g; sIm[k] *= g }
         if (c.whisper >= 0.005f) whisper(c.whisper.toDouble(), mean)
+        if (c.scramble >= 0.005f) scramble(c.scramble.toDouble(), mean)
         // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0
         rfft.inverse(sRe, sIm, fr)
@@ -472,6 +486,71 @@ class FormantEnvShifter(
         }
         return morph * minOf(1.0, ltaN / 100.0)   // fade in while the average is still forming
     }
+
+    // ---------------------------------------------------------------- background sound and vowel space
+    private val nz = DoubleArray(nb); private val psm = DoubleArray(nb); private val gPrev = DoubleArray(nb); private var nzOk = false
+
+    /**
+     * Background-sound removal: each bin's power is smoothed over ~3 frames, and the noise floor follows its low end (falls
+     * within ~0.2 s, rises in ~5 s, so speech never becomes the floor; ×[NZ_BIAS] because that low end sits under the average
+     * noise). Each bin keeps 1 − floor/power of its level, never less than −20·[a] dB, smoothed over frames. Takes away
+     * steady sounds (fans, traffic, hum, room tone): they tell where you are and link recordings made in the same place.
+     */
+    private fun denoise(a: Double) {
+        val gMin = Math.pow(10.0, -20.0 * a / 20.0)
+        for (k in 0 until nb) {
+            val p = sRe[k] * sRe[k] + sIm[k] * sIm[k] + 1e-20
+            if (!nzOk) { psm[k] = p; nz[k] = p; gPrev[k] = 1.0 }
+            psm[k] += (p - psm[k]) * 0.35
+            nz[k] += (psm[k] - nz[k]) * (if (psm[k] < nz[k]) 0.05 else 0.002)
+            val g = 0.6 * gPrev[k] + 0.4 * maxOf(gMin, 1.0 - NZ_BIAS * nz[k] / psm[k])
+            gPrev[k] = g; sRe[k] *= g; sIm[k] *= g
+        }
+        nzOk = true
+    }
+
+    /** Running average of F1–F3 (log Hz, ~2 s) from frames loud enough to be speech */
+    private val fmLn = DoubleArray(3); private var fmN = 0
+    private fun learnFormants() {
+        var e = 0.0; for (k in 0 until nb) e += sRe[k] * sRe[k] + sIm[k] * sIm[k]
+        if (e < 1e-4 * winPow * m) return   // ~−40 dBFS: pauses and consonants would drag the averages
+        val a = if (fmN < 50) 1.0 / (fmN + 1) else 0.005
+        for (i in 0 until 3) { val v = ln(tracker.hz[i]); fmLn[i] = if (fmN == 0) v else fmLn[i] + (v - fmLn[i]) * a }
+        fmN++
+    }
+
+    /** Scramble band weight: 0 below 2 kHz, raised cosine to 1 at 3 kHz (speech stays intelligible below, the speaker-specific fine structure above goes) */
+    private val scrW = DoubleArray(nb) { k ->
+        val f = k * binHz0
+        when { f <= 1000.0 -> 0.0; f >= 1800.0 -> 1.0; else -> 0.5 - 0.5 * cos(PI * (f - 1000.0) / 800.0) }
+    }
+
+    /**
+     * Irreversible mode: above ~3 kHz, an equal-power share [w] of each bin is swapped for random-phase noise with the shaped
+     * envelope's magnitude, band by band energy-matched. The original harmonics and phases there are gone, so no inverse
+     * transform can bring them back; the envelope (what makes it sound like speech) stays.
+     */
+    private fun scramble(w: Double, mean: Double) {
+        var es = 0.0; var en = 0.0
+        for (k in 0 until nb) {
+            if (scrW[k] == 0.0) { tmp[k] = 0.0; continue }
+            es += (sRe[k] * sRe[k] + sIm[k] * sIm[k]) * scrW[k]
+            val a = exp((nenv[k] - mean).coerceIn(-50.0, 50.0)); tmp[k] = a; en += a * a * scrW[k]
+        }
+        if (en <= 0.0 || es <= 0.0) return
+        val g = sqrt(es / en)
+        for (k in 0 until nb) {
+            val b = scrW[k] * w; if (b == 0.0) continue
+            rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)
+            val ph = (rng ushr 11) * (2.0 * PI / (1L shl 53))
+            val dry = cos(b * PI / 2); val wet = sin(b * PI / 2) * g * tmp[k]
+            sRe[k] = sRe[k] * dry + wet * cos(ph)
+            sIm[k] = sIm[k] * dry + wet * sin(ph)
+        }
+    }
+
+    /** Seeds the noise of [whisper] / [scramble] (irreversible mode passes a secret, so the noise can't be replayed) */
+    fun seed(s: Long) { rng = if (s == 0L) 0x9E3779B97F4A7C15uL.toLong() else s }
 
     /**
      * Whisper: equal-power mix of the shaped frame with random-phase noise whose magnitude is the shaped envelope,

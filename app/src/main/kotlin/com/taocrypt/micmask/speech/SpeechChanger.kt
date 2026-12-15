@@ -2,6 +2,10 @@ package com.taocrypt.micmask.speech
 
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
+import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
+import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
@@ -21,7 +25,8 @@ import java.util.concurrent.LinkedBlockingQueue
 
 /**
  * Speech mode, inside the injection process: the real mic is never passed on. Silero VAD cuts the mic into sentences,
- * Whisper turns each into text, a Piper/Kokoro voice speaks it, and that audio is what the target app hears.
+ * a recogniser (Whisper, or the lighter and faster Moonshine / SenseVoice / Paraformer / Zipformer, see [AsrType]) turns each
+ * into text, a Piper/Kokoro voice speaks it, and that audio is what the target app hears.
  *
  * The audio thread only copies ([feed] / [read]); one worker thread does the rest. Transcripts stay in memory ([last]) and
  * are never logged: the log gets timings and lengths only.
@@ -124,12 +129,25 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val t0 = System.nanoTime()
         vad = newVad()
         val dir = File(root, asrRel)
-        val (enc, dec, tok) = SpeechModels.asrFiles(dir.list()?.toList().orEmpty()) ?: error("recognizer files missing in $asrRel")
-        asr = OfflineRecognizer(null, OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-            modelConfig = OfflineModelConfig(whisper = OfflineWhisperModelConfig(encoder = File(dir, enc).path, decoder = File(dir, dec).path,
-                language = asrLang, task = "transcribe"), tokens = File(dir, tok).path, numThreads = 2, provider = "cpu"),
-            decodingMethod = "greedy_search"))
+        val a = SpeechModels.asrFiles(dir.list()?.toList().orEmpty(), dir.name) ?: error("recognizer files missing in $asrRel")
+        fun f(i: Int) = File(dir, a.files[i]).path
+        val tok = f(a.files.lastIndex)
+        val mc = when (a.type) {
+            AsrType.WHISPER -> OfflineModelConfig(whisper = OfflineWhisperModelConfig(encoder = f(0), decoder = f(1), language = asrLang, task = "transcribe"),
+                tokens = tok, numThreads = 2, provider = "cpu")
+            AsrType.MOONSHINE -> OfflineModelConfig(moonshine = OfflineMoonshineModelConfig(preprocessor = f(0), encoder = f(1), uncachedDecoder = f(2), cachedDecoder = f(3)),
+                tokens = tok, numThreads = 2, provider = "cpu")
+            // SenseVoice knows these languages; anything else lets it detect
+            AsrType.SENSEVOICE -> OfflineModelConfig(senseVoice = OfflineSenseVoiceModelConfig(model = f(0),
+                language = asrLang.takeIf { it in setOf("zh", "en", "ja", "ko", "yue") } ?: "auto", useInverseTextNormalization = true),
+                tokens = tok, numThreads = 2, provider = "cpu")
+            AsrType.PARAFORMER -> OfflineModelConfig(paraformer = OfflineParaformerModelConfig(model = f(0)), tokens = tok, numThreads = 2, provider = "cpu")
+            AsrType.TRANSDUCER -> OfflineModelConfig(transducer = OfflineTransducerModelConfig(encoder = f(0), decoder = f(1), joiner = f(2)),
+                tokens = tok, numThreads = 2, provider = "cpu")
+        }
+        asr = OfflineRecognizer(null, OfflineRecognizerConfig(featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
+            modelConfig = mc, decodingMethod = "greedy_search"))
+        log('I', "speech recognizer: ${a.type}")
         ttsFor(def.coerceIn(0, maxOf(0, voices.size - 1)))   // default voice now, so a broken one shows up before the first sentence
         log('I', "speech mode ready in ${(System.nanoTime() - t0) / 1_000_000} ms: ${voices.size} voice(s)")
     }

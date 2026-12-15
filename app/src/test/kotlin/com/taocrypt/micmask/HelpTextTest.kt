@@ -34,10 +34,12 @@ class HelpTextTest {
         assertEquals(cardPresets.map { it.first }.toSet(), CARD_ABOUT.keys)
     }
 
-    @Test fun anonymityProfilesAreValid() {
-        val anon = pitchPresets.filter { it.shields > 0 }
-        assertTrue(anon.size >= 8 && anon.all { it.shields in 1..4 })
-        pitchPresets.forEach { p -> FxSpec.ALL.forEach { assertTrue("${p.name}: ${it.label} = ${p.fx[it.idx]}", p.fx[it.idx] in it.min..it.max) } }
+    @Test fun profilesAreValidAtEveryStrength() {
+        assertTrue(pitchPresets.count { it.anon } >= 8)
+        for (lv in 0..2) pitchPresets.forEach { p -> val fx = p.at(lv)
+            FxSpec.ALL.forEach { assertTrue("${p.name} level $lv: ${it.label} = ${fx[it.idx]}", fx[it.idx] in it.min..it.max) } }
         assertEquals("names are the selection key", pitchPresets.size, pitchPresets.map { it.name }.toSet().size)
+        // every built-in voice carries its measured anonymity at all three strengths (tools/anoneval/run.sh presets)
+        assertEquals(emptyList<String>(), pitchPresets.filter { p -> p.shields.size != 3 || p.shields.any { it !in 0..4 } }.map { it.name })
     }
 }

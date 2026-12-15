@@ -7,7 +7,8 @@ import kotlin.math.sin
 /**
  * Global output band limit, the very last stage of every mode (voice, AI, sound card, speech, soundboard):
  * 4th-order Butterworth high-pass ([FxChain.P_OUT_HP], ≤ 25 Hz = off) and 8th-order Butterworth low-pass
- * ([FxChain.P_OUT_LP], ≥ 19900 Hz = off), steep enough for a real phone-line band (300–3400 Hz).
+ * ([FxChain.P_OUT_LP], ≥ 19900 Hz = off), steep enough for a real phone-line band (300–3400 Hz); and the mains hum
+ * notches ([FxChain.P_HUM], see [HumNotch]; the basic voice changer also removes hum before its pitch shifter, which would move it).
  */
 class OutFilter(private val sr: Int) {
     private class Bq { var b0 = 1f; var b1 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f; var z1 = 0f; var z2 = 0f
@@ -26,7 +27,9 @@ class OutFilter(private val sr: Int) {
     private var hpHz = 0f; private var lpHz = 0f
 
     /** Any thread; applied at the next [process] */
-    fun set(params: FloatArray) { if (params.size > FxChain.P_OUT_LP) pending = floatArrayOf(params[FxChain.P_OUT_HP], params[FxChain.P_OUT_LP]) }
+    fun set(params: FloatArray) { if (params.size > FxChain.P_OUT_LP) pending = floatArrayOf(params[FxChain.P_OUT_HP], params[FxChain.P_OUT_LP],
+        params.getOrElse(FxChain.P_HUM) { 0f }) }
+    private val hum = HumNotch(sr); private var humOn = false
 
     private fun apply(hz: FloatArray) {
         val h = hz[0]; val l = hz[1]
@@ -36,10 +39,12 @@ class OutFilter(private val sr: Int) {
         if (newHp && !hpOn) hp.forEach { it.z1 = 0f; it.z2 = 0f }
         if (newLp && !lpOn) lp.forEach { it.z1 = 0f; it.z2 = 0f }
         hpOn = newHp; lpOn = newLp; hpHz = h; lpHz = l
+        val newHum = hz[2] >= 0.5f; if (newHum && !humOn) hum.reset(); humOn = newHum
     }
 
     fun process(x: FloatArray, n: Int) {
         pending?.let { pending = null; apply(it) }
+        if (humOn) hum.process(x, n)
         if (!hpOn && !lpOn) return
         for (k in 0 until n) {
             var s = x[k]

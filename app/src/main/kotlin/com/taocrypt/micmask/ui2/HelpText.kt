@@ -15,8 +15,8 @@ internal val HELP: Map<String, Help> = mapOf(
         "New profile keeps your own version as a ★ preset. After changing sliders, tap \"Save changes to\" to update it. Long-press a ★ preset to rename, share or delete it."),
     "匿名方案" to Help(
         "Voice presets built to stop people and speaker-recognition software from matching the changed voice to you.",
-        "A voiceprint is made of your pitch, your melody and the shape of your throat and mouth. Each profile changes all three to a different degree. The shields show a measured strength: recordings of 26 people went through each profile, and a recogniser had to name the person. It was right for 🛡 nearly half, 🛡🛡 a quarter, 🛡🛡🛡 a fifth and 🛡🛡🛡🛡 a tenth of the time. Unchanged voices were always recognised; guessing would give 1 in 26.",
-        "No profile is a guarantee. Your words, accent and phrasing still identify you, other software may do better, and two recordings made with the same profile can often be matched to each other (Unlinkable makes that less likely: 23 % instead of 38 % in our test). For the strongest protection use Speech mode, where the other side hears a synthetic voice and never yours."),
+        "A voiceprint is made of your pitch, your melody and the shape of your throat and mouth. Each profile changes all three to a different degree. The shields show a measured strength at the chosen Light / Medium / Strong: recordings of 26 people went through each profile, and a recogniser had to name the person, once straight away and once after an attacker who knew the profile undid its settings; the worse of the two counts. It was right for ○ more than 70 %, 🛡 up to 70 %, 🛡🛡 up to 40 %, 🛡🛡🛡 up to 25 % and 🛡🛡🛡🛡 at most 15 % of the time. Unchanged voices were always recognised; guessing would give 1 in 26.",
+        "No profile is a guarantee. Your words, accent and phrasing still identify you, other software may do better, and two recordings made with the same profile can often be matched to each other: in our test Balanced sessions of the same person were matched 77 % of the time, the irreversible profiles 27–50 %, Unlinkable 23 % (guessing: 4 %). For the strongest protection use Speech mode, where the other side hears a synthetic voice and never yours."),
     "音调" to Help(
         "How high or low the voice is, in semitones (12 semitones = one octave).",
         "Right makes the voice higher, left makes it lower. Your throat resonances move along with it, so large shifts start to sound like a chipmunk or a giant.",
@@ -310,6 +310,38 @@ internal val HELP: Map<String, Help> = mapOf(
         "Adds a small random change of resonance, pitch and tone that is drawn anew for every session.",
         "0% = the same voice every time, 100% = clearly different each time you press Start.",
         "Makes it harder to tell that two calls came from the same person."),
+    "不可还原（无法反推出真实声音）" to Help(
+        "Makes the change impossible to undo. Pitch and resonance shifts alone are a known transform: someone who knows the profile can run it backwards and get close to your real voice.",
+        "Three things nobody can reverse: at every new sentence the resonances, the McAdams warp and the pitch move by a secret random amount (from the phone's secure random generator, never stored), the fine detail of the voice above about 1.5 kHz is replaced by noise shaped like your speech, and the small wobble of your pitch is smoothed away.",
+        "Combine it with the other voiceprint controls: on its own it changes little. In our test (26 people, Medium strength) an attacker who knew the settings and your real average pitch undid everything: the recogniser then named the right person 19 % of the time with the Irreversible profile, exactly as often as before the attack, but 54 % of the time with the ordinary Balanced profile (guessing: 4 %). The voice changes slightly from sentence to sentence and sounds a little breathier. Adds about 30 ms of delay."),
+    "隐藏麦克风特征（每次随机音色）" to Help(
+        "Every phone and microphone colours sound in its own way, and that colouring can tie recordings and calls to one device.",
+        "Adds five random, gentle boosts and cuts between 200 Hz and 6 kHz (up to ±5 dB at 100 %), drawn from the phone's secure random generator each time you start, and never stored. Your device's own colouring is buried under a different one every session.",
+        "30–60 % changes the sound only slightly. Combine with Random voice each session for calls that should not be linked."),
+    "去除背景声（隐藏你在哪里）" to Help(
+        "Takes steady background sound out of your voice: fans, traffic, fridges, air conditioning, room tone.",
+        "Background sound tells where you are, and the same room's noise links recordings made there. The voice engine follows the noise floor in every frequency band and lowers whatever stays at it, by up to 20 dB at 100 %. Changing sounds (voices, music, a dog) are not removed.",
+        "Starts the voice engine, about 30 ms of delay. Very high values can make quiet word endings watery; 50–80 % is a good start."),
+    "去除呼吸声和口腔杂音" to Help(
+        "Turns down breaths, lip smacks, sighs and other small mouth sounds between your words.",
+        "They are personal and often carry your mood. After 120 ms without voice, anything more than 18 dB below your speaking level is lowered by up to 20 dB; the moment you speak again it opens within 5 ms.",
+        "The first 120 ms of a breath still passes. Very soft speakers may lose the quietest word endings at 100 %."),
+    "统一发音方式（隐藏元音习惯）" to Help(
+        "Pulls the resonances of each vowel toward your own average, so your vowels sound less like yours.",
+        "How wide you open your mouth and how far forward you place your vowels is a personal habit that speaker recognition uses. At 100 % F1–F3 sit at their averages; at 30–50 % the vowels stay clear but less individual.",
+        "High values make speech sound mumbled and harder to follow. Starts the voice engine, about 30 ms of delay."),
+    "打乱停顿节奏" to Help(
+        "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
+        "How long you pause and how you time your phrases is personal. The Basic voice changer runs its output through a short delay that changes only while you are silent: at each pause it moves toward a new secret length between 0 and 0.25 s, stretching or shortening the silence. Your words themselves are never cut or sped up. Basic mode only.",
+        "Adds between 0 and 0.25 s of delay, different from pause to pause. Leave it off when every millisecond counts (games, music)."),
+    "去除电源嗡声" to Help(
+        "Removes the hum of the mains power (50 or 60 Hz and its first harmonics) from what the other side hears and from recordings.",
+        "That hum drifts by tiny amounts that grid operators log. Matching a recording's hum against those logs can tell when, and roughly where, it was made. Narrow notches take the hum out in every mode; the Basic voice changer removes it before its pitch shifter, which would otherwise move it.",
+        "Costs nothing you can hear in a voice. Most useful near chargers, laptops on mains, fridges, fluorescent lights and cheap USB audio."),
+    "预设强度" to Help(
+        "How strongly every built-in voice and anonymity profile is applied: Light, Medium (as designed) or Strong.",
+        "Light moves every setting about half as far from your own voice, Strong about half as far again. Pitch shifts, voice size, McAdams, effects and the irreversible changes all scale; filter edges, speeds and musical notes stay as the profile sets them. The voice in use switches at once.",
+        "The shields under each voice are measured for the chosen strength: 26 people's recordings were changed, then a speaker recogniser had to name the person, both straight away and after an attacker undid the profile's known settings. The worse result counts. ○ = still recognised most of the time."),
 
     // ================================================================== AI mode
     "AI 变声" to Help(
@@ -338,8 +370,8 @@ internal val HELP: Map<String, Help> = mapOf(
         "Changes on those pages are heard at once."),
     "档位" to Help(
         "How much sound the AI works on at a time.",
-        "Short tiers (0.25 s) react faster but need a fast phone, long tiers (0.5 s) are easier on the phone but answer later. Auto tests your phone and picks one.",
-        "If the voice stutters, choose 0.5 s."),
+        "Short tiers react faster but need a fast phone: 0.25 s, 0.2 s (Low latency) and 0.15 s (Fastest) reuse the standard model and run it more often, so they cost about 20 %, 50 % and 100 % more computing than 0.3 s. Long tiers (0.5 s) are easier on the phone but answer later. Auto tests your phone and picks one.",
+        "If the voice stutters, choose 0.5 s. For the short tiers, Pitch algorithm: FCPE (lighter than RMVPE) leaves more room; when a short tier can't keep up it falls back to 0.3 s by itself."),
     "显示延迟数值" to Help("What the status line shows while the voice changer runs.", "On = exact milliseconds. Off = just \"Smooth\" or \"Slow\"; long-press the line to see the numbers for 5 seconds."),
     "特征线程" to Help(
         "CPU threads for the step that works out what you are saying.",
@@ -425,8 +457,9 @@ internal val HELP: Map<String, Help> = mapOf(
     "打字让它念" to Help("Type something instead of saying it.", "The synthetic voice reads it to the other side."),
     "语音模型" to Help(
         "The files that recognise speech and the files that speak.",
-        "You need one recognition model (Whisper) and at least one voice (Piper or Kokoro). Copy the unpacked folder to the phone and import it."),
-    "识别模型" to Help("The model that turns your speech into text.", "Smaller (tiny) is faster, larger (base) makes fewer mistakes."),
+        "You need one recognition model and at least one voice (Piper or Kokoro). Copy the unpacked sherpa-onnx folder to the phone and import it, keeping its folder name.",
+        "Whisper is the heaviest recogniser: it waits for the whole sentence and writes it word by word. Lighter and faster ones start the synthetic voice sooner: Moonshine tiny (English), Zipformer, SenseVoice (Chinese, English, Japanese, Korean, Cantonese) and Paraformer (Chinese, English). Keep several and switch under Recognition model."),
+    "识别模型" to Help("The model that turns your speech into text.", "Smaller (tiny) is faster, larger (base) makes fewer mistakes. Moonshine, SenseVoice, Paraformer and Zipformer are much lighter and faster than Whisper; Whisper understands the most languages."),
     "默认语音" to Help("The synthetic voice others hear.", "Used whenever no voice for the detected language is installed."),
     "说话语言" to Help("The language you speak.", "Automatic detects it per sentence. Choosing one is faster and more accurate if you only use that language."),
     "说话人编号（多说话人语音）" to Help("Some voice files contain several speakers.", "Each number is a different speaker. 0 is the first; single-speaker voices ignore it."),
@@ -791,10 +824,27 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
     "高音匿名" to "High, small voice, the opposite of Deep. Pick the one further away from your own pitch.",
     "电话匿名" to "Neutral voice through a narrow phone line. Less detail for software to work with.",
     "机器匿名" to "Flat, metallic voice without any melody. Clearly artificial.",
-    "低沉匿名" to "Deep, big voice with a normal melody. Strong protection without special effects.",
-    "耳语匿名" to "A disguised whisper without pitch or melody. Best in quiet places; hard to hear in noise.",
+    "低沉匿名" to "Deep, big voice with a normal melody. Fools a recogniser, but someone who knows the settings can partly undo it; Warm & anonymous holds up better.",
+    "耳语匿名" to "A disguised whisper without pitch or melody. Fools a recogniser, but someone who knows the settings can undo most of it. Best in quiet places.",
     "防关联匿名" to "A clearly different voice every session, a hidden mood and a phone-line sound, so separate calls are hard to link to each other or to you.",
-    "最强匿名" to "Everything combined: deep, flat, half whispered and muffled. The least natural and, with Ghost whisper, the hardest to recognise.",
+    "最强匿名" to "Everything combined: deep, flat, half whispered and muffled. The least natural; still hard to recognise when someone undoes its settings.",
+    "自然女声（柔和）" to "Male → female: soft, slightly breathy woman's voice. Moves your average pitch to about 195 Hz whatever it was, so low and high voices both land right.",
+    "自然女声（明亮）" to "Male → female: clear, bright and lively, about 215 Hz.",
+    "自然女声（低沉）" to "Male → female: a low, calm alto at about 175 Hz; the most believable for deep male voices.",
+    "年轻女声" to "Male → female: a young woman, about 230 Hz, light and expressive.",
+    "女王" to "Male → female diva: confident, sassy melody that swoops and stresses.",
+    "戏精女王" to "Male → female, everything bigger: wide swoops, loud and soft, a touch of vibrato.",
+    "冰山女王" to "Male → female, cool and controlled: little melody, falling endings, crisp tone in a cold room.",
+    "皇室女王" to "Male → female, regal: slow, measured, falling endings, in a hall.",
+    "邪恶女王" to "Male → female villain: lower, creaky and dark, with slow sneering glides.",
+    "甜心女王" to "Male → female, sweet and bubbly: high, bright, ends go up.",
+    "烟嗓女王" to "Male → female, husky: low, breathy and a little rough.",
+    "不可还原匿名" to "A neutral, moderately deep voice that cannot be undone: secret changes every sentence and replaced fine detail, so even someone who knows these settings can't get your voice back.",
+    "匿名女声" to "Male → female and hard to trace: a natural woman's voice with the irreversible changes on top.",
+    "可爱匿名" to "Cute, small and bright with rising endings, built for strong anonymity: irreversible, a new voice each session.",
+    "软萌匿名" to "Soft and sweet, breathy and gentle, built for strong anonymity: irreversible, a new voice each session.",
+    "温暖匿名" to "Warm, round and calm, built for strong anonymity: irreversible, a new voice each session.",
+    "温柔匿名" to "A gentle, warm woman's voice, built for strong anonymity: irreversible, a new voice each session.",
 )
 
 /** One line per sound card scene */

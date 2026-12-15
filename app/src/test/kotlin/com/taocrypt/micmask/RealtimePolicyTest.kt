@@ -200,6 +200,7 @@ class RealtimePolicyTest {
         check(!pressure.repeated(0) && !pressure.repeated(11_000_000_000))
         check(!pressure.repeated(12_000_000_000) && pressure.repeated(13_000_000_000))
         check(nextRvcTier(3, true, 250) == RvcTierStep.UNCROP)
+        check(nextRvcTier(4, true, 200) == RvcTierStep.UNCROP && nextRvcTier(5, true, 150) == RvcTierStep.UNCROP)
         check(!pressure.repeated(20_000_000_000) && !pressure.repeated(21_000_000_000))
         check(pressure.repeated(22_000_000_000) && nextRvcTier(3, false, 300) == RvcTierStep.LARGER_MODEL)
         check(nextRvcTier(0, false, 300) == RvcTierStep.LARGER_MODEL)

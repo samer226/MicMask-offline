@@ -588,7 +588,7 @@ class LiveFloatService : Service() {
                 postRow.addView(TextView(this).apply { text = if (pm == 2) tr("声卡") else tr("普通"); setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps
                     setPadding(0, 0, sdp(6), 0); layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_VERTICAL } })
                 if (pm == 1) {
-                    pitchPresets.forEach { p -> postRow.addView(chip((if (p.shields > 0) "🛡 " else "") + tr(p.name), if (p.name == psel) ACCENT else 0x33FFFFFF) { vm.setPitchSemis(p.semis); vm.applyFxPreset(1, p.name, p.fx) }) }
+                    pitchPresets.forEach { p -> postRow.addView(chip((if (p.anon) "🛡 " else "") + tr(p.name), if (p.name == psel) ACCENT else 0x33FFFFFF) { vm.applyBuiltin(p) }) }
                     st.userPresets[1].orEmpty().forEach { p -> postRow.addView(chip("★" + p.name, if (p.name == psel) ACCENT else 0x33FFFFFF) { vm.applyUserPreset(p) }) }
                 } else {
                     cardPresets.forEach { (n, fx) -> postRow.addView(chip(tr(n), if (n == psel) ACCENT else 0x33FFFFFF) { vm.applyFxPreset(2, n, fx) }) }
@@ -608,7 +608,7 @@ class LiveFloatService : Service() {
             when (mode) {
                 0 -> st.liveVoices.forEach { v -> presetRow.addView(chip(vm.voiceLabel(v) + if (vm.isCompatVoice(v)) tr("·兼容") else "", if (v == sel) ACCENT else 0x33FFFFFF) { vm.setLiveVoice(v) }) }
                 1 -> {
-                    pitchPresets.forEach { p -> presetRow.addView(chip((if (p.shields > 0) "🛡 " else "") + tr(p.name), if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.setPitchSemis(p.semis); vm.applyFxPreset(1, p.name, p.fx) }) }
+                    pitchPresets.forEach { p -> presetRow.addView(chip((if (p.anon) "🛡 " else "") + tr(p.name), if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyBuiltin(p) }) }
                     st.userPresets[1].orEmpty().forEach { p -> presetRow.addView(chip("★" + p.name, if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyUserPreset(p) }) }
                     // Emotion quick picks (tap again to turn off); styles and conditions are on the app's pitch page
                     val ex = st.expr

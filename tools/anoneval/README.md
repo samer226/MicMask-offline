@@ -19,6 +19,7 @@ Put this in a folder next to the repo, `../MicMask-eval`, or point `MICMASK_EVAL
 - `dl/jflac.jar`: FLAC decoder.
 - `dl/ort.jar`: ONNX Runtime for Java.
 - `data/LibriSpeech/dev-clean-2/`: the LibriSpeech dev-clean subset, 26 speakers.
+- For `presets`: `dl/vosk.jar`, `dl/jna.jar` and `dl/vosk/vosk-model-small-en-us-0.15` (the misheard-words score, as in `call/`).
 
 ## Run
 
@@ -27,9 +28,111 @@ Build the app's debug classes first (`./gradlew :app:compileDebugKotlin`), then:
 ```
 tools/anoneval/run.sh                # every profile
 tools/anoneval/run.sh slots,phone    # only profiles whose name contains one of these
+tools/anoneval/run.sh presets       # every built-in voice at Light / Medium / Strong, with the undo attack
+tools/anoneval/run.sh presets 0-3,52  # only these entries of VoicePresets.ALL (by index)
 ```
 
 The script writes WAV samples of speakers 0 and 5 to `$MICMASK_EVAL/out/`, so you can listen to them.
+
+## Every built-in voice, with an undo attack (2026-12-15, `run.sh presets`)
+
+Each voice at Light / Medium / Strong. 26 speakers, one test sentence each (up to 16 s), CAM++ names the speaker from 26 enrolled ones (guessing: 4 %).
+
+- **plain**: the changed voice as it is.
+- **undo**: an attacker who knows the profile's settings and the suspect's real average pitch runs the exact inverse through the same engine (pitch back, formants back, McAdams 1/α, per-formant shifts back). What cannot be known stays: per-session random draws, Unlinkable's voice choice, Irreversible's secret per-phrase changes and replaced detail, and anything that destroys information (whisper, reverb, distortion, vocoder).
+- **shields** (the app shows these): from the worse of the two. 🛡🛡🛡🛡 ≤ 15 %, 🛡🛡🛡 ≤ 25 %, 🛡🛡 ≤ 40 %, 🛡 ≤ 70 %, ○ above.
+- **words misheard**: Vosk small English on the changed voice (unchanged: 10 %). It is made for ordinary voices, so it says how much harder a voice is for a machine, not what a person misses.
+
+One speaker is about 4 points, and Irreversible's secret draws differ from run to run, so differences under ~10 points are noise. Not listened to.
+
+| profile | Light: plain / undo | Medium: plain / undo | Strong: plain / undo | shields L / M / S | words misheard L / M / S |
+|---|---|---|---|---|---|
+| Original | 100 / 100 % | 100 / 100 % | 100 / 100 % | ○ / ○ / ○ | 10 / 10 / 11 % |
+| Male→Female | 54 / 100 % | 15 / 100 % | 15 / 100 % | ○ / ○ / ○ | 14 / 25 / 41 % |
+| Loli | 15 / 100 % | 8 / 100 % | 4 / 100 % | ○ / ○ / ○ | 27 / 62 / 94 % |
+| Mature female | 81 / 100 % | 46 / 100 % | 12 / 100 % | ○ / ○ / ○ | 12 / 19 / 29 % |
+| Female→Male | 42 / 100 % | 19 / 100 % | 12 / 100 % | ○ / ○ / ○ | 13 / 19 / 42 % |
+| Uncle | 19 / 100 % | 15 / 100 % | 4 / 100 % | ○ / ○ / ○ | 16 / 42 / 81 % |
+| Monster | 15 / 100 % | 8 / 69 % | 4 / 19 % | ○ / 🛡 / 🛡🛡🛡 | 68 / 100 / 100 % |
+| Robot | 100 / 100 % | 96 / 96 % | 92 / 92 % | ○ / ○ / ○ | 15 / 21 / 29 % |
+| Telephone | 100 / 100 % | 100 / 100 % | 100 / 100 % | ○ / ○ / ○ | 11 / 13 / 14 % |
+| Natural female | 54 / 92 % | 19 / 77 % | 19 / 46 % | ○ / ○ / 🛡 | 19 / 33 / 52 % |
+| Natural woman (soft) | 54 / 73 % | 35 / 42 % | 31 / 38 % | ○ / 🛡 / 🛡🛡 | 22 / 34 / 43 % |
+| Natural woman (bright) | 58 / 73 % | 31 / 54 % | 23 / 58 % | ○ / 🛡 / 🛡 | 19 / 31 / 38 % |
+| Natural woman (alto) | 77 / 69 % | 27 / 46 % | 19 / 46 % | ○ / 🛡 / 🛡 | 21 / 30 / 36 % |
+| Young woman | 50 / 58 % | 31 / 42 % | 19 / 42 % | 🛡 / 🛡 / 🛡 | 24 / 37 / 51 % |
+| Queen | 77 / 85 % | 50 / 54 % | 42 / 62 % | ○ / 🛡 / 🛡 | 19 / 30 / 35 % |
+| Drama queen | 62 / 38 % | 27 / 38 % | 15 / 31 % | 🛡 / 🛡🛡 / 🛡🛡 | 40 / 74 / 87 % |
+| Ice queen | 58 / 69 % | 12 / 50 % | 12 / 46 % | 🛡 / 🛡 / 🛡 | 22 / 41 / 51 % |
+| Royal queen | 73 / 73 % | 19 / 46 % | 12 / 35 % | ○ / 🛡 / 🛡🛡 | 34 / 64 / 81 % |
+| Evil queen | 42 / 38 % | 15 / 15 % | 15 / 12 % | 🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 50 / 86 / 96 % |
+| Sweetheart queen | 54 / 65 % | 27 / 42 % | 23 / 31 % | 🛡 / 🛡 / 🛡🛡 | 25 / 42 / 57 % |
+| Husky queen | 69 / 62 % | 23 / 38 % | 27 / 35 % | 🛡 / 🛡🛡 / 🛡🛡 | 32 / 54 / 59 % |
+| Natural male | 58 / 100 % | 23 / 96 % | 8 / 88 % | ○ / ○ / ○ | 15 / 18 / 25 % |
+| Child | 35 / 100 % | 15 / 100 % | 8 / 92 % | ○ / ○ / ○ | 17 / 39 / 65 % |
+| Elderly | 85 / 96 % | 58 / 92 % | 35 / 85 % | ○ / ○ / ○ | 22 / 32 / 48 % |
+| Happy | 100 / 100 % | 92 / 100 % | 81 / 100 % | ○ / ○ / ○ | 13 / 18 / 22 % |
+| Sad | 81 / 88 % | 65 / 77 % | 42 / 77 % | ○ / ○ / ○ | 23 / 32 / 42 % |
+| Angry | 100 / 100 % | 92 / 96 % | 81 / 96 % | ○ / ○ / ○ | 12 / 13 / 19 % |
+| Whisper | 88 / 88 % | 35 / 35 % | 31 / 31 % | ○ / 🛡🛡 / 🛡🛡 | 25 / 72 / 85 % |
+| Metallic robot | 92 / 92 % | 81 / 81 % | 73 / 73 % | ○ / ○ / ○ | 20 / 32 / 33 % |
+| Radio | 100 / 100 % | 100 / 100 % | 96 / 96 % | ○ / ○ / ○ | 12 / 14 / 15 % |
+| Alien | 62 / 100 % | 23 / 100 % | 4 / 81 % | ○ / ○ / ○ | 17 / 47 / 86 % |
+| Demon | 15 / 77 % | 8 / 54 % | 0 / 27 % | ○ / 🛡 / 🛡🛡 | 67 / 99 / 100 % |
+| Chipmunk | 15 / 100 % | 15 / 100 % | 0 / 96 % | ○ / ○ / ○ | 30 / 68 / 93 % |
+| Giant | 4 / 38 % | 4 / 31 % | 0 / 4 % | 🛡🛡 / 🛡🛡 / 🛡🛡🛡🛡 | 97 / 100 / 100 % |
+| Underwater | 96 / 96 % | 92 / 92 % | 88 / 88 % | ○ / ○ / ○ | 37 / 69 / 94 % |
+| Megaphone | 96 / 96 % | 92 / 92 % | 77 / 77 % | ○ / ○ / ○ | 14 / 20 / 26 % |
+| Cave | 85 / 85 % | 65 / 65 % | 54 / 54 % | ○ / 🛡 / 🛡 | 91 / 97 / 98 % |
+| Space helmet | 100 / 100 % | 100 / 100 % | 100 / 100 % | ○ / ○ / ○ | 13 / 17 / 21 % |
+| Walkie-talkie | 92 / 92 % | 77 / 77 % | 69 / 69 % | ○ / ○ / 🛡 | 19 / 26 / 30 % |
+| Choir | 100 / 100 % | 81 / 81 % | 31 / 31 % | ○ / ○ / 🛡🛡 | 29 / 66 / 95 % |
+| Robot singer | 58 / 58 % | 12 / 12 % | 12 / 12 % | 🛡 / 🛡🛡🛡🛡 / 🛡🛡🛡🛡 | 55 / 94 / 95 % |
+| Auto-tuned pop | 100 / 100 % | 100 / 100 % | 100 / 100 % | ○ / ○ / ○ | 15 / 19 / 23 % |
+| Light | 65 / 69 % | 31 / 62 % | 19 / 69 % | 🛡 / 🛡 / 🛡 | 19 / 38 / 61 % |
+| Balanced | 50 / 62 % | 15 / 54 % | 12 / 58 % | 🛡 / 🛡 / 🛡 | 49 / 82 / 91 % |
+| High | 27 / 73 % | 23 / 38 % | 15 / 19 % | ○ / 🛡🛡 / 🛡🛡🛡 | 95 / 98 / 98 % |
+| Phone line | 46 / 58 % | 15 / 35 % | 15 / 35 % | 🛡 / 🛡🛡 / 🛡🛡 | 52 / 85 / 92 % |
+| Flat robot | 31 / 62 % | 8 / 31 % | 15 / 12 % | 🛡 / 🛡🛡 / 🛡🛡🛡 | 59 / 88 / 92 % |
+| Deep | 23 / 62 % | 12 / 46 % | 4 / 35 % | 🛡 / 🛡 / 🛡🛡 | 73 / 91 / 95 % |
+| Ghost whisper | 19 / 100 % | 4 / 69 % | 4 / 42 % | ○ / 🛡 / 🛡 | 49 / 88 / 95 % |
+| Maximum | 8 / 58 % | 4 / 23 % | 12 / 15 % | 🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 87 / 94 / 98 % |
+| Unlinkable | 8 / 19 % | 12 / 15 % | 12 / 15 % | 🛡🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 85 / 87 / 88 % |
+| Irreversible | 38 / 46 % | 19 / 19 % | 8 / 27 % | 🛡 / 🛡🛡🛡 / 🛡🛡 | 54 / 82 / 93 % |
+| Anonymous woman | 35 / 58 % | 15 / 31 % | 31 / 15 % | 🛡 / 🛡🛡 / 🛡🛡 | 37 / 67 / 83 % |
+| Cute & anonymous | 19 / 42 % | 19 / 19 % | 8 / 8 % | 🛡 / 🛡🛡🛡 / 🛡🛡🛡🛡 | 62 / 89 / 92 % |
+| Soft & sweet | 31 / 35 % | 23 / 23 % | 23 / 8 % | 🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 53 / 88 / 93 % |
+| Warm & anonymous | 15 / 19 % | 8 / 15 % | 12 / 12 % | 🛡🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡🛡 | 60 / 88 / 94 % |
+| Gentle & anonymous | 27 / 27 % | 12 / 23 % | 15 / 19 % | 🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 51 / 80 / 89 % |
+
+What it shows:
+- Pitch shifts, formant shifts and the McAdams warp are fully reversible: Male → female, Cute girl, Chipmunk, Natural male fool the recogniser as they are and are recognised 88–100 % of the time once undone. The older anonymity profiles drop to 1–2 shields for the same reason (Balanced: 15 % → 54 % at Medium; Ghost whisper 4 % → 69 %).
+- What destroys information holds: Unlinkable (the attacker can't know the session's voice), the irreversible mode (Irreversible, Warm, Cute, Soft & sweet, Gentle: about as well recognised after the attack as before), and the heavy effects (Giant, Robot singer, Evil queen), which also take most of the words.
+- Warm & anonymous is the best trade measured: 🛡🛡🛡 already at Light, where 60 % of words are misheard by the machine. Anonymous woman is the clearest of the protective profiles (67 % at Medium, 🛡🛡).
+- Light strength is usually weak against the attack; Medium is the sweet spot for the irreversible profiles (Strong adds little).
+
+### Linking sessions, and the newer controls (2026-12-15, `run.sh`, Medium strength, 8 s per session)
+
+| profile | top1% | link% |
+|---|---|---|
+| unchanged | 100 | 100 |
+| Balanced (anon preset, random 40 %) | 19 | 77 |
+| Unlinkable | 15 | 23 |
+| Irreversible | 17 | 50 |
+| Anonymous woman | 15 | 42 |
+| Cute & anonymous | 15 | 42 |
+| Soft & sweet | 17 | 38 |
+| Warm & anonymous | 12 | 38 |
+| Gentle & anonymous | 17 | 27 |
+| irreversible control alone | 56 | 50 |
+| mic colouring / background removal / breath gate alone | 98–100 | 100 |
+| articulation 50 % / 100 % alone | 100 / 98 | 100 |
+| Balanced + articulation 50 % | 19 | 69 |
+| Balanced + all four (mic, background 70 %, breath, articulation 50 %) | 13 | 46 |
+
+The four newer controls alone don't fool CAM++ on clean audiobook recordings: they target what it does not measure here (one microphone and room per reader, no breaths in the data). Added to a profile they make sessions harder to link (77 → 46 %). Balanced sessions link more often than in the older table below (77 % vs 38 %): the corrected pitch-habit mapping now gives the same person the same pitch every session. Unlinkable is unchanged at 23 %.
+
+The full output is in `$MICMASK_EVAL/presets-2026-12-15.txt` and `link-2026-12-15.txt`. The older tables below were measured before the formant-engine rewrite and the pitch-habit fix (2026-12-14/15).
 
 ## Results (2026-12-13, 26 speakers; one speaker = about 4 points, so small differences are noise)
 

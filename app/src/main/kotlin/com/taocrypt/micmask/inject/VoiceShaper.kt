@@ -26,9 +26,14 @@ import kotlin.math.tanh
  * Then FxChain runs as before. Neutral settings cost (almost) nothing.
  * Voiceprint protection: McAdams warp and generic-speaker morph (formant engine), pitch-habit replacement (running
  * mean/spread of f0 mapped to a target) and a random voice drawn per session ([reset] / constructor [seed]).
+ * Irreversible mode (P_IRREV): secret per-phrase offsets from a SecureRandom stream, the fine structure above ~1.5 kHz
+ * replaced by envelope-shaped noise, the long-term spectrum swapped for a generic one and the formant detail blurred (formant
+ * engine), pitch wobble removed: knowing the settings is not enough to undo them.
  * [set] may be called from any thread (applied at the next [begin]); everything else on the audio thread.
  */
-class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
+private fun secureSeed(): Long = java.security.SecureRandom().nextLong()
+
+class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     @Volatile private var pending: FloatArray? = null
     /** Settings as given (before the per-session randomisation) */
     private var raw = FxSpec.neutral()
@@ -61,6 +66,21 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         return FxSpec.sanitize(q)
     }
 
+    // Irreversible: every phrase (voice after ≥ 250 ms of pause) draws new secret offsets of the formants, McAdams and pitch
+    // from a SecureRandom stream that is never stored or logged, so no single inverse transform fits a recording.
+    private var sec = secureSeed()
+    private fun secRand(): Float { sec = sec xor (sec shl 13); sec = sec xor (sec ushr 7); sec = sec xor (sec shl 17); return ((sec ushr 40).toInt() / 8388608f) - 1f }
+    /** formant, F1, F2, F3 offsets (st), McAdams offset */
+    private val phraseFmt = FloatArray(5); private var phraseSt = 0f; private var phraseTgt = 0f
+    private fun phraseNew() { if (gapBlocks > 25 && p[F.P_IRREV] > 0f) redraw(p[F.P_IRREV]) }
+    private fun redraw(a: Float) {
+        phraseFmt[0] = secRand() * 4f * a; phraseFmt[1] = secRand() * 2.5f * a; phraseFmt[2] = secRand() * 2.5f * a
+        phraseFmt[3] = secRand() * 2.5f * a; phraseFmt[4] = secRand() * 0.2f * a
+        // with pitch habits on, the target moves (the mapping then hides the real level); otherwise the pitch itself
+        if (p[F.P_F0_MAP] > 0f) { phraseTgt = secRand() * 3f * a; phraseSt = 0f } else { phraseSt = secRand() * 2.5f * a; phraseTgt = 0f }
+        shapeDirty = true
+    }
+
     // Pitch habits: running mean / variance of the speaker's f0 (semitones re 100 Hz), ~2.5 s memory
     private val hab = micmask.core.F0Habits(); private var mapOff = 0f
 
@@ -75,29 +95,53 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
     /** True when the pitch shifter must run this block even at base ratio 1 (vibrato, jitter, intonation) */
     var movesPitch = false; private set
     /** Algorithmic latency added by the formant stage right now */
-    val latencyMs: Float get() = if (fenv.active) fenv.latencyMs else 0f
+    val latencyMs: Float get() = (if (fenv.active) fenv.latencyMs else 0f) + shufD * 1000f / sr
 
     private var semis = 0f
-    private var shapeDirty = true; private var shapeSemis = Float.NaN
+    private var shapeDirty = true; private var shapeSemis = Float.NaN; private var shapeMap = 0f
     private var trackOn = false; private var postOn = false
 
     // Music effects and emotion masking
     private val harm = Harmonizer(sr); private val voc = Vocoder(sr)
     private var tuneNote = Float.NaN; private var tuneTarget = 0f; private var tuneOff = 0f; private var tuneA = 1f
-    private var shakeSm = Float.NaN; private var shakeTarget = 0f; private var shakeOff = 0f; private val shakeA = 1f - exp(-1f / (0.005f * sr))
+    private var shakeSm = Float.NaN; private var shakeTarget = 0f; private var shakeOff = 0f; private var shakeStep = 0f; private var shakeLeft = 0
     private var vocFollow = false; private var vocRoot = 0f
     private var dynK = 1f
-    private var emoLp = 0f; private var tiltAvg = Float.NaN; private val emoLo = Bq(); private val emoHi = Bq()
+    private var emoLp = 0f; private var tiltAvg = Float.NaN; private var tiltSm = Float.NaN; private var emoDbTgt = 0f; private var emoDb = 0f
+    private val emoLo = Bq(); private val emoHi = Bq()
+    private val hum = HumNotch(sr); private var humOn = false
+    // Microphone colouring: five random peaks (200 Hz–6 kHz, ±5 dB × amount) from SecureRandom, new each session, never stored:
+    // your phone's and microphone's own frequency response (which links recordings to one device) gets buried under it
+    private val micEq = Array(5) { Bq() }; private var micOn = false; private var micAmt = 0f
+    private fun drawMic(a: Float) {
+        val g = java.security.SecureRandom()
+        for (q in micEq) { setPeak(q, 200f * 30f.pow(g.nextFloat()), (g.nextFloat() * 2f - 1f) * 5f * a, 0.7 + 1.3 * g.nextDouble()); q.clear() }
+        micAmt = a
+    }
+    // Breath & mouth-noise gate: after 120 ms without voice, anything more than 18 dB under your speaking level (breaths, smacks,
+    // sighs) is turned down by up to 20 dB × amount; voice opens it again within 5 ms
+    private var spkLvl = Float.NaN; private var unvoiced = 0; private var gateTgt = 1f; private var gateG = 1f
+    private val gateAtk = 1f - exp(-1f / (0.03f * sr)); private val gateRel = 1f - exp(-1f / (0.005f * sr))
+    // Pause shuffle: the whole output runs through a delay line whose length changes only while you are silent, toward a new secret
+    // target (0–250 ms) at every pause, so each pause gets longer or shorter unpredictably and your rhythm stops matching. Speech
+    // itself is never touched: the change starts 150 ms into a pause and stops the moment you speak (the delayed output is then
+    // still in the pause). Changes at half speed, so the room tone in the pause is stretched or squeezed, nothing is cut.
+    private val shufBuf = FloatArray(16384); private var shufW = 0; private var shufD = 0f; private var shufTgt = 0f
+    private var shufOn = false; private var shufQuiet = 0; private var shufArmed = true; private var shufMove = false
+    private val shufMax = 0.25f * sr
     private var rogSpeak = 0; private var rogQuiet = 0; private var rogPos = -1
 
-    fun reset(seed: Long = System.nanoTime()) {
-        draw(seed); apply(raw)
-        hab.reset(); mapOff = 0f
+    fun reset(seed: Long = secureSeed()) {
+        draw(seed); sec = secureSeed(); fenv.seed(secureSeed()); phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f; micAmt = 0f; apply(raw)
+        spkLvl = Float.NaN; unvoiced = 0; gateTgt = 1f; gateG = 1f
+        shufBuf.fill(0f); shufW = 0; shufD = 0f; shufTgt = 0f; shufQuiet = 0; shufArmed = true; shufMove = false
+        hab.reset(); mapOff = 0f; stHist.fill(Float.NaN); stClean = Float.NaN
         harm.reset(); voc.reset()
-        tuneNote = Float.NaN; tuneTarget = 0f; tuneOff = 0f; shakeSm = Float.NaN; shakeTarget = 0f; shakeOff = 0f
-        emoLp = 0f; tiltAvg = Float.NaN; emoLo.clear(); emoHi.clear(); rogSpeak = 0; rogQuiet = 0; rogPos = -1
+        tuneNote = Float.NaN; tuneTarget = 0f; tuneOff = 0f; shakeSm = Float.NaN; shakeTarget = 0f; shakeOff = 0f; shakeStep = 0f; shakeLeft = 0
+        emoLp = 0f; tiltAvg = Float.NaN; tiltSm = Float.NaN; emoDbTgt = 0f; emoDb = 0f; setShelf(emoLo, 1000f, 0f, false); setShelf(emoHi, 1000f, 0f, true)
+        emoLo.clear(); emoHi.clear(); rogSpeak = 0; rogQuiet = 0; rogPos = -1
         fenv.reset(); trk.reset()
-        intOff = 0f; intTarget = 0f; centre = Float.NaN; vibPh = 0.0; jit = 0f; jitTarget = 0f; jitCnt = 0
+        intOff = 0f; intTarget = 0f; centre.reset(); vibPh = 0.0; jit = 0f; jitTarget = 0f; jitCnt = 0
         envF = 0f; raspM = 0f; raspT = 0f; raspCnt = 0; fryPh = 0.0; tremPh = 0.0; rmPh = 0.0
         sibEnv = 0f; fullEnv = 0f; lvlAvg = Float.NaN; phraseT = 0f; gapBlocks = 0; crackLeft = 0; crack = 0f
         dynFast = 0f; dynSlow = 0f; dynG = 1f
@@ -106,27 +150,74 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
 
     // ------------------------------------------------------------------ block start
 
+    /**
+     * The tracker's pitch in semitones, cleaned for use as a control signal: median of the last 3 estimates (drops single
+     * octave errors) then a light smoothing. Raw block-to-block estimation noise fed into the pitch shifter is heard as buzz /
+     * static (measured on LibriSpeech: 24 cents RMS above 20 Hz with emotion masking before this).
+     */
+    private val stHist = FloatArray(3) { Float.NaN }; private var stClean = Float.NaN
+    private fun cleanSemis(voiced: Boolean): Float {
+        stHist[2] = stHist[1]; stHist[1] = stHist[0]; stHist[0] = if (voiced) trk.semis(trk.f0) else Float.NaN
+        if (!voiced) { if (stHist[1].isNaN()) stClean = Float.NaN; return stClean }
+        val a = stHist[0]; val b = stHist[1]; val c = stHist[2]
+        val med = if (b.isNaN() || c.isNaN()) a else maxOf(minOf(a, b), minOf(maxOf(a, b), c))
+        stClean = if (stClean.isNaN()) med else stClean + (med - stClean) * 0.5f
+        return stClean
+    }
+
     /** Call once per block with the dry mic signal and the current base pitch shift in semitones */
     fun begin(mic: FloatArray, n: Int, semitones: Float) {
         pending?.let { pending = null; apply(it) }
+        // mains hum out before anything else: the pitch shifter would move it where the output notches can't find it
+        if (humOn) hum.process(mic, n)
         semis = semitones
         if (trackOn) trk.push(mic, 0, n)
-        val voiced = trk.voiced
-        var target = p[F.P_EXPR_PITCH] + p[F.P_BEND_PITCH]
+        val voiced = trackOn && trk.voiced   // not tracking: the tracker's last estimate is stale
+        val stC = if (trackOn) cleanSemis(voiced) else Float.NaN
+        // control pitch: the raw estimate, except where it jumps > 2 st off the cleaned one (an octave error). The cleaned one
+        // itself lags too much to flatten or rescale fast movements; the paths below smooth on their own.
+        val stNow = if (!voiced) Float.NaN else trk.semis(trk.f0).let { if (abs(it - stC) > 2f) stC else it }
+        if (voiced) phraseNew()
+        if (p[F.P_BREATH_GATE] > 0f || shufOn || shufD > 0f) {   // shuffle switched off: keep watching until the delay has drained
+            var e = 0.0; for (i in 0 until n) e += mic[i] * mic[i]
+            val db = (10 * kotlin.math.log10(e / n + 1e-12)).toFloat()
+            if (voiced) { unvoiced = 0; spkLvl = if (spkLvl.isNaN()) db else spkLvl + (db - spkLvl) * 0.01f } else unvoiced++
+            val quiet = !voiced && !spkLvl.isNaN() && db < spkLvl - 15f
+            if (p[F.P_BREATH_GATE] > 0f) gateTgt = if (quiet && unvoiced >= 12 && db < spkLvl - 18f) 10f.pow(-p[F.P_BREATH_GATE]) else 1f
+            if (quiet) shufQuiet++ else { shufQuiet = 0; shufArmed = true }
+            // a new pause (150 ms of quiet after speech): a new secret length; off = drain back to no delay in the next pauses
+            if (shufQuiet == 15 && shufArmed) { shufTgt = if (shufOn) (secRand() + 1f) * 0.5f * shufMax else 0f; shufArmed = false }
+            shufMove = shufQuiet >= 15
+        }
+        var target = p[F.P_EXPR_PITCH] + p[F.P_BEND_PITCH] + phraseSt
         // intonation: deviation from a running centre, scaled by (k − 1); decays to 0 when unvoiced. Emotion masking flattens it too.
         val mask = p[F.P_EMO_MASK]
         val k = p[F.P_INTONATION] * (1f - 0.75f * mask)
         if (abs(k - 1f) > 0.005f && voiced) {
-            val st = trk.semis(trk.f0)
-            if (centre.isNaN()) centre = st else centre += (st - centre) * 0.005f   // ~2 s memory
-            target += ((k - 1f) * (st - centre)).coerceIn(-12f, 12f)
+            val st = stNow
+            // the centre is a running median of the cleaned pitch (a mean was dragged by the tracker's octave errors, which
+            // with a wide range pulled the whole voice down by up to 3 st on LibriSpeech)
+            centre.learn(stC)
+            target += ((k - 1f) * (st - centre.median)).coerceIn(-12f, 12f)
         }
-        // emotion masking, shaky voice: cancel the fast wobble around a ~120 ms smoothed contour (own fast path, not the intonation smoothing)
-        if (mask > 0f && voiced) {
+        // emotion masking (and irreversible mode: the wobble is personal too), shaky voice: cancel the wobble around a ~120 ms
+        // smoothed contour. Deviations under 0.06 st are the tracker's own noise, over 4 st octave errors or jumps (the contour
+        // catches up instead): neither is "shake".
+        // Raw estimate here (the cleaned one lags too much to cancel a 6 Hz wobble); the 4 st gate drops its octave errors.
+        val shake = maxOf(mask, p[F.P_IRREV])
+        if (shake > 0f && voiced) {
             val st = trk.semis(trk.f0)
-            shakeSm = if (shakeSm.isNaN()) st else shakeSm + (st - shakeSm) * 0.08f
-            shakeTarget = (-mask * (st - shakeSm)).coerceIn(-1.5f, 1.5f)
+            if (shakeSm.isNaN()) shakeSm = st
+            val dev = st - shakeSm
+            if (abs(dev) > 4f) { shakeSm += dev * 0.5f; shakeTarget = 0f }
+            else {
+                shakeSm += dev * 0.08f
+                val d = if (abs(dev) < 0.06f) 0f else dev - 0.06f * kotlin.math.sign(dev)
+                shakeTarget = (-shake * d).coerceIn(-1.5f, 1.5f)
+            }
         } else { shakeTarget = 0f; if (!voiced) shakeSm = Float.NaN }
+        // ramp linearly to the new value over this block: no 10 ms steps (heard as a 100 Hz buzz), no extra lag
+        shakeStep = (shakeTarget - shakeOff) / n; shakeLeft = n
         // inflection: pitch glides up (questioning / uptalk) or down (declarative / tired) over each phrase;
         // a phrase restarts after 250 ms without voice, so the end of a phrase carries the most glide
         if (voiced) { phraseT += n.toFloat() / sr; gapBlocks = 0 } else if (++gapBlocks > 25) phraseT = 0f
@@ -143,9 +234,9 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         // pitch habits: move the running average to the target and rescale the spread; the offset is held between syllables
         val map = p[F.P_F0_MAP]
         if (map > 0f && voiced) {
-            val st = trk.semis(trk.f0)
-            hab.learn(st)
-            mapOff = hab.mean(map, trk.semis(p[F.P_F0_TGT]), semis)
+            val st = stNow
+            hab.learn(stC)   // the cleaned pitch: single octave errors never reach the average
+            mapOff = hab.mean(map, trk.semis(p[F.P_F0_TGT] * 2f.pow(phraseTgt / 12f)), semis)
             target += hab.spread(st, map, p[F.P_F0_SPREAD])
         }
         if (map > 0f) target += mapOff
@@ -164,22 +255,29 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         if (ck > 0f && voiced && crackLeft <= 0 && (rand() + 1f) * 0.5f < ck * 0.025f) {
             crackLeft = (sr * (0.06f + 0.09f * (rand() + 1f) * 0.5f)).toInt(); crackSt = 5f + 5f * (rand() + 1f) * 0.5f
         }
-        // formants: overall + per-formant, minus the natural-timbre share of the pitch shift (slider + emotion pitch;
-        // at keep = 0 an emotion costs no formant stage, so no extra latency). Only rebuilt on change.
-        if (!shapeDirty && semitones == shapeSemis) return
-        shapeDirty = false; shapeSemis = semitones
-        val base = p[F.P_FORMANT] + p[F.P_BEND_FMT] - p[F.P_FMT_KEEP] * (semis + p[F.P_EXPR_PITCH])
-        val shifted = 2f.pow((semis + p[F.P_EXPR_PITCH]) / 12f)   // the pitch shifter has already moved the formants along
+        // formants: overall + per-formant, minus the natural-timbre share of the pitch shift (slider + emotion pitch + the
+        // pitch-habit offset, in 0.25 st steps; at keep = 0 an emotion costs no formant stage, so no extra latency), plus this
+        // phrase's secret offsets. Only rebuilt on change.
+        val keepMap = if (p[F.P_FMT_KEEP] > 0f && map > 0f) (mapOff * 4f).roundToInt() / 4f else 0f
+        if (!shapeDirty && semitones == shapeSemis && keepMap == shapeMap) return
+        shapeDirty = false; shapeSemis = semitones; shapeMap = keepMap
+        val moved = semis + p[F.P_EXPR_PITCH] + keepMap
+        val base = p[F.P_FORMANT] + p[F.P_BEND_FMT] - p[F.P_FMT_KEEP] * moved + phraseFmt[0]
+        val shifted = 2f.pow(moved / 12f)   // the pitch shifter has already moved the formants along
         fenv.setShape(
-            floatArrayOf(base + p[F.P_F1], base + p[F.P_F2], base + p[F.P_F3], base + p[F.P_F4]),
+            floatArrayOf(base + p[F.P_F1] + phraseFmt[1], base + p[F.P_F2] + phraseFmt[2], base + p[F.P_F3] + phraseFmt[3], base + p[F.P_F4]),
             floatArrayOf(p[F.P_F1_DB], p[F.P_F2_DB], p[F.P_F3_DB], p[F.P_F4_DB]),
             floatArrayOf(p[F.P_F1_HZ] * shifted, p[F.P_F2_HZ] * shifted, p[F.P_F3_HZ] * shifted, p[F.P_F4_HZ] * shifted),
-            p[F.P_FMT_SHARP], p[F.P_WHISPER], p[F.P_MCADAMS], p[F.P_MORPH])
+            // irreversible also swaps your long-term spectrum for a generic one and blurs the formant detail: neither can be
+            // run backwards (measured: undo attack 23–31 % → 19 % at Medium, ~20 % → 8 % at Strong)
+            (p[F.P_FMT_SHARP] - 0.4f * p[F.P_IRREV]).coerceAtLeast(0f), p[F.P_WHISPER], p[F.P_MCADAMS] + phraseFmt[4],
+            maxOf(p[F.P_MORPH], p[F.P_IRREV]), p[F.P_IRREV], p[F.P_DENOISE], p[F.P_VNORM])
     }
 
     // ------------------------------------------------------------------ pitch modulation
 
-    private var intOff = 0f; private var intTarget = 0f; private var centre = Float.NaN; private var intA = 0f
+    private var intOff = 0f; private var intTarget = 0f; private val centre = micmask.core.F0Habits(0.005f, step = 0.01f);   // slow: the centre must not follow the melody it scales
+    private var intA = 0f
     private var vibPh = 0.0; private var vibStep = 0.0
     private var jit = 0f; private var jitTarget = 0f; private var jitCnt = 0; private var jitPeriod = 1; private var jitA = 0f
     private var lastRatio = 1f
@@ -193,7 +291,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         if (!movesPitch) { lastRatio = base; return base }
         intOff += (intTarget - intOff) * intA
         tuneOff += (tuneTarget - tuneOff) * tuneA
-        shakeOff += (shakeTarget - shakeOff) * shakeA
+        if (shakeLeft > 0) { shakeOff += shakeStep; shakeLeft-- }
         var st = intOff + tuneOff + shakeOff
         val depth = p[F.P_VIB_DEPTH]
         if (depth > 0f) { vibPh += vibStep; if (vibPh > 2 * PI) vibPh -= 2 * PI; st += depth * sin(vibPh).toFloat() }
@@ -247,13 +345,20 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         p = n
         shapeDirty = true
         grainMs = n[F.P_GRAIN].toInt()
-        val mask = n[F.P_EMO_MASK]
+        val mask = n[F.P_EMO_MASK]; val irrev = n[F.P_IRREV]
+        (n[F.P_HUM] >= 0.5f).let { if (it && !humOn) hum.reset(); humOn = it }
+        micOn = n[F.P_MICFP] > 0f; if (micOn && n[F.P_MICFP] != micAmt) drawMic(n[F.P_MICFP])
+        shufOn = n[F.P_PAUSE_SHUF] >= 0.5f
+        if (n[F.P_BREATH_GATE] <= 0f) { gateTgt = 1f; gateG = 1f }
         vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow
+            n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow || irrev > 0f || n[F.P_BREATH_GATE] > 0f ||
+            n[F.P_PAUSE_SHUF] >= 0.5f
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f
+            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f
+        if (irrev <= 0f) { phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f }
+        else if (phraseFmt.all { it == 0f }) redraw(irrev)   // just switched on: the first phrase needs its secret too
         if (n[F.P_TUNE] <= 0f) { tuneTarget = 0f; tuneNote = Float.NaN }
         tuneA = if (n[F.P_TUNE_SPEED] < 0.5f) 1f else 1f - exp(-1f / (n[F.P_TUNE_SPEED] / 1000f * sr))
         harm.set(n[F.P_HARMONY], n[F.P_HARM_V1], n[F.P_HARM_V2], n[F.P_HARM_V3])
@@ -279,7 +384,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         eqOn = tilt != 0f || ns != 0f || n[F.P_RING] != 0f || n[F.P_SIBILANCE] != 0f
         dynOn = abs(dynK - 1f) > 0.005f
         postOn = dynOn || n[F.P_BREATH] > 0f || n[F.P_RASP] > 0f || n[F.P_FRY] > 0f || n[F.P_TREMOLO] > 0f || n[F.P_HARMONICS] > 0f ||
-            eqOn || n[F.P_RINGMOD] > 0f || hcOn || mask > 0f || n[F.P_ROGER] > 0f
+            eqOn || n[F.P_RINGMOD] > 0f || hcOn || mask > 0f || n[F.P_ROGER] > 0f || micOn || n[F.P_BREATH_GATE] > 0f
         if (n[F.P_ROGER] <= 0f) rogPos = -1
     }
 
@@ -294,15 +399,23 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         return best
     }
 
-    /** Emotion masking, vocal effort: measure this block's brightness (energy above / below ~1 kHz) and counter its deviation from the ~5 s average */
+    /**
+     * Emotion masking, vocal effort: measure the brightness (energy above / below ~1 kHz) of voiced blocks, smoothed over
+     * ~150 ms, and counter its deviation from the ~5 s average. Only voiced blocks: consonants and the noise between words
+     * are not vocal effort, and following them pumped the shelf every 10 ms. The shelf glides ≤ 0.25 dB per block, so its
+     * coefficients never jump (a jump in a running biquad clicks: the "static" this replaced).
+     */
     private fun effortLevel(x: FloatArray, n: Int) {
         var lo = 1e-9; var hi = 1e-9
         for (i in 0 until n) { emoLp += (x[i] - emoLp) * EMO_LP_A; lo += emoLp * emoLp; val h = x[i] - emoLp; hi += h * h }
-        if (lo + hi < n * 1e-6) return   // silence: keep the current correction
-        val t = (10 * kotlin.math.log10(hi / lo)).toFloat()
-        tiltAvg = if (tiltAvg.isNaN()) t else tiltAvg + (t - tiltAvg) * 0.002f
-        val db = (-p[F.P_EMO_MASK] * (t - tiltAvg)).coerceIn(-6f, 6f)
-        setShelf(emoLo, 1000f, -db, false); setShelf(emoHi, 1000f, db, true)
+        if (trk.voiced && lo + hi > n * 1e-6) {
+            val t = (10 * kotlin.math.log10(hi / lo)).toFloat()
+            tiltSm = if (tiltSm.isNaN()) t else tiltSm + (t - tiltSm) * 0.07f
+            tiltAvg = if (tiltAvg.isNaN()) tiltSm else tiltAvg + (tiltSm - tiltAvg) * 0.002f
+            emoDbTgt = (-p[F.P_EMO_MASK] * (tiltSm - tiltAvg)).coerceIn(-6f, 6f)
+        }
+        val step = (emoDbTgt - emoDb).coerceIn(-0.25f, 0.25f)
+        if (abs(step) > 0.01f) { emoDb += step; setShelf(emoLo, 1000f, -emoDb, false); setShelf(emoHi, 1000f, emoDb, true) }
     }
 
     /** In place, after the pitch shifter */
@@ -310,7 +423,24 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         fenv.process(x, 0, n)
         harm.process(x, n)
         voc.process(x, n, vocRoot)
-        if (!postOn) return
+        if (postOn) post(x, n)
+        if (shufOn || shufD > 0f || shufTgt > 0f) shuffle(x, n)
+    }
+
+    /** Pause shuffle: write the block into the delay line, read it [shufD] samples back; [shufD] moves (half speed) only in pauses */
+    private fun shuffle(x: FloatArray, n: Int) {
+        val mask = shufBuf.size - 1
+        for (i in 0 until n) {
+            shufBuf[shufW] = x[i]
+            if (shufMove && shufD != shufTgt) shufD += (shufTgt - shufD).coerceIn(-0.5f, 0.5f)
+            val pos = shufW - shufD; val i0 = kotlin.math.floor(pos).toInt(); val fr = pos - i0
+            val a = shufBuf[i0 and mask]; val b = shufBuf[(i0 + 1) and mask]
+            x[i] = a + (b - a) * fr
+            shufW = (shufW + 1) and mask
+        }
+    }
+
+    private fun post(x: FloatArray, n: Int) {
         val mask = p[F.P_EMO_MASK]; val roger = p[F.P_ROGER]
         if (mask > 0f) effortLevel(x, n)
         val breath = p[F.P_BREATH]; val rasp = p[F.P_RASP]; val fry = p[F.P_FRY]; val trem = p[F.P_TREMOLO]
@@ -322,7 +452,11 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
             if (dynOn) {
                 // loudness expressiveness: scale each moment's level relative to the ~1.5 s average ((fast/slow)^(k−1))
                 dynFast += (a - dynFast) * fastA; dynSlow += (a - dynSlow) * slowA
-                val tg = if (dynSlow > 1e-4f) ((dynFast + 1e-5f) / dynSlow).pow(dynK - 1f).coerceIn(0.25f, 4f) else 1f
+                var tg = if (dynSlow > 1e-4f) ((dynFast + 1e-5f) / dynSlow).pow(dynK - 1f).coerceIn(0.25f, 4f) else 1f
+                // flattening lifts quiet moments, but not the pauses: the room noise between words (more than ~20 dB under the
+                // running level, or under about −54 dBFS) is left alone instead of being pumped up by up to 12 dB
+                if (tg > 1f) tg = 1f + (tg - 1f) * minOf(((dynFast / (dynSlow + 1e-9f) - 0.06f) / 0.14f).coerceIn(0f, 1f),
+                    ((dynFast - 0.001f) / 0.002f).coerceIn(0f, 1f))
                 dynG += (tg - dynG) * gA; s *= dynG
             }
             if (breath > 0f) s += brBp.run(rand()) * envF * breath * 3f
@@ -348,6 +482,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
                 }
             }
             if (mask > 0f) s = emoHi.run(emoLo.run(s))
+            if (micOn) for (q in micEq) s = q.run(s)
+            if (gateTgt < 1f || gateG < 0.999f) { gateG += (gateTgt - gateG) * (if (gateTgt < gateG) gateAtk else gateRel); s *= gateG }
             if (rm > 0f) { rmPh += rmStep; if (rmPh > 2 * PI) rmPh -= 2 * PI; s *= (1f - rm) + rm * sin(rmPh).toFloat() }
             if (hcOn) s = hc2.run(hc1.run(s))
             if (roger > 0f) s += rogerSample(roger)
@@ -383,5 +519,5 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = System.nanoTime()) {
         const val EMO_LP_A = 0.12f
     }
 
-    init { draw(seed); apply(raw) }
+    init { draw(seed); fenv.seed(secureSeed()); apply(raw) }
 }

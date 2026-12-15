@@ -55,6 +55,7 @@ fun emb(e: SpeakerEmbedder, x: FloatArray): FloatArray? = SpeakerGate.enrollEmbe
 fun wav(f: File, y: FloatArray) = micmask.core.Wav.write(f, y, SR, peak = 0.9f)
 
 fun main(a: Array<String>) {
+    if (a.getOrNull(2) == "presets") { presetsMain(a); return }
     val pool = java.util.concurrent.LinkedBlockingQueue<SpeakerEmbedder>().also { q -> repeat(6) { q += SpeakerEmbedder(File(a[0]), 1) } }
     fun emb(x: FloatArray): FloatArray? { val e = pool.take(); try { return emb(e, x) } finally { pool += e } }
     val spk = File(a[1]).listFiles()!!.filter { it.isDirectory }.sortedBy { it.name }
