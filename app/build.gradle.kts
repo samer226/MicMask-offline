@@ -105,8 +105,9 @@ android {
 
 dependencies {
     implementation(project(":core"))
-    // Speech mode: sherpa-onnx 2.0.4 Kotlin API (Apache-2.0), vendored by tools/sherpa_vendor.py together with its JNI library
-    implementation(files("libs/sherpa-onnx-2.0.4-classes.jar"))
+    // Speech mode: sherpa-onnx 1.13.8 Kotlin API (Apache-2.0), vendored by tools/sherpa_vendor.py together with its JNI library
+    // Stay on 1.x: from 2.0.0 espeak-ng is gone, so Piper voices and Kokoro voices without a lexicon file make no sound
+    implementation(files("libs/sherpa-onnx-1.13.8-classes.jar"))
 
     implementation(platform("androidx.compose:compose-bom:2026.03.01"))
     implementation("androidx.core:core-ktx:1.16.0")

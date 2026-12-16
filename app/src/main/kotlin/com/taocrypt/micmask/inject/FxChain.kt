@@ -76,7 +76,11 @@ class FxChain(private val sr: Int = 48000) {
         const val P_MICFP = 108; const val P_DENOISE = 109; const val P_BREATH_GATE = 110; const val P_VNORM = 111
         /** Pause shuffle (VoiceShaper, basic mode): a Settings switch the app writes into the basic mode's array */
         const val P_PAUSE_SHUF = 112
-        const val N = 113
+        /** Output filter: remove everything outside the band instead of attenuating it (BrickWall) */
+        const val P_OUT_CUT = 113
+        /** Microphone off: only phrases and sounds go out (InjectorService), never saved */
+        const val P_MIC_OFF = 114
+        const val N = 115
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

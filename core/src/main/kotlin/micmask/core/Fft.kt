@@ -10,7 +10,8 @@ import kotlin.math.sin
  */
 object Fft {
 
-    private val tables = HashMap<Int, DoubleArray>()
+    /** Concurrent: the audio loop, the AI engine and the recording conversion can run at the same time */
+    private val tables = java.util.concurrent.ConcurrentHashMap<Int, DoubleArray>()
 
     /** Returns the twiddle table for length n: the first n/2 are cos(-2πk/n), the last n/2 are sin(-2πk/n) */
     private fun table(n: Int): DoubleArray = tables.getOrPut(n) {

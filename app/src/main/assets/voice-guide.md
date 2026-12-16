@@ -40,11 +40,13 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | The same disguise every time | **A clearly different voice every session**, or **Random voice each session** at 40 % or more |
 | Your mood | **Emotion masking** at 100 % |
 | Someone who knows your settings and runs them backwards | **Irreversible** at 100 %: secret changes every sentence and replaced fine detail that no inverse can bring back |
+| Traces across the whole frequency range | On top of an anonymity profile: **Settings → Output filter**, a narrow band such as 700–1900 Hz, with **Remove everything outside the band**. Harder to understand, so test it first |
 | How you shape your vowels | **Normalise articulation** at 30–50 % |
 | Breaths, lip smacks and sighs between words | **Remove breaths and mouth noises** |
 | Your phone and microphone (their own colouring links your calls) | **Hide your microphone** at 50 % or more |
 | Your speaking rhythm (how long you pause) | **Shuffle pause rhythm** (Settings → Privacy): every pause gets randomly up to 0.25 s longer or shorter |
-| Your words, accent and favourite phrases | Only you: short, plain sentences, spoken slower than usual |
+| All of the above at once | **Maximum privacy** (Settings → Privacy) turns every protection up for whatever voice you use |
+| Your words, accent and favourite phrases | **Phrases** (Sounds page): ready-made sentences in a synthetic voice, with your microphone off. Otherwise only you: short, plain sentences, spoken slower than usual |
 | Background sounds and your room | A quiet room, **Remove background sound**, and **Remove mains hum** (Settings → Output filter), which can date a recording |
 
 1. Load an anonymity profile and tap **＋ New profile** with "Current settings" to make your own copy.
@@ -106,7 +108,10 @@ So there is a trade-off: the better the disguise, the fewer words get through. T
 ## What MicMask cannot hide
 
 - **Your phone number, SIM, account and location.** The network and the service see them whatever your voice sounds like.
-- **What you say and how you say it.**
+- **What you say and how you say it.** Names, places, jobs, your language mix and typical sayings name you faster than a voice does. Decide beforehand what you will not say.
+- **Who you call and when.** Use an account that was not made with your own number, email or contacts, don't let the app read your contacts, and don't call the same people from it as from your normal account.
+- **Where you are.** The service sees your internet address. Background voices, announcements and church bells tell the listener too.
+- **One slip.** A single call without the mask, from the same account, links every other call to you. Use a different voice for each separate matter.
 - **Everything from stronger tools.** Our numbers come from one recogniser and recordings of 26 people reading English. Other software, or someone who knows you well, may do better. No profile is a guarantee.
 
 Don't use a changed voice to pretend to be a real person or to deceive someone, and check your local rules before recording calls.

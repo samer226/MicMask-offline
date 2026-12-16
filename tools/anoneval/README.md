@@ -134,6 +134,60 @@ The four newer controls alone don't fool CAM++ on clean audiobook recordings: th
 
 The full output is in `$MICMASK_EVAL/presets-2026-12-15.txt` and `link-2026-12-15.txt`. The older tables below were measured before the formant-engine rewrite and the pitch-habit fix (2026-12-14/15).
 
+## Output filter bands (2026-12-16, `run.sh bands`, 26 test sentences: one = 4 points)
+
+cut = "Remove everything outside the band", soft = the normal filter. Informed = reference recordings through the same band.
+
+| profile | band (Hz) | naive% | informed% | undo + informed% | misheard words% |
+|---|---|---|---|---|---|
+| unchanged | full | 100 | 100 | – | 10 |
+| unchanged | 300-3400 cut | 54 | 88 | – | 27 |
+| unchanged | 700-1900 soft | 85 | 92 | – | 23 |
+| unchanged | 700-1900 cut | 8 | 42 | – | 100 |
+| unchanged | 800-1900 cut | 4 | 27 | – | 100 |
+| unchanged | 700-1500 cut | 8 | 38 | – | 100 |
+| unchanged | 1000-2000 cut | 4 | 23 | – | 100 |
+| unchanged | 1000-1800 cut | 8 | 31 | – | 100 |
+| unchanged | 1200-1800 cut | 8 | 31 | – | 100 |
+| Unlinkable | full | 12 | 12 | 23 | 88 |
+| Unlinkable | 300-3400 cut | 8 | 15 | 4 | 97 |
+| Unlinkable | 700-1900 cut | 0 | 4 | 4 | 100 |
+| Unlinkable | 1000-2000 cut | 12 | 4 | 0 | 100 |
+| Unlinkable | 1200-1800 cut | 4 | 4 | 0 | 100 |
+| Irreversible | full | 8 | 15 | 23 | 86 |
+| Irreversible | 300-3400 cut | 8 | 19 | 12 | 100 |
+| Irreversible | 700-1900 cut | 4 | 8 | 5 | 100 |
+| Irreversible | 1000-2000 cut | 4 | 0 | 14 | 100 |
+| Irreversible | 1200-1800 cut | 4 | 4 | 0 | 100 |
+
+- The cut alone mostly breaks a recogniser that has never seen such a band (85 → 8 %). An attacker who filters their own references gets 23–42 % back, so it is an addition to a profile, not a replacement.
+- On top of Unlinkable or Irreversible the narrow bands end up at 0–14 %, around guessing (4 %).
+- 100 % misheard words comes from one small model (vosk-small-en). Do not read it as "nobody understands it". Emotion recognition: next section.
+
+## Other software against the mask (2026-12-16, `run.sh dump`, then `attack.py`)
+
+`run.sh dump` writes every test recording through 11 voice setups, `attack.py` lets other programs loose on them: two more speaker recognisers (TitaNet-L, ResNet152), Whisper large-v3-turbo, and emotion detection. "+max" = Settings → Privacy → Maximum privacy on top of the voice, Medium strength. Only the emotion part has been run to the end so far.
+
+Emotion: EmoDB, 535 sentences by 10 German actors, 7 emotions (guessing: 14 %), openSMILE eGeMAPS + linear SVM, always tested on a speaker it never heard. Normal = trained on unchanged speech, retrained = trained on speech masked the same way.
+
+| voice | normal detector | retrained detector |
+|---|---|---|
+| unchanged | 64 % | 64 % |
+| unchanged +max | 26 % | 53 % |
+| Natural woman | 35 % | 68 % |
+| Natural woman +max | 19 % | 54 % |
+| Irreversible | 34 % | 62 % |
+| Irreversible +max | 27 % | 50 % |
+| Warm & anonymous | 39 % | 60 % |
+| Warm & anonymous +max | 24 % | 49 % |
+| Unlinkable | 16 % | 40 % |
+| Unlinkable +max | 13 % | 45 % |
+| Unlinkable +max, 700–1900 cut | 13 % | 40 % |
+
+A detector made for ordinary speech drops to guessing with Unlinkable. One trained on this very mask keeps 40–54 %: tempo, pauses and loudness still carry mood. Only Speech mode and the ready-made phrases send none of that.
+
+Setup: Python 3.12 with `pip install sherpa-onnx soundfile scikit-learn opensmile`; in `$MICMASK_EVAL/dl2/`: `nemo_en_titanet_large.onnx` and `wespeaker_en_voxceleb_resnet152_LM.onnx` (sherpa-onnx speaker models), `x_whisper/sherpa-onnx-whisper-turbo/`, and EmoDB unpacked to `x_emodb/`.
+
 ## Results (2026-12-13, 26 speakers; one speaker = about 4 points, so small differences are noise)
 
 | profile | meter | top1% | EER% | link% |

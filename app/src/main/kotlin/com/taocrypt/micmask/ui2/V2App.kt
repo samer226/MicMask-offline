@@ -1695,6 +1695,8 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
                 if (pitchInput) NumberInputDialog(tr("音调"), tr("半音"), st.pitchSemis, -24f, 24f, 0.1f, { pitchInput = false }) { vm.setPitchSemis(it) }
                 Spacer(Modifier.height(14.dp))
                 GainBody(vm, 1, st.pitchGain)
+                if (st.maxPriv) Text(tr("「最大隐私」已开启：声纹保护都会自动开到足够强（在「设置 → 隐私」里改）"), Modifier.padding(top = 8.dp),
+                    fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
                 if (st.outHp > 25f || st.outLp < 19900f) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outBandText(st.outHp, st.outLp)), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
             }
@@ -1995,13 +1997,13 @@ private fun SoundCardRack(vm: MainViewModel, st: UiState) {
 private fun LazyListScope.soundBoardPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item(key = "sfx_tabs") { SfxTabs(vm, st) }
     item(key = "sfx_head") { SfxHeader(vm, st, open) }
-    val fx = st.sfxTab == 0
-    val mine = st.sounds.filter { com.taocrypt.micmask.SoundBoard.isFx(it) == fx }
-    item(key = "sfx_title_$fx") { SectionHead(if (fx) "音效包" else "本地音频", vm, st) }
+    val fx = st.sfxTab != 1; val phrases = st.sfxTab == 2
+    val mine = st.sounds.filter { com.taocrypt.micmask.SoundBoard.isFx(it) == fx && com.taocrypt.micmask.SoundBoard.isPhrase(it.pack) == phrases }
+    item(key = "sfx_title_${st.sfxTab}") { SectionHead(if (phrases) "常用语" else if (fx) "音效包" else "本地音频", vm, st) }
     st.sfxSel?.let { sel -> item(key = "sfx_selbar") { SfxSelBar(vm, st, sel, mine) } }
     if (mine.isEmpty()) item(key = "sfx_empty") {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            Text(if (fx) tr("音效包是空的。添加 mp3 音效、导入 .mim3 音效包，或从下方仓库下载。") else tr("还没有本地音频。导入手机里的音乐或录音。"), Modifier.padding(16.dp), color = Summary)
+            Text(if (phrases) tr("还没有常用语。在上面选一个声音，几秒钟就准备好。") else if (fx) tr("音效包是空的。添加 mp3 音效、导入 .mim3 音效包，或从下方仓库下载。") else tr("还没有本地音频。导入手机里的音乐或录音。"), Modifier.padding(16.dp), color = Summary)
         }
     }
     mine.groupBy { it.pack }.forEach { (pack, list) ->
@@ -2045,7 +2047,7 @@ private fun SfxTabs(vm: MainViewModel, st: UiState) {
     val primary = MiuixTheme.colorScheme.primary
     Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 4.dp)
         .clip(RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.secondaryContainer).padding(4.dp)) {
-        listOf(tr("音效包"), tr("本地音频")).forEachIndexed { i, n ->
+        listOf(tr("音效包"), tr("本地音频"), tr("常用语")).forEachIndexed { i, n ->
             val sel = st.sfxTab == i
             val bg by animateColorAsState(if (sel) primary else Color.Transparent, tween(260), label = "sfxseg$i")
             Box(Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).background(bg).clickable { vm.setSfxTab(i) }.padding(vertical = 10.dp),
@@ -2065,8 +2067,9 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     var pendingAdd by remember { mutableStateOf<List<android.net.Uri>>(emptyList()) }
     val addPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris -> if (uris.isNotEmpty()) pendingAdd = uris }
     if (pendingAdd.isNotEmpty()) {
-        val groups = remember { vm.fxGroups() }
-        var g by remember { mutableStateOf(groups.firstOrNull { it != com.taocrypt.micmask.SoundBoard.PACK_FX } ?: tr("我的音效")) }
+        val mark = if (st.sfxTab == 2) com.taocrypt.micmask.SoundBoard.PHRASE else ""   // keeps groups made on the phrases tab on that tab
+        val groups = remember { vm.fxGroups().filter { com.taocrypt.micmask.SoundBoard.isPhrase(it) == mark.isNotEmpty() } }
+        var g by remember { mutableStateOf(groups.firstOrNull { it != com.taocrypt.micmask.SoundBoard.PACK_FX } ?: (mark + tr("我的音效"))) }
         WindowDialog(show = true, title = tr("添加 {0} 个音效到分组", pendingAdd.size), onDismissRequest = { pendingAdd = emptyList() }) {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (groups.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2080,14 +2083,14 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(tr("取消"), onClick = { pendingAdd = emptyList() }, modifier = Modifier.weight(1f))
                     TextButton(tr("添加"), onClick = {
-                        val target = if (g == tr("预设音效")) com.taocrypt.micmask.SoundBoard.PACK_FX else g
+                        val target = if (g == tr("预设音效")) com.taocrypt.micmask.SoundBoard.PACK_FX else if (g.startsWith(mark)) g else mark + g
                         vm.importToGroup(pendingAdd, target); pendingAdd = emptyList()
                     }, enabled = g.isNotBlank(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
             }
         }
     }
-    val fx = st.sfxTab == 0
+    val fx = st.sfxTab != 1; val phrases = st.sfxTab == 2
     Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 8.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val sending = st.sounds.firstOrNull { it.id == st.sfxPlaying }
@@ -2097,6 +2100,19 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 else -> tr("点卡片试听（扬声器），点「送麦」播给对方")
             }, fontWeight = FontWeight.SemiBold)
             Text(tr("送麦会叠加在变声之后，没在变声时自动用声卡模式打开麦克风通道。悬浮窗里点素材也是送麦。"), fontSize = 12.sp, color = Summary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                HelpIcon("只发送常用语和音效", Modifier.offset(x = (-8).dp))
+                Text(tr("只发送常用语和音效（麦克风关闭）"), Modifier.weight(1f), fontSize = 14.sp)
+                top.yukonga.miuix.kmp.basic.Switch(checked = st.micOff, onCheckedChange = { vm.setMicOff(it) })
+            }
+            if (phrases) {
+                Text(tr("现成的英文句子和段落，由合成语音朗读，里面没有任何人的真实声音。选一个声音："), fontSize = 12.sp, color = Summary)
+                if (st.sfxBusy.isNotEmpty()) Text(st.sfxBusy, fontSize = 13.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(tr("女声"), onClick = { vm.installPhrases("f") }, enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                    TextButton(tr("男声"), onClick = { vm.installPhrases("m") }, enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
             ControlHead("sfx:音量", "${(st.sfxGain * 100).roundToInt()}%")
             Slider(value = st.sfxGain, onValueChange = { vm.setSfxGain((it * 20).roundToInt() / 20f) }, valueRange = 0f..1.5f)
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2111,7 +2127,7 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 top.yukonga.miuix.kmp.basic.Switch(checked = if (fx) st.sfxMonFx else st.sfxMonLocal, onCheckedChange = { vm.setSfxMonitor(fx, it) })
             }
             Text(tr("送给对方的同时在本机播放（扬声器或当前耳机），音量跟随媒体音量。外放可能被麦克风收进去，建议戴耳机。"), fontSize = 12.sp, color = Summary)
-            if (fx) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (fx && !phrases) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(tr("制作音效包"), onClick = { open("mim3") }, enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f))
                 TextButton(if (st.sfxBusy.isNotEmpty()) st.sfxBusy else tr("导入音效包"), onClick = { fxPicker.launch(arrayOf("*/*")) },
                     enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
@@ -2438,19 +2454,21 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         val prof = com.taocrypt.micmask.inject.OutFilter.PROFILES
         val sel = prof.indexOfFirst { it.second.first == st.outHp && it.second.second == st.outLp }
         Column {
-            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0) tr("关") else outBandText(st.outHp, st.outLp)) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
+            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0) tr("关") else outBandText(st.outHp, st.outLp) + (if (st.outCut) " · " + tr("彻底去除") else "")) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
                 SwitchPreference(checked = st.outHum, onCheckedChange = { vm.setOutHum(it) }, title = tr("去除电源嗡声"), help = "去除电源嗡声",
                     summary = tr("电网嗡声的微小频率漂移会被记录，可用来推断录音的时间和大致地点"))
                 WindowDropdownPreference(items = prof.map { tr(it.first) } + tr("自定义"), selectedIndex = if (sel < 0) prof.size else sel, title = tr("频带"), help = "输出频带",
                     summary = tr("最后一道处理，对所有模式（普通、AI、声卡、语音转写）和音效都生效。"),
                     onSelectedIndexChange = { i -> prof.getOrNull(i)?.second?.let { (h, l) -> vm.setOutFilter(h, l) } })
+                SwitchPreference(checked = st.outCut, onCheckedChange = { vm.setOutCut(it) }, title = tr("彻底去除频带外的声音"), help = "彻底去除频带外的声音",
+                    summary = tr("频带外的声音完全消失，而不只是变小；延迟增加约 40 毫秒"))
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     // log sliders, like the other frequency controls
                     fun toN(v: Float, lo: Float, hi: Float) = (kotlin.math.ln(v / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
                     fun fromN(n: Float, lo: Float, hi: Float) = lo * kotlin.math.exp(n * kotlin.math.ln(hi / lo))
                     ControlHead("输出低切（高通）", if (st.outHp <= 25f) tr("关") else "${st.outHp.toInt()} Hz")
-                    Slider(value = toN(st.outHp, 20f, 1000f), onValueChange = { vm.setOutFilter(snapTo(fromN(it, 20f, 1000f), 10f).let { v -> if (v < 25f) 20f else v }, st.outLp) })
+                    Slider(value = toN(st.outHp, 20f, 2000f), onValueChange = { vm.setOutFilter(snapTo(fromN(it, 20f, 2000f), 10f).let { v -> if (v < 25f) 20f else v }, st.outLp) })
                     ControlHead("输出高切（低通）", if (st.outLp >= 19900f) tr("关") else "${st.outLp.toInt()} Hz")
                     Slider(value = toN(st.outLp, 1000f, 20000f), onValueChange = { vm.setOutFilter(st.outHp, snapTo(fromN(it, 1000f, 20000f), 100f).let { v -> if (v > 19900f) 20000f else v }) })
                 }
@@ -2495,6 +2513,8 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item { SmallTitle(tr("隐私")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            SwitchPreference(checked = st.maxPriv, onCheckedChange = { vm.setMaxPrivacy(it) }, title = tr("最大隐私"), help = "最大隐私",
+                summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿"))
             SwitchPreference(checked = st.pauseShuffle, onCheckedChange = { vm.setPauseShuffle(it) }, title = tr("打乱停顿节奏"), help = "打乱停顿节奏",
                 summary = tr("普通变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
             var askWipe by remember { mutableStateOf(false) }

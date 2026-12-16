@@ -15,6 +15,7 @@ import micmask.core.Resampler
 import micmask.core.Wav
 import com.taocrypt.micmask.BuildConfig
 import com.taocrypt.micmask.L
+import com.taocrypt.micmask.Prefs
 import rikka.shizuku.Shizuku
 import java.io.File
 import kotlin.math.roundToInt
@@ -870,7 +871,7 @@ object MicInjector {
             Thread {
                 try {
                     val raw = toPcm48kStereo(app, wav)
-                    val loaded = loadPcm(raw)
+                    val loaded = loadPcm(app, raw)
                     raw.delete()
                     if (loaded <= 0) { setPhase(Phase.ERROR, tr("语音装载失败")); return@Thread }
                     val err = arm(uids, timeoutMs, auto = true)
@@ -924,6 +925,7 @@ object MicInjector {
             Thread {
                 selectSink()
                 val err = runCatching {
+                    startFx?.let { putFx(it(), -1) }   // fails → no start
                     call(InjectorService.TX_LIVE_START, {
                         it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
                         it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
@@ -940,10 +942,17 @@ object MicInjector {
                 if (muted) setMuted(true)
                 var lastBench = ""
                 setPhase(Phase.LIVE, tr("实时变声中"))
+                var held = false
                 while (liveOn) {
                     val s = status()
                     val kv = s.split("|").mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
                         .associate { it[0] to it[1] }
+                    if (kv["phase"] == "HOLD") {
+                        if (!held) { held = true; L.w("MicInjector voice changing failed, the injection process sends silence until stopped"); main.post { onHold?.invoke() } }
+                        perfLine = ""; perfDetail = ""; anonNow = null; leakNow = false
+                        main.post { status(tr("变声出错，现在只发送静音，对方听不到你的真实声音。按「停止」归还麦克风。") + kv["err"].orEmpty().let { if (it.isEmpty()) "" else "\n" + tr(it) }) }
+                        Thread.sleep(300); continue
+                    }
                     if (kv["phase"] != "LIVE") {
                         // stopLive() clears liveOn before disarming, so still-true here = it stopped without the user (error, shell died)
                         if (liveOn) { L.w("MicInjector voice changing stopped unexpectedly"); main.post { onUnexpectedStop?.invoke() } }
@@ -998,6 +1007,8 @@ object MicInjector {
     @Volatile var onTargetApp: ((String) -> Unit)? = null
     /** Main thread: live voice changing ended without the user stopping it, so recording apps now get the real voice */
     @Volatile var onUnexpectedStop: (() -> Unit)? = null
+    /** Main thread: voice changing failed; the apps get silence until the user stops */
+    @Volatile var onHold: (() -> Unit)? = null
     @Volatile private var leakNow = false
     @Volatile private var appNow = ""
 
@@ -1453,8 +1464,12 @@ object MicInjector {
     /** postFx: after-211 AI post-processing source (0 none / 1 Basic voice / 2 sound card), -1 = not AI mode; appended after the parameters, the injection process only uses it for logging */
     fun setFx(a: FloatArray, postFx: Int = -1) {
         if (!liveOn) return
-        runCatching { call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx) }) { } }
+        runCatching { putFx(a, postFx) }
     }
+    private fun putFx(a: FloatArray, postFx: Int) = call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx) }) { }
+
+    /** The voice settings to start with. Sent before the audio runs: a new injection process has none, and would pass on the real voice until the first [setFx] */
+    @Volatile var startFx: (() -> FloatArray)? = null
 
     /** Voice pack: hand a 48k mono s16le file to the injection process to mix into the microphone channel. Returns the sample count, -1 on failure */
     fun playSfx(f: File, gain: Float, loop: Boolean): Int = runCatching {
@@ -1591,7 +1606,7 @@ object MicInjector {
             pcm[i * 4] = lo; pcm[i * 4 + 1] = hi; pcm[i * 4 + 2] = lo; pcm[i * 4 + 3] = hi
         }
         val f = File(app.cacheDir, "selftest.pcm").apply { writeBytes(pcm) }
-        loadPcm(f); f.delete()
+        loadPcm(app, f); f.delete()
         val err = arm(intArrayOf(android.os.Process.myUid()), 8000L, auto = true)
         if (err != null) return tr("ARM 失败：{0}", err)
         Thread.sleep(200)
@@ -1636,9 +1651,9 @@ object MicInjector {
         return tr("{0}（%.0f dBFS，测试音占比 %.0f%%，设备 {1}，{2}）", verdict, dev, st).format(db, ratio * 100)
     }
 
-    private fun loadPcm(f: File): Int {
+    private fun loadPcm(ctx: Context, f: File): Int {
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            return call(InjectorService.TX_LOAD, { it.writeFileDescriptor(pfd.fileDescriptor) }) { it.readInt() }
+            return call(InjectorService.TX_LOAD, { it.writeFileDescriptor(pfd.fileDescriptor); it.writeFloatArray(OutFilter.saved(Prefs.main(ctx))) }) { it.readInt() }
         }
     }
 
@@ -1661,7 +1676,8 @@ object MicInjector {
     /** WAV → 48k stereo PCM16LE raw data (written to cache) */
     private fun toPcm48kStereo(ctx: Context, wav: File): File {
         val d = Wav.read(wav)
-        val mono = if (d.sampleRate == 48000) d.samples else Resampler.convert(d.samples, d.sampleRate, 48000)
+        val mono = OutFilter(48000).also { it.set(OutFilter.saved(Prefs.main(ctx))) }
+            .offline(if (d.sampleRate == 48000) d.samples else Resampler.convert(d.samples, d.sampleRate, 48000))
         val out = ByteArray(mono.size * 4)
         var o = 0
         for (x in mono) {

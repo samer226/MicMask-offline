@@ -330,6 +330,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "Pulls the resonances of each vowel toward your own average, so your vowels sound less like yours.",
         "How wide you open your mouth and how far forward you place your vowels is a personal habit that speaker recognition uses. At 100 % F1–F3 sit at their averages; at 30–50 % the vowels stay clear but less individual.",
         "High values make speech sound mumbled and harder to follow. Starts the voice engine, about 30 ms of delay."),
+    "最大隐私" to Help(
+        "One switch for every protection, on top of the voice you are using.",
+        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, even volume and shuffled pauses. AI voices: your pitch habits are replaced and the hum is removed. Your own sliders are not changed, and anything you already set higher stays higher.",
+        "The voice gets breathier and harder to understand, most of all for software. It cannot hide your words, your accent, your phone number or your account. For a natural voice use an AI voice or Speech mode."),
     "打乱停顿节奏" to Help(
         "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
         "How long you pause and how you time your phrases is personal. The Basic voice changer runs its output through a short delay that changes only while you are silent: at each pause it moves toward a new secret length between 0 and 0.25 s, stretching or shortening the silence. Your words themselves are never cut or sped up. Basic mode only.",
@@ -474,6 +478,14 @@ internal val HELP: Map<String, Help> = mapOf(
         "Tap a tile to hear it yourself, tap \"Send to mic\" to play it to the others. The switch beside a pack hides or shows it in the floating window.",
         "A pack is a .mim3 file. Create one from your own audio, import one from others, or export a group to share it."),
     "本地音频" to Help("Music or recordings from this phone.", "Work like sound effects: tap to preview, \"Send to mic\" to play to the others."),
+    "常用语" to Help(
+        "Ready-made sentences and short paragraphs, spoken by a synthetic voice, sorted by situation.",
+        "Pick a woman's or a man's voice once. Then tap \"Send to mic\" here, or the phrase in the floating window, and the others hear it at once. Nothing of your voice is in them, so there is nothing to recognise: only which phrase you chose and when.",
+        "Tap a tile to hear it yourself first. Add your own recordings to a group with \"Add sounds\". If no voice changing is running, a phrase opens the microphone channel with your own voice switched off."),
+    "只发送常用语和音效" to Help(
+        "Keeps your voice out completely: the others hear only the phrases and sounds you tap.",
+        "Your microphone is replaced by silence, also after the voice changer. Combine it with Phrases to answer without speaking. It switches itself off when you stop.",
+        "A chip in the floating window does the same during a call."),
     "sfx:音量" to Help("Loudness of sounds sent to the microphone.", "100% = original, up to 150%. Your voice is not affected."),
     "送麦时循环" to Help("Repeats the sound until you stop it.", "Useful for background music."),
     "送麦时外放" to Help("Lets you hear the sound too.", "Plays through the speaker or headphones at media volume. Without headphones the microphone may pick it up again."),
@@ -680,12 +692,16 @@ internal val HELP: Map<String, Help> = mapOf(
         "Higher = better and bigger. 128 kbps is already very good for speech; 256 kbps is close to the maximum the format allows for one channel."),
     "输出频带" to Help(
         "Ready-made bands.",
-        "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled.",
+        "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled. The bands between 700 and 2000 Hz are much narrower still: thin, 7 to 17 dB quieter and hard to follow, so try them with someone first.",
         "Pick Custom by moving the sliders below."),
+    "彻底去除频带外的声音" to Help(
+        "Takes everything outside the chosen band out completely instead of making it quieter. All that is left there is the rounding error of 16-bit audio.",
+        "A normal filter fades out: at the edge of the band the sound is only 3 dB quieter, and traces further out can still be analysed. With this on, the fade (about 90 Hz at each edge) lies inside the band. In our test a speaker recogniser named 85 % of 26 people through 700–1900 Hz without it and 8 % with it, but 23–42 % when the attacker sent their reference recordings through the same narrow band. Together with the Irreversible or Unlinkable profile it was 0–14 %; guessing gives 4 %.",
+        "Adds about 40 ms of delay and makes the sound 3 dB quieter. It does not hide your words: the small speech-to-text program we tried gave up, but people and better programs may still understand you. The app you talk through compresses the sound again, which can put faint noise back outside the band."),
     "输出低切（高通）" to Help(
         "Removes everything below this frequency from the final output.",
         "Off at the left end. Phone lines cut at 300 Hz, which removes the chest and boom of a voice.",
-        ""),
+        "The high cut always stays at least 300 Hz above it."),
     "输出高切（低通）" to Help(
         "Removes everything above this frequency from the final output.",
         "Off at the right end. Phone lines cut at 3400 Hz; very steep, so nothing above gets through.",

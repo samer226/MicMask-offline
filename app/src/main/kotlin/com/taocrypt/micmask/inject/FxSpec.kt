@@ -147,7 +147,7 @@ object FxSpec {
         Spec(F.P_BEND_PITCH, "触控板音高", -12f, 12f, 0f, "st", G_HIDDEN),
         Spec(F.P_BEND_FMT, "触控板声音大小", -12f, 12f, 0f, "st", G_HIDDEN),
         Spec(F.P_EMO_MASK, "情绪遮蔽（隐藏情绪起伏）", 0f, 1f, 0f, "%", G_PRIVACY),
-        Spec(F.P_OUT_HP, "输出低切（高通）", 20f, 1000f, 20f, "lowcut", G_HIDDEN),
+        Spec(F.P_OUT_HP, "输出低切（高通）", 20f, 2000f, 20f, "lowcut", G_HIDDEN),
         Spec(F.P_OUT_LP, "输出高切（低通）", 1000f, 20000f, 20000f, "hicut", G_HIDDEN),
         Spec(F.P_VOICE_SLOTS, "每次换一个完全不同的嗓音", 0f, 1f, 0f, "onoff", G_PRIVACY),
         Spec(F.P_IRREV, "不可还原（无法反推出真实声音）", 0f, 1f, 0f, "%", G_PRIVACY),
@@ -157,6 +157,8 @@ object FxSpec {
         Spec(F.P_BREATH_GATE, "去除呼吸声和口腔杂音", 0f, 1f, 0f, "%", G_PRIVACY),
         Spec(F.P_VNORM, "统一发音方式（隐藏元音习惯）", 0f, 1f, 0f, "%", G_PRIVACY),
         Spec(F.P_PAUSE_SHUF, "打乱停顿节奏", 0f, 1f, 0f, "onoff", G_HIDDEN),
+        Spec(F.P_OUT_CUT, "彻底去除频带外的声音", 0f, 1f, 0f, "onoff", G_HIDDEN),
+        Spec(F.P_MIC_OFF, "只发送常用语和音效", 0f, 1f, 0f, "onoff", G_HIDDEN),
     ).sortedBy { it.idx }
 
     init {

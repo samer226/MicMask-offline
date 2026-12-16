@@ -19,6 +19,11 @@ object VoicePresets {
     val LEVELS = floatArrayOf(0.6f, 1f, 1.4f)
     fun k(level: Int) = LEVELS[level.coerceIn(0, LEVELS.lastIndex)]
 
+    /** Settings → Privacy → Maximum privacy: the least each protection is turned up to, on top of whatever voice is in use */
+    val MAX_PRIVACY = mapOf(F.P_IRREV to 1f, F.P_EMO_MASK to 1f, F.P_RANDOM to 0.4f, F.P_MICFP to 0.7f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f,
+        F.P_VNORM to 0.4f, F.P_HUM to 1f, F.P_PAUSE_SHUF to 1f)
+    fun maxPrivacy(a: FloatArray) = MAX_PRIVACY.forEach { (i, v) -> a[i] = maxOf(a[i], v) }
+
     /** Values that pick something (a note, a frequency, a speed, a filter edge, a switch) rather than say "how much": kept as the profile sets them */
     private val KEEP_UNITS = setOf("Hz", "hz1", "ms", "ms1", "q", "key", "scale", "note", "chord", "onoff", "lowcut", "hicut", "gate")
     private val KEEP_IDX = setOf(F.P_FMT_KEEP, F.P_ROOM, F.P_ECHO_FB, F.P_CHORUS_DEPTH, F.P_REV_TONE, F.P_F0_SPREAD, F.P_HARM_V1, F.P_HARM_V2, F.P_HARM_V3)

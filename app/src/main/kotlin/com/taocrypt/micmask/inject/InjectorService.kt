@@ -60,9 +60,15 @@ class InjectorService : Binder {
     private val shaper = VoiceShaper(SR)
     /** Global output band limit (phone-call quality etc.), last stage of every mode incl. the soundboard; same array as [fx] */
     private val outF = OutFilter(SR)
+    /** The same filter for ear return / recording preview, which take the voice without the sound effects */
+    private val monF = OutFilter(SR); private val monF32 = FloatArray(SR / 100)
+    /** ... and for the comfort noise around a loaded recording ([loop]) */
+    private val padF = OutFilter(SR)
     /** Basic mode: how much of the speaker's voiceprint survives (status field anon=); needs the voiceprint model */
     private val anon = com.taocrypt.micmask.AnonMeter { models[com.taocrypt.micmask.SpeakerEmbedder.MODEL] }
     @Volatile private var fxLast: FloatArray? = null
+    /** Only phrases and sounds go out, the voice (changed or not) does not */
+    @Volatile private var micOff = false
     /** after-211: the AI post-effect source from the app's latest TX_LIVE_FX (-1 = not AI mode, -2 = not received / old app) */
     @Volatile private var fxPostSrc = -2
     private fun postFxLabel(v: Int) = when (v) { 0 -> "无"; 1 -> "普通音色"; 2 -> "声卡"; -1 -> "非AI模式"; else -> "未收到" }
@@ -73,6 +79,7 @@ class InjectorService : Binder {
     @Volatile private var sfxLoop = false
     /** Voice-pack mixing: layered after the effect chain (music / sound effects are not affected by voice effects), soft limiter prevents clipping */
     private fun mixSfx(buf: FloatArray, n: Int) {
+        if (micOff) java.util.Arrays.fill(buf, 0, n, 0f)
         val a = sfx ?: return
         var p = sfxPos
         val g = sfxGain / 32768f
@@ -321,7 +328,8 @@ class InjectorService : Binder {
                 TX_LOAD -> {
                     val pfd = data.readFileDescriptor()
                     val bytes = pfd?.let { readAll(it) } ?: ByteArray(0)
-                    pcm = bytes.copyOf(bytes.size - bytes.size % FRAME_BYTES)
+                    pcm = bytes.copyOf(bytes.size - bytes.size % FRAME_BYTES)   // already through the output filter
+                    if (data.dataAvail() > 0) data.createFloatArray()?.let { padF.set(it) }
                     slog('I', "LOAD ${pcm.size} bytes (${pcm.size / FRAME_BYTES * 1000L / SR} ms)")
                     reply?.writeNoException()
                     reply?.writeInt(pcm.size)
@@ -561,7 +569,7 @@ class InjectorService : Binder {
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 128)
                     val a = FloatArray(n) { data.readFloat() }
-                    fx.set(a); shaper.set(a); outF.set(a); fxLast = a
+                    fx.set(a); shaper.set(a); outF.set(a); monF.set(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
@@ -856,13 +864,13 @@ class InjectorService : Binder {
 
     private fun loop() {
         // WARNING: must not write pure 0: WeChat treats all-zero data as 'microphone disabled / recording error' and aborts directly.
-        // Use +-3 LSB white noise (about -80 dBFS, inaudible) as 'comfort noise' padding.
-        val rnd = java.util.Random()
+        // Use +-2 LSB noise (inaudible, inside the output filter's band if that removes everything else) as 'comfort noise' padding.
+        val q = FloatArray(2 * SR); padF.process(q, q.size)   // second half: the filter has settled
         val noise = ByteArray(SR * FRAME_BYTES) // 1 second, used in a loop
         run {
             var i = 0
             while (i < noise.size) {
-                val v = rnd.nextInt(7) - 3
+                val v = padF.pcm16(q[SR + i / FRAME_BYTES])
                 noise[i] = (v and 0xff).toByte(); noise[i + 1] = ((v shr 8) and 0xff).toByte()
                 noise[i + 2] = noise[i]; noise[i + 3] = noise[i + 1]
                 i += FRAME_BYTES
@@ -2596,8 +2604,17 @@ class InjectorService : Binder {
     private var softAec: com.taocrypt.micmask.SoftAec? = null
     /** Ear return / recording preview only take the voice (before sound effects are mixed in); effects go only to the mic; to hear effects locally use the long press speaker on the floating window */
     private fun voiceTap(buf: FloatArray, n: Int) {
-        for (i in 0 until n) monBuf[i] = (buf[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+        if (monTrack == null && synchronized(capLock) { capturePreview } == null) { monF.reset(); return }   // nobody listens: save the filter's CPU
+        System.arraycopy(buf, 0, monF32, 0, n); monF.process(monF32, n)
+        for (i in 0 until n) monBuf[i] = (monF32[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         tap(monBuf, n)
+    }
+
+    /** Bridge threads (they write while the main loop waits for the own recording): the [k] samples taken from the voice-changed buffer + silence, through the output filter like in the main loop */
+    private fun bridgeOut(mono: ShortArray, fb: FloatArray, k: Int) {
+        for (i in fb.indices) fb[i] = if (i < k && !micOff) mono[i] / 32768f else 0f
+        outF.process(fb, fb.size)
+        for (i in fb.indices) mono[i] = outF.pcm16(fb[i]).toShort()
     }
 
     /** Output one AEC stats line (AEC3 metrics + reference path counters) and zero the counters; called by the liveLoop thread */
@@ -2762,7 +2779,7 @@ class InjectorService : Binder {
         while (true) {
             oomRestart = false
             liveLoop0()
-            if (!oomRestart) return
+            if (!oomRestart) { if (running) holdSilence(); return }
             if (!running) return
             oomTries++
             val freed = engine?.trimMemory().orEmpty()
@@ -2771,7 +2788,7 @@ class InjectorService : Binder {
                 lastError = "注入进程内存不足，变声已停止：请在设置里「停止注入」后重新开始"
                 micHint = lastError
                 slog('E', "live voice-changing main loop out of memory for the #$oomTries time (heap ${heapLine()}), stopping voice changing")
-                disarm("live-oom")
+                holdSilence()
                 return
             }
             slog('W', "live voice-changing main loop out of memory: inference caches released (${freed.ifEmpty { "none" }}), heap ${heapLine()}, reopening the recording / injection loop")
@@ -3082,12 +3099,12 @@ class InjectorService : Binder {
                 val bridgeN = java.util.concurrent.atomic.AtomicInteger(0); val bridgeVoiced = java.util.concurrent.atomic.AtomicInteger(0)
                 val bridge = if (rec == null || !running) null else Thread({
                     val n = SR / 100
-                    val mono = ShortArray(n); val bytes = ByteArray(n * FRAME_BYTES); val rr = java.util.Random()
+                    val mono = ShortArray(n); val bytes = ByteArray(n * FRAME_BYTES); val fb = FloatArray(n)
                     var next = System.nanoTime()
                     while (!bridgeStop.get() && running) {
                         val k = if (liveExternal) outRing.read(mono, 0, n) else 0
                         if (k > 0) bridgeVoiced.addAndGet(k)
-                        for (i in k until n) mono[i] = (rr.nextInt(5) - 2).toShort()
+                        bridgeOut(mono, fb, k)
                         for (i in 0 until n) {
                             val v = mono[i].toInt(); val o = i * FRAME_BYTES
                             val lo = (v and 0xff).toByte(); val hi = ((v shr 8) and 0xff).toByte()
@@ -3211,11 +3228,11 @@ class InjectorService : Binder {
                 val bStop = java.util.concurrent.atomic.AtomicBoolean(false)
                 val br = Thread({
                     val n = SR / 100
-                    val mono = ShortArray(n); val bytes = ByteArray(n * FRAME_BYTES); val rr = java.util.Random()
+                    val mono = ShortArray(n); val bytes = ByteArray(n * FRAME_BYTES); val fb = FloatArray(n)
                     var next = System.nanoTime()
                     while (!bStop.get() && running) {
                         val k = if (liveExternal) outRing.read(mono, 0, n) else 0
-                        for (i in k until n) mono[i] = (rr.nextInt(5) - 2).toShort()
+                        bridgeOut(mono, fb, k)
                         for (i in 0 until n) {
                             val v = mono[i].toInt(); val o = i * FRAME_BYTES
                             val lo = (v and 0xff).toByte(); val hi = ((v shr 8) and 0xff).toByte()
@@ -3290,7 +3307,7 @@ class InjectorService : Binder {
                 am?.activeRecordingConfigurations?.filter { it.clientAudioSessionId != (rec?.audioSessionId ?: -1) }
                     ?.joinToString(" ") { "src=${it.clientAudioSource}" + (runCatching { " uid=" + it.javaClass.getMethod("getClientUid").invoke(it) }.getOrDefault("")) }
             }.getOrNull().orEmpty().ifEmpty { "未知应用" }
-            shaper.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            shaper.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -3310,7 +3327,6 @@ class InjectorService : Binder {
             var recTsOwner: android.media.AudioRecord? = null
             var recRead = 0L; var recTsFrame = -1L; var recTsNs = 0L; var recTsPoll = 0
             val outBytes = ByteArray(hop * FRAME_BYTES)
-            val rnd = java.util.Random()
             val ext = ShortArray(hop)
             // De-popping (2.1.1-alpha.10): on an underrun ramp linearly from the last sample to 0 over 5 ms (previously a hard cut to 0, which clicked); the first 10 ms after restarting playback uses a cosine fade-in
             val declickN = SR / 200
@@ -4196,8 +4212,7 @@ class InjectorService : Binder {
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
                     fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                     for (i in 0 until hop) {
-                        var v = (fxBuf[i] * 32767f).toInt().coerceIn(-32768, 32767)
-                        if (v == 0) v = rnd.nextInt(5) - 2
+                        val v = outF.pcm16(fxBuf[i])
                         tapBuf[i] = v.toShort()
                         val lo = (v and 0xff).toByte(); val hi = ((v shr 8) and 0xff).toByte()
                         val o = i * FRAME_BYTES
@@ -4240,10 +4255,7 @@ class InjectorService : Binder {
                 }
                 fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                 for (i in 0 until hop) {
-                    val y = fxBuf[i]
-                    // Faint dither, to avoid whole stretches of pure 0 (WeChat judges it as a recording anomaly)
-                    var v = (y * 32767f).toInt().coerceIn(-32768, 32767)
-                    if (v == 0) v = rnd.nextInt(5) - 2
+                    val v = outF.pcm16(fxBuf[i])
                     tapBuf[i] = v.toShort()
                     val lo = (v and 0xff).toByte(); val hi = ((v shr 8) and 0xff).toByte()
                     val o = i * FRAME_BYTES
@@ -4277,7 +4289,33 @@ class InjectorService : Binder {
             runCatching { softAec?.release() }; softAec = null; aecPrevRef.clear(); aecDuck.reset()
             runCatching { rec?.release() }
             btRestore("变声停止")
-            if (running && !oomRestart) disarm("live-end")
+        }
+    }
+
+    /**
+     * Voice changing ended by itself (error, out of memory): keep the microphone taken over and send silence until the user stops (TX_DISARM)
+     * or starts again, instead of handing the recording apps the real voice.
+     */
+    private fun holdSilence() {
+        phase = "HOLD"; leakFlag = false; sfx = null
+        slog('E', "voice changing ended by itself ($lastError): sending silence until stopped, the apps do not get the real microphone")
+        runCatching { engine?.stop() }; speech?.stop()
+        val mono = ShortArray(SR / 100); val fb = FloatArray(mono.size); val bytes = ByteArray(CHUNK_BYTES)
+        var next = System.nanoTime(); val gen = armGen
+        while (running && gen == armGen) {
+            val ok = runCatching {
+                bridgeOut(mono, fb, 0)
+                for (i in mono.indices) {
+                    val v = mono[i].toInt(); val o = i * FRAME_BYTES
+                    bytes[o] = v.toByte(); bytes[o + 1] = (v shr 8).toByte(); bytes[o + 2] = bytes[o]; bytes[o + 3] = bytes[o + 1]
+                }
+                writeOutLive(bytes, mono)
+            }.getOrDefault(false)
+            // the injection track may be what broke: the registered policy alone keeps the real microphone away, so just try again later
+            if (!ok) next += 1_000_000_000L
+            next += 10_000_000L
+            val d = next - System.nanoTime()
+            if (d > 0) java.util.concurrent.locks.LockSupport.parkNanos(d) else if (d < -100_000_000L) next = System.nanoTime()
         }
     }
 
@@ -4586,7 +4624,7 @@ class InjectorService : Binder {
                 if (e2 == null) break
                 unregister(); Thread.sleep(100)
             }
-            if (e2 != null) { slog('E', "fast re-take-over failed: $e2"); lastError = e2; running = false }
+            if (e2 != null) { slog('E', "fast re-take-over failed: $e2"); lastError = e2; running = false; phase = "IDLE" }   // the app must see it: the apps have the real microphone again
             else slog('I', "fast re-take-over done (withdraw then rebuild, ${(System.nanoTime() - t0) / 1_000_000}ms)${recDetail()}")
         } finally { if (gen == armGen) cycling = false }
     }
@@ -4629,7 +4667,7 @@ class InjectorService : Binder {
                     unregister()
                     Thread.sleep(300)
                 }
-                if (err != null) { slog('E', "re-take-over failed: $err"); lastError = err; running = false }
+                if (err != null) { slog('E', "re-take-over failed: $err"); lastError = err; running = false; phase = "IDLE" }
                 else slog('I', "re-take-over done (withdrawn for ${(System.nanoTime() - t0) / 1_000_000}ms, ${if (seen) "the other side opened the mic" else "still no recording from the other side"})${recDetail()}")
             } catch (t: Throwable) { slog('E', "re-take-over error", t) } finally { if (gen == armGen) cycling = false }
         }, "micmask-recycle").apply { isDaemon = true; start() }

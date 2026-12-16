@@ -184,6 +184,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val t1 = System.nanoTime()
         state = "speaking"
         val a = ttsFor(vi).generate(text, if (vi == def) sid else 0, speed)
+        if (a.samples.isEmpty()) log('E', "speech voice $vi makes no sound: its files don't fit this sherpa-onnx version")
         val pcm = Resampler.convert(a.samples, a.sampleRate, SR)
         val t2 = System.nanoTime()
         val buf = ShortArray(SR / 10)

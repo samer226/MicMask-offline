@@ -271,6 +271,12 @@ data class UiState(
     val outLp: Float = 20000f,
     /** Remove mains hum (every mode) */
     val outHum: Boolean = false,
+    /** Output filter removes everything outside the band instead of attenuating it */
+    val outCut: Boolean = false,
+    /** Maximum privacy: every voiceprint protection turned up, whatever voice is in use */
+    val maxPriv: Boolean = false,
+    /** Microphone off, only phrases and sounds go out; ends with the session, never saved */
+    val micOff: Boolean = false,
     /** Pause shuffle (basic mode) */
     val pauseShuffle: Boolean = false,
     /** Per-app voices: package → preset name; the app recording now ("" = none) */
@@ -411,6 +417,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 else _state.value.copy(liveMsg = tr("检测到第三方 Shizuku 兼容版：已改用自启方式启动注入进程，请再点一次开始"))
         }
         // Speaker echo (two speakers playing while both mics are open → the other side's voice is picked up by the mic, changed again and sent back, getting shriller and shriller): prompt at most once per voice changing session, can be "don't show again"
+        com.taocrypt.micmask.inject.MicInjector.onHold = { alarm(tr("变声出错，现在只发送静音，对方听不到你的真实声音。按「停止」归还麦克风。")) }
         com.taocrypt.micmask.inject.MicInjector.onUnexpectedStop = { alarm(tr("变声意外停止：正在录音的应用现在会听到你的真实声音")) }
         com.taocrypt.micmask.inject.MicInjector.onTargetApp = { pkg -> onTargetApp(pkg) }
         com.taocrypt.micmask.inject.MicInjector.onLeak = { alarm(tr("警告：对方应用正在直接听你的真实声音（没被变声）。先别说话，点「静音」或重新开始变声")) }
@@ -962,7 +969,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.stopLive(ctx)
         LiveService.stop(ctx)
         SpeakerSfx.stopSfx()
-        _state.value = _state.value.copy(liveOn = false, liveMsg = tr("已停止"), sfxPlaying = null)
+        _state.value = _state.value.copy(liveOn = false, micOff = false, liveMsg = tr("已停止"), sfxPlaying = null)
         L.i("UI stop (floating window)")
     }
 
@@ -1001,8 +1008,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Signature of the current conversion parameters: AI = voice + pitch + tier, Basic = pitch + effects */
     private fun clipSig(mode: Int): String {
         val st = _state.value
-        return if (mode == 0) "0|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}"
-        else "1|${st.pitchSemis}|${st.fx.joinToString(",")}|${st.expr.encode()}"
+        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.maxPriv}"
+        return if (mode == 0) "0|$out|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}"
+        else "1|$out|${st.pauseShuffle}|${st.pitchSemis}|${st.fx.joinToString(",")}|${st.expr.encode()}"
     }
 
     private fun clipStale(mode: Int): Boolean =
@@ -1031,7 +1039,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val res = kotlinx.coroutines.withContext(Dispatchers.Default) {
                 runCatching {
                     val x = Wav.read(File(raw)).let { SoundBoard.to48k(it.samples, it.samples.size, it.sampleRate) }
-                    val y: ShortArray = if (mode == 0) {
+                    val unfiltered: ShortArray = if (mode == 0) {
                         val voice = ModelStore.currentVoice(ctx) ?: throw IllegalStateException(tr("还没有音色，先在变声页下载"))
                         val tu = _state.value
                         // A changed tier/threads needs a new engine (the executor cannot be reused after release)
@@ -1052,7 +1060,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     } else {
                         _state.value = _state.value.copy(clipStage = tr("变调"))
                         val p = com.taocrypt.micmask.inject.Expression.apply(FxChain.pad(st0.fx), st0.expr)
-                            .also { it[FxChain.P_OUT_HP] = st0.outHp; it[FxChain.P_OUT_LP] = st0.outLp; it[FxChain.P_HUM] = if (st0.outHum) 1f else 0f; it[FxChain.P_PAUSE_SHUF] = if (st0.pauseShuffle) 1f else 0f }
+                            .also { it[FxChain.P_HUM] = if (st0.outHum) 1f else 0f; it[FxChain.P_PAUSE_SHUF] = if (st0.pauseShuffle) 1f else 0f
+                                if (st0.maxPriv) com.taocrypt.micmask.inject.VoicePresets.maxPrivacy(it) }
                         // Recordings only: speaking rate and pause length (impossible live), applied to the dry take first
                         var dry = FloatArray(x.size) { x[it] / 32768f }
                         dry = micmask.core.TimeStretch.scalePauses(dry, SoundBoard.SR, p[FxChain.P_PAUSE], p[FxChain.P_PAUSE_MIN])
@@ -1061,7 +1070,6 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val shaper = com.taocrypt.micmask.inject.VoiceShaper(SoundBoard.SR, raw.hashCode().toLong()).also { it.set(p) }
                         val ratio = Math.pow(2.0, st0.pitchSemis / 12.0).toFloat()
                         val fx = com.taocrypt.micmask.inject.FxChain(SoundBoard.SR).also { it.set(p) }
-                        val outF = com.taocrypt.micmask.inject.OutFilter(SoundBoard.SR).also { it.set(p) }
                         val out = ShortArray(dry.size); val hop = SoundBoard.SR / 100; val buf = FloatArray(hop)
                         var sh: com.taocrypt.micmask.inject.PitchShifter? = null
                         var i = 0
@@ -1072,12 +1080,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             if (sh == null) sh = com.taocrypt.micmask.inject.PitchShifter(SoundBoard.SR, shaper.grainMs)
                             if (ratio != 1f || shaper.movesPitch) for (k in 0 until hop) buf[k] = sh.process(buf[k], shaper.ratio(ratio))
                             shaper.process(buf, hop)
-                            fx.process(buf, hop); outF.process(buf, hop)
+                            fx.process(buf, hop)
                             for (k in 0 until n) out[i + k] = (buf[k].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
                             i += n; if (i % (hop * 50) == 0) _state.value = _state.value.copy(clipProgress = i.toFloat() / dry.size)
                         }
                         out
                     }
+                    // the output filter comes last in both modes, as in live voice changing
+                    val outF = com.taocrypt.micmask.inject.OutFilter(SoundBoard.SR).also { it.set(com.taocrypt.micmask.inject.OutFilter.saved(prefs)) }
+                    val y = outF.offline(FloatArray(unfiltered.size) { unfiltered[it] / 32768f })
+                        .let { f -> ShortArray(f.size) { Math.round(f[it] * 32767f).coerceIn(-32768, 32767).toShort() } }
                     // How much of the speaker's voiceprint survived (needs the voiceprint model); first 30 s only, to bound the time
                     val anonSim = Voiceprint.modelFile(ctx)?.let { mf ->
                         _state.value = _state.value.copy(clipStage = tr("声纹检测"))
@@ -1127,7 +1139,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             inj.stopLive(ctx)
             // Inference is in the shell process and stops with DISARM
             LiveService.stop(ctx)
-            _state.value = _state.value.copy(liveOn = false, liveMsg = tr("已停止"))
+            _state.value = _state.value.copy(liveOn = false, micOff = false, liveMsg = tr("已停止"))
             return
         }
         // alpha.32: this phone's shell is remembered to lack audio routing permission (same device + same authorization mode + same version) → show the explanation directly, do not start injection, log only this one line
@@ -1159,7 +1171,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cb: (String) -> Unit = { msg ->
             val ended = msg.startsWith("已停止") || msg.contains("失败") || msg.startsWith("缺") || msg.startsWith("没找到") || msg.contains("Shizuku") ||
                 msg.startsWith("Stopped") || msg.contains("fail", true) || msg.startsWith("Missing") || msg.startsWith("Not found") || msg.startsWith("Couldn't find")
-            _state.value = _state.value.copy(liveOn = inj.liveOn || !ended, liveMsg = msg, anonLive = if (ended) null else inj.anonNow,
+            _state.value = _state.value.copy(liveOn = inj.liveOn || !ended, micOff = _state.value.micOff && (inj.liveOn || !ended), liveMsg = msg, anonLive = if (ended) null else inj.anonNow,
                 livePerf = if (ended) "" else inj.perfLine, livePerfDetail = if (ended) "" else inj.perfDetail, livePerfFluent = if (ended) null else inj.perfFluent)
             if (ended && !inj.liveOn && !_state.value.liveAi) LiveService.stop(ctx)
             if (_state.value.liveMode == 3) {
@@ -1175,6 +1187,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 weakWarned = true; alarm(tr("用现在的设置仍能认出是你：请开启更多声纹保护"))
             }
         }
+        inj.startFx = { activeFx() }
         if (_state.value.liveAi) {
             if (!LiveRvc.modelPresent(ctx)) {
                 L.w("开始 AI 变声：缺流式合成器模型（没有可用音色），不启动")   // round7 N14: refusing to start is also written to the log
@@ -1308,10 +1321,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         3 -> FxChain.neutral()   // speech mode: the synthetic voice goes out as is
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
-            .also { it[FxChain.P_F0_MAP] = st.aiF0Map; it[FxChain.P_F0_TGT] = st.aiF0Tgt; it[FxChain.P_F0_SPREAD] = st.aiF0Spread }
-    }.also { it[FxChain.P_OUT_HP] = st.outHp; it[FxChain.P_OUT_LP] = st.outLp; it[FxChain.P_HUM] = if (st.outHum) 1f else 0f
-        it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
-    private fun aiHabits(st: UiState = _state.value) = floatArrayOf(st.aiF0Map, st.aiF0Tgt, st.aiF0Spread)
+            .also { aiHabits(st).copyInto(it, FxChain.P_F0_MAP) }
+    }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut)
+        it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f
+        if (st.maxPriv) com.taocrypt.micmask.inject.VoicePresets.maxPrivacy(it) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
+    private fun aiHabits(st: UiState = _state.value) = floatArrayOf(if (st.maxPriv) 1f else st.aiF0Map, st.aiF0Tgt, st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
         val prev = _state.value
         val st = prev.copy(aiF0Map = map.coerceIn(0f, 1f), aiF0Tgt = tgt.coerceIn(70f, 400f), aiF0Spread = spread.coerceIn(0.5f, 6f))
@@ -1430,7 +1444,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- Output filter: global, every mode, last stage in the injection process
     fun setOutFilter(hp: Float, lp: Float) {
-        val h = hp.coerceIn(20f, 1000f); val l = lp.coerceIn(1000f, 20000f)
+        // always leave a band: with "remove completely" the slopes take up to 180 Hz of it
+        val h = hp.coerceIn(20f, 2000f); val l = lp.coerceIn(maxOf(1000f, h + 300f), 20000f)
         _state.value = _state.value.copy(outHp = h, outLp = l)
         prefs.edit().putFloat("out_hp", h).putFloat("out_lp", l).apply()
         L.i("UI output filter → ${if (h <= 25f) "off" else "${h.toInt()} Hz"} … ${if (l >= 19900f) "off" else "${l.toInt()} Hz"}")
@@ -1441,6 +1456,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setPauseShuffle(on: Boolean) {
         _state.value = _state.value.copy(pauseShuffle = on); prefs.edit().putBoolean("pause_shuffle", on).apply()
         L.i("UI pause shuffle → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setMaxPrivacy(on: Boolean) {
+        _state.value = _state.value.copy(maxPriv = on); prefs.edit().putBoolean("max_priv", on).apply()
+        L.i("UI maximum privacy → $on")
+        clipEngine?.habits = aiHabits()
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setMicOff(on: Boolean) {
+        _state.value = _state.value.copy(micOff = on)
+        L.i("UI only phrases and sounds → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setOutCut(on: Boolean) {
+        _state.value = _state.value.copy(outCut = on); prefs.edit().putBoolean("out_cut", on).apply()
+        L.i("UI output filter: remove everything outside the band → $on")
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
@@ -1508,7 +1542,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             userPresets = mapOf(1 to loadUserPresets(1), 2 to loadUserPresets(2)),
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
-            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
+            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), maxPriv = prefs.getBoolean("max_priv", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))
@@ -2245,6 +2279,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(sounds = l)
         }
     }
+    /** [voice] "f" / "m" */
+    fun installPhrases(voice: String) {
+        if (_state.value.sfxBusy.isNotEmpty()) return
+        _state.value = _state.value.copy(sfxBusy = tr("正在准备常用语…"))
+        viewModelScope.launch {
+            val r = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { SoundBoard.installPhrases(ctx, voice) { i, n -> _state.value = _state.value.copy(sfxBusy = tr("正在准备常用语 {0}/{1}", i, n)) } } }
+            _state.value = _state.value.copy(sfxBusy = "", sounds = SoundBoard.list(ctx),
+                toast = r.fold({ tr("常用语已就绪，悬浮窗里也能点") }, { L.e("Installing the phrases failed", it); tr("准备常用语失败：{0}", it.message) }))
+        }
+    }
     fun setSfxTab(t: Int) { _state.value = _state.value.copy(sfxTab = t, sfxSel = null); prefs.edit().putInt("sfx_tab", t).apply() }
     fun setGridLayout(v: Boolean) { _state.value = _state.value.copy(gridLayout = v); prefs.edit().putBoolean("grid_layout", v).apply() }
     /** fx=true imports an effect pack (only .mim3 is recognized); false imports local audio */
@@ -2447,7 +2491,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 return@launch
             }
             if (!inj.liveOn) {
-                if (!_state.value.liveOn) { _state.value = _state.value.copy(toast = tr("未在变声，已自动用声卡模式打开麦克风通道")); selectMode(2); toggleLive() }
+                if (!_state.value.liveOn) {
+                    // a phrase is there to be heard instead of you: the channel opened for it must not carry your own voice
+                    val phrase = SoundBoard.isPhrase(s.pack)
+                    _state.value = _state.value.copy(micOff = phrase || _state.value.micOff,
+                        toast = if (phrase) tr("已打开麦克风通道，只发送常用语，你的声音不会发出") else tr("未在变声，已自动用声卡模式打开麦克风通道"))
+                    selectMode(2); toggleLive()
+                }
                 var w = 0
                 while (!inj.liveOn && w < 150) { kotlinx.coroutines.delay(100); w++ }
                 if (!inj.liveOn) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("麦克风通道没打开，播放失败")); return@launch }

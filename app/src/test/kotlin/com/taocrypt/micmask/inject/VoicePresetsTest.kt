@@ -27,6 +27,12 @@ class VoicePresetsTest {
         assertEquals(1f, VoicePresets.ALL.first { it.name == "耳语" }.at(2)[F.P_WHISPER], 0f)   // clamped to its range
     }
 
+    @Test fun maxPrivacyOnlyTurnsProtectionsUp() {
+        for (v in VoicePresets.ALL) { val a = v.at(1); val b = a.copyOf().also { VoicePresets.maxPrivacy(it) }
+            assertArrayEquals("${v.name}: in range", FxSpec.sanitize(b), b, 0f)
+            for (i in b.indices) assertEquals("${v.name} $i", maxOf(a[i], VoicePresets.MAX_PRIVACY[i] ?: a[i]), b[i], 0f) }
+    }
+
     @Test fun shieldScale() {
         assertEquals(listOf(4, 4, 3, 3, 2, 2, 1, 1, 0), listOf(4f, 15f, 15.1f, 25f, 26f, 40f, 41f, 70f, 71f).map { VoicePresets.shieldsFor(it) })
     }

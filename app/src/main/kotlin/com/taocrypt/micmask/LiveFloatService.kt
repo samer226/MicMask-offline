@@ -551,7 +551,7 @@ class LiveFloatService : Service() {
         }
         fitDefaultWidth()
         // Sound pack
-        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sfxLoop}|${st?.packsOff}"
+        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sfxLoop}|${st?.packsOff}|${st?.micOff}"
         if (force || sk != lastSfxKey) {
             lastSfxKey = sk
             sfxRow.removeAllViews()
@@ -559,11 +559,13 @@ class LiveFloatService : Service() {
             if (vm != null && st != null) {
                 val shown = st.sounds.filter { it.pack !in st.packsOff }
                 // All sound packs off: the whole bar (subtitle + spacing + content) is hidden; it is shown again when any pack is turned on or a sound is playing
-                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sfxPlaying == null
+                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sfxPlaying == null && !st.micOff
                 sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
                 sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
                 if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
                 if (st.sfxPlaying != null) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm.stopSound() }) })
+                if (st.micOff || shown.any { SoundBoard.isPhrase(it.pack) }) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
+                    addView(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) 0xFFE5484D.toInt() else 0x33FFFFFF) { vm.setMicOff(!st.micOff) }) })
                 // Shown by group: each group has a small subtitle + one horizontally scrolling row
                 shown.groupBy { it.pack }.forEach { (pack, list) ->
                     val title = when (pack) { SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }

@@ -54,6 +54,29 @@ object SoundBoard {
         sp.edit().putStringSet("sfx_builtin_done", done).putInt("sfx_builtin_ver", BUILTIN_VER).apply()
     }
 
+    // ---------------------------------------------------------------- phrases
+    /** Groups of ready-made spoken phrases: assets/phrases/index.json + f/ and m/ (female / male synthetic voice, made by tools/phrases.py) */
+    const val PHRASE = "💬 "
+    fun isPhrase(pack: String) = pack.startsWith(PHRASE)
+
+    /** Decode the phrases of one voice ("f" / "m") into their groups. Replaces the other voice; sounds the user added to these groups stay */
+    fun installPhrases(ctx: Context, voice: String, progress: (Int, Int) -> Unit) {
+        val groups = org.json.JSONArray(ctx.assets.open("phrases/index.json").use { it.readBytes().toString(Charsets.UTF_8) })
+        val all = (0 until groups.length()).flatMap { g -> val o = groups.getJSONObject(g); val l = o.getJSONArray("items")
+            List(l.length()) { (PHRASE + o.getString("group")) to l.getJSONObject(it) } }
+        val tmp = File(ctx.cacheDir, "phrase.ogg")
+        try {
+            all.forEachIndexed { i, (pack, o) ->
+                progress(i + 1, all.size)
+                val name = safe(o.getString("name"))
+                ctx.assets.open("phrases/$voice/${o.getString("file")}.ogg").use { s -> tmp.outputStream().use { s.copyTo(it) } }
+                val pcm = decode(null, tmp.absolutePath)
+                File(File(dir(ctx), safe(pack)), "$name.pcm").delete()
+                save(ctx, pack, name, pcm)
+            }
+        } finally { tmp.delete() }
+    }
+
     /** Effect packs accept only .mim3 */
     fun isMim3(ctx: Context, uri: Uri): Boolean =
         runCatching { ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }

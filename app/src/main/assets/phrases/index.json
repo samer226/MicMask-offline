@@ -1,0 +1,382 @@
+[
+ {
+  "group": "Greetings",
+  "items": [
+   {
+    "file": "001",
+    "name": "Hello",
+    "text": "Hello."
+   },
+   {
+    "file": "002",
+    "name": "Hi, how are you",
+    "text": "Hi, how are you?"
+   },
+   {
+    "file": "003",
+    "name": "Good morning",
+    "text": "Good morning."
+   },
+   {
+    "file": "004",
+    "name": "Good evening",
+    "text": "Good evening."
+   },
+   {
+    "file": "005",
+    "name": "Nice to talk to you",
+    "text": "It's nice to talk to you."
+   },
+   {
+    "file": "006",
+    "name": "Thanks for calling back",
+    "text": "Thanks for calling back."
+   },
+   {
+    "file": "007",
+    "name": "I am well, and you",
+    "text": "I'm doing well, thank you. And you?"
+   }
+  ]
+ },
+ {
+  "group": "Yes and no",
+  "items": [
+   {
+    "file": "008",
+    "name": "Yes",
+    "text": "Yes."
+   },
+   {
+    "file": "009",
+    "name": "No",
+    "text": "No."
+   },
+   {
+    "file": "010",
+    "name": "Yes, that's right",
+    "text": "Yes, that's right."
+   },
+   {
+    "file": "011",
+    "name": "No, that's not right",
+    "text": "No, that's not right."
+   },
+   {
+    "file": "012",
+    "name": "Maybe",
+    "text": "Maybe. I'm not sure yet."
+   },
+   {
+    "file": "013",
+    "name": "I agree",
+    "text": "I agree with you."
+   },
+   {
+    "file": "014",
+    "name": "I don't agree",
+    "text": "I don't agree with that."
+   },
+   {
+    "file": "015",
+    "name": "I don't know",
+    "text": "I don't know."
+   },
+   {
+    "file": "016",
+    "name": "That works for me",
+    "text": "Okay, that works for me."
+   },
+   {
+    "file": "017",
+    "name": "Let me think about it",
+    "text": "Let me think about it."
+   },
+   {
+    "file": "018",
+    "name": "Thank you",
+    "text": "Thank you very much."
+   },
+   {
+    "file": "019",
+    "name": "Sorry",
+    "text": "I'm sorry."
+   }
+  ]
+ },
+ {
+  "group": "Call quality",
+  "items": [
+   {
+    "file": "020",
+    "name": "Can you hear me",
+    "text": "Can you hear me?"
+   },
+   {
+    "file": "021",
+    "name": "I can hear you well",
+    "text": "I can hear you well."
+   },
+   {
+    "file": "022",
+    "name": "I can't hear you",
+    "text": "I can't hear you. Could you speak up, please?"
+   },
+   {
+    "file": "023",
+    "name": "Please say that again",
+    "text": "Sorry, could you say that again, please?"
+   },
+   {
+    "file": "024",
+    "name": "Please speak slowly",
+    "text": "Could you speak a little more slowly, please?"
+   },
+   {
+    "file": "025",
+    "name": "The line is bad",
+    "text": "The line is bad. Let me call you back."
+   },
+   {
+    "file": "026",
+    "name": "One moment",
+    "text": "One moment, please."
+   },
+   {
+    "file": "027",
+    "name": "I'm still here",
+    "text": "I'm still here. Give me a few seconds to answer."
+   },
+   {
+    "file": "028",
+    "name": "I'm listening",
+    "text": "Go ahead, I'm listening."
+   }
+  ]
+ },
+ {
+  "group": "Questions",
+  "items": [
+   {
+    "file": "029",
+    "name": "Who is this",
+    "text": "Who is this, please?"
+   },
+   {
+    "file": "030",
+    "name": "What is this about",
+    "text": "What is this about?"
+   },
+   {
+    "file": "031",
+    "name": "Why do you ask",
+    "text": "Why do you ask?"
+   },
+   {
+    "file": "032",
+    "name": "What do you mean",
+    "text": "What do you mean by that?"
+   },
+   {
+    "file": "033",
+    "name": "Where and when",
+    "text": "Where and when?"
+   },
+   {
+    "file": "034",
+    "name": "How much does it cost",
+    "text": "How much does it cost?"
+   },
+   {
+    "file": "035",
+    "name": "Can you send it in writing",
+    "text": "Can you send me that in writing, please?"
+   },
+   {
+    "file": "036",
+    "name": "What happens next",
+    "text": "What happens next?"
+   },
+   {
+    "file": "037",
+    "name": "Is anyone else listening",
+    "text": "Is anyone else listening to this call?"
+   },
+   {
+    "file": "038",
+    "name": "Is this recorded",
+    "text": "Is this call being recorded?"
+   }
+  ]
+ },
+ {
+  "group": "Privacy",
+  "items": [
+   {
+    "file": "039",
+    "name": "I'd rather not say",
+    "text": "I'd rather not say."
+   },
+   {
+    "file": "040",
+    "name": "I don't share personal details",
+    "text": "I don't share personal details on the phone."
+   },
+   {
+    "file": "041",
+    "name": "I want to stay anonymous",
+    "text": "I want to stay anonymous."
+   },
+   {
+    "file": "042",
+    "name": "Please don't record me",
+    "text": "Please don't record this call."
+   },
+   {
+    "file": "043",
+    "name": "Don't use my name",
+    "text": "Please don't use my name."
+   },
+   {
+    "file": "044",
+    "name": "Let's change the subject",
+    "text": "Let's talk about something else."
+   },
+   {
+    "file": "045",
+    "name": "Let's continue in writing",
+    "text": "I'd prefer to continue in writing."
+   },
+   {
+    "file": "046",
+    "name": "I use a changed voice",
+    "text": "This is a computer voice. I use it to protect my privacy."
+   }
+  ]
+ },
+ {
+  "group": "Help",
+  "items": [
+   {
+    "file": "047",
+    "name": "I need help",
+    "text": "I need help, please."
+   },
+   {
+    "file": "048",
+    "name": "Please call an ambulance",
+    "text": "Please call an ambulance."
+   },
+   {
+    "file": "049",
+    "name": "Please call the police",
+    "text": "Please call the police."
+   },
+   {
+    "file": "050",
+    "name": "I am not safe",
+    "text": "I'm not safe here."
+   },
+   {
+    "file": "051",
+    "name": "I can't talk right now",
+    "text": "I can't talk right now. Please stay on the line."
+   },
+   {
+    "file": "052",
+    "name": "Please don't hang up",
+    "text": "Please don't hang up."
+   },
+   {
+    "file": "053",
+    "name": "I am okay",
+    "text": "I'm okay. Don't worry."
+   },
+   {
+    "file": "054",
+    "name": "Call me back soon",
+    "text": "Please call me back as soon as you can."
+   }
+  ]
+ },
+ {
+  "group": "Goodbye",
+  "items": [
+   {
+    "file": "055",
+    "name": "I have to go",
+    "text": "I have to go now."
+   },
+   {
+    "file": "056",
+    "name": "Talk to you later",
+    "text": "Talk to you later."
+   },
+   {
+    "file": "057",
+    "name": "Have a nice day",
+    "text": "Have a nice day."
+   },
+   {
+    "file": "058",
+    "name": "Good night",
+    "text": "Good night."
+   },
+   {
+    "file": "059",
+    "name": "Goodbye",
+    "text": "Goodbye."
+   },
+   {
+    "file": "060",
+    "name": "Not interested, goodbye",
+    "text": "No, thank you, I'm not interested. Goodbye."
+   }
+  ]
+ },
+ {
+  "group": "Longer texts",
+  "items": [
+   {
+    "file": "061",
+    "name": "Introduction, computer voice",
+    "text": "Hello. Before we start, a quick note: you are hearing a computer voice. I use it to protect my privacy. I can hear you normally, and I will answer with short sentences. Please give me a few seconds after each question."
+   },
+   {
+    "file": "062",
+    "name": "Report something anonymously",
+    "text": "Hello. I would like to report something, and I want to stay anonymous. I will tell you what I know, but I won't give my name, my address, or my phone number. Please tell me when you are ready to write it down."
+   },
+   {
+    "file": "063",
+    "name": "Ground rules for an interview",
+    "text": "Before we begin, I'd like to agree on a few rules. Please don't publish this recording. You can quote my words, but not my name, where I live, or where I work. If I say that something is off the record, please leave it out. Do you agree?"
+   },
+   {
+    "file": "064",
+    "name": "Ask for a written answer",
+    "text": "Thank you for explaining this. I don't want to decide on the phone. Please send me everything in writing, with the price and the conditions. I will read it calmly and then get back to you."
+   },
+   {
+    "file": "065",
+    "name": "Leave a message",
+    "text": "Hello, this is a message for you. I can't talk right now, but I would like to hear from you. Please write to me instead of calling, and tell me when it suits you. Thank you, and goodbye."
+   },
+   {
+    "file": "066",
+    "name": "Unwanted caller",
+    "text": "I'm not interested in this offer. Please delete this number from your list, and don't call me again. I don't agree to any contract, and I don't agree to this call being recorded. Goodbye."
+   },
+   {
+    "file": "067",
+    "name": "I need a break",
+    "text": "I'm sorry, I need a short break. Nothing is wrong. Please stay on the line if you can. I will be back in a few minutes."
+   },
+   {
+    "file": "068",
+    "name": "End the call politely",
+    "text": "I have to finish our call now. Thank you for your time and for listening to me. If there is anything else, please send me a message. I wish you a good day. Goodbye."
+   }
+  ]
+ }
+]
