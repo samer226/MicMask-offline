@@ -731,6 +731,22 @@ internal val HELP: Map<String, Help> = mapOf(
         "Limits the sound that leaves MicMask to a frequency band, for example a real phone line.",
         "It is the very last step, after every effect, in every mode, and also applies to soundboard sounds.",
         "On its own it does not hide who you are: in our test a speaker recogniser still named 96–98 % of people through any of the phone bands. Combined with an anonymity profile it helps."),
+    "输出音量" to Help(
+        "How loud the sound that leaves MicMask may get, and how even it is.",
+        "Very last step in every mode, also for soundboard sounds and recordings. First the normalizer, then the compressor, then the maximum.",
+        "Best for anonymity: −20 dB, Strong and 100% together. In our test on 535 acted sentences, software that names the speaker's mood was right 73 % of the time without them and 43 % with them (guessing: 14 %); trained on sound changed the same way it still reached 67 %. This hides your mood, not who you are: a speaker recogniser still named everyone. Combine it with an anonymity profile."),
+    "最大输出音量" to Help(
+        "Nothing you send ever gets louder than this, however loud you speak or shout.",
+        "0 dB is the loudest a phone can send; every 6 dB less is half of that. Louder sound is turned down smoothly, not clipped, and quieter sound stays as it is. Adds 5 ms of delay.",
+        "Turning down by itself hides nothing, because apps even out the volume again. What helps is that a low maximum makes shouting as loud as calm speech: in our test shouting was 10 dB louder without it, 8 dB with −3 dB, 4 dB with −10 dB and no louder with −20 dB. Lower than −20 dB only makes you quieter. If the others hear you badly, take −15 dB."),
+    "音量标准化" to Help(
+        "Brings quiet and loud speech to the same level by itself.",
+        "Aims for an average of −20 dB, or 6 dB under your maximum if that is lower. Light follows over about 2 seconds of speech, Strong within a quarter of a second. In pauses it holds still, so background noise is not pulled up.",
+        "In our test Strong left shouting 2 dB louder than calm speech instead of 10, Light 5 dB. Strong is best for anonymity, Light sounds more natural."),
+    "输出压缩" to Help(
+        "Makes the loud parts of each word quieter and lifts the rest.",
+        "Works in every mode, on the finished sound. The other compressor, on the Basic page, shapes the voice itself; with both on, the sound can get dense and tiring.",
+        "In our test shouting came out 6 dB louder than calm speech at 30%, 2 dB at 60% and 1 dB at 100%, instead of 10 dB. 100% is best for anonymity, 30% for a natural sound."),
     "录音质量" to Help(
         "How \"record first, then play\" and the File page record your voice.",
         "Choose the microphone processing, sample rate, bit depth and the bit rate of M4A exports. A WAV's bit rate follows from sample rate × bit depth and is shown in the title.",

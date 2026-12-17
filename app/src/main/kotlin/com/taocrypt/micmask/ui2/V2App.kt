@@ -26,6 +26,7 @@ import kotlin.math.absoluteValue
 import com.taocrypt.micmask.inject.FxChain
 import com.taocrypt.micmask.inject.FxSpec
 import com.taocrypt.micmask.inject.Looper
+import com.taocrypt.micmask.inject.OutFilter
 import com.taocrypt.micmask.inject.VoicePreset
 import com.taocrypt.micmask.inject.VoicePresets
 import android.app.Activity
@@ -1704,6 +1705,7 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
                 if (st.outHp > 25f || st.outLp < 19900f || st.outNotch.isNotEmpty()) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outFilterText(st)), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+                outLoudText(st).let { if (it.isNotEmpty()) Text(tr("输出音量：{0}（在「设置」里改）", it), Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary) }
             }
         }
     }
@@ -1758,6 +1760,13 @@ internal fun outBandText(hp: Float, lp: Float): String =
 private fun notchText(n: Pair<Float, Float>): String = listOf(n.first, n.second).distinct().joinToString("–") { fmtSigned(it).removePrefix("+") } + " Hz"
 private fun outFilterText(st: UiState): String =
     outBandText(st.outHp, st.outLp) + if (st.outNotch.isEmpty()) "" else " · " + tr("去掉 {0}", st.outNotch.joinToString { notchText(it) })
+
+/** The loudness stages in use, empty = none */
+private fun outLoudText(st: UiState): String = listOfNotNull(if (st.outMax < 0f) tr("最高 {0} dB", st.outMax.toInt()) else null,
+    if (st.outNorm > 0) tr("音量标准化") else null, if (st.outComp > 0f) tr("输出压缩") + " ${Math.round(st.outComp * 100)}%" else null).joinToString(" · ")
+
+/** Marks the choices that measured best for anonymity */
+private fun best(name: String, on: Boolean) = if (on) tr("🛡 {0}（最适合匿名）", name) else name
 
 /** Touch pad: up/down bends the pitch, left/right the voice size (left = bigger), live while the finger is down */
 @Composable
@@ -2534,6 +2543,20 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                     ControlHead("输出高切（低通）", if (st.outLp >= 19900f) tr("关") else "${st.outLp.toInt()} Hz")
                     Slider(value = toN(st.outLp, 1000f, 20000f), onValueChange = { vm.setOutFilter(st.outHp, snapTo(fromN(it, 1000f, 20000f), 100f).let { v -> if (v > 19900f) 20000f else v }) })
                 }
+            }
+        }
+    }
+    item(key = "outloud") {
+        var f by rememberFold("outloud", true)
+        Column {
+            FoldTitle("outloud", tr("输出音量"), outLoudText(st).ifEmpty { tr("关") }, f, help = "输出音量") { f = it }
+            if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
+                WindowDropdownPreference(items = OutFilter.MAX_DB.map { best(if (it == 0f) tr("关") else "${it.toInt()} dB", it == OutFilter.BEST_MAX) }, selectedIndex = OutFilter.MAX_DB.indexOf(st.outMax).coerceAtLeast(0),
+                    title = tr("最大输出音量"), help = "最大输出音量", summary = tr("发出的声音永远不会比这更响；更轻的声音不变"), onSelectedIndexChange = { vm.setOutLoud(max = OutFilter.MAX_DB[it]) })
+                WindowDropdownPreference(items = listOf(tr("关"), tr("轻度"), best(tr("强力"), true)), selectedIndex = st.outNorm,
+                    title = tr("音量标准化"), help = "音量标准化", summary = tr("小声和大声说话听起来一样响"), onSelectedIndexChange = { vm.setOutLoud(norm = it) })
+                WindowDropdownPreference(items = OutFilter.COMPS.map { best(if (it == 0f) tr("关") else "${Math.round(it * 100)}%", it == 1f) }, selectedIndex = OutFilter.COMPS.indexOf(st.outComp).coerceAtLeast(0),
+                    title = tr("输出压缩"), help = "输出压缩", summary = tr("压平每个词里的轻重变化"), onSelectedIndexChange = { vm.setOutLoud(comp = OutFilter.COMPS[it]) })
             }
         }
     }

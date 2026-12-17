@@ -132,6 +132,65 @@ class OutFilterTest {
         assertTrue("$worst zeros in a row", worst < SR / 100)
     }
 
+    private fun capped(db: Float, hp: Float = 20f, lp: Float = 20000f, cut: Boolean = false, vararg n: Pair<Float, Float>) =
+        OutFilter(SR).also { it.set(FxChain.neutral().also { p -> OutFilter.put(p, hp, lp, false, cut, n.toList(), db) }) }
+
+    @Test fun nothingGoesOutLouderThanTheCeiling() {
+        val g = java.util.Random(4)
+        // overdriven syllables, single clicks in silence, noise bursts, full-scale square wave, loud rumble
+        val nasty = listOf<(Int) -> Float>({ i -> if (i / (SR / 10) % 3 == 0) 0f else (30 * (sin(2 * PI * 170 * i / SR) + sin(2 * PI * 850 * i / SR) + 0.3 * g.nextGaussian())).toFloat() },
+            { i -> if (i % 7001 == 0) 1f else 0f }, { i -> if (i / 3000 % 2 == 0) 0.02f * g.nextGaussian().toFloat() else g.nextGaussian().toFloat() },
+            { i -> if (sin(2 * PI * 1000 * i / SR) > 0) 1f else -1f }, { i -> (0.9 * sin(2 * PI * 40 * i / SR) + 0.3 * sin(2 * PI * 1300 * i / SR)).toFloat() })
+        for (db in listOf(-3f, -10f, -30f)) for ((k, f) in nasty.withIndex()) { val x = FloatArray(SR * 2) { f(it) }; val top = Math.pow(10.0, db / 20.0).toFloat()
+            for ((name, o) in listOf("no filter" to capped(db), "phone" to capped(db, 300f, 3400f), "wall" to capped(db, 1000f, 1500f, true), "notch" to capped(db, 300f, 3400f, false, 1000f to 1500f), "notch only" to capped(db, 20f, 20000f, false, 1100f to 1200f))) {
+                val b = FloatArray(HOP); var pk = 0f; val y = FloatArray(x.size)   // before the 16-bit clamp: the limiter itself has to keep the promise, or notches fill up again
+                for (i in 0..x.size - HOP step HOP) { System.arraycopy(x, i, b, 0, HOP); o.process(b, HOP)
+                    for (j in 0 until HOP) { pk = maxOf(pk, kotlin.math.abs(b[j]) * if (name in listOf("no filter", "phone")) 1f else 0.7f); y[i + j] = o.pcm16(b[j]) / 32768f } }
+                assertTrue("$name, $db dB, signal $k: peak ${20 * log10(pk)}", pk <= top * 1.0001f + 1f / 32768 && y.all { kotlin.math.abs(it) <= top + 3f / 32768 })
+                o.reset(); assertTrue("$name, $db dB, signal $k: whole recording", o.offline(x).all { kotlin.math.abs(it) <= top * 1.0001f })
+                if (name == "notch" && k == 0) { val (_, out) = outside(y, SR / 2, 300f, 3400f); assertTrue("strongest bin outside $out", out < -110) }
+            } }
+        assertTrue("uses the room it has", live(capped(-10f), FloatArray(SR) { sin(2 * PI * 300 * it / SR).toFloat() }).drop(SR / 2).max() > 0.30f)
+    }
+
+    @Test fun normalizerAndCompressorEvenOutLoudnessAndStayUnderTheCeiling() {
+        fun set(norm: Int, comp: Float, db: Float = 0f, cut: Boolean = false) = OutFilter(SR).also { it.set(FxChain.neutral().also { p -> OutFilter.put(p, if (cut) 700f else 20f, if (cut) 1900f else 20000f, false, cut, emptyList(), db, norm, comp) }) }
+        // syllables of 0.2 s with pauses; background at −70 dBFS; the second half is 18 dB louder than the first
+        val g = java.util.Random(5); val x = FloatArray(SR * 16) { i -> val a = if (i % (SR * 3 / 10) < SR / 5) (if (i < SR * 8) 0.02 else 0.16) else 0.0
+            (a * sin(2 * PI * 1000 * i / SR) + 0.0003 * g.nextGaussian()).toFloat() }
+        fun db(y: FloatArray, a: Double, b: Double): Double { var e = 0.0; var n = 0; for (i in (a * SR).toInt() until (b * SR).toInt()) if (i % (SR * 3 / 10) in SR / 20..SR * 3 / 20) { e += y[i] * y[i]; n++ }; return 10 * log10(e / n) }
+        fun step(y: FloatArray) = db(y, 14.0, 16.0) - db(y, 6.0, 8.0)
+        assertEquals(18.0, step(x), 0.3)
+        val gentle = live(set(1, 0f), x); val strong = live(set(2, 0f), x); val comp = live(set(0, 1f), x)
+        println("step 18 dB → gentle %.1f, strong %.1f, compressor %.1f; levels %.1f %.1f %.1f".format(step(gentle), step(strong), step(comp), db(gentle, 14.0, 16.0), db(strong, 14.0, 16.0), db(comp, 14.0, 16.0)))
+        for ((y, off) in listOf(gentle to 3.5, strong to 1.0)) { assertTrue(kotlin.math.abs(step(y)) < off); assertEquals(-26.0, db(y, 14.0, 16.0), off) }
+        assertTrue("strong is there within half a second", kotlin.math.abs(db(strong, 8.6, 9.2) + 26) < 2.5 && db(gentle, 8.6, 9.2) > -18)
+        assertTrue("compressor ${step(comp)}", step(comp) < 9)
+        // pauses: the background follows the gain of the speech and no more
+        var e = 0.0; var n = 0; for (i in SR * 6 until SR * 8) if (i % (SR * 3 / 10) > SR / 4) { e += strong[i] * strong[i]; n++ }
+        assertTrue("background ${10 * log10(e / n)}", 10 * log10(e / n) < -70 + 18)
+        // never over the ceiling, in front of the wall either, however loud it gets in
+        val loud = FloatArray(SR * 3) { i -> if (i / 9000 % 2 == 0) 0.001f * g.nextGaussian().toFloat() else (3 * g.nextGaussian()).toFloat() }
+        for (cut in listOf(false, true)) for (m in listOf(0f, -10f, -25f)) for ((no, co) in listOf(2 to 1f, 1 to 0f, 0 to 1f)) { val o = set(no, co, m, cut); val b = FloatArray(HOP); var pk = 0f
+            for (i in 0..loud.size - HOP step HOP) { System.arraycopy(loud, i, b, 0, HOP); o.process(b, HOP); pk = maxOf(pk, b.maxOf { kotlin.math.abs(it) } * if (cut) 0.7f else 1f) }
+            assertTrue("norm $no comp $co max $m cut $cut: ${20 * log10(pk)}", pk <= Math.pow(10.0, m / 20.0) * 1.0001 + 1.0 / 32768) }
+        // pure silence stays silent
+        assertTrue(live(set(2, 1f, -10f), FloatArray(SR)).all { kotlin.math.abs(it) < 1e-3f })
+    }
+
+    @Test fun quietSpeechPassesTheCeilingUnchangedAndLoudSoundDoesNotDistort() {
+        val x = FloatArray(SR) { (0.2 * sin(2 * PI * 440 * it / SR)).toFloat() }
+        val y = capped(-10f).offline(x); assertEquals(x.size, y.size); for (i in x.indices) assertEquals(x[i], y[i], 1e-5f)
+        // a steady loud tone stays a pure tone: what is left next to it
+        val z = live(capped(-20f), FloatArray(SR * 2) { (0.9 * sin(2 * PI * 440 * it / SR)).toFloat() }); var re = 0.0; var im = 0.0; var e = 0.0
+        for (i in SR until 2 * SR) { re += z[i] * sin(2 * PI * 440 * i / SR); im += z[i] * kotlin.math.cos(2 * PI * 440 * i / SR); e += z[i] * z[i] }
+        val rest = 10 * log10((e / SR - 2 * (re * re + im * im) / SR / SR) / (e / SR)); assertTrue("distortion $rest dB", rest < -50)
+        // rumble outside the band does not push the voice inside down
+        fun voice(rumble: Double): Double { val w = live(capped(-15f, 700f, 1900f, true), FloatArray(SR * 2) { (rumble * sin(2 * PI * 50 * it / SR) + 0.05 * sin(2 * PI * 1200 * it / SR)).toFloat() })
+            var s = 0.0; for (i in SR until 2 * SR) s += w[i] * w[i]; return 10 * log10(s / SR) }
+        assertEquals(voice(0.0), voice(0.9), 0.1)
+    }
+
     @Test fun movingTheBandWhileTalkingDoesNotClick() {
         val o = cut(700f, 1900f); val bands = listOf(700f to 1900f, 710f to 1900f, 720f to 1900f, 730f to 1800f)
         val y = live(o, FloatArray(SR) { (0.5 * sin(2 * PI * 1200 * it / SR)).toFloat() }) { i ->

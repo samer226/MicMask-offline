@@ -1894,5 +1894,16 @@
   "恢复叠录": "Redo layer",
   "撤销叠录": "Undo layer",
   "从头播放": "From the start",
-  "循环录的是变声后的声音，对方会听到；自己要听到请打开耳返。停止变声后循环会删除。": "The loop holds your changed voice and the others hear it. Turn on ear return to hear it yourself. It is deleted when you stop voice changing."
+  "循环录的是变声后的声音，对方会听到；自己要听到请打开耳返。停止变声后循环会删除。": "The loop holds your changed voice and the others hear it. Turn on ear return to hear it yourself. It is deleted when you stop voice changing.",
+  "输出音量": "Output loudness",
+  "最大输出音量": "Maximum loudness",
+  "音量标准化": "Normalizer",
+  "输出压缩": "Compressor",
+  "强力": "Strong",
+  "发出的声音永远不会比这更响；更轻的声音不变": "Nothing goes out louder than this; quieter sound stays as it is",
+  "小声和大声说话听起来一样响": "Quiet and loud speech come out equally loud",
+  "压平每个词里的轻重变化": "Flattens the loud and soft parts within words",
+  "最高 {0} dB": "at most {0} dB",
+  "🛡 {0}（最适合匿名）": "🛡 {0} (best for anonymity)",
+  "输出音量：{0}（在「设置」里改）": "Output loudness: {0} (change it in Settings)"
 }

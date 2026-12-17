@@ -2617,7 +2617,7 @@ class InjectorService : Binder {
     private fun voiceTap(buf: FloatArray, n: Int) {
         if (monTrack == null && synchronized(capLock) { capturePreview } == null) { monF.reset(); return }   // nobody listens: save the filter's CPU
         System.arraycopy(buf, 0, monF32, 0, n); monF.process(monF32, n)
-        for (i in 0 until n) monBuf[i] = (monF32[i] * 32767f).toInt().coerceIn(-32768, 32767).toShort()
+        for (i in 0 until n) monBuf[i] = monF.pcm16(monF32[i]).toShort()
         tap(monBuf, n)
     }
 

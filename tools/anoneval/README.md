@@ -198,6 +198,35 @@ A detector made for ordinary speech drops to guessing with Unlinkable. One train
 
 Setup: Python 3.12 with `pip install sherpa-onnx soundfile scikit-learn opensmile`; in `$MICMASK_EVAL/dl2/`: `nemo_en_titanet_large.onnx` and `wespeaker_en_voxceleb_resnet152_LM.onnx` (sherpa-onnx speaker models), `x_whisper/sherpa-onnx-whisper-turbo/`, and EmoDB unpacked to `x_emodb/`.
 
+## Output loudness (2026-12-17)
+
+Settings → Output loudness on an unchanged voice. Same 535 EmoDB sentences and detectors as above, all sentences of a person as one session in random order. EmoDB's recording level was adjusted per sentence (anger comes out no louder than calm), so **typical differences were put back by us** (anger +10 dB, joy +7, fear +4, disgust +1, boredom −2, sadness −6, ±2 dB at random): an assumption, not data. The detector gets every setting at the same average level, as an app's automatic gain would deliver it. Calm speech at −26 dBFS.
+
+| maximum | normalizer | compressor | anger above calm | normal detector | retrained detector | level of speech |
+|---|---|---|---|---|---|---|
+| off | off | off | 9.9 dB | 73 % | 73 % | −23 dBFS |
+| −3 dB | off | off | 8.4 dB | 71 % | 74 % | −24 |
+| −6 dB | off | off | 6.6 dB | 69 % | 74 % | −24 |
+| −10 dB | off | off | 3.8 dB | 64 % | 73 % | −25 |
+| −15 dB | off | off | 0.8 dB | 56 % | 69 % | −28 |
+| **−20 dB** | off | off | −0.5 dB | 53 % | 71 % | −31 |
+| −25 dB | off | off | −0.6 dB | 50 % | 68 % | −36 |
+| −30 dB | off | off | −0.6 dB | 50 % | 65 % | −41 |
+| off | light | off | 5.3 dB | 65 % | 69 % | −18 |
+| off | **strong** | off | 2.1 dB | 57 % | 69 % | −18 |
+| off | off | 30 % | 6.1 dB | 69 % | 74 % | −21 |
+| off | off | 60 % | 2.4 dB | 62 % | 74 % | −22 |
+| off | off | **100 %** | 1.2 dB | 54 % | 72 % | −27 |
+| −20 dB | strong | off | −0.8 dB | 47 % | 68 % | −32 |
+| off | strong | 100 % | 0.4 dB | 42 % | 68 % | −26 |
+| −10 dB | strong | 100 % | 0.4 dB | 42 % | 68 % | −27 |
+| **−20 dB** | **strong** | **100 %** | −0.6 dB | 43 % | 67 % | −31 |
+
+- Bold = marked "best for anonymity" in the app. Differences of 3–4 points are noise. Below −20 dB there is little more to gain, only less loudness.
+- Quiet voice (calm speech at −35 dBFS): −20 dB alone only gets from 77 to 65 %, because little reaches the ceiling; with the strong normalizer and 100 % compressor 47 %. Loud voice (−20 dBFS): −20 dB alone 55 %, all three 45 %.
+- CAM++ named 26 of 26 people in every row: loudness settings do not hide who is speaking.
+- A detector trained on sound changed the same way keeps 64–74 %: melody and voice quality carry mood too.
+
 ## Results (2026-12-13, 26 speakers; one speaker = about 4 points, so small differences are noise)
 
 | profile | meter | top1% | EER% | link% |

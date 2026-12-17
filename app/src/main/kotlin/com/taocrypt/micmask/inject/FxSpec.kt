@@ -184,6 +184,9 @@ object FxSpec {
         Spec(F.P_VOC_WAVE, "声码器波形", 0f, 4f, 1f, "wave", G_MUSIC, adv = true),
         Spec(F.P_BPM, "速度（BPM）", 60f, 200f, 120f, "bpm", G_ENV, adv = true),
         Spec(F.P_ECHO_SYNC, "延时跟随速度", 0f, 5f, 0f, "beat", G_ENV, adv = true),
+        Spec(F.P_OUT_MAX, "最大输出音量", -40f, 0f, 0f, "dB", G_HIDDEN),
+        Spec(F.P_OUT_NORM, "音量标准化", 0f, 2f, 0f, "onoff", G_HIDDEN),
+        Spec(F.P_OUT_COMP, "输出压缩", 0f, 1f, 0f, "%", G_HIDDEN),
     ).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
 
     init {

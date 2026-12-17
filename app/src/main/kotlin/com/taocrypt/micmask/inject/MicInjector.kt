@@ -1680,7 +1680,8 @@ object MicInjector {
     /** WAV → 48k stereo PCM16LE raw data (written to cache) */
     private fun toPcm48kStereo(ctx: Context, wav: File): File {
         val d = Wav.read(wav)
-        val mono = OutFilter(48000).also { it.set(OutFilter.saved(Prefs.main(ctx))) }
+        val mono = OutFilter(48000).also { it.set(OutFilter.saved(Prefs.main(ctx)).also { p ->
+            if (wav.parentFile?.name == "clips") p[FxChain.P_OUT_COMP] = 0f }) }   // converted clips have been through the output stage; only the compressor would change them again
             .offline(if (d.sampleRate == 48000) d.samples else Resampler.convert(d.samples, d.sampleRate, 48000))
         val out = ByteArray(mono.size * 4)
         var o = 0

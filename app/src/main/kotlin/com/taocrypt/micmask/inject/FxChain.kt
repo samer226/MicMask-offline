@@ -2,6 +2,21 @@ package com.taocrypt.micmask.inject
 
 import kotlin.math.*
 
+/** Compressor, [amount] 0..1: threshold −6 → −30 dB, ratio 1 → 8, make-up gain up to 2.5× */
+class Compressor(private val sr: Int) {
+    var amount = 0f
+    private var env = 0f; private var atk = 0f; private var rel = 0f
+    fun times(atkMs: Float, relMs: Float) { atk = exp(-1f / (atkMs / 1000f * sr)); rel = exp(-1f / (relMs / 1000f * sr)) }
+    init { times(3f, 120f) }
+    fun reset() { env = 0f }
+    fun run(x: Float): Float {
+        val a = abs(x); env = if (a > env) atk * env + (1 - atk) * a else rel * env + (1 - rel) * a
+        val th = 10f.pow((-6f - 24f * amount) / 20f); var s = x
+        if (env > th) s *= (th * (env / th).pow(1f / (1f + 7f * amount))) / env
+        return s * (1f + amount * 1.5f)
+    }
+}
+
 /**
  * Lightweight effect chain (48k mono, per sample; about 0.1 ms per 10 ms block on a phone).
  * Order: noise gate → low cut → 3-band EQ → exciter/distortion → compressor/limiter → chorus/stack → echo → reverb → output gain/limiter.
@@ -91,7 +106,9 @@ class FxChain(private val sr: Int = 48000) {
         /** After the Roland E-4: fixed pitch, harmony that follows the key, vocoder carrier, tempo and echo in time with it */
         const val P_ROBOT = P_NOTCH + 2 * NOTCHES; const val P_HARM_TYPE = P_ROBOT + 1; const val P_VOC_WAVE = P_ROBOT + 2
         const val P_BPM = P_ROBOT + 3; const val P_ECHO_SYNC = P_ROBOT + 4
-        const val N = P_ROBOT + 5
+        /** Loudness of everything that goes out (OutFilter): no sample above this many dB (0 = off), normalizer 0 off / 1 gentle / 2 strong, compressor 0..1 */
+        const val P_OUT_MAX = P_ROBOT + 5; const val P_OUT_NORM = P_ROBOT + 6; const val P_OUT_COMP = P_ROBOT + 7
+        const val N = P_ROBOT + 8
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */
@@ -135,8 +152,8 @@ class FxChain(private val sr: Int = 48000) {
     }
 
     // ---- dynamics ----
-    private var gateEnv = 0f; private var gateG = 1f; private var compEnv = 0f
-    private var atk = exp(-1f / (0.003f * sr)); private var rel = exp(-1f / (0.12f * sr)); private var gateRel = 0.0008f
+    private var gateEnv = 0f; private var gateG = 1f; private val comp = Compressor(sr)
+    private var gateRel = 0.0008f
 
     // ---- chorus ----
     private val chBuf = FloatArray(sr / 20); private var chW = 0; private var chPh = 0f
@@ -151,7 +168,7 @@ class FxChain(private val sr: Int = 48000) {
     private var chRate = 0.8f; private var chDepth = 1f
 
     // converted coefficients
-    private var gateTh = 0f; private var gateOn = false; private var lcOn = false; private var drive = 0f; private var comp = 0f
+    private var gateTh = 0f; private var gateOn = false; private var lcOn = false; private var drive = 0f
     private var chorus = 0f; private var echo = 0f; private var ecLen = 1; private var ecFb = 0f; private var rev = 0f; private var fb = 0.84f; private var damp = 0.2f
     private var outG = 1f; private var subAmt = 0f; private var active = false
     private var preG = 1f; private var crush = 0f; private var crHold = 0f; private var crCnt = 0f; private var crStep = 1f; private var crQ = 0f
@@ -162,10 +179,10 @@ class FxChain(private val sr: Int = 48000) {
         gateOn = n[P_GATE] > -79f; gateTh = 10f.pow(n[P_GATE] / 20f); gateRel = 0.0008f * (26f / n[P_GATE_REL])
         lcOn = n[P_LOWCUT] > 25f; if (lcOn) setHp(hpf, n[P_LOWCUT])
         setShelf(lo, n[P_LOW_HZ], n[P_LOW], false); setPeak(mid, n[P_MID_HZ], n[P_MID], n[P_MID_Q].toDouble()); setShelf(hi, n[P_HIGH_HZ], n[P_HIGH], true)
-        atk = exp(-1f / (n[P_COMP_ATK] / 1000f * sr)); rel = exp(-1f / (n[P_COMP_REL] / 1000f * sr))
+        comp.times(n[P_COMP_ATK], n[P_COMP_REL]); comp.amount = n[P_COMP].coerceIn(0f, 1f)
         chRate = n[P_CHORUS_RATE]; chDepth = n[P_CHORUS_DEPTH]
         preD = (n[P_REV_PRE] * sr / 1000).toInt() - 1
-        drive = n[P_DRIVE].coerceIn(0f, 1f); comp = n[P_COMP].coerceIn(0f, 1f); chorus = n[P_CHORUS].coerceIn(0f, 1f)
+        drive = n[P_DRIVE].coerceIn(0f, 1f); chorus = n[P_CHORUS].coerceIn(0f, 1f)
         echo = n[P_ECHO].coerceIn(0f, 1f); val beats = FxSpec.BEATS[n[P_ECHO_SYNC].toInt()]
         ecLen = (if (beats > 0f) beats * 60f / n[P_BPM] * sr else n[P_ECHO_MS] * sr / 1000).toInt().coerceAtMost(ecBuf.size - 1); ecFb = n[P_ECHO_FB].coerceIn(0f, 0.85f)
         rev = n[P_REVERB].coerceIn(0f, 1f); val room = n[P_ROOM].coerceIn(0f, 1f); fb = 0.70f + 0.28f * room
@@ -205,12 +222,7 @@ class FxChain(private val sr: Int = 48000) {
                 s = bandLp.run(crHold)
             }
             if (drive > 0f) { val k = 1f + drive * 20f; s = (tanh(s * k) / tanh(k).coerceAtLeast(0.3f)) * (1f - drive * 0.3f) }
-            if (comp > 0f) {
-                val a = abs(s); compEnv = if (a > compEnv) atk * compEnv + (1 - atk) * a else rel * compEnv + (1 - rel) * a
-                val th = 10f.pow((-6f - 24f * comp) / 20f); val ratio = 1f + 7f * comp
-                if (compEnv > th) s *= (th * (compEnv / th).pow(1f / ratio)) / compEnv
-                s *= 1f + comp * 1.5f // makeup
-            }
+            if (comp.amount > 0f) s = comp.run(s)
             if (chorus > 0f) {
                 chBuf[chW] = s
                 chPh += (chRate * 2f * PI.toFloat() / sr); if (chPh > 2 * PI) chPh -= (2 * PI).toFloat()
