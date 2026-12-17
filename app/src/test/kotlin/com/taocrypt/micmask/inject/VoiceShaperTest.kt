@@ -444,6 +444,96 @@ class VoiceShaperTest {
         assertArrayEquals(x, run(params(FxChain.P_PAUSE_SHUF to 0f), x), 0f)
     }
 
+    @Test fun soundTimingChangesLengthsWithinItsDelayAndKeepsThePitch() {
+        val x = burstsWithRoomNoise(); val seg = SR * 6 / 10; val p = params(FxChain.P_TIMING to 1f)
+        val sh = VoiceShaper(SR, 1L).also { it.set(p) }; val buf = FloatArray(HOP); var lo = 1e9f; var hi = 0f; var moves = 0; var last = 0f
+        val a = FloatArray(x.size)
+        for (i in 0 until x.size / HOP) {
+            System.arraycopy(x, i * HOP, buf, 0, HOP); sh.begin(buf, HOP, 0f); sh.process(buf, HOP); System.arraycopy(buf, 0, a, i * HOP, HOP)
+            val d = sh.latencyMs; lo = minOf(lo, d); hi = maxOf(hi, d); if (d != last && (i * HOP) % (2 * seg) < seg) moves++; last = d
+        }
+        println("sound timing: delay %.0f–%.0f ms, %d jumps inside 4 bursts of 0.6 s, clicks %.1f dB (input %.1f)".format(lo, hi, moves, hfLevel(a), hfLevel(x)))
+        assertTrue("0–100 ms", lo >= 0f && hi <= 100.5f && hi > 20f)
+        assertTrue("lengths change inside the sounds", moves >= 8)
+        assertEquals(150f, f0Of(a, 0, a.size), 1f)
+        assertTrue("clicks", hfLevel(a) < hfLevel(x) + 2.0)
+        val b = run(p, x); assertTrue("a secret: the two runs differ", a.indices.any { abs(a[it] - b[it]) > 1e-2f })
+        assertArrayEquals(x, run(params(FxChain.P_TIMING to 0f), x), 0f)
+    }
+
+    @Test fun neutralMelodyHidesTheContourAndTheStress() {
+        val x0 = tone(8f) { i -> 160.0 * 2.0.pow(3 * sin(2 * PI * 0.8 * i / SR) / 12) }
+        val x = FloatArray(x0.size) { x0[it] * (0.6f + 0.4f * sin(2 * PI * 0.5 * it / SR).toFloat()) }
+        fun corr(a: List<Float>, b: List<Float>): Double { val ma = a.average(); val mb = b.average()
+            return a.indices.sumOf { (a[it] - ma) * (b[it] - mb) } / (sd(a) * sd(b) * a.size) }
+        fun contour(y: FloatArray): List<Float> { val t = PitchTracker(SR); var l = 0f; val f = ArrayList<Float>(); var i = 0
+            while (i + HOP <= y.size) { t.push(y, i, HOP); if (t.voiced) l = midi(t.f0); if (i >= 2 * SR) f.add(l); i += HOP }; return f }
+        fun loud(y: FloatArray) = (2 * SR until x.size - HOP step HOP).map { (20 * kotlin.math.log10(rms(y, it, it + HOP) + 1e-9)).toFloat() }
+        val p = params(FxChain.P_PROSODY to 1f)
+        val dry = contour(x); val a = run(p, x); val b = run(p, x); val ca = contour(a); val cb = contour(b)
+        // the same with pitch habits on: both together must not turn the melody upside down
+        val cm = contour(run(params(FxChain.P_PROSODY to 1f, FxChain.P_F0_MAP to 1f, FxChain.P_F0_SPREAD to 1f), x))
+        println("neutral melody: follows the input %.2f / %.2f (with pitch habits %.2f), two runs alike %.2f, spread %.1f → %.1f st, loudness %.1f → %.1f dB"
+            .format(corr(dry, ca), corr(dry, cb), corr(dry, cm), corr(ca, cb), sd(dry), sd(ca), sd(loud(x)), sd(loud(a))))
+        assertTrue(abs(corr(dry, ca)) < 0.4 && abs(corr(dry, cb)) < 0.4 && abs(corr(dry, cm)) < 0.4)
+        assertTrue("a secret melody", corr(ca, cb) < 0.9)
+        assertTrue("still has a melody", sd(ca) > 0.5)
+        assertTrue(sd(loud(a)) < sd(loud(x)) * 0.5)
+    }
+
+    @Test fun pitchCompressionShrinksJumpsAndKeepsTheSpeakersOwnPitch() {
+        // the first 0.3 s an octave high (an excited start, or a tracker error), then 140 Hz with a sudden 7 st jump every 0.4 s
+        val x = tone(8f) { i -> if (i < SR * 3 / 10) 280.0 else if (i / (SR * 4 / 10) % 4 == 1) 140.0 * 2.0.pow(7.0 / 12) else 140.0 }
+        fun contour(y: FloatArray): List<Float> { val t = PitchTracker(SR); val f = ArrayList<Float>(); var i = 0
+            while (i + HOP <= y.size) { t.push(y, i, HOP); if (t.voiced && i >= 3 * SR) f.add(midi(t.f0)); i += HOP }; return f }
+        val dry = contour(x); val y = contour(run(params(FxChain.P_PITCH_COMP to 0.8f), x)); val own = midi(140f)
+        println("pitch compression: spread %.1f → %.1f st, median %.1f st off".format(sd(dry), sd(y), y.sorted()[y.size / 2] - own))
+        assertTrue(sd(y) < sd(dry) * 0.4f)
+        assertEquals("stays at the speaker's own pitch", own, y.sorted()[y.size / 2], 0.7f)
+        assertArrayEquals(x, run(params(FxChain.P_PITCH_COMP to 0f), x), 0f)
+    }
+
+    @Test fun vocalCordScrambleChangesTheWaveformNotTheSpectrum() {
+        val x = tone(1f) { 150.0 }; val p = params(FxChain.P_PHASE to 1f)
+        val a = run(p, x, seed = 1); val b = run(p, x, seed = 1)
+        val d = (1..20).map { k -> 20 * kotlin.math.log10(bandLevel(a, 150.0 * k, SR / 2, SR, 2.0) / bandLevel(x, 150.0 * k, SR / 2, SR, 2.0)) }
+        // how well one pitch period of [y] fits the input's, at the best shift
+        fun fit(y: FloatArray) = (0 until SR / 150).maxOf { s -> (0 until SR / 10).sumOf { (x[SR / 2 + it] * y[SR / 2 + it + s]).toDouble() } } / (rms(x, SR / 2, SR) * rms(y, SR / 2, SR) * SR / 10)
+        println("vocal cords: harmonics within %.2f dB, pulse shape alike %.2f / %.2f (input %.2f)".format(d.maxOf { abs(it) }, fit(a), fit(b), fit(x)))
+        assertTrue(d.all { abs(it) < 1.0 })
+        assertTrue("pulse shape changed", fit(a) < 0.95 && fit(b) < 0.95)
+        assertTrue("secret", a.indices.any { abs(a[it] - b[it]) > 1e-2f })
+        // redrawn in a pause without a click
+        val y = burstsWithRoomNoise(); assertTrue("clicks", hfLevel(run(p, y)) < hfLevel(y) + 1.0)
+        assertArrayEquals(x, run(params(FxChain.P_PHASE to 0f), x), 0f)
+    }
+
+    @Test fun artificialSilenceReplacesTheBackgroundBetweenWords() {
+        val g = java.util.Random(4); val seg = SR * 6 / 10
+        val x = (tone(0.6f) { 150.0 } + FloatArray(seg) { (g.nextGaussian() * 0.006).toFloat() }).let { b -> b + b + b + b }
+        val y = run(params(FxChain.P_ROOM_TONE to 1f), x)
+        // how much of the input is still in the output during the second half of the gaps, and how loud the new noise is
+        val left = (0..3).map { k -> val a = (2 * k + 1) * seg + seg / 2; var c = 0.0; var e = 0.0
+            for (i in a until a + seg / 2) { c += x[i] * y[i]; e += x[i] * x[i] }; 20 * kotlin.math.log10(abs(c / e) + 1e-9) }
+        val tone = (0..3).map { k -> 20 * kotlin.math.log10(rms(y, (2 * k + 1) * seg + seg / 2, (2 * k + 2) * seg)) }
+        val voice = (0..3).map { k -> 20 * kotlin.math.log10(rms(y, 2 * k * seg + seg / 4, (2 * k + 1) * seg) / rms(x, 2 * k * seg + seg / 4, (2 * k + 1) * seg)) }
+        println("artificial silence: background left $left dB, new noise $tone dBFS, voice $voice dB")
+        assertTrue(left.all { it < -30 } && tone.all { it in -63.0..-57.0 } && voice.all { abs(it) < 0.5 })
+        assertTrue("clicks", hfLevel(y) < hfLevel(x) + 1.0)
+    }
+
+    @Test fun umIsMutedAndWordsAreNot() {
+        val gap = FloatArray(SR * 3 / 10)
+        val um = tone(0.6f) { 120.0 }
+        // a word: pitch and loudness move the way they do in speech
+        val w = tone(0.6f) { i -> 120.0 * 2.0.pow(3 * sin(2 * PI * 1.5 * i / SR) / 12) }.let { t -> FloatArray(t.size) { t[it] * (0.6f + 0.4f * sin(2 * PI * 3 * it / SR).toFloat()) } }
+        val x = w + gap + um + gap + w + gap
+        val y = run(params(FxChain.P_NO_UM to 1f), x)
+        fun db(from: Float, to: Float) = 20 * kotlin.math.log10(rms(y, (from * SR).toInt(), (to * SR).toInt()) / rms(x, (from * SR).toInt(), (to * SR).toInt()) + 1e-9)
+        println("um: first word %.1f dB, um start %.1f dB, um rest %.1f dB, next word %.1f dB".format(db(0f, 0.6f), db(0.9f, 1.1f), db(1.35f, 1.5f), db(1.8f, 2.4f)))
+        assertTrue(abs(db(0f, 0.6f)) < 0.5 && abs(db(1.8f, 2.4f)) < 0.5 && db(1.35f, 1.5f) < -20)
+    }
+
     @Test fun touchPadBendsPitch() {
         val x = tone(1.2f) { 200.0 }
         assertEquals(200f * 2f.pow(5f / 12f), f0Of(run(params(FxChain.P_BEND_PITCH to 5f), x), SR / 2, x.size), 3f)

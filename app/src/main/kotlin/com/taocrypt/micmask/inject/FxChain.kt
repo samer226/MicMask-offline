@@ -80,7 +80,15 @@ class FxChain(private val sr: Int = 48000) {
         const val P_OUT_CUT = 113
         /** Microphone off: only phrases and sounds go out (InjectorService), never saved */
         const val P_MIC_OFF = 114
-        const val N = 115
+        /** What still gives a masked voice away (VoiceShaper): sound and pause lengths, melody and stress, glottal pulse shape */
+        const val P_TIMING = 115; const val P_PROSODY = 116; const val P_PHASE = 117
+        /** The same soft noise instead of your background, muted "um" / "uh" */
+        const val P_ROOM_TONE = 118; const val P_NO_UM = 119
+        /** Pitch compression (VoiceShaper): every pitch movement, sudden jumps too, shrinks toward the speaker's own average */
+        const val P_PITCH_COMP = 120
+        /** Output filter: up to [NOTCHES] holes the user sets, as pairs lowest, highest Hz (0 = unused, equal = one frequency), see OutFilter */
+        const val P_NOTCH = 121; const val NOTCHES = 4
+        const val N = P_NOTCH + 2 * NOTCHES
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

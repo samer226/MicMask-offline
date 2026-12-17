@@ -7,9 +7,10 @@ import kotlin.math.sqrt
 /**
  * Pitch habits (anonymity): learns the speaker's running average pitch and spread, then remaps pitch to a target average
  * and spread, so the pitch level and melody stop giving the speaker away. Pitches are semitones re 100 Hz ([st]).
- * [rate] = learning step of the spread per 10 ms of voiced pitch (0.004 → about 2.5 s memory); [step] = settled step of the median (st). Not thread-safe.
+ * [rate] = learning step of the spread per 10 ms of voiced pitch (0.004 → about 2.5 s memory); [step] = settled step of the median (st);
+ * [seeds] = how many first values the median is exact for: a slow [step] needs many, it hardly recovers from a bad start. Not thread-safe.
  */
-class F0Habits(private val rate: Float = 0.004f, private val step: Float = MED_STEP) {
+class F0Habits(private val rate: Float = 0.004f, private val step: Float = MED_STEP, private val seeds: Int = SEED) {
     private var mu = Float.NaN
     private var v = 0f
     private var n = 0
@@ -22,17 +23,17 @@ class F0Habits(private val rate: Float = 0.004f, private val step: Float = MED_S
     /**
      * Learns from one voiced pitch. The "average" is a running median: a pitch tracker's octave errors (±12 st) dragged a
      * running mean 2–5 st off on real speech (LibriSpeech, the basic-mode tracker), a median does not move. It starts as the
-     * exact median of the first [SEED] values, then moves in steps that shrink to [MED_STEP].
+     * exact median of the first [seeds] values, then moves in steps that shrink to [MED_STEP].
      * The spread is the mean square distance with each distance capped at [OUTLIER] st, for the same reason.
      */
     fun learn(st: Float) {
-        // the first [SEED] values: the plain median of what came so far (one octave error at the start no longer sets it)
-        if (n < SEED) { seed[n++] = st; mu = seed.copyOf(n).also { it.sort() }[n / 2]; if (n == 1) v = 4f; return }
+        // the first [seeds] values: the plain median of what came so far (one octave error at the start no longer sets it)
+        if (n < seeds) { seed[n++] = st; mu = seed.copyOf(n).also { it.sort() }[n / 2]; if (n == 1) v = 4f; return }
         val d = st - mu
         mu += kotlin.math.sign(d) * minOf(kotlin.math.abs(d), maxOf(step, 2f / ++n))
         val c = d.coerceIn(-OUTLIER, OUTLIER); v += (c * c - v) * rate
     }
-    private val seed = FloatArray(SEED)
+    private val seed = FloatArray(seeds)
 
     /** Offset (st) that moves the average to [tgtSt]; [shift] = the pitch shift the caller applies afterwards.
      *  ±18 st: a deep male voice (~90 Hz) has to travel 15–17 st to reach a female 210–240 Hz */

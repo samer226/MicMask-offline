@@ -330,9 +330,37 @@ internal val HELP: Map<String, Help> = mapOf(
         "Pulls the resonances of each vowel toward your own average, so your vowels sound less like yours.",
         "How wide you open your mouth and how far forward you place your vowels is a personal habit that speaker recognition uses. At 100 % F1–F3 sit at their averages; at 30–50 % the vowels stay clear but less individual.",
         "High values make speech sound mumbled and harder to follow. Starts the voice engine, about 30 ms of delay."),
+    "音高压缩（隐藏音高突变）" to Help(
+        "Compresses your pitch the way a volume compressor compresses loudness: every movement away from your average pitch shrinks, sudden jumps included.",
+        "Mood shows most in how far and how fast your pitch moves. Measured on 26 voices: at 80 % the range of the pitch fell from 3.3 to 1.2 semitones and sudden jumps from 2.3 to 0.7. Your average pitch stays your own. \"Intonation range\" does the same more slowly and lets quick jumps through.",
+        "60–80 % sounds calm, 100 % like a monotone. For loudness use \"Compression\" under Loudness & dynamics: at 100 % a 12 dB louder outburst came out about 1 dB louder."),
+    "中性语调和音量（隐藏旋律与重音）" to Help(
+        "Flattens your own melody and puts a made-up one in its place, so stress and mood no longer come through.",
+        "The new melody is drawn from the phone's secure random generator: a slow fall over each sentence with small accents. Loudness swings are evened out at the same time.",
+        "Stress lands on random words, so it can sound a little odd. Not measured against recognition software yet."),
+    "打乱发音时长（隐藏说话节奏）" to Help(
+        "Makes single sounds and pauses a little longer or shorter at random. How long you hold each sound is personal and gives away hurry and mood.",
+        "Every 40–80 ms a tiny piece is repeated or left out; the pitch stays the same and no word is cut.",
+        "Adds 0–0.1 s of delay that keeps changing. Not measured against recognition software yet."),
+    "隐藏声带特征" to Help(
+        "Scrambles the exact shape of each pulse of your vocal cords without changing how the voice sounds.",
+        "The pulse shape is the same in every part of the spectrum, so it survives filters. New secret values are drawn in every pause.",
+        "No extra delay, and you should hardly hear it. Not measured against recognition software yet."),
+    "人工静音（停顿里只有同样的轻微噪声）" to Help(
+        "Between words the others hear the same faint, artificial hiss instead of your room.",
+        "The sound is closed completely 120 ms after your voice stops and a constant noise at about −60 dB takes its place.",
+        "Loud noises in a pause still pass. Very soft word endings can be cut."),
+    "去除“嗯”“呃”" to Help(
+        "Mutes long, steady \"um\" and \"uh\" sounds.",
+        "A sound that starts after a pause and keeps its pitch, loudness and colour for 0.2 s is muted until it changes. Its first 0.2 s are still heard.",
+        "It makes mistakes in both directions: a drawn-out \"so…\" can vanish, and a lively \"um\" can stay."),
+    "遮蔽重复的声音特征" to Help(
+        "Your voice repeats the same information in several places. Mood is in melody, loudness, brightness and speed; who you are is also in sound lengths, the pulse of your vocal cords and your vowels. Changing or filtering one of them leaves the others. This switch covers the ones a new voice colour leaves alone.",
+        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
+        "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like, so combine it with an anonymity profile. Not measured against recognition software yet."),
     "最大隐私" to Help(
         "One switch for every protection, on top of the voice you are using.",
-        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, even volume and shuffled pauses. AI voices: your pitch habits are replaced and the hum is removed. Your own sliders are not changed, and anything you already set higher stays higher.",
+        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, the hum is removed and the volume is evened out. Your own sliders are not changed, and anything you already set higher stays higher.",
         "The voice gets breathier and harder to understand, most of all for software. It cannot hide your words, your accent, your phone number or your account. For a natural voice use an AI voice or Speech mode."),
     "打乱停顿节奏" to Help(
         "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
@@ -692,8 +720,12 @@ internal val HELP: Map<String, Help> = mapOf(
         "Higher = better and bigger. 128 kbps is already very good for speech; 256 kbps is close to the maximum the format allows for one channel."),
     "输出频带" to Help(
         "Ready-made bands.",
-        "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled. The bands between 700 and 2000 Hz are much narrower still: thin, 7 to 17 dB quieter and hard to follow, so try them with someone first.",
+        "Phone call (300–3400 Hz) is the standard landline and mobile band. Narrow phone (300–3000 Hz) is an older, duller line. Narrowest (250–2600 Hz) is the narrowest standard speech channel, used by long-distance radio-telephone links: still understandable but very muffled. The bands between 700 and 2000 Hz are much narrower still: thin, at least 7 dB quieter and hard to follow, so try them with someone first.",
         "Pick Custom by moving the sliders below."),
+    "陷波" to Help(
+        "A hole in the sound: a frequency or a range you choose is removed completely, for example 1100–1200 Hz inside the band 1000–1500 Hz.",
+        "Up to four, each yours to set, change and delete; they also work without a band. Leave the second box empty for a single frequency. Inside a notch, and then also everywhere outside the band, nothing is left but the rounding error of 16-bit audio. On each side the sound fades back in over about 45 Hz, so a single frequency makes a hole about 90 Hz wide.",
+        "With a notch the output filter delays the sound by about 80 ms, and what is left plays 3 dB quieter so that it can never clip, which would put sound back into the hole. The app you talk through compresses the sound again, which can put faint noise back into the hole. A voice repeats its pitch in every band, so a notch alone does not hide who you are."),
     "彻底去除频带外的声音" to Help(
         "Takes everything outside the chosen band out completely instead of making it quieter. All that is left there is the rounding error of 16-bit audio.",
         "A normal filter fades out: at the edge of the band the sound is only 3 dB quieter, and traces further out can still be analysed. With this on, the fade (about 90 Hz at each edge) lies inside the band. In our test a speaker recogniser named 85 % of 26 people through 700–1900 Hz without it and 8 % with it, but 23–42 % when the attacker sent their reference recordings through the same narrow band. Together with the Irreversible or Unlinkable profile it was 0–14 %; guessing gives 4 %.",

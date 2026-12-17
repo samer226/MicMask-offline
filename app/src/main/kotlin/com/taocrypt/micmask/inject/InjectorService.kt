@@ -567,7 +567,7 @@ class InjectorService : Binder {
                     return true
                 }
                 TX_LIVE_FX -> {
-                    val n = data.readInt().coerceIn(0, 128)
+                    val n = data.readInt().coerceIn(0, 256)
                     val a = FloatArray(n) { data.readFloat() }
                     fx.set(a); shaper.set(a); outF.set(a); monF.set(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
                     engine?.let { habitsTo(it, a) }

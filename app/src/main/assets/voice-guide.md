@@ -25,7 +25,7 @@ These are starting points, not tuned by ear:
 | Cool, regal or villain | Ice queen, Royal queen, Evil queen | Reverb lower for calls; Vocal fry for more menace |
 | An older person | Elderly | Intonation range 80 %, roughness 35 % |
 | A calm announcer | Original | Pitch −2, intonation range 80 %, compression 40 % |
-| Nobody in particular | Warm & anonymous or Unlinkable 🛡🛡🛡 | **Target average pitch** far from your own |
+| Nobody in particular | Warm & anonymous 🛡🛡🛡 or Unlinkable 🛡🛡 | **Target average pitch** far from your own |
 
 Single formants (**F1–F4**) are for fine work. F1 and F2 make the vowels: beyond ±4, "ee" may turn into "ih". F3 and F4 carry personal colour and can move further without hurting the words.
 
@@ -38,9 +38,10 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | Your usual pitch and melody | **Replace pitch habits** at 100 %, with a target pitch far from your own |
 | The shape of your throat and mouth | **McAdams warp** (115–135 % or 65–85 %) plus **Formants** ±2 to ±3 |
 | The same disguise every time | **A clearly different voice every session**, or **Random voice each session** at 40 % or more |
-| Your mood | **Emotion masking** at 100 % |
+| Your mood | **Emotion masking** at 100 %, **Pitch compression** at 80 % or more, and **Compression** (Loudness & dynamics) at 100 % |
+| Melody, sound lengths, vocal cords and other traits that stay when the voice colour changes | **Mask redundant voice traits** (Settings → Privacy) |
 | Someone who knows your settings and runs them backwards | **Irreversible** at 100 %: secret changes every sentence and replaced fine detail that no inverse can bring back |
-| Traces across the whole frequency range | On top of an anonymity profile: **Settings → Output filter**, a narrow band such as 700–1900 Hz, with **Remove everything outside the band**. Harder to understand, so test it first |
+| Traces across the whole frequency range | On top of an anonymity profile: **Settings → Output filter**, a narrow band such as 700–1900 Hz, with **Remove everything outside the band**; **Add notch** takes further pieces out of the band. Harder to understand, so test it first |
 | How you shape your vowels | **Normalise articulation** at 30–50 % |
 | Breaths, lip smacks and sighs between words | **Remove breaths and mouth noises** |
 | Your phone and microphone (their own colouring links your calls) | **Hide your microphone** at 50 % or more |
@@ -68,13 +69,13 @@ How often a recogniser named the right person among 26, at Medium strength (gues
 | Balanced (anti-voiceprint) | 15 % | 54 % | 82 % |
 | Ghost whisper | 4 % | 69 % | 88 % |
 | Maximum | 4 % | 23 % | 94 % |
-| Unlinkable | 12 % | 15 % | 87 % |
-| **Irreversible** | 19 % | **19 %** | 82 % |
+| Unlinkable | 12 % | 15–27 % | 87 % |
+| **Irreversible** | 19–23 % | **19–27 %** | 82 % |
 | **Warm & anonymous** | 8 % | **15 %** | 88 % |
-| **Cute & anonymous** | 19 % | **19 %** | 89 % |
+| **Cute & anonymous** | 19 % | **15–19 %** | 89 % |
 | Anonymous woman | 15 % | 31 % | 67 % |
 
-\*By a small speech recogniser that struggles with any changed voice: use it only to compare profiles. People will understand more. Every profile's numbers at Light, Medium and Strong are in tools/anoneval/README.md; the shields under each voice come from the worse of the two middle columns.
+\*By a small speech recogniser that struggles with any changed voice: use it only to compare profiles. People will understand more. Every profile's numbers at Light, Medium and Strong are in tools/anoneval/README.md; the shields under each voice come from the worse of the two middle columns. A range means two runs: with 26 people one person is 4 %, so results move by that much, and the shields show the worse run.
 
 So a normal anonymity profile protects you from people who don't know what you used, much less from someone who does. **Irreversible** adds what cannot be undone: at every new sentence the resonances, McAdams warp and pitch move by a secret random amount (from the phone's secure random generator, never stored or logged), the fine detail of the voice above about 1.5 kHz is replaced by noise shaped like your speech, your long-term average spectrum is swapped for a generic one and the pitch wobble is smoothed away. The voice changes slightly from sentence to sentence and sounds a little breathier; it adds about 30 ms of delay. The warm and cute anonymity profiles all include it.
 

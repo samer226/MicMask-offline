@@ -19,10 +19,17 @@ object VoicePresets {
     val LEVELS = floatArrayOf(0.6f, 1f, 1.4f)
     fun k(level: Int) = LEVELS[level.coerceIn(0, LEVELS.lastIndex)]
 
+    /**
+     * Settings → Privacy → Mask redundant voice traits. A voice carries the same trait in several places: mood in melody, loudness, brightness
+     * and speed, the speaker in pulse shape, sound lengths and vowels. With one of them changed or filtered out, the others still tell; these
+     * cover what a new voice colour leaves alone. Neutral melody at 100 % includes full pitch compression.
+     */
+    val REDUNDANT = mapOf(F.P_PROSODY to 1f, F.P_COMP to 1f, F.P_EMO_MASK to 1f, F.P_TIMING to 1f, F.P_PHASE to 1f, F.P_ROOM_TONE to 1f, F.P_VNORM to 0.4f)
     /** Settings → Privacy → Maximum privacy: the least each protection is turned up to, on top of whatever voice is in use */
     val MAX_PRIVACY = mapOf(F.P_IRREV to 1f, F.P_EMO_MASK to 1f, F.P_RANDOM to 0.4f, F.P_MICFP to 0.7f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f,
-        F.P_VNORM to 0.4f, F.P_HUM to 1f, F.P_PAUSE_SHUF to 1f)
-    fun maxPrivacy(a: FloatArray) = MAX_PRIVACY.forEach { (i, v) -> a[i] = maxOf(a[i], v) }
+        F.P_HUM to 1f, F.P_PAUSE_SHUF to 1f) + REDUNDANT
+    /** The two privacy switches → [a]: turns protections up, never down */
+    fun protect(a: FloatArray, max: Boolean, redundant: Boolean) = (if (max) MAX_PRIVACY else if (redundant) REDUNDANT else emptyMap()).forEach { (i, v) -> a[i] = maxOf(a[i], v) }
 
     /** Values that pick something (a note, a frequency, a speed, a filter edge, a switch) rather than say "how much": kept as the profile sets them */
     private val KEEP_UNITS = setOf("Hz", "hz1", "ms", "ms1", "q", "key", "scale", "note", "chord", "onoff", "lowcut", "hicut", "gate")
@@ -145,6 +152,7 @@ object VoicePresets {
      * Anonymity per profile at Light / Medium / Strong, measured with tools/anoneval (CAM++ on 26 LibriSpeech speakers, 2 × 8 s each):
      * how often the recogniser still names the right person from the changed voice (unchanged 100 %, guessing 4 %).
      * 4 = ≤ 15 %, 3 = ≤ 25 %, 2 = ≤ 40 %, 1 = ≤ 70 %, 0 = more (still recognisable). Not listened to.
+     * Measured twice (2026-12-15 and 2026-12-17): 防关联匿名, 不可还原匿名, 可爱匿名; the lower rating counts.
      */
     val SHIELDS: Map<String, IntArray> = mapOf(
         "原声" to intArrayOf(0, 0, 0),
@@ -197,10 +205,10 @@ object VoicePresets {
         "低沉匿名" to intArrayOf(1, 1, 2),
         "耳语匿名" to intArrayOf(0, 1, 1),
         "最强匿名" to intArrayOf(1, 3, 3),
-        "防关联匿名" to intArrayOf(3, 3, 3),
-        "不可还原匿名" to intArrayOf(1, 3, 2),
+        "防关联匿名" to intArrayOf(3, 2, 2),
+        "不可还原匿名" to intArrayOf(1, 2, 2),
         "匿名女声" to intArrayOf(1, 2, 2),
-        "可爱匿名" to intArrayOf(1, 3, 4),
+        "可爱匿名" to intArrayOf(1, 3, 3),
         "软萌匿名" to intArrayOf(2, 3, 3),
         "温暖匿名" to intArrayOf(3, 3, 4),
         "温柔匿名" to intArrayOf(2, 3, 3),

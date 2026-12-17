@@ -273,8 +273,12 @@ data class UiState(
     val outHum: Boolean = false,
     /** Output filter removes everything outside the band instead of attenuating it */
     val outCut: Boolean = false,
+    /** The user's notches in the output filter (every mode): lowest to highest Hz, equal = one frequency */
+    val outNotch: List<Pair<Float, Float>> = emptyList(),
     /** Maximum privacy: every voiceprint protection turned up, whatever voice is in use */
     val maxPriv: Boolean = false,
+    /** Mask the traits a changed voice still carries elsewhere (VoicePresets.REDUNDANT) */
+    val maskRedundant: Boolean = false,
     /** Microphone off, only phrases and sounds go out; ends with the session, never saved */
     val micOff: Boolean = false,
     /** Pause shuffle (basic mode) */
@@ -1008,7 +1012,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Signature of the current conversion parameters: AI = voice + pitch + tier, Basic = pitch + effects */
     private fun clipSig(mode: Int): String {
         val st = _state.value
-        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.maxPriv}"
+        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.outNotch}|${st.maxPriv}|${st.maskRedundant}"
         return if (mode == 0) "0|$out|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}"
         else "1|$out|${st.pauseShuffle}|${st.pitchSemis}|${st.fx.joinToString(",")}|${st.expr.encode()}"
     }
@@ -1061,7 +1065,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         _state.value = _state.value.copy(clipStage = tr("变调"))
                         val p = com.taocrypt.micmask.inject.Expression.apply(FxChain.pad(st0.fx), st0.expr)
                             .also { it[FxChain.P_HUM] = if (st0.outHum) 1f else 0f; it[FxChain.P_PAUSE_SHUF] = if (st0.pauseShuffle) 1f else 0f
-                                if (st0.maxPriv) com.taocrypt.micmask.inject.VoicePresets.maxPrivacy(it) }
+                                com.taocrypt.micmask.inject.VoicePresets.protect(it, st0.maxPriv, st0.maskRedundant) }
                         // Recordings only: speaking rate and pause length (impossible live), applied to the dry take first
                         var dry = FloatArray(x.size) { x[it] / 32768f }
                         dry = micmask.core.TimeStretch.scalePauses(dry, SoundBoard.SR, p[FxChain.P_PAUSE], p[FxChain.P_PAUSE_MIN])
@@ -1322,9 +1326,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
             .also { aiHabits(st).copyInto(it, FxChain.P_F0_MAP) }
-    }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut)
+    }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut, st.outNotch)
         it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f
-        if (st.maxPriv) com.taocrypt.micmask.inject.VoicePresets.maxPrivacy(it) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
+        com.taocrypt.micmask.inject.VoicePresets.protect(it, st.maxPriv, st.maskRedundant) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
     private fun aiHabits(st: UiState = _state.value) = floatArrayOf(if (st.maxPriv) 1f else st.aiF0Map, st.aiF0Tgt, st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
         val prev = _state.value
@@ -1466,6 +1470,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
+    fun setMaskRedundant(on: Boolean) {
+        _state.value = _state.value.copy(maskRedundant = on); prefs.edit().putBoolean("mask_redundant", on).apply()
+        L.i("UI mask redundant voice traits → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
     fun setMicOff(on: Boolean) {
         _state.value = _state.value.copy(micOff = on)
         L.i("UI only phrases and sounds → $on")
@@ -1475,6 +1485,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setOutCut(on: Boolean) {
         _state.value = _state.value.copy(outCut = on); prefs.edit().putBoolean("out_cut", on).apply()
         L.i("UI output filter: remove everything outside the band → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setOutNotches(n: List<Pair<Float, Float>>) {
+        val l = n.take(FxChain.NOTCHES).sortedBy { it.first }
+        _state.value = _state.value.copy(outNotch = l); prefs.edit().putString("out_notch", l.joinToString(",") { "${it.first},${it.second}" }).apply()
+        L.i("UI output filter: notches → ${l.joinToString { "${it.first.toInt()}–${it.second.toInt()} Hz" }.ifEmpty { "none" }}")
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
@@ -1542,7 +1559,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             userPresets = mapOf(1 to loadUserPresets(1), 2 to loadUserPresets(2)),
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
-            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), maxPriv = prefs.getBoolean("max_priv", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
+            outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), outNotch = com.taocrypt.micmask.inject.OutFilter.notches(prefs.getString("out_notch", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))

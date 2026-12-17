@@ -28,9 +28,12 @@ class VoicePresetsTest {
     }
 
     @Test fun maxPrivacyOnlyTurnsProtectionsUp() {
-        for (v in VoicePresets.ALL) { val a = v.at(1); val b = a.copyOf().also { VoicePresets.maxPrivacy(it) }
+        for (v in VoicePresets.ALL) for ((max, map) in listOf(true to VoicePresets.MAX_PRIVACY, false to VoicePresets.REDUNDANT)) {
+            val a = v.at(1); val b = a.copyOf().also { VoicePresets.protect(it, max, !max) }
             assertArrayEquals("${v.name}: in range", FxSpec.sanitize(b), b, 0f)
-            for (i in b.indices) assertEquals("${v.name} $i", maxOf(a[i], VoicePresets.MAX_PRIVACY[i] ?: a[i]), b[i], 0f) }
+            for (i in b.indices) assertEquals("${v.name} $i", maxOf(a[i], map[i] ?: a[i]), b[i], 0f)
+            assertArrayEquals("off", a, a.copyOf().also { VoicePresets.protect(it, false, false) }, 0f) }
+        assertEquals("maximum privacy includes the redundancy switch", emptySet<Int>(), VoicePresets.REDUNDANT.keys - VoicePresets.MAX_PRIVACY.keys)
     }
 
     @Test fun shieldScale() {

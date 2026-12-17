@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.taocrypt.micmask.inject.OutFilter
 import com.taocrypt.micmask.tr
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
@@ -26,6 +27,8 @@ import kotlin.math.roundToInt
 
 /** Round to [step] (0.1 / 0.5 ...) to avoid float tails like 0.30000001 */
 internal fun snapTo(v: Float, step: Float): Float = ((v / step).roundToInt() * step).let { (it * 1000f).roundToInt() / 1000f }
+
+private fun parseNumber(text: String): Float? = text.trim().replace('，', '.').replace(',', '.').removePrefix("+").toFloatOrNull()
 
 /** Display for semitones / dB: integers without decimals, otherwise 1 decimal (0.5 steps also use 1) */
 internal fun fmtSigned(v: Float): String {
@@ -51,9 +54,34 @@ internal fun NumberInputDialog(title: String, unit: String, value: Float, min: F
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.weight(1f))
                 TextButton(tr("确定"), onClick = {
-                    val v = text.trim().replace('，', '.').replace(',', '.').removePrefix("+").toFloatOrNull()
+                    val v = parseNumber(text)
                     if (v == null || v.isNaN() || v < min - 1e-4f || v > max + 1e-4f) err = true
                     else { onOk(snapTo(v.coerceIn(min, max), step)); onDismiss() }
+                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+}
+
+/** One notch of the output filter: lowest and highest Hz, the second empty for a single frequency. [onDelete] = null for a new one */
+@Composable
+internal fun NotchDialog(old: Pair<Float, Float>?, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onOk: (Pair<Float, Float>) -> Unit) {
+    fun show(v: Float) = fmtSigned(v).removePrefix("+")
+    var from by remember { mutableStateOf(old?.let { show(it.first) } ?: "") }
+    var to by remember { mutableStateOf(old?.takeIf { it.second > it.first }?.let { show(it.second) } ?: "") }
+    var err by remember { mutableStateOf(false) }
+    WindowDialog(show = true, title = tr("陷波"), onDismissRequest = onDismiss) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val keys = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+            TextField(value = from, onValueChange = { from = it.take(8); err = false }, label = tr("从（Hz）"), singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = keys)
+            TextField(value = to, onValueChange = { to = it.take(8); err = false }, label = tr("到（Hz，留空 = 只去掉一个频率）"), singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = keys)
+            Text(tr("20–20000 Hz，第二个不能比第一个小"), fontSize = 13.sp, color = if (err) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onDelete != null) TextButton(tr("删除"), onClick = { onDelete(); onDismiss() }, modifier = Modifier.weight(1f))
+                else TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.weight(1f))
+                TextButton(tr("确定"), onClick = {
+                    val a = parseNumber(from); val b = if (to.isBlank()) a else parseNumber(to)
+                    if (a == null || b == null || !(a >= OutFilter.NOTCH_MIN && b >= a && b <= 20000f)) err = true else { onOk(a to b); onDismiss() }
                 }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
             }
         }

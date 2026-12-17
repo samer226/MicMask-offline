@@ -11,7 +11,7 @@ import kotlin.math.*
 fun down3(y: FloatArray) = FloatArray(y.size / 3) { n -> var s = 0f; for (k in -48..48) { val j = 3 * n + k; if (j in y.indices) s += y[j] * taps[k + 48] }; s / 3f }
 
 fun dumpMain(a: Array<String>) {
-    fun max(p: FloatArray) = p.copyOf().also { VoicePresets.maxPrivacy(it) }
+    fun max(p: FloatArray) = p.copyOf().also { VoicePresets.protect(it, true, false) }
     fun at(i: Int) = VoicePresets.ALL[i].let { it.at(1) to it.semisAt(1) }
     val cut = Triple(700f, 1900f, true)
     val conds = linkedMapOf<String, Triple<FloatArray, Float, Triple<Float, Float, Boolean>?>>("plain" to Triple(FxChain.neutral(), 0f, null), "plain+max" to Triple(max(FxChain.neutral()), 0f, null))

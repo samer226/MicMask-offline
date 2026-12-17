@@ -159,7 +159,13 @@ object FxSpec {
         Spec(F.P_PAUSE_SHUF, "打乱停顿节奏", 0f, 1f, 0f, "onoff", G_HIDDEN),
         Spec(F.P_OUT_CUT, "彻底去除频带外的声音", 0f, 1f, 0f, "onoff", G_HIDDEN),
         Spec(F.P_MIC_OFF, "只发送常用语和音效", 0f, 1f, 0f, "onoff", G_HIDDEN),
-    ).sortedBy { it.idx }
+        Spec(F.P_TIMING, "打乱发音时长（隐藏说话节奏）", 0f, 1f, 0f, "%", G_PRIVACY),
+        Spec(F.P_PROSODY, "中性语调和音量（隐藏旋律与重音）", 0f, 1f, 0f, "%", G_PRIVACY),
+        Spec(F.P_PHASE, "隐藏声带特征", 0f, 1f, 0f, "onoff", G_PRIVACY),
+        Spec(F.P_ROOM_TONE, "人工静音（停顿里只有同样的轻微噪声）", 0f, 1f, 0f, "onoff", G_PRIVACY),
+        Spec(F.P_NO_UM, "去除“嗯”“呃”", 0f, 1f, 0f, "onoff", G_PRIVACY),
+        Spec(F.P_PITCH_COMP, "音高压缩（隐藏音高突变）", 0f, 1f, 0f, "%", G_PRIVACY),
+    ).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
 
     init {
         check(ALL.size == F.N && ALL.withIndex().all { (i, s) -> s.idx == i }) { "FxSpec must list every index 0 until N exactly once" }

@@ -1697,7 +1697,9 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
                 GainBody(vm, 1, st.pitchGain)
                 if (st.maxPriv) Text(tr("「最大隐私」已开启：声纹保护都会自动开到足够强（在「设置 → 隐私」里改）"), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
-                if (st.outHp > 25f || st.outLp < 19900f) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outBandText(st.outHp, st.outLp)), Modifier.padding(top = 8.dp),
+                if (st.maskRedundant && !st.maxPriv) Text(tr("「遮蔽重复的声音特征」已开启（在「设置 → 隐私」里改）"), Modifier.padding(top = 8.dp),
+                    fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+                if (st.outHp > 25f || st.outLp < 19900f || st.outNotch.isNotEmpty()) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outFilterText(st)), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
             }
         }
@@ -1743,6 +1745,9 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
 
 internal fun outBandText(hp: Float, lp: Float): String =
     "${if (hp <= 25f) "0" else hp.toInt().toString()}–${if (lp >= 19900f) "20000" else lp.toInt().toString()} Hz"
+private fun notchText(n: Pair<Float, Float>): String = listOf(n.first, n.second).distinct().joinToString("–") { fmtSigned(it).removePrefix("+") } + " Hz"
+private fun outFilterText(st: UiState): String =
+    outBandText(st.outHp, st.outLp) + if (st.outNotch.isEmpty()) "" else " · " + tr("去掉 {0}", st.outNotch.joinToString { notchText(it) })
 
 /** Touch pad: up/down bends the pitch, left/right the voice size (left = bigger), live while the finger is down */
 @Composable
@@ -2454,15 +2459,23 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         val prof = com.taocrypt.micmask.inject.OutFilter.PROFILES
         val sel = prof.indexOfFirst { it.second.first == st.outHp && it.second.second == st.outLp }
         Column {
-            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0) tr("关") else outBandText(st.outHp, st.outLp) + (if (st.outCut) " · " + tr("彻底去除") else "")) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
+            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0 && st.outNotch.isEmpty()) tr("关") else outFilterText(st) + (if (sel != 0 && (st.outCut || st.outNotch.isNotEmpty())) " · " + tr("彻底去除") else "")) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
                 SwitchPreference(checked = st.outHum, onCheckedChange = { vm.setOutHum(it) }, title = tr("去除电源嗡声"), help = "去除电源嗡声",
                     summary = tr("电网嗡声的微小频率漂移会被记录，可用来推断录音的时间和大致地点"))
                 WindowDropdownPreference(items = prof.map { tr(it.first) } + tr("自定义"), selectedIndex = if (sel < 0) prof.size else sel, title = tr("频带"), help = "输出频带",
                     summary = tr("最后一道处理，对所有模式（普通、AI、声卡、语音转写）和音效都生效。"),
                     onSelectedIndexChange = { i -> prof.getOrNull(i)?.second?.let { (h, l) -> vm.setOutFilter(h, l) } })
-                SwitchPreference(checked = st.outCut, onCheckedChange = { vm.setOutCut(it) }, title = tr("彻底去除频带外的声音"), help = "彻底去除频带外的声音",
+                SwitchPreference(checked = st.outCut || st.outNotch.isNotEmpty(), enabled = st.outNotch.isEmpty(), onCheckedChange = { vm.setOutCut(it) }, title = tr("彻底去除频带外的声音"), help = "彻底去除频带外的声音",   // a notch always removes both
                     summary = tr("频带外的声音完全消失，而不只是变小；延迟增加约 40 毫秒"))
+                var notch by remember { mutableStateOf<Int?>(null) }   // which one is being edited; the list's size = a new one
+                st.outNotch.forEachIndexed { i, n -> ArrowPreference(title = tr("陷波") + " " + notchText(n), help = "陷波", summary = tr("点按修改或删除"), onClick = { notch = i }) }
+                if (st.outNotch.size < FxChain.NOTCHES) ArrowPreference(title = tr("＋ 添加陷波"), help = "陷波",
+                    summary = tr("在频带里彻底去掉一个频率或一段频率；延迟共约 80 毫秒"), onClick = { notch = st.outNotch.size })
+                if (st.outNotch.isNotEmpty() && com.taocrypt.micmask.inject.OutFilter.left(st.outHp, st.outLp, st.outNotch) < 100f)
+                    Text(tr("陷波几乎没有给频带留下声音，对方可能什么都听不到"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
+                notch?.let { i -> NotchDialog(st.outNotch.getOrNull(i), { notch = null }, if (i < st.outNotch.size) ({ vm.setOutNotches(st.outNotch.filterIndexed { k, _ -> k != i }) }) else null) { n ->
+                    vm.setOutNotches(st.outNotch.filterIndexed { k, _ -> k != i } + n) } }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     // log sliders, like the other frequency controls
                     fun toN(v: Float, lo: Float, hi: Float) = (kotlin.math.ln(v / lo) / kotlin.math.ln(hi / lo)).coerceIn(0f, 1f)
@@ -2514,7 +2527,9 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             SwitchPreference(checked = st.maxPriv, onCheckedChange = { vm.setMaxPrivacy(it) }, title = tr("最大隐私"), help = "最大隐私",
-                summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿"))
+                summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿、遮蔽重复的声音特征"))
+            SwitchPreference(checked = st.maskRedundant, onCheckedChange = { vm.setMaskRedundant(it) }, title = tr("遮蔽重复的声音特征"), help = "遮蔽重复的声音特征",
+                summary = tr("换了音色后仍会暴露你的特征：语调、音量、力度、发音时长、声带和元音习惯。「最大隐私」已包含"))
             SwitchPreference(checked = st.pauseShuffle, onCheckedChange = { vm.setPauseShuffle(it) }, title = tr("打乱停顿节奏"), help = "打乱停顿节奏",
                 summary = tr("普通变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
             var askWipe by remember { mutableStateOf(false) }

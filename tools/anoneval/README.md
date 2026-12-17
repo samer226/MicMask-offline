@@ -105,6 +105,16 @@ One speaker is about 4 points, and Irreversible's secret draws differ from run t
 | Warm & anonymous | 15 / 19 % | 8 / 15 % | 12 / 12 % | 🛡🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡🛡 | 60 / 88 / 94 % |
 | Gentle & anonymous | 27 / 27 % | 12 / 23 % | 15 / 19 % | 🛡🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 51 / 80 / 89 % |
 
+Second run of three profiles (2026-12-17, after a fix to the pitch centre behind Intonation and Emotion masking; Irreversible does not use it, so its change is noise). The app shows the worse of the two runs:
+
+| profile | Light: plain / undo | Medium: plain / undo | Strong: plain / undo | shields in the app | words misheard L / M / S |
+|---|---|---|---|---|---|
+| Unlinkable | 12 / 19 % | 12 / 27 % | 12 / 27 % | 🛡🛡🛡 / 🛡🛡 / 🛡🛡 | 86 / 87 / 87 % |
+| Irreversible | 27 / 42 % | 23 / 27 % | 12 / 27 % | 🛡 / 🛡🛡 / 🛡🛡 | 54 / 81 / 92 % |
+| Cute & anonymous | 23 / 38 % | 19 / 15 % | 8 / 15 % | 🛡 / 🛡🛡🛡 / 🛡🛡🛡 | 60 / 84 / 95 % |
+
+The other profiles that use Intonation (queens, natural female voices, Soft & sweet, Gentle) have not been measured again.
+
 What it shows:
 - Pitch shifts, formant shifts and the McAdams warp are fully reversible: Male → female, Cute girl, Chipmunk, Natural male fool the recogniser as they are and are recognised 88–100 % of the time once undone. The older anonymity profiles drop to 1–2 shields for the same reason (Balanced: 15 % → 54 % at Medium; Ghost whisper 4 % → 69 %).
 - What destroys information holds: Unlinkable (the attacker can't know the session's voice), the irreversible mode (Irreversible, Warm, Cute, Soft & sweet, Gentle: about as well recognised after the attack as before), and the heavy effects (Giant, Robot singer, Evil queen), which also take most of the words.

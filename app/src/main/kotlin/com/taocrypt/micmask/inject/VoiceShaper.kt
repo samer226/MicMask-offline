@@ -128,13 +128,57 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     // still in the pause). Changes at half speed, so the room tone in the pause is stretched or squeezed, nothing is cut.
     private val shufBuf = FloatArray(16384); private var shufW = 0; private var shufD = 0f; private var shufTgt = 0f
     private var shufOn = false; private var shufQuiet = 0; private var shufArmed = true; private var shufMove = false
-    private val shufMax = 0.25f * sr
+    private var shufMax = 0.25f * sr
+    // Sound timing: in speech the delay also jumps. Every 40–80 ms one stretch of 2.5–15 ms (a whole number of pitch periods where
+    // there is a pitch) is played twice or left out, toward a secret delay redrawn every 1–3 jumps: each sound gets a little longer
+    // or shorter, the pitch stays. Alone it adds 0–100 ms × amount (pauses change within the same limit).
+    private var timing = 0f; private var spTgt = 0f; private var spHold = 0; private var spWait = 0
+    private var spD = 0f; private var spLeft = 0; private var spR = 0f; private val spXf = sr / 200; private val spCmp = sr / 125
+    // Neutral melody: a secret generic contour (slow fall over a phrase, accents of 0.5–3 st every 250–600 ms) replaces the speaker's
+    private var melA = 0f; private var melB = 0f; private var melT = 0f; private var melLen = 0.2f; private var melHigh = false
+    private fun melody(dt: Float): Float {
+        melT += dt
+        if (melT >= melLen) {
+            melT = 0f; melA = melB; melHigh = !melHigh; melLen = 0.2125f + 0.0875f * secRand()
+            melB = if (melHigh) 1.75f + 1.25f * secRand() else -1f + 0.5f * secRand()
+        }
+        return 1.5f - 1.2f * minOf(phraseT, 2.5f) - 0.4f + melA + (melB - melA) * (0.5f - 0.5f * cos(PI * melT / melLen).toFloat())
+    }
+    // Vocal cords: eight all-pass filters change the phase (the shape of each glottal pulse) and not the sound colour; new secret
+    // ones are drawn only in pauses, so a change is never heard
+    private val cords = Array(8) { Bq() }; private var cordsOn = false
+    private fun drawCords() {
+        for ((i, q) in cords.withIndex()) {
+            val w = w(120f * 2f.pow((i + 0.5f + 0.5f * secRand()) * 0.65f)); val c = cos(w); val a = sin(w) / (2.0 + secRand())
+            norm(q, 1 - a, -2 * c, 1 + a, 1 + a, -2 * c, 1 - a)
+        }
+    }
+    // Artificial silence: the gate closes completely between words, over one constant soft noise (about −60 dBFS)
+    private var toneOn = false; private var toneLp = 0f; private val toneRnd = kotlin.random.Random(secureSeed())
+    // "um" / "uh": voice that starts after ≥ 150 ms without any and then stays at one pitch, level and brightness for 180 ms.
+    // Muted until it gets louder, brighter or jumps in pitch (a word) or ends; the closing "m" is darker and stays muted.
+    private var umCut = false; private var umN = 0; private var umOn = false; private var umSt = 0f; private var umDb = 0f; private var umHi = 0f; private var umLp = 0f
+    private fun hesitation(mic: FloatArray, n: Int, voiced: Boolean, gap: Int, st: Float, db: Float) {
+        var lo = 1e-9; var hi = 1e-9
+        for (i in 0 until n) { umLp += (mic[i] - umLp) * EMO_LP_A; lo += umLp * umLp; val h = mic[i] - umLp; hi += h * h }
+        val b = (10 * kotlin.math.log10(hi / lo)).toFloat()
+        if (!voiced || st.isNaN()) { if (unvoiced > 2) { umN = 0; umOn = false }; return }
+        if (gap >= 15) { umN = 1; umOn = false } else if (umN > 0) umN++
+        if (umN == 0) return
+        if (umN <= 6) { umSt = st; umDb = db; umHi = b; return }   // the attack
+        val dSt = abs(st - umSt); val dDb = db - umDb; val dHi = b - umHi
+        if (if (umOn) dSt > 2f || dDb > 5f || dHi > 6f else dSt > 0.8f || abs(dDb) > 3f || abs(dHi) > 3f) { umN = 0; umOn = false; return }
+        umSt += (st - umSt) * 0.1f; umDb += (db - umDb) * 0.1f; umHi += (b - umHi) * 0.1f
+        if (umN >= 24) umOn = true
+    }
     private var rogSpeak = 0; private var rogQuiet = 0; private var rogPos = -1
 
     fun reset(seed: Long = secureSeed()) {
         draw(seed); sec = secureSeed(); fenv.seed(secureSeed()); phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f; micAmt = 0f; apply(raw)
         spkLvl = Float.NaN; unvoiced = 0; gateTgt = 1f; gateG = 1f
         shufBuf.fill(0f); shufW = 0; shufD = 0f; shufTgt = 0f; shufQuiet = 0; shufArmed = true; shufMove = false
+        spTgt = 0f; spHold = 0; spWait = 0; spLeft = 0; melA = 0f; melB = 0f; melT = 0f; umN = 0; umOn = false
+        if (cordsOn) drawCords(); for (q in cords) q.clear()
         hab.reset(); mapOff = 0f; stHist.fill(Float.NaN); stClean = Float.NaN
         harm.reset(); voc.reset()
         tuneNote = Float.NaN; tuneTarget = 0f; tuneOff = 0f; shakeSm = Float.NaN; shakeTarget = 0f; shakeOff = 0f; shakeStep = 0f; shakeLeft = 0
@@ -178,33 +222,42 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         // itself lags too much to flatten or rescale fast movements; the paths below smooth on their own.
         val stNow = if (!voiced) Float.NaN else trk.semis(trk.f0).let { if (abs(it - stC) > 2f) stC else it }
         if (voiced) phraseNew()
-        if (p[F.P_BREATH_GATE] > 0f || shufOn || shufD > 0f) {   // shuffle switched off: keep watching until the delay has drained
+        if (p[F.P_BREATH_GATE] > 0f || toneOn || umCut || cordsOn || shufOn || timing > 0f || shufD > 0f) {   // shuffle switched off: keep watching until the delay has drained
             var e = 0.0; for (i in 0 until n) e += mic[i] * mic[i]
             val db = (10 * kotlin.math.log10(e / n + 1e-12)).toFloat()
+            val gap = unvoiced
             if (voiced) { unvoiced = 0; spkLvl = if (spkLvl.isNaN()) db else spkLvl + (db - spkLvl) * 0.01f } else unvoiced++
             val quiet = !voiced && !spkLvl.isNaN() && db < spkLvl - 15f
-            if (p[F.P_BREATH_GATE] > 0f) gateTgt = if (quiet && unvoiced >= 12 && db < spkLvl - 18f) 10f.pow(-p[F.P_BREATH_GATE]) else 1f
+            gateTgt = if (quiet && unvoiced >= 12 && db < spkLvl - 18f) { if (toneOn) 0f else 10f.pow(-p[F.P_BREATH_GATE]) } else 1f
+            if (umCut) { hesitation(mic, n, voiced, gap, stC, db); if (umOn) gateTgt = 0f }
             if (quiet) shufQuiet++ else { shufQuiet = 0; shufArmed = true }
             // a new pause (150 ms of quiet after speech): a new secret length; off = drain back to no delay in the next pauses
-            if (shufQuiet == 15 && shufArmed) { shufTgt = if (shufOn) (secRand() + 1f) * 0.5f * shufMax else 0f; shufArmed = false }
+            if (shufQuiet == 15 && shufArmed) {
+                shufTgt = if (shufOn || timing > 0f) (secRand() + 1f) * 0.5f * shufMax else 0f; shufArmed = false
+                if (cordsOn) drawCords()
+            }
             shufMove = shufQuiet >= 15
         }
         var target = p[F.P_EXPR_PITCH] + p[F.P_BEND_PITCH] + phraseSt
         // intonation: deviation from a running centre, scaled by (k − 1); decays to 0 when unvoiced. Emotion masking flattens it too.
-        val mask = p[F.P_EMO_MASK]
-        val k = p[F.P_INTONATION] * (1f - 0.75f * mask)
+        val mask = p[F.P_EMO_MASK]; val pro = p[F.P_PROSODY]
+        // pitch compression and neutral melody both flatten; only the second one puts another melody in its place
+        val flat = 1f - (1f - pro) * (1f - p[F.P_PITCH_COMP])
+        val k = p[F.P_INTONATION] * (1f - 0.75f * mask) * (1f - flat)
         if (abs(k - 1f) > 0.005f && voiced) {
             val st = stNow
             // the centre is a running median of the cleaned pitch (a mean was dragged by the tracker's octave errors, which
             // with a wide range pulled the whole voice down by up to 3 st on LibriSpeech)
             centre.learn(stC)
-            target += ((k - 1f) * (st - centre.median)).coerceIn(-12f, 12f)
+            // flattened, with pitch habits: around the average those use, so the two cancel exactly
+            val mid = if (flat > 0f && p[F.P_F0_MAP] > 0f && !hab.median.isNaN()) hab.median else centre.median
+            target += ((k - 1f) * (st - mid)).coerceIn(-12f, 12f)
         }
         // emotion masking (and irreversible mode: the wobble is personal too), shaky voice: cancel the wobble around a ~120 ms
         // smoothed contour. Deviations under 0.06 st are the tracker's own noise, over 4 st octave errors or jumps (the contour
         // catches up instead): neither is "shake".
         // Raw estimate here (the cleaned one lags too much to cancel a 6 Hz wobble); the 4 st gate drops its octave errors.
-        val shake = maxOf(mask, p[F.P_IRREV])
+        val shake = maxOf(mask, p[F.P_IRREV]) * (1f - flat)   // what is flattened above has no wobble left to cancel
         if (shake > 0f && voiced) {
             val st = trk.semis(trk.f0)
             if (shakeSm.isNaN()) shakeSm = st
@@ -221,6 +274,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         // inflection: pitch glides up (questioning / uptalk) or down (declarative / tired) over each phrase;
         // a phrase restarts after 250 ms without voice, so the end of a phrase carries the most glide
         if (voiced) { phraseT += n.toFloat() / sr; gapBlocks = 0 } else if (++gapBlocks > 25) phraseT = 0f
+        if (pro > 0f) target += pro * melody(n.toFloat() / sr)
         val infl = p[F.P_INFLECT]
         if (infl != 0f && voiced) target += (infl * 3f * minOf(phraseT, 2.5f)).coerceIn(-6f, 6f)
         // emphasis: louder syllables go higher (stress), up to ±4 st for ±10 dB around the running average
@@ -237,7 +291,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
             val st = stNow
             hab.learn(stC)   // the cleaned pitch: single octave errors never reach the average
             mapOff = hab.mean(map, trk.semis(p[F.P_F0_TGT] * 2f.pow(phraseTgt / 12f)), semis)
-            target += hab.spread(st, map, p[F.P_F0_SPREAD])
+            // the contour is already flattened: rescale only what is left of it, or the two add up and turn it upside down
+            target += hab.spread(st, map, p[F.P_F0_SPREAD]) * (if (flat > 0f) k else 1f)
         }
         if (map > 0f) target += mapOff
         target += rndSt
@@ -276,7 +331,10 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
 
     // ------------------------------------------------------------------ pitch modulation
 
-    private var intOff = 0f; private var intTarget = 0f; private val centre = micmask.core.F0Habits(0.005f, step = 0.01f);   // slow: the centre must not follow the melody it scales
+    private var intOff = 0f; private var intTarget = 0f; 
+    // slow: the centre must not follow the melody it scales. 3 s of voice to start with: with 0.15 s, a high first syllable or an octave
+    // error stuck, and flattening the melody moved 26 LibriSpeech voices 1.9 st off their own pitch on average, one by an octave (now 0.2 st)
+    private val centre = micmask.core.F0Habits(0.005f, step = 0.01f, seeds = 300)
     private var intA = 0f
     private var vibPh = 0.0; private var vibStep = 0.0
     private var jit = 0f; private var jitTarget = 0f; private var jitCnt = 0; private var jitPeriod = 1; private var jitA = 0f
@@ -348,15 +406,18 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         val mask = n[F.P_EMO_MASK]; val irrev = n[F.P_IRREV]
         (n[F.P_HUM] >= 0.5f).let { if (it && !humOn) hum.reset(); humOn = it }
         micOn = n[F.P_MICFP] > 0f; if (micOn && n[F.P_MICFP] != micAmt) drawMic(n[F.P_MICFP])
-        shufOn = n[F.P_PAUSE_SHUF] >= 0.5f
-        if (n[F.P_BREATH_GATE] <= 0f) { gateTgt = 1f; gateG = 1f }
+        shufOn = n[F.P_PAUSE_SHUF] >= 0.5f; timing = n[F.P_TIMING]; shufMax = if (shufOn) 0.25f * sr else 0.1f * sr * timing
+        (n[F.P_PHASE] >= 0.5f).let { if (it && !cordsOn) { drawCords(); for (q in cords) q.clear() }; cordsOn = it }
+        toneOn = n[F.P_ROOM_TONE] >= 0.5f; umCut = n[F.P_NO_UM] >= 0.5f; if (!umCut) { umN = 0; umOn = false }
+        if (n[F.P_BREATH_GATE] <= 0f && !toneOn && !umCut) { gateTgt = 1f; gateG = 1f }
+        val pro = n[F.P_PROSODY]; val flatten = pro > 0f || n[F.P_PITCH_COMP] > 0f
         vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
             n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow || irrev > 0f || n[F.P_BREATH_GATE] > 0f ||
-            n[F.P_PAUSE_SHUF] >= 0.5f
+            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f
+            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f || flatten
         if (irrev <= 0f) { phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f }
         else if (phraseFmt.all { it == 0f }) redraw(irrev)   // just switched on: the first phrase needs its secret too
         if (n[F.P_TUNE] <= 0f) { tuneTarget = 0f; tuneNote = Float.NaN }
@@ -364,9 +425,10 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         harm.set(n[F.P_HARMONY], n[F.P_HARM_V1], n[F.P_HARM_V2], n[F.P_HARM_V3])
         voc.set(n[F.P_VOCODER], FxSpec.CHORDS[n[F.P_VOC_CHORD].toInt().coerceIn(0, FxSpec.CHORDS.lastIndex)])
         if (!vocFollow) vocRoot = 440f * 2f.pow((n[F.P_VOC_NOTE] - 69f) / 12f)
-        dynK = n[F.P_DYN_EXPR] * (1f - 0.6f * mask)
+        dynK = n[F.P_DYN_EXPR] * (1f - 0.6f * mask) * (1f - 0.8f * pro)
         if (trackOn) trk.setRange(n[F.P_TRK_MIN], n[F.P_TRK_MAX])
-        intA = 1f - exp(-1f / (n[F.P_INTON_SPEED] / 1000f * sr))
+        // flattening: follow as fast as the 10 ms pitch estimates allow, what lags behind is the speaker's own melody
+        intA = 1f - exp(-1f / ((if (flatten) 5f else n[F.P_INTON_SPEED]) / 1000f * sr))
         vibStep = 2 * PI * n[F.P_VIB_RATE] / sr
         jitPeriod = (sr / n[F.P_JIT_RATE]).toInt().coerceAtLeast(1); jitA = 1f - exp(-2f * PI.toFloat() * n[F.P_JIT_RATE] / sr)
         raspPeriod = (sr / n[F.P_RASP_HZ]).toInt().coerceAtLeast(1); raspA = 1f - exp(-2f * PI.toFloat() * n[F.P_RASP_HZ] / sr)
@@ -384,7 +446,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         eqOn = tilt != 0f || ns != 0f || n[F.P_RING] != 0f || n[F.P_SIBILANCE] != 0f
         dynOn = abs(dynK - 1f) > 0.005f
         postOn = dynOn || n[F.P_BREATH] > 0f || n[F.P_RASP] > 0f || n[F.P_FRY] > 0f || n[F.P_TREMOLO] > 0f || n[F.P_HARMONICS] > 0f ||
-            eqOn || n[F.P_RINGMOD] > 0f || hcOn || mask > 0f || n[F.P_ROGER] > 0f || micOn || n[F.P_BREATH_GATE] > 0f
+            eqOn || n[F.P_RINGMOD] > 0f || hcOn || mask > 0f || n[F.P_ROGER] > 0f || micOn || n[F.P_BREATH_GATE] > 0f ||
+            cordsOn || toneOn || umCut
         if (n[F.P_ROGER] <= 0f) rogPos = -1
     }
 
@@ -424,20 +487,60 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         harm.process(x, n)
         voc.process(x, n, vocRoot)
         if (postOn) post(x, n)
-        if (shufOn || shufD > 0f || shufTgt > 0f) shuffle(x, n)
+        if (shufOn || timing > 0f || shufD > 0f || shufTgt > 0f) shuffle(x, n)
     }
 
-    /** Pause shuffle: write the block into the delay line, read it [shufD] samples back; [shufD] moves (half speed) only in pauses */
-    private fun shuffle(x: FloatArray, n: Int) {
+    /** The delay line [d] samples back */
+    private fun tap(d: Float): Float {
         val mask = shufBuf.size - 1
+        val pos = shufW - d; val i0 = kotlin.math.floor(pos).toInt(); val fr = pos - i0
+        val a = shufBuf[i0 and mask]; val b = shufBuf[(i0 + 1) and mask]
+        return a + (b - a) * fr
+    }
+
+    /** Pause shuffle and sound timing: write the block into the delay line, read it [shufD] samples back; [shufD] glides (half speed)
+     *  only in pauses and jumps ([splice], 5 ms crossfade) only in speech */
+    private fun shuffle(x: FloatArray, n: Int) {
         for (i in 0 until n) {
             shufBuf[shufW] = x[i]
-            if (shufMove && shufD != shufTgt) shufD += (shufTgt - shufD).coerceIn(-0.5f, 0.5f)
-            val pos = shufW - shufD; val i0 = kotlin.math.floor(pos).toInt(); val fr = pos - i0
-            val a = shufBuf[i0 and mask]; val b = shufBuf[(i0 + 1) and mask]
-            x[i] = a + (b - a) * fr
-            shufW = (shufW + 1) and mask
+            if (spLeft == 0) {
+                if (shufMove) { if (shufD != shufTgt) shufD += (shufTgt - shufD).coerceIn(-0.5f, 0.5f) }
+                else if (timing > 0f && --spWait <= 0) splice()
+            }
+            var y = tap(shufD)
+            if (spLeft > 0) {
+                val u = spLeft.toFloat() / spXf; val t = 1f - u
+                y = (y * u + tap(spD) * t) / sqrt(u * u + t * t + 2f * spR * u * t)   // constant power whatever the two have in common
+                if (--spLeft == 0) shufD = spD
+            }
+            x[i] = y
+            shufW = (shufW + 1) and (shufBuf.size - 1)
         }
+    }
+
+    /** Starts one jump of the delay toward [spTgt], by the distance at which the last 8 ms fit best (like TimeStretch) */
+    private fun splice() {
+        spWait = (sr * (0.06f + 0.02f * secRand())).toInt()
+        if (--spHold <= 0) {
+            spHold = 2 + (secRand() * 1.5f).roundToInt()
+            val lo = maxOf(0f, shufD - 0.1f * sr * timing); val hi = minOf(shufMax, shufD + 0.1f * sr * timing)
+            spTgt = lo + (hi - lo) * 0.5f * (secRand() + 1f)
+        }
+        val longer = spTgt > shufD
+        val room = (if (longer) shufMax - shufD else shufD).toInt()
+        if (abs(spTgt - shufD) < sr / 400 || room < sr / 400) return
+        val mask = shufBuf.size - 1; val at = shufW - shufD.toInt()
+        var e0 = 1e-9f; for (k in 0 until spCmp) { val a = shufBuf[(at - k) and mask]; e0 += a * a }
+        var best = 0; var bestR = -1f; var bestE = 0f
+        for (lag in sr / 400..minOf(sr * 3 / 200, room)) {
+            val o = if (longer) at - lag else at + lag
+            var c = 0f; var e = 1e-9f
+            for (k in 0 until spCmp) { val b = shufBuf[(o - k) and mask]; c += shufBuf[(at - k) and mask] * b; e += b * b }
+            val r = c / sqrt(e * e0); if (r > bestR) { bestR = r; best = lag; bestE = e }
+        }
+        // a burst or an onset on one side only: never play it twice or swallow it, try again in 10 ms
+        if (bestE > 4f * e0 || bestE < e0 / 4f) { spWait = sr / 100; spHold++; return }
+        spD = if (longer) shufD + best else shufD - best; spR = bestR.coerceIn(0f, 1f); spLeft = spXf
     }
 
     private fun post(x: FloatArray, n: Int) {
@@ -482,8 +585,10 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
                 }
             }
             if (mask > 0f) s = emoHi.run(emoLo.run(s))
+            if (cordsOn) for (q in cords) s = q.run(s)
             if (micOn) for (q in micEq) s = q.run(s)
             if (gateTgt < 1f || gateG < 0.999f) { gateG += (gateTgt - gateG) * (if (gateTgt < gateG) gateAtk else gateRel); s *= gateG }
+            if (toneOn) { toneLp += (toneRnd.nextFloat() * 2f - 1f - toneLp) * EMO_LP_A; s += toneLp * TONE }
             if (rm > 0f) { rmPh += rmStep; if (rmPh > 2 * PI) rmPh -= 2 * PI; s *= (1f - rm) + rm * sin(rmPh).toFloat() }
             if (hcOn) s = hc2.run(hc1.run(s))
             if (roger > 0f) s += rogerSample(roger)
@@ -517,6 +622,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         const val ROGER_TH = 0.015f
         /** ~1 kHz one-pole split for the effort measurement at 48 kHz */
         const val EMO_LP_A = 0.12f
+        /** Artificial silence: level of the low-passed noise → about −60 dBFS RMS */
+        const val TONE = 0.0068f
     }
 
     init { draw(seed); fenv.seed(secureSeed()); apply(raw) }
