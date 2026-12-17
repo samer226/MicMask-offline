@@ -221,6 +221,13 @@ For "AI voice + reverb / EQ effects" you don't need to run two at once: on the A
 - **Voice source**: breathiness, whisper, rasp, vocal fry, vocal effort (soft ↔ pressed), harmonic richness.
 - **Resonance**: overall formant shift, "keep natural timbre" (undoes the chipmunk effect of pitch shifting), formant definition, nasality, ring/projection, and an **Individual formants** section with frequency and strength for F1, F2, F3 and F4 separately.
 - **Loudness & dynamics**: tremolo, sibilance, plus the existing chest, clarity, brightness, low-cut, growl, compressor, sub-bass and noise gate.
+- **Music effects**, modelled on the features of the Roland E-4 Voice Tweaker:
+  - **Pitch correction** to a key and scale, with adjustable speed; **Fixed pitch (robot)** holds your voice on the key's note, in four octaves.
+  - **Harmony** with up to three extra voices: your own intervals, or one of ten **harmony types** that follow the key.
+  - **Vocoder**: a synthesizer with your words, from thin saw over saw, square and pulse to noise. With a harmony type it plays the chord.
+  - **Echo in time**: the echo follows a tempo (1/16 to 1/2 note). Reverb, echo, chorus, low cut and noise gate are under Environment & effects.
+  - **Looper**: record up to 24 seconds of your changed voice, let it repeat and overdub it, with undo and redo. **Scatter** plays the loop in another order, backwards, repeated or cut short (19 types, ten depths; the patterns are our own, Roland doesn't publish its patterns). It works in every mode while live voice changing runs; the loop is deleted when you stop.
+  - Not included: the E-4's MIDI, sync and USB audio connections.
 - **Recordings only**: speaking rate and pause length (they need the whole recording, so they work in record-then-play, not live).
 - **Environment & effects**: ring modulator (metallic/robot), high cut (telephone/radio), chorus, echo, reverb and bit crush.
 - **Emotion, speaking style and condition** buttons shape several of these at once (for example happy, sad, angry, calm, whispering, shouting, sick, tired); the individual sliders stay editable afterwards.

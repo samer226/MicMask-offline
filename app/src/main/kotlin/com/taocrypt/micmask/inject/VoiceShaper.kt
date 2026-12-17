@@ -298,13 +298,14 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         target += rndSt
         intTarget = target
         // pitch correction: snap the expected output note to the chosen key/scale; the correction is held through unvoiced gaps
-        if (p[F.P_TUNE] > 0f && voiced) {
+        // (the robot: always the same note); the harmony voices follow the note in the key
+        if ((p[F.P_TUNE] > 0f || robot > 0 || harmType > 0) && voiced) {
             val out = 69f + 12f * log2(trk.f0 / 440f) + semis + target + shakeTarget
-            val near = nearestNote(out)
-            if (tuneNote.isNaN() || (near != tuneNote && abs(out - near) + 0.3f < abs(out - tuneNote))) tuneNote = near
-            tuneTarget = (tuneNote - out) * p[F.P_TUNE]
+            val near = if (robot > 0) robotNote else nearestNote(out)
+            if (near != tuneNote && (robot > 0 || tuneNote.isNaN() || abs(out - near) + 0.3f < abs(out - tuneNote))) { tuneNote = near; chord() }
+            tuneTarget = (tuneNote - out) * (if (robot > 0) 1f else p[F.P_TUNE])
         }
-        if (vocFollow) vocRoot = if (voiced) trk.f0 * lastRatio else 0f
+        if (vocFollow) vocRoot = if (!voiced) 0f else if (robot > 0) hz(robotNote) else trk.f0 * lastRatio
         // voice cracks: brief random upward breaks while voiced
         val ck = p[F.P_CRACK]
         if (ck > 0f && voiced && crackLeft <= 0 && (rand() + 1f) * 0.5f < ck * 0.025f) {
@@ -331,7 +332,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
 
     // ------------------------------------------------------------------ pitch modulation
 
-    private var intOff = 0f; private var intTarget = 0f; 
+    private var intOff = 0f; private var intTarget = 0f
     // slow: the centre must not follow the melody it scales. 3 s of voice to start with: with 0.15 s, a high first syllable or an octave
     // error stuck, and flattening the melody moved 26 LibriSpeech voices 1.9 st off their own pitch on average, one by an octave (now 0.2 st)
     private val centre = micmask.core.F0Habits(0.005f, step = 0.01f, seeds = 300)
@@ -411,20 +412,23 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         toneOn = n[F.P_ROOM_TONE] >= 0.5f; umCut = n[F.P_NO_UM] >= 0.5f; if (!umCut) { umN = 0; umOn = false }
         if (n[F.P_BREATH_GATE] <= 0f && !toneOn && !umCut) { gateTgt = 1f; gateG = 1f }
         val pro = n[F.P_PROSODY]; val flatten = pro > 0f || n[F.P_PITCH_COMP] > 0f
+        robot = n[F.P_ROBOT].toInt(); harmType = if (n[F.P_HARMONY] > 0f) n[F.P_HARM_TYPE].toInt() else 0
         vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
             n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow || irrev > 0f || n[F.P_BREATH_GATE] > 0f ||
-            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut
+            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut || robot > 0 || harmType > 0
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
-            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f || flatten
+            n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f || flatten || robot > 0
         if (irrev <= 0f) { phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f }
         else if (phraseFmt.all { it == 0f }) redraw(irrev)   // just switched on: the first phrase needs its secret too
-        if (n[F.P_TUNE] <= 0f) { tuneTarget = 0f; tuneNote = Float.NaN }
-        tuneA = if (n[F.P_TUNE_SPEED] < 0.5f) 1f else 1f - exp(-1f / (n[F.P_TUNE_SPEED] / 1000f * sr))
-        harm.set(n[F.P_HARMONY], n[F.P_HARM_V1], n[F.P_HARM_V2], n[F.P_HARM_V3])
-        voc.set(n[F.P_VOCODER], FxSpec.CHORDS[n[F.P_VOC_CHORD].toInt().coerceIn(0, FxSpec.CHORDS.lastIndex)])
-        if (!vocFollow) vocRoot = 440f * 2f.pow((n[F.P_VOC_NOTE] - 69f) / 12f)
+        if (n[F.P_TUNE] <= 0f && robot == 0) tuneTarget = 0f
+        if (n[F.P_TUNE] <= 0f && robot == 0 && harmType == 0) tuneNote = Float.NaN
+        tuneA = if (n[F.P_TUNE_SPEED] < 0.5f || robot > 0) 1f else 1f - exp(-1f / (n[F.P_TUNE_SPEED] / 1000f * sr))
+        if (harmType == 0) harm.set(n[F.P_HARMONY], n[F.P_HARM_V1], n[F.P_HARM_V2], n[F.P_HARM_V3]) else harm.set(0f, 0f, 0f, 0f)
+        voc.set(n[F.P_VOCODER], FxSpec.CHORDS[n[F.P_VOC_CHORD].toInt().coerceIn(0, FxSpec.CHORDS.lastIndex)], n[F.P_VOC_WAVE])
+        if (!tuneNote.isNaN()) chord()   // a harmony type: its voices depend on the note, none before the first one
+        if (!vocFollow) vocRoot = hz(n[F.P_VOC_NOTE])
         dynK = n[F.P_DYN_EXPR] * (1f - 0.6f * mask) * (1f - 0.8f * pro)
         if (trackOn) trk.setRange(n[F.P_TRK_MIN], n[F.P_TRK_MAX])
         // flattening: follow as fast as the 10 ms pitch estimates allow, what lags behind is the speaker's own melody
@@ -452,6 +456,18 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     }
 
     private fun log2(v: Float) = (kotlin.math.ln(v.toDouble()) / kotlin.math.ln(2.0)).toFloat()
+
+    /** Fixed pitch (P_ROBOT: off, −2, −1, ±0, +1 octaves): the key's note in the octave from C3 */
+    private var robot = 0; private val robotNote get() = 48f + 12 * (robot - 3) + p[F.P_TUNE_KEY].toInt()
+    private var harmType = 0
+    private fun hz(note: Float) = 440f * 2f.pow((note - 69f) / 12f)
+    /** The harmony type's voices for the note being sung: for the vocoder they are part of its chord, as on the E-4 */
+    private fun chord() {
+        if (harmType == 0) return
+        val iv = FxSpec.harmony(harmType, tuneNote.toInt(), p[F.P_TUNE_KEY].toInt(), p[F.P_TUNE_SCALE].toInt())
+        if (voc.active) voc.set(p[F.P_VOCODER], intArrayOf(0) + iv, p[F.P_VOC_WAVE])
+        else harm.set(p[F.P_HARMONY], iv[0].toFloat(), iv.getOrElse(1) { 0 }.toFloat(), iv.getOrElse(2) { 0 }.toFloat())
+    }
 
     /** Nearest MIDI note of the chosen key and scale */
     private fun nearestNote(m: Float): Float {
@@ -486,6 +502,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         fenv.process(x, 0, n)
         harm.process(x, n)
         voc.process(x, n, vocRoot)
+        if (harm.active || voc.active) for (i in 0 until n) x[i] = softSum(x[i])   // loud syllables reached 4× full scale and clipped
         if (postOn) post(x, n)
         if (shufOn || timing > 0f || shufD > 0f || shufTgt > 0f) shuffle(x, n)
     }

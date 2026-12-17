@@ -51,11 +51,15 @@ private val Pad = PaddingValues(horizontal = 12.dp)
 /** Value as shown to the user (amounts and ratios as %) */
 internal fun specToDisplay(s: Spec, v: Float): Float = when (s.unit) { "%", "x" -> v * 100f; else -> v }
 internal fun specFromDisplay(s: Spec, d: Float): Float = when (s.unit) { "%", "x" -> d / 100f; else -> d }
-private fun specStep(s: Spec): Float = when (s.unit) { "st", "hz1", "ms1", "q" -> 0.1f; "dB" -> 0.5f; else -> 1f }
+private fun specStep(s: Spec): Float = when (s.unit) { "st", "hz1", "ms1", "q", "wave" -> 0.1f; "dB" -> 0.5f; else -> 1f }
 
 private val NOTE_NAMES = listOf("C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B")
 private val SCALE_NAMES = listOf("半音阶（全部音）", "大调", "小调", "五声音阶", "布鲁斯")
 private val CHORD_NAMES = listOf("单音", "八度", "五度（强力和弦）", "大三和弦", "小三和弦")
+private val ROBOT_NAMES = listOf("关", "低两个八度", "低一个八度", "固定在调的音", "高一个八度")
+private val HARM_NAMES = listOf("自己设定的声部", "上下八度和五度", "上下八度", "低八度", "高八度", "五度", "三度", "三度和五度", "三度和低五度", "七和弦", "七和弦（低七度）")
+private val WAVE_NAMES = listOf("薄锯齿波", "锯齿波", "方波", "脉冲波", "噪声")
+private val BEAT_NAMES = listOf("1/16", "1/8", "1/8.", "1/4", "1/2")
 private fun isLog(s: Spec) = s.unit == "Hz" || s.unit == "hicut"
 
 internal fun specShow(s: Spec, v: Float): String = when (s.unit) {
@@ -75,12 +79,18 @@ internal fun specShow(s: Spec, v: Float): String = when (s.unit) {
     "scale" -> tr(SCALE_NAMES[v.roundToInt().coerceIn(0, SCALE_NAMES.lastIndex)])
     "chord" -> tr(CHORD_NAMES[v.roundToInt().coerceIn(0, CHORD_NAMES.lastIndex)])
     "onoff" -> if (v >= 0.5f) tr("开") else tr("关")
+    "robot" -> tr(ROBOT_NAMES[v.roundToInt().coerceIn(0, ROBOT_NAMES.lastIndex)])
+    "harm" -> tr(HARM_NAMES[v.roundToInt().coerceIn(0, HARM_NAMES.lastIndex)])
+    "wave" -> { val i = (v + 0.05f).toInt().coerceIn(0, WAVE_NAMES.lastIndex); val part = ((v - i) * 100).roundToInt()
+        tr(WAVE_NAMES[i]) + if (part < 5) "" else " → ${tr(WAVE_NAMES[i + 1])} $part%" }
+    "bpm" -> "${v.roundToInt()} BPM"
+    "beat" -> v.roundToInt().let { if (it == 0) tr("关") else BEAT_NAMES[it - 1] }
     "note" -> v.roundToInt().let { if (it < 36) tr("跟随你的音高") else NOTE_NAMES[it % 12] + (it / 12 - 1) }
     else -> "%.2f".format(v)
 }
 
 internal fun unitName(s: Spec): String = when (s.unit) {
-    "%", "x" -> "%"; "st" -> tr("半音"); "dB", "gate" -> "dB"; "ms", "ms1" -> "ms"; "q" -> "Q"; "key", "scale", "chord", "note", "onoff" -> ""; else -> "Hz"
+    "%", "x" -> "%"; "st" -> tr("半音"); "dB", "gate" -> "dB"; "ms", "ms1" -> "ms"; "q" -> "Q"; "key", "scale", "chord", "note", "onoff", "robot", "harm", "wave", "beat" -> ""; "bpm" -> "BPM"; else -> "Hz"
 }
 
 private fun toNorm(s: Spec, v: Float): Float =

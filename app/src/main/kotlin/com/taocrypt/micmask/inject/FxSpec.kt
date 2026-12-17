@@ -31,6 +31,19 @@ object FxSpec {
     /** Semitones above the root of each chord choice of [F.P_VOC_CHORD] */
     val CHORDS = listOf(intArrayOf(0), intArrayOf(0, 12), intArrayOf(0, 7), intArrayOf(0, 4, 7), intArrayOf(0, 3, 7))
 
+    /** Extra voices of each choice of [F.P_HARM_TYPE] after "your own intervals", as printed in the Roland E-4 manual (semitones above the root, major) */
+    val HARMONIES = listOf(intArrayOf(12, -12, 7), intArrayOf(12, -12), intArrayOf(-12), intArrayOf(12), intArrayOf(7), intArrayOf(4), intArrayOf(4, 7),
+        intArrayOf(4, -5), intArrayOf(4, 7, 11), intArrayOf(4, 7, -1))
+    /** The voices of harmony [type] (1..) for someone singing [note]: steps of the key's major or minor scale, so they always fit it; chromatic = fixed intervals */
+    fun harmony(type: Int, note: Int, key: Int, scale: Int): IntArray {
+        val iv = HARMONIES[type - 1]; if (scale == 0) return iv
+        val s = SCALES[if (scale == 2 || scale == 4) 2 else 1]   // pentatonic is part of major, blues goes with minor
+        val deg = s.indexOfLast { it <= Math.floorMod(note - key, 12) }
+        return IntArray(iv.size) { val up = deg + SCALES[1].indexOf(Math.floorMod(iv[it], 12)) + 7 * Math.floorDiv(iv[it], 12); s[Math.floorMod(up, 7)] + 12 * Math.floorDiv(up, 7) - s[deg] }
+    }
+    /** Echo time of each choice of [F.P_ECHO_SYNC] in beats, 0 = use the time in ms */
+    val BEATS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f, 2f)
+
     val ALL: List<Spec> = listOf(
         // ---- original 17 (ranges = what the UI could produce; P_OUT also carries the user gain) ----
         Spec(F.P_GATE, "噪声门", -80f, -30f, -80f, "gate", G_ENV),
@@ -165,6 +178,12 @@ object FxSpec {
         Spec(F.P_ROOM_TONE, "人工静音（停顿里只有同样的轻微噪声）", 0f, 1f, 0f, "onoff", G_PRIVACY),
         Spec(F.P_NO_UM, "去除“嗯”“呃”", 0f, 1f, 0f, "onoff", G_PRIVACY),
         Spec(F.P_PITCH_COMP, "音高压缩（隐藏音高突变）", 0f, 1f, 0f, "%", G_PRIVACY),
+        // ---- after the Roland E-4 ----
+        Spec(F.P_ROBOT, "固定音高（机器人）", 0f, 4f, 0f, "robot", G_MUSIC),
+        Spec(F.P_HARM_TYPE, "和声类型", 0f, 10f, 0f, "harm", G_MUSIC),
+        Spec(F.P_VOC_WAVE, "声码器波形", 0f, 4f, 1f, "wave", G_MUSIC, adv = true),
+        Spec(F.P_BPM, "速度（BPM）", 60f, 200f, 120f, "bpm", G_ENV, adv = true),
+        Spec(F.P_ECHO_SYNC, "延时跟随速度", 0f, 5f, 0f, "beat", G_ENV, adv = true),
     ).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
 
     init {

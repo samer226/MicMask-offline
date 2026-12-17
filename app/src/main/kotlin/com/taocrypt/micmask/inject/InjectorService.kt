@@ -65,6 +65,8 @@ class InjectorService : Binder {
     /** ... and for the comfort noise around a loaded recording ([loop]) */
     private val padF = OutFilter(SR)
     /** Basic mode: how much of the speaker's voiceprint survives (status field anon=); needs the voiceprint model */
+    /** Loops of the changed voice, in every mode; before the ear return, or nobody could overdub in time */
+    private val loop = Looper(SR)
     private val anon = com.taocrypt.micmask.AnonMeter { models[com.taocrypt.micmask.SpeakerEmbedder.MODEL] }
     @Volatile private var fxLast: FloatArray? = null
     /** Only phrases and sounds go out, the voice (changed or not) does not */
@@ -85,8 +87,7 @@ class InjectorService : Binder {
         val g = sfxGain / 32768f
         for (i in 0 until n) {
             if (p >= a.size) { if (sfxLoop) p = 0 else { sfx = null; break } }
-            val y = buf[i] + a[p++] * g
-            buf[i] = if (y > 0.95f) 0.95f + (y - 0.95f) / (1f + (y - 0.95f) * 20f) else if (y < -0.95f) -0.95f + (y + 0.95f) / (1f - (y + 0.95f) * 20f) else y
+            buf[i] = softSum(buf[i] + a[p++] * g)
         }
         sfxPos = p
     }
@@ -169,6 +170,8 @@ class InjectorService : Binder {
          * Cleared at DISARM; the app sends it again for every speech-mode session.
          */
         const val TX_SPEECH = 32
+        /** [Looper]: int op (Looper.OP_*), int scatter type, int scatter depth → int state, loop ms, position ms, 1 = undo possible | 2 = undone */
+        const val TX_LOOP = 33
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "供音未接入："
         const val GUARD_MAGIC = 0x47524431
@@ -558,6 +561,14 @@ class InjectorService : Binder {
                     muted = data.readInt() == 1
                     slog('I', "panic mute → $muted")
                     reply?.writeNoException()
+                    return true
+                }
+                TX_LOOP -> {
+                    val op = data.readInt(); loop.scatter = data.readInt(); loop.depth = data.readInt()
+                    loop.command(op)
+                    reply?.writeNoException()
+                    reply?.writeInt(loop.state); reply?.writeInt((loop.len * 1000L / SR).toInt()); reply?.writeInt((loop.pos * 1000L / SR).toInt())
+                    reply?.writeInt((if (loop.canUndo) 1 else 0) or (if (loop.undone) 2 else 0))
                     return true
                 }
                 TX_LIVE_CAPTURE -> {
@@ -3307,7 +3318,7 @@ class InjectorService : Binder {
                 am?.activeRecordingConfigurations?.filter { it.clientAudioSessionId != (rec?.audioSessionId ?: -1) }
                     ?.joinToString(" ") { "src=${it.clientAudioSource}" + (runCatching { " uid=" + it.javaClass.getMethod("getClientUid").invoke(it) }.getOrDefault("")) }
             }.getOrNull().orEmpty().ifEmpty { "未知应用" }
-            shaper.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            loop.reset(); shaper.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -4210,7 +4221,7 @@ class InjectorService : Binder {
                     }
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
-                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
+                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                     for (i in 0 until hop) {
                         val v = outF.pcm16(fxBuf[i])
                         tapBuf[i] = v.toShort()
@@ -4253,7 +4264,7 @@ class InjectorService : Binder {
                 if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop)
                 }
-                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
+                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                 for (i in 0 until hop) {
                     val v = outF.pcm16(fxBuf[i])
                     tapBuf[i] = v.toShort()
@@ -4279,7 +4290,7 @@ class InjectorService : Binder {
                 slog('E', "liveLoop", t)
             }
         } finally {
-            curRec = null
+            curRec = null; loop.reset()
             a11yThread?.interrupt(); a11yThread = null
             if (a11yOn) a11yBoost(false)
             watchdog?.interrupt()

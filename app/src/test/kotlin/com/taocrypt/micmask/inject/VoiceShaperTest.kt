@@ -290,6 +290,62 @@ class VoiceShaperTest {
         }
     }
 
+    @Test fun harmonyTypesFollowTheKey() {
+        fun h(type: Int, note: Int, key: Int, scale: Int) = FxSpec.harmony(type, note, key, scale).toList()
+        // on the root: the table in the Roland E-4 manual, major and (minor)
+        val major = listOf(listOf(12, -12, 7), listOf(12, -12), listOf(-12), listOf(12), listOf(7), listOf(4), listOf(4, 7), listOf(4, -5), listOf(4, 7, 11), listOf(4, 7, -1))
+        val minor = major.map { l -> l.map { when (it) { 4 -> 3; 11 -> 10; -1 -> -2; else -> it } } }
+        for (key in 0..11) for (t in 1..10) {
+            assertEquals(major[t - 1], h(t, 48 + key, key, 1)); assertEquals(minor[t - 1], h(t, 48 + key, key, 2)); assertEquals(major[t - 1], h(t, 50, key, 0)) }
+        for (key in 0..11) for (scale in 1..2) for (t in 1..10) for (note in 40..70) if (Math.floorMod(note - key, 12) in FxSpec.SCALES[scale])
+            assertTrue("every voice is in the key", h(t, note, key, scale).all { Math.floorMod(note + it - key, 12) in FxSpec.SCALES[scale] })
+        for (scale in 3..4) for (note in 40..70) h(9, note, 5, scale)
+        // sung: D in C major gets F above it (a minor third), E gets G, F gets A (a major third)
+        for ((note, third) in listOf(62 to 3, 64 to 3, 65 to 4)) {
+            val f = 440 * 2.0.pow((note - 69) / 12.0)
+            val y = run(params(FxChain.P_HARMONY to 1f, FxChain.P_HARM_TYPE to 6f), tone(1.5f) { f })
+            fun dft(hz: Double): Double { var re = 0.0; var im = 0.0; for (i in SR / 2 until SR * 3 / 2) { re += y[i] * kotlin.math.cos(2 * PI * hz * i / SR); im += y[i] * sin(2 * PI * hz * i / SR) }; return kotlin.math.hypot(re, im) }
+            val heard = (200..600).map { it / 100.0 }.maxByOrNull { dft(f * 2.0.pow(it / 12)) }!!
+            assertEquals("third above $note", third.toDouble(), heard, 0.4)
+        }
+    }
+
+    @Test fun theRobotHoldsOneNote() {
+        val x = tone(3f) { i -> 170.0 * 2.0.pow(3 * sin(2 * PI * 0.8 * i / SR) / 12) }
+        for ((mode, note) in listOf(1 to 33, 2 to 45, 3 to 57, 4 to 69)) {   // key A: A1, A2, A3, A4
+            val y = run(params(FxChain.P_ROBOT to mode.toFloat(), FxChain.P_TUNE_KEY to 9f, FxChain.P_TRK_MIN to 70f), x)
+            val f = 440 * 2.0.pow((note - 69) / 12.0)
+            assertTrue("mode $mode", y.all { it.isFinite() })
+            if (mode in 2..3) { val off = f0List(y, SR / 2).map { abs(midi(it) - note) }.sorted()
+                assertTrue("mode $mode: half of the blocks within ${off[off.size / 2]} st, 90 % within ${off[off.size * 9 / 10]} of $f Hz", off[off.size / 2] < 0.3 && off[off.size * 9 / 10] < 0.8) }
+        }
+        val voc = run(params(FxChain.P_ROBOT to 3f, FxChain.P_TUNE_KEY to 9f, FxChain.P_VOCODER to 1f), x)
+        assertTrue("the vocoder sings the same note", f0List(voc, SR / 2).map { abs(midi(it) - 57) }.sorted().let { it[it.size / 2] } < 0.1)
+    }
+
+    @Test fun vocoderWavesAndHarmonyVoices() {
+        val x = tone(1.5f) { 200.0 }
+        for (w in 0..8) { val y = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f, FxChain.P_VOC_WAVE to w / 2f), x)
+            val ratio = rms(y, SR / 2, x.size) / rms(x, SR / 2, x.size); assertTrue("wave ${w / 2f} level ×$ratio", y.all { it.isFinite() } && ratio in 0.4..4.0) }
+        val burst = FloatArray(x.size) { if (it % 24000 < 4800) x[it] * 3f else x[it] * 0.02f }.let { b -> val m = b.maxOf { abs(it) }; FloatArray(b.size) { b[it] / m } }
+        for (p in listOf(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f), params(FxChain.P_HARMONY to 1f, FxChain.P_HARM_TYPE to 9f)))
+            assertTrue("loud syllables do not clip: ${run(p, burst).maxOf { abs(it) }}", run(p, burst).all { abs(it) <= 1f })
+        fun l(y: FloatArray, f: Double) = bandLevel(y, f, SR / 2, SR * 3 / 2)
+        val sq = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f, FxChain.P_VOC_WAVE to 2f), x); val saw = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f), x)
+        assertTrue("a square has no even harmonics", l(sq, 440.0) < 0.1 * l(saw, 440.0))
+        val chord = run(params(FxChain.P_VOCODER to 1f, FxChain.P_VOC_NOTE to 45f, FxChain.P_HARMONY to 1f, FxChain.P_HARM_TYPE to 5f, FxChain.P_TUNE_SCALE to 0f), x)
+        assertTrue("the fifth is part of the carrier", l(chord, 110 * 2.0.pow(7 / 12.0)) > 5 * l(saw, 110 * 2.0.pow(7 / 12.0)))
+    }
+
+    @Test fun echoInTimeWithTheTempo() {
+        for ((sync, bpm, ms) in listOf(Triple(4f, 120f, 500), Triple(2f, 120f, 250), Triple(5f, 60f, 2000), Triple(3f, 90f, 500), Triple(0f, 120f, 250))) {
+            val x = FloatArray(3 * SR).also { it[100] = 0.5f }
+            FxChain(SR).apply { set(params(FxChain.P_ECHO to 1f, FxChain.P_ECHO_FB to 0f, FxChain.P_ECHO_SYNC to sync, FxChain.P_BPM to bpm)) }.process(x, x.size)
+            val at = (200 until x.size).maxByOrNull { abs(x[it]) }!!
+            assertEquals("$sync at $bpm", ms, (at - 100) / 48)
+        }
+    }
+
     @Test fun rogerBeepComesAfterAMessageAndNeverDuringSpeech() {
         val x = tone(1f) { 150.0 } + FloatArray(SR) + tone(0.2f) { 150.0 } + FloatArray(SR)
         val y = run(params(FxChain.P_ROGER to 1f), x)

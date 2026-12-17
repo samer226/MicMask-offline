@@ -15,11 +15,16 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.taocrypt.micmask.inject.Looper
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
+
+/** What the app knows of the looper: [state] = Looper.EMPTY…, length and position in ms */
+data class LoopState(val state: Int = Looper.EMPTY, val ms: Int = 0, val pos: Int = 0, val undo: Boolean = false, val undone: Boolean = false,
+                     val scatter: Int = 0, val depth: Int = Looper.DEPTHS)
 
 data class UiState(
     val modelDir: String = "",
@@ -266,6 +271,8 @@ data class UiState(
     val bendPitch: Float = 0f,
     val bendFmt: Float = 0f,
     val bendHold: Boolean = false,
+    /** Looper in the audio process, as last heard from it; scatter and its depth are set here */
+    val loop: LoopState = LoopState(),
     /** Global output filter (every mode), Hz: high-pass ≤ 25 = off, low-pass ≥ 19900 = off */
     val outHp: Float = 20f,
     val outLp: Float = 20000f,
@@ -1445,6 +1452,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Finger lifted: back to 0 unless "Hold" is on */
     fun releaseBend() { if (!_state.value.bendHold) setBend(0f, 0f) }
     fun setBendHold(on: Boolean) { _state.value = _state.value.copy(bendHold = on); if (!on) setBend(0f, 0f) }
+
+    // ---- Looper: lives in the injection process; a session's loop is gone when voice changing stops
+    /** [op] = Looper.OP_*; also hands over the scatter settings and fetches the state */
+    fun loopOp(op: Int) { viewModelScope.launch(Dispatchers.IO) {
+        val before = _state.value.loop
+        val r = com.taocrypt.micmask.inject.MicInjector.loop(op, before.scatter, before.depth)
+        _state.value = _state.value.let { s -> s.copy(loop = if (r == null) LoopState(scatter = s.loop.scatter, depth = s.loop.depth)
+            else s.loop.copy(state = r[0], ms = r[1], pos = r[2], undo = r[3] and 1 != 0, undone = r[3] and 2 != 0)) }
+        val now = _state.value.loop
+        // like on the E-4 the loop sets the tempo, but only when something uses it: it would turn the chosen voice into "Custom"
+        if (before.state == Looper.REC && now.ms > 0 && _state.value.fx[FxChain.P_ECHO_SYNC] > 0f) setFx(1, FxChain.P_BPM, Looper.bpm(now.ms))
+    } }
+    fun setScatter(type: Int, depth: Int) { _state.value = _state.value.let { it.copy(loop = it.loop.copy(scatter = type, depth = depth)) }; loopOp(Looper.OP_ASK) }
 
     // ---- Output filter: global, every mode, last stage in the injection process
     fun setOutFilter(hp: Float, lp: Float) {

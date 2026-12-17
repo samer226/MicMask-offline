@@ -32,7 +32,7 @@ object VoicePresets {
     fun protect(a: FloatArray, max: Boolean, redundant: Boolean) = (if (max) MAX_PRIVACY else if (redundant) REDUNDANT else emptyMap()).forEach { (i, v) -> a[i] = maxOf(a[i], v) }
 
     /** Values that pick something (a note, a frequency, a speed, a filter edge, a switch) rather than say "how much": kept as the profile sets them */
-    private val KEEP_UNITS = setOf("Hz", "hz1", "ms", "ms1", "q", "key", "scale", "note", "chord", "onoff", "lowcut", "hicut", "gate")
+    private val KEEP_UNITS = setOf("Hz", "hz1", "ms", "ms1", "q", "key", "scale", "note", "chord", "onoff", "robot", "harm", "wave", "bpm", "beat", "lowcut", "hicut", "gate")
     private val KEEP_IDX = setOf(F.P_FMT_KEEP, F.P_ROOM, F.P_ECHO_FB, F.P_CHORUS_DEPTH, F.P_REV_TONE, F.P_F0_SPREAD, F.P_HARM_V1, F.P_HARM_V2, F.P_HARM_V3)
 
     /** [fx] with every "amount" moved [k] times as far from its neutral value (the target pitch geometrically), clamped to range */

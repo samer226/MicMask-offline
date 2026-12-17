@@ -628,7 +628,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "100% lands exactly on the nearest note of the scale; lower values only pull part of the way.",
         "With retune speed 0 you get the hard, robotic pop-song sound; 50–100 ms sounds like gentle tuning."),
     "调" to Help(
-        "The key the pitch correction uses (the root note of the scale).",
+        "The key for pitch correction, harmony types and the fixed pitch (the root note of the scale).",
         "C, C♯ … B. Combined with the scale it decides which notes are allowed.",
         "If you sing along with a song, use the song's key."),
     "音阶" to Help(
@@ -641,7 +641,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "Around 20 ms is a clear but not extreme effect."),
     "和声" to Help(
         "Adds up to three extra copies of your voice at other pitches, as a duet or choir.",
-        "This slider sets how loud the extra voices are; the voices themselves are set under Advanced.",
+        "This slider sets how loud the extra voices are; the voices themselves come from Harmony type, or from your own settings under Advanced.",
         "+4 and +7 semitones give a major chord; −12 adds a voice one octave below."),
     "和声声部 1" to Help(
         "Pitch of the first extra voice, in semitones from your own.",
@@ -667,6 +667,38 @@ internal val HELP: Map<String, Help> = mapOf(
         "What the vocoder's synthesizer plays on that note.",
         "A single note, an octave, a power fifth, or a full major or minor chord.",
         "Single note is the most intelligible; chords sound the most musical."),
+    "固定音高（机器人）" to Help(
+        "Holds your voice on one note, whatever you do with your own pitch: the flat robot voice.",
+        "The note is the Key, in the octave from C3 (131 Hz), or one or two octaves lower or one higher. It replaces Pitch correction while it is on.",
+        "Your own formants stay, so you remain understandable. With the vocoder on \"Follows your voice\" the synthesizer holds this note too."),
+    "和声类型" to Help(
+        "Ready-made chords for the Harmony slider, the ten types of the Roland E-4.",
+        "The extra voices follow the key and scale: in C major a third above C is E, above D it is F. With the chromatic scale the distances stay the same. With the vocoder on, they become extra voices of the synthesizer.",
+        "Harmony has to be above 0. \"Your own voices\" uses the three voices under Advanced. Turn Pitch correction up as well so the whole chord is in tune."),
+    "声码器波形" to Help(
+        "The sound of the vocoder's synthesizer, and everything between two sounds.",
+        "Thin saw, saw, square, pulse and noise. Saw is the classic robot, square sounds hollow, pulse nasal, and noise whispers.",
+        "Only does something while the vocoder is above 0."),
+    "速度（BPM）" to Help(
+        "The tempo, in beats per minute, for the echo in time.",
+        "When you finish a loop in the Looper, its length sets the tempo, as long as \"Echo in time\" is on.",
+        "The loop is taken to be 1, 2, 4, 8 … beats long; for anything else type the tempo yourself."),
+    "延时跟随速度" to Help(
+        "Sets the echo time as a note length at the tempo instead of in milliseconds.",
+        "1/4 is one beat, 1/8. is three quarters of a beat. Off uses the Delay time slider.",
+        "Turn Echo up to hear it."),
+    "循环录音" to Help(
+        "A looper: record up to 24 seconds of your changed voice, let it repeat, and talk or sing over it.",
+        "Record, then \"Finish and loop\". \"Overdub\" adds a layer; the last layer can be undone and put back. It works in every mode while live voice changing runs, and the loop is deleted when you stop.",
+        "The others hear the loop. To hear it yourself turn on ear return, with headphones: the delay of the ear return makes overdubs a little late. \"Only phrases and sounds\" silences the loop too."),
+    "打散" to Help(
+        "Scatter cuts the loop into 16 steps and plays them in another order, backwards, repeated or cut short.",
+        "19 types, as on the Roland E-4, but the patterns are our own: Roland doesn't publish its patterns. 1–4 repeat, 5–8 play backwards, 9–12 cut short, 13–15 swap, 16–18 roll, 19 does everything.",
+        "Only the playback changes, the recording stays as it is."),
+    "打散程度" to Help(
+        "How many of the steps scatter changes, in ten stages.",
+        "Low values change a few steps spread over the loop, 100 % the whole pattern.",
+        ""),
     "对讲机提示音" to Help(
         "Plays the short two-tone beep and static burst of a walkie-talkie when you finish a message.",
         "It comes half a second after at least 0.4 s of talking, not during short pauses or after a cough. The slider sets its volume.",

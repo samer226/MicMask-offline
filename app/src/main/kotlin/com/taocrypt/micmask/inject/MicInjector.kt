@@ -1480,6 +1480,10 @@ object MicInjector {
 
     fun stopSfx() { runCatching { call(InjectorService.TX_SFX_STOP) { } } }
 
+    /** Looper in the injection process: [op] = Looper.OP_*; returns state, loop ms, position ms, undo bits ([InjectorService.TX_LOOP]), null when there is no live voice */
+    fun loop(op: Int, scatter: Int, depth: Int): IntArray? = if (!liveOn) null else runCatching {
+        call(InjectorService.TX_LOOP, { it.writeInt(op); it.writeInt(scatter); it.writeInt(depth) }) { r -> IntArray(4) { r.readInt() } } }.getOrNull()
+
     /** Panic mute: target apps get silence. Kept across restarts of voice changing until turned off */
     @Volatile var muted = false
         private set

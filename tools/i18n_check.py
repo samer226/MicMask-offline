@@ -28,10 +28,9 @@ DATA = [
     re.compile(r'\bhelp\s*=\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
     re.compile(r'\b(?:specSection|SpecExpander)\([^"\n]*' + LIT),
 ]
-LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)', re.S)
+LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)|val [A-Z]+_NAMES\s*=\s*listOf\(([^\n]*)\)', re.S)   # _NAMES: shown with tr(list[i])
 DYNAMIC = ['自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
-           # VoiceControls SCALE_NAMES / CHORD_NAMES and OutFilter.PROFILES, shown with tr(list[i])
-           '半音阶（全部音）', '大调', '小调', '五声音阶', '布鲁斯', '单音', '八度', '五度（强力和弦）', '大三和弦', '小三和弦',
+           # OutFilter.PROFILES, shown with tr(list[i])
            '电话（300–3400 Hz）', '窄带电话（300–3000 Hz）', '最窄（250–2600 Hz）']
 HAN = re.compile(r'[\u4e00-\u9fff]')
 
@@ -67,7 +66,7 @@ def collect():
                     if HAN.search(k):
                         keys.setdefault(k, rel)
             for m in LABELS.finditer(src):
-                for v in re.findall(r'to\s+' + LIT, m.group(1)):
+                for v in re.findall(r'to\s+' + LIT, m.group(1)) if m.group(1) else filter(HAN.search, re.findall(LIT, m.group(2))):
                     keys.setdefault(unescape(v), rel)
     for k in DYNAMIC:
         keys.setdefault(k, '(dynamic)')

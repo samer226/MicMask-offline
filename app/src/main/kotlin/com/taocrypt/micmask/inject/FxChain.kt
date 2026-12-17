@@ -88,7 +88,10 @@ class FxChain(private val sr: Int = 48000) {
         const val P_PITCH_COMP = 120
         /** Output filter: up to [NOTCHES] holes the user sets, as pairs lowest, highest Hz (0 = unused, equal = one frequency), see OutFilter */
         const val P_NOTCH = 121; const val NOTCHES = 4
-        const val N = P_NOTCH + 2 * NOTCHES
+        /** After the Roland E-4: fixed pitch, harmony that follows the key, vocoder carrier, tempo and echo in time with it */
+        const val P_ROBOT = P_NOTCH + 2 * NOTCHES; const val P_HARM_TYPE = P_ROBOT + 1; const val P_VOC_WAVE = P_ROBOT + 2
+        const val P_BPM = P_ROBOT + 3; const val P_ECHO_SYNC = P_ROBOT + 4
+        const val N = P_ROBOT + 5
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */
@@ -138,7 +141,7 @@ class FxChain(private val sr: Int = 48000) {
     // ---- chorus ----
     private val chBuf = FloatArray(sr / 20); private var chW = 0; private var chPh = 0f
     // ---- echo ----
-    private val ecBuf = FloatArray(sr * 7 / 10); private var ecW = 0
+    private val ecBuf = FloatArray(sr * 2 + 1); private var ecW = 0
     // ---- reverb (simplified Freeverb: 4 combs + 2 all-passes) ----
     private val combL = intArrayOf(1557, 1617, 1491, 1422).map { it * sr / 44100 }
     private val combs = combL.map { FloatArray(it) }; private val combI = IntArray(4); private val combLp = FloatArray(4)
@@ -163,7 +166,8 @@ class FxChain(private val sr: Int = 48000) {
         chRate = n[P_CHORUS_RATE]; chDepth = n[P_CHORUS_DEPTH]
         preD = (n[P_REV_PRE] * sr / 1000).toInt() - 1
         drive = n[P_DRIVE].coerceIn(0f, 1f); comp = n[P_COMP].coerceIn(0f, 1f); chorus = n[P_CHORUS].coerceIn(0f, 1f)
-        echo = n[P_ECHO].coerceIn(0f, 1f); ecLen = (n[P_ECHO_MS].coerceIn(60f, 600f) * sr / 1000).toInt().coerceAtMost(ecBuf.size - 1); ecFb = n[P_ECHO_FB].coerceIn(0f, 0.85f)
+        echo = n[P_ECHO].coerceIn(0f, 1f); val beats = FxSpec.BEATS[n[P_ECHO_SYNC].toInt()]
+        ecLen = (if (beats > 0f) beats * 60f / n[P_BPM] * sr else n[P_ECHO_MS] * sr / 1000).toInt().coerceAtMost(ecBuf.size - 1); ecFb = n[P_ECHO_FB].coerceIn(0f, 0.85f)
         rev = n[P_REVERB].coerceIn(0f, 1f); val room = n[P_ROOM].coerceIn(0f, 1f); fb = 0.70f + 0.28f * room
         damp = (0.4f - 0.3f * room - 0.3f * n[P_REV_TONE]).coerceIn(0f, 0.95f)
         outG = 10f.pow(n[P_OUT].coerceIn(-24f, 24f) / 20f); subAmt = n[P_DUCK].coerceIn(0f, 1f); setLp(sub, n[P_SUB_HZ])

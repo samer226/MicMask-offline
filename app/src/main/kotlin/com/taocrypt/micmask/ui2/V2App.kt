@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import kotlin.math.absoluteValue
 import com.taocrypt.micmask.inject.FxChain
 import com.taocrypt.micmask.inject.FxSpec
+import com.taocrypt.micmask.inject.Looper
 import com.taocrypt.micmask.inject.VoicePreset
 import com.taocrypt.micmask.inject.VoicePresets
 import android.app.Activity
@@ -49,6 +50,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
@@ -107,6 +109,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.taocrypt.micmask.MainViewModel
 import com.taocrypt.micmask.RecFormat
+import com.taocrypt.micmask.LoopState
 import com.taocrypt.micmask.UiState
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBar
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBarItem
@@ -1711,6 +1714,13 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
             if (!folded) TouchPadCard(vm, st)
         }
     }
+    item(key = "looper") {
+        var folded by rememberFold("basic_looper", true)
+        Column {
+            FoldTitle("basic_looper", tr("循环录音"), if (st.loop.state != Looper.EMPTY) loopText(st.loop) else "", folded, "循环录音") { folded = it }
+            if (!folded) LooperCard(vm, st)
+        }
+    }
     item(key = "appvoices") {
         var folded by rememberFold("basic_appvoices", true)
         Column {
@@ -1790,6 +1800,45 @@ private fun TouchPadCard(vm: MainViewModel, st: UiState) {
         }
     }
     SwitchPreference(checked = st.bendHold, onCheckedChange = { vm.setBendHold(it) }, title = tr("保持"), help = "触控板保持")
+}
+
+private fun loopText(l: LoopState): String {
+    fun sec(ms: Int) = "%.1f".format(ms / 1000f)
+    return when (l.state) {
+        Looper.REC -> tr("录制中：{0} 秒（最长 {1} 秒）", sec(l.pos), Looper.MAX_S)
+        Looper.PLAY -> tr("循环播放：{0} / {1} 秒", sec(l.pos), sec(l.ms))
+        Looper.DUB -> tr("叠录中：{0} / {1} 秒", sec(l.pos), sec(l.ms))
+        Looper.STOPPED -> tr("已停止：{0} 秒", sec(l.ms))
+        else -> tr("还没有录音")
+    }
+}
+
+/** Looper and scatter. The audio process owns the state, so it is asked 4 times a second while the card is open */
+@Composable
+private fun LooperCard(vm: MainViewModel, st: UiState) {
+    val l = st.loop
+    LaunchedEffect(st.liveOn) { vm.loopOp(Looper.OP_ASK); while (st.liveOn) { kotlinx.coroutines.delay(250); vm.loopOp(Looper.OP_ASK) } }
+    @Composable fun RowScope.Btn(text: String, on: Boolean, op: Int) =
+        top.yukonga.miuix.kmp.basic.TextButton(text, onClick = { vm.loopOp(op) }, modifier = Modifier.weight(1f), enabled = st.liveOn && on)
+    Card(Modifier.fillMaxWidth().padding(PagePad)) {
+        Column(Modifier.padding(16.dp)) {
+            Text(if (st.liveOn) loopText(l) else tr("先开始实时变声，再录循环"), fontSize = 14.sp)
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(when (l.state) { Looper.REC -> tr("结束并循环"); Looper.PLAY -> tr("叠录"); Looper.DUB -> tr("结束叠录"); Looper.STOPPED -> tr("播放"); else -> tr("录制") }, true, Looper.OP_REC)
+                Btn(tr("停止"), l.state != Looper.EMPTY && l.state != Looper.STOPPED, Looper.OP_STOP)
+            }
+            Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Btn(if (l.undone) tr("恢复叠录") else tr("撤销叠录"), l.undo, Looper.OP_UNDO)
+                Btn(tr("从头播放"), l.ms > 0, Looper.OP_RESTART)
+                Btn(tr("清除"), l.state != Looper.EMPTY, Looper.OP_CLEAR)
+            }
+            ControlHead("打散", if (l.scatter == 0) tr("关") else "${l.scatter} / ${Looper.TYPES}", onReset = if (l.scatter != 0) ({ vm.setScatter(0, l.depth) }) else null)
+            Slider(value = l.scatter.toFloat(), onValueChange = { vm.setScatter(it.roundToInt(), l.depth) }, valueRange = 0f..Looper.TYPES.toFloat())
+            ControlHead("打散程度", "${l.depth * 100 / Looper.DEPTHS}%")
+            Slider(value = l.depth.toFloat(), onValueChange = { vm.setScatter(l.scatter, it.roundToInt()) }, valueRange = 0f..Looper.DEPTHS.toFloat())
+            Text(tr("循环录的是变声后的声音，对方会听到；自己要听到请打开耳返。停止变声后循环会删除。"), Modifier.padding(top = 6.dp), fontSize = 12.sp, color = Summary)
+        }
+    }
 }
 
 /** Per-app voices: app → preset, switched when that app records (live basic mode); the voice from before comes back afterwards */
