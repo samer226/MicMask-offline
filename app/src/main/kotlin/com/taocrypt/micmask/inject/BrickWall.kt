@@ -36,7 +36,13 @@ internal class BrickWall(private val sr: Int, fine: Boolean = false) {
         now.re.fill(0.0); now.im.fill(0.0)
         for ((a, b) in keep) { val f1 = a / sr; val f2 = b / sr
             now.re[delay] += 2 * (f2 - f1)
-            for (m in 1..delay) now.re[delay + m] += window[delay + m] * (sin(2 * PI * f2 * m) - sin(2 * PI * f1 * m)) / (PI * m)
+            // sin(2πf·m) for m = 1, 2, 3 … by turning a pointer step by step: the edges can move every 10 ms, calling sin for each sample is too slow
+            val c1 = cos(2 * PI * f1); val s1 = sin(2 * PI * f1); val c2 = cos(2 * PI * f2); val s2 = sin(2 * PI * f2)
+            var x1 = 1.0; var y1 = 0.0; var x2 = 1.0; var y2 = 0.0
+            for (m in 1..delay) {
+                val t1 = x1 * c1 - y1 * s1; y1 = x1 * s1 + y1 * c1; x1 = t1; val t2 = x2 * c2 - y2 * s2; y2 = x2 * s2 + y2 * c2; x2 = t2
+                now.re[delay + m] += window[delay + m] * (y2 - y1) / (PI * m)
+            }
         }
         for (m in 1..delay) now.re[delay - m] = now.re[delay + m]   // symmetric
         Fft.fft(now.re, now.im)
@@ -44,11 +50,13 @@ internal class BrickWall(private val sr: Int, fine: Boolean = false) {
     }
 
     fun reset() = hist.fill(0.0)
+    /** Nothing passes until the next [set] */
+    fun silence() { reset(); now.re.fill(0.0); now.im.fill(0.0); fade = false }
 
-    fun process(x: FloatArray, n: Int) {
-        var at = 0
-        while (at < n) {
-            val m = minOf(n - at, maxBlock)
+    fun process(x: FloatArray, n: Int, from: Int = 0) {
+        var at = from; val end = from + n
+        while (at < end) {
+            val m = minOf(end - at, maxBlock)
             System.arraycopy(hist, m, hist, 0, fft - m)
             for (i in 0 until m) hist[fft - m + i] = x[at + i].toDouble()
             // the band moved: one block of crossfade, a hard switch would click

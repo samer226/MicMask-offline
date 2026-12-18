@@ -1703,7 +1703,7 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
                 if (st.maskRedundant && !st.maxPriv) Text(tr("「遮蔽重复的声音特征」已开启（在「设置 → 隐私」里改）"), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
-                if (st.outHp > 25f || st.outLp < 19900f || st.outNotch.isNotEmpty()) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outFilterText(st)), Modifier.padding(top = 8.dp),
+                if (st.outHp > 25f || st.outLp < 19900f || st.outNotch.isNotEmpty() || !st.outFmt.all) Text(tr("输出滤波已开启：{0}（在「设置」里改）", outFilterText(st)), Modifier.padding(top = 8.dp),
                     fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
                 outLoudText(st).let { if (it.isNotEmpty()) Text(tr("输出音量：{0}（在「设置」里改）", it), Modifier.padding(top = 8.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary) }
             }
@@ -1759,7 +1759,9 @@ internal fun outBandText(hp: Float, lp: Float): String =
     "${if (hp <= 25f) "0" else hp.toInt().toString()}–${if (lp >= 19900f) "20000" else lp.toInt().toString()} Hz"
 private fun notchText(n: Pair<Float, Float>): String = listOf(n.first, n.second).distinct().joinToString("–") { fmtSigned(it).removePrefix("+") } + " Hz"
 private fun outFilterText(st: UiState): String =
-    outBandText(st.outHp, st.outLp) + if (st.outNotch.isEmpty()) "" else " · " + tr("去掉 {0}", st.outNotch.joinToString { notchText(it) })
+    outBandText(st.outHp, st.outLp) + (st.outNotch + (0..3).filter { !st.outFmt.on(it) }.map { st.outFmt.own[it] }.filter { it != OutFilter.Formants.AUTO }).let { l -> if (l.isEmpty()) "" else " · " + tr("去掉 {0}", l.joinToString { notchText(it) }) } +
+        if (st.outFmt.all) "" else " · " + tr("只有 {0}", (0..3).filter { st.outFmt.on(it) }.joinToString { FMT[it] + if (st.outFmt.own[it] == OutFilter.Formants.AUTO) "" else " " + notchText(st.outFmt.own[it]) })
+private val FMT = listOf("F1", "F2", "F3", "F4+")
 
 /** The loudness stages in use, empty = none */
 private fun outLoudText(st: UiState): String = listOfNotNull(if (st.outMax < 0f) tr("最高 {0} dB", st.outMax.toInt()) else null,
@@ -2517,21 +2519,31 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         val prof = com.taocrypt.micmask.inject.OutFilter.PROFILES
         val sel = prof.indexOfFirst { it.second.first == st.outHp && it.second.second == st.outLp }
         Column {
-            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0 && st.outNotch.isEmpty()) tr("关") else outFilterText(st) + (if (sel != 0 && (st.outCut || st.outNotch.isNotEmpty())) " · " + tr("彻底去除") else "")) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
+            FoldTitle("outfilter", tr("输出滤波"), (if (sel == 0 && st.outNotch.isEmpty() && st.outFmt.all) tr("关") else outFilterText(st) + (if (sel != 0 && (st.outCut || st.outNotch.isNotEmpty() || !st.outFmt.all)) " · " + tr("彻底去除") else "")) + (if (st.outHum) " · " + tr("去除嗡声") else ""), f, help = "输出滤波") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
                 SwitchPreference(checked = st.outHum, onCheckedChange = { vm.setOutHum(it) }, title = tr("去除电源嗡声"), help = "去除电源嗡声",
                     summary = tr("电网嗡声的微小频率漂移会被记录，可用来推断录音的时间和大致地点"))
                 WindowDropdownPreference(items = prof.map { tr(it.first) } + tr("自定义"), selectedIndex = if (sel < 0) prof.size else sel, title = tr("频带"), help = "输出频带",
                     summary = tr("最后一道处理，对所有模式（普通、AI、声卡、语音转写）和音效都生效。"),
                     onSelectedIndexChange = { i -> prof.getOrNull(i)?.second?.let { (h, l) -> vm.setOutFilter(h, l) } })
-                SwitchPreference(checked = st.outCut || st.outNotch.isNotEmpty(), enabled = st.outNotch.isEmpty(), onCheckedChange = { vm.setOutCut(it) }, title = tr("彻底去除频带外的声音"), help = "彻底去除频带外的声音",   // a notch always removes both
+                SwitchPreference(checked = st.outCut || st.outNotch.isNotEmpty() || !st.outFmt.all, enabled = st.outNotch.isEmpty() && st.outFmt.all, onCheckedChange = { vm.setOutCut(it) }, title = tr("彻底去除频带外的声音"), help = "彻底去除频带外的声音",   // a notch or a formant choice always removes both
                     summary = tr("频带外的声音完全消失，而不只是变小；延迟增加约 40 毫秒"))
                 var notch by remember { mutableStateOf<Int?>(null) }   // which one is being edited; the list's size = a new one
                 st.outNotch.forEachIndexed { i, n -> ArrowPreference(title = tr("陷波") + " " + notchText(n), help = "陷波", summary = tr("点按修改或删除"), onClick = { notch = i }) }
                 if (st.outNotch.size < FxChain.NOTCHES) ArrowPreference(title = tr("＋ 添加陷波"), help = "陷波",
                     summary = tr("在频带里彻底去掉一个频率或一段频率；延迟共约 80 毫秒"), onClick = { notch = st.outNotch.size })
-                if (st.outNotch.isNotEmpty() && com.taocrypt.micmask.inject.OutFilter.left(st.outHp, st.outLp, st.outNotch) < 100f)
-                    Text(tr("陷波几乎没有给频带留下声音，对方可能什么都听不到"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
+                var range by remember { mutableStateOf<Int?>(null) }   // the formant whose range is being edited
+                val fm = st.outFmt
+                for (i in 0..3) { val on = fm.on(i)
+                    SwitchPreference(checked = on, enabled = !on || fm.off or (1 shl i) != 15, onCheckedChange = { vm.setOutFormants(fm.copy(off = fm.off xor (1 shl i))) }, title = tr("让 {0} 通过", FMT[i]), help = "只保留选中的共振峰",   // the last one stays on
+                        summary = when (i) { 0 -> tr("张嘴程度；声音的大部分力量和音高都在这里"); 1 -> tr("舌位；和 F1 一起决定元音"); 2 -> tr("唇形和喉部；个人音色"); else -> tr("F3 以上的所有声音，包括 s、f 这类辅音") })
+                    ArrowPreference(title = tr("{0} 的范围", FMT[i]), help = "共振峰范围", onClick = { range = i },
+                        summary = if (fm.own[i] == OutFilter.Formants.AUTO) tr("自动：跟随你的声音") else notchText(fm.own[i]) + if (on) "" else " · " + tr("彻底去除")) }
+                range?.let { i -> fun own(r: Pair<Float, Float>) = vm.setOutFormants(fm.copy(own = fm.own.mapIndexed { k, o -> if (k == i) r else o }))
+                    val auto = OutFilter.Formants.AUTO
+                    NotchDialog(fm.own[i].takeIf { it != auto }, { range = null }, if (fm.own[i] != auto) ({ own(auto) }) else null, FMT[i]) { own(it) } }
+                if ((st.outNotch.isNotEmpty() || !fm.all) && OutFilter.left(st.outHp, st.outLp, st.outNotch + fm.holes(DoubleArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it].toDouble() })) < 100f)
+                    Text(tr("剩下的声音太少，对方可能什么都听不到"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.error)
                 notch?.let { i -> NotchDialog(st.outNotch.getOrNull(i), { notch = null }, if (i < st.outNotch.size) ({ vm.setOutNotches(st.outNotch.filterIndexed { k, _ -> k != i }) }) else null) { n ->
                     vm.setOutNotches(st.outNotch.filterIndexed { k, _ -> k != i } + n) } }
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {

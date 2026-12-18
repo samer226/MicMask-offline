@@ -187,7 +187,8 @@ object FxSpec {
         Spec(F.P_OUT_MAX, "最大输出音量", -40f, 0f, 0f, "dB", G_HIDDEN),
         Spec(F.P_OUT_NORM, "音量标准化", 0f, 2f, 0f, "onoff", G_HIDDEN),
         Spec(F.P_OUT_COMP, "输出压缩", 0f, 1f, 0f, "%", G_HIDDEN),
-    ).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
+        Spec(F.P_FMT, "只保留选中的共振峰", 0f, 15f, 0f, "onoff", G_HIDDEN),
+    ).plus(List(8) { Spec(F.P_FMT + 1 + it, "共振峰范围", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
 
     init {
         check(ALL.size == F.N && ALL.withIndex().all { (i, s) -> s.idx == i }) { "FxSpec must list every index 0 until N exactly once" }

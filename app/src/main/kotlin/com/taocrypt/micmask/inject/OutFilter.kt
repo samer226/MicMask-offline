@@ -1,5 +1,8 @@
 package com.taocrypt.micmask.inject
 
+import micmask.core.FormantEnvShifter
+import micmask.core.FormantTracker
+import micmask.core.RealFft
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.pow
@@ -12,6 +15,7 @@ import kotlin.math.sqrt
  * ([FxChain.P_OUT_LP], ≥ 19900 Hz = off), steep enough for a real phone-line band (300–3400 Hz), or with
  * [FxChain.P_OUT_CUT] a [BrickWall] that leaves nothing outside the band; the user's own notches ([FxChain.P_NOTCH]), removed
  * completely by the finer [BrickWall], which then also leaves nothing outside the band, whatever P_OUT_CUT says;
+ * only the formants and ranges the user wants ([Formants]), the rest removed the same way by holes that follow the voice (see [follow]);
  * the loudness of what is left: normalizer ([FxChain.P_OUT_NORM]), compressor ([FxChain.P_OUT_COMP]), ceiling ([FxChain.P_OUT_MAX]); and the mains hum
  * notches ([FxChain.P_HUM], see [HumNotch]; the basic voice changer also removes hum before its pitch shifter, which would move it).
  */
@@ -34,12 +38,58 @@ class OutFilter(private val sr: Int) {
     /** Any thread; applied at the next [process] */
     fun set(params: FloatArray) { if (params.size > FxChain.P_OUT_LP) pending = floatArrayOf(params[FxChain.P_OUT_HP], params[FxChain.P_OUT_LP],
         params.getOrElse(FxChain.P_HUM) { 0f }, params.getOrElse(FxChain.P_OUT_CUT) { 0f }, params.getOrElse(FxChain.P_OUT_MAX) { 0f },
-        params.getOrElse(FxChain.P_OUT_NORM) { 0f }, params.getOrElse(FxChain.P_OUT_COMP) { 0f }) + FloatArray(2 * FxChain.NOTCHES) { params.getOrElse(FxChain.P_NOTCH + it) { 0f } } }
+        params.getOrElse(FxChain.P_OUT_NORM) { 0f }, params.getOrElse(FxChain.P_OUT_COMP) { 0f }) + FloatArray(9) { params.getOrElse(FxChain.P_FMT + it) { 0f } } + FloatArray(2 * FxChain.NOTCHES) { params.getOrElse(FxChain.P_NOTCH + it) { 0f } } }
     private val hum = HumNotch(sr); private var humOn = false
     private val coarse by lazy { BrickWall(sr) }; private val fine by lazy { BrickWall(sr, fine = true) }
     /** The brick wall in use, null = the Butterworth filters do the band; [cutOn] = there is a band whose edges it makes */
     private var wall: BrickWall? = null; private var cutOn = false; private var holes = emptyList<Pair<Float, Float>>()
     private val rnd = java.util.Random(); private var noise = 0f
+    /** The wall gets the band and all holes; [fresh] = it was not in use before */
+    private fun place(w: BrickWall, fresh: Boolean, holes: List<Pair<Float, Float>>) {
+        val left = w.set(if (cutOn && hpOn) hpHz else 0f, if (cutOn && lpOn) lpHz else sr / 2f, fresh, holes)
+        // uniform noise that comes out of what is left at 1.5 LSB RMS, see pcm16
+        noise = if (left > 0) 1.5f / 32768f / HEADROOM * sqrt(12f * sr / 2 / left.toFloat()) else 0f
+    }
+
+    // Formants: F1–F4 are followed on the finished sound, in every mode (10 ms steps, 40 ms window), and the holes of the wall move along.
+    // The sound takes longer through the limiter and the wall than through the tracking, so [trail] holds the positions back until it comes out.
+    private var fmt = Formants()
+    private val span = sr / 25; private val fft by lazy { RealFft(span) }; private val tracker by lazy { FormantTracker(sr.toDouble() / span) }
+    private val hann = DoubleArray(span) { 0.5 - 0.5 * cos(2 * PI * it / span) }
+    private val heard = FloatArray(span); private var fresh = 0; private val fr = DoubleArray(span); private val sRe = DoubleArray(span / 2 + 1); private val sIm = DoubleArray(span / 2 + 1)
+    private val trail = Array(16) { DoubleArray(4) }; private var trailAt = 0
+    private var expected = FormantEnvShifter.DEF_HZ
+
+    /** Audio thread: where the mode at work puts an average voice's F1–F4 (Hz, ascending); the search starts from there */
+    fun expect(hz: FloatArray) { if ((0..3).any { kotlin.math.abs(hz[it] / expected[it] - 1) > 0.03f }) expected = hz.copyOf() }
+
+    /** [n] more samples (never past the end of a 10 ms step) of the sound before this filter */
+    private fun follow(x: FloatArray, at: Int, n: Int) {
+        System.arraycopy(heard, n, heard, 0, span - n)
+        for (i in 0 until n) heard[span - n + i] = clean(x[at + i])
+        fresh += n; if (fresh < frame) return
+        fresh = 0
+        for (i in 0 until span) fr[i] = heard[i] * hann[i]
+        fft.forward(fr, sRe, sIm)
+        tracker.setExpected(expected); tracker.update(sRe, sIm, 1e-5 * 0.375 * span * span / 2)   // silence = under about −50 dBFS
+        trailAt = (trailAt + 1) % trail.size; tracker.hz.copyInto(trail[trailAt])
+        val w = wall ?: return; val first = (AHEAD + pre.delay - span / 2) / frame; val second = (AHEAD + pre.delay + w.delay - span / 2) / frame
+        // a few steps before and after as well: a formant on the move must not get past its hole
+        val h = around(first - 2, first + 4, MARGIN); if (h != preHoles) { preHoles = h; pre.set(0f, sr / 2f, false, h) }
+        val g = around(second - 1, second + 2, 0f); if (g != placed) { placed = g; place(w, false, holes + g) }
+    }
+    /** The formants' holes from [from] to [to] steps ago; in 10 Hz steps, because a new wall costs more than the rest of this filter and while a vowel lasts nothing moves */
+    private fun around(from: Int, to: Int, wider: Float) = (from..to).flatMap { fmt.holes(trail[Math.floorMod(trailAt - it, trail.size)], wider) }
+        .map { (a, b) -> kotlin.math.floor(a / 10) * 10 to kotlin.math.ceil(b / 10) * 10 }.distinct()
+    /** A hole on the move smears sound from its slopes into itself (about −50 dB). So this wall goes first, with holes [MARGIN] wider than
+     *  those of [wall]: that one deletes the smear, and its own slopes move where nothing is left to smear. */
+    private val pre by lazy { BrickWall(sr) }
+    /** The formants' holes in the two walls now, null = to be set anew */
+    private var preHoles: List<Pair<Float, Float>>? = null; private var placed: List<Pair<Float, Float>>? = null
+    private fun forget() {
+        heard.fill(0f); fresh = 0; preHoles = null; placed = null; for (t in trail) for (i in 0..3) t[i] = expected[i].toDouble()
+        if (!fmt.all) { tracker.reset(); pre.silence() }
+    }
     // Limiter in front of the brick wall: caps the band's level (mean square over 5 ms) at [LOUD], with 5 ms of look-ahead, held for 20 ms (no
     // ripple on steady tones) and released over 0.2 s. It may be as abrupt as it likes, the filter comes after it; but it must not hear what
     // lies outside the band: loud rumble there would shake the voice inside.
@@ -98,22 +148,23 @@ class OutFilter(private val sr: Int) {
         if (newLp && l != lpHz) { for (i in 0..3) set(lp[i], l, LP_Q[i], false) }
         if (newHp && !hpOn) hp.forEach { it.z1 = 0f; it.z2 = 0f }
         if (newLp && !lpOn) lp.forEach { it.z1 = 0f; it.z2 = 0f }
-        val newHoles = notches(hz.copyOfRange(7, hz.size)); val newCut = (hz[3] >= 0.5f || newHoles.isNotEmpty()) && (newHp || newLp)
-        val w = if (newHoles.isNotEmpty()) fine else if (newCut) coarse else null
-        if (w != null && (w !== wall || newCut != cutOn || newHoles != holes || h != hpHz || l != lpHz)) {
-            val left = w.set(if (newCut && newHp) h else 0f, if (newCut && newLp) l else sr / 2f, fresh = w !== wall, newHoles)
-            // uniform noise that comes out of what is left at 1.5 LSB RMS, see pcm16
-            noise = if (left > 0) 1.5f / 32768f / HEADROOM * sqrt(12f * sr / 2 / left.toFloat()) else 0f
-        }
-        wall = w; cutOn = newCut; holes = newHoles
+        val newFmt = Formants.of(hz.copyOfRange(7, 16)); val newHoles = notches(hz.copyOfRange(16, hz.size))
+        val newCut = (hz[3] >= 0.5f || newHoles.isNotEmpty() || !newFmt.all) && (newHp || newLp)
+        val w = if (newHoles.isNotEmpty()) fine else if (newCut || !newFmt.all) coarse else null
+        val other = w !== wall; val moved = other || newCut != cutOn || newHoles != holes || h != hpHz || l != lpHz || newFmt != fmt
+        if (fmt.all && !newFmt.all) { fmt = newFmt; forget() }
+        wall = w; cutOn = newCut; holes = newHoles; fmt = newFmt
         hpOn = newHp; lpOn = newLp; hpHz = h; lpHz = l
+        // with formants, [follow] sets the wall within 10 ms: twice before the next block would break its crossfade
+        if (moved) placed = null
+        if (w != null && moved && fmt.all) place(w, other, holes) else if (w != null && other) w.silence()
         normRate = when (hz[5].toInt()) { 0 -> 0f; 1 -> 0.005f; else -> 0.04f }; comp.amount = hz[6]; normTo = minOf(-26f, hz[4] - 6f)   // speech whose frames average −26 dB has a level of about −20 dBFS
         val newTop = 10f.pow(minOf(hz[4], if (normRate > 0f || comp.amount > 0f) -0.2f else 0f) / 20f); if (newTop < 1f && top == 1f) quiet(); top = newTop
         val newHum = hz[2] >= 0.5f; if (newHum && !humOn) hum.reset(); humOn = newHum
     }
 
     /** New session: the brick wall still holds the last moment of the previous one */
-    fun reset() { wall?.reset(); ahead.fill(0f); sq.fill(0f); sum = 0.0; ms = 0.0; quiet() }
+    fun reset() { wall?.reset(); forget(); ahead.fill(0f); sq.fill(0f); sum = 0.0; ms = 0.0; quiet() }
 
     /** The band's Butterworth filters */
     private fun band(x: Float): Float {
@@ -126,13 +177,19 @@ class OutFilter(private val sr: Int) {
     fun process(x: FloatArray, n: Int) {
         pending?.let { pending = null; apply(it) }
         if (humOn) hum.process(x, n)
+        if (fmt.all) return block(x, 0, n)
+        var i = 0; while (i < n) { val m = minOf(n - i, frame - fresh); follow(x, i, m); block(x, i, m); i += m }
+    }
+
+    private fun block(x: FloatArray, from: Int, n: Int) {
         val w = wall
         val capped = top < 1f
-        if (w == null) { if (hpOn || lpOn || capped) for (k in 0 until n) { val s = band(if (capped) clean(x[k]) else x[k]); x[k] = if (capped) loudness(s) else s }; return }
-        for (k in 0 until n) { val s = clean(x[k]); val b = band(s)
+        if (w == null) { if (hpOn || lpOn || capped) for (k in from until from + n) { val s = band(if (capped) clean(x[k]) else x[k]); x[k] = if (capped) loudness(s) else s }; return }
+        for (k in from until from + n) { val s = clean(x[k]); val b = band(s)
             // loudness is a matter of the band itself: it must not answer to what the wall takes out anyway
             x[k] = (if (capped) loudness(b).let { limit(it, it) } else limit(s, b)) + (rnd.nextFloat() - 0.5f) * noise }
-        w.process(x, n)
+        if (!fmt.all) pre.process(x, n, from)
+        w.process(x, n, from)
     }
 
     /**
@@ -148,14 +205,59 @@ class OutFilter(private val sr: Int) {
         return if (v == 0) rnd.nextInt(5) - 2 else v
     }
 
-    /** A whole recording: same length, the filter's delay taken out, turned down as a whole only if it would clip */
-    fun offline(x: FloatArray): FloatArray {
+    /** A whole recording: same length, the filter's delay taken out, turned down as a whole only if it would clip. [seek] = what to [expect], per 10 ms */
+    fun offline(x: FloatArray, seek: List<FloatArray> = emptyList()): FloatArray {
         pending?.let { pending = null; apply(it) }
         if (!humOn && !hpOn && !lpOn && wall == null && top == 1f) return x
-        val d = (wall?.let { it.delay + AHEAD } ?: 0) + if (top < 1f) AHEAD else 0
-        val y = x.copyOf(x.size + d); process(y, y.size)
+        val d = (wall?.let { it.delay + AHEAD + if (fmt.all) 0 else pre.delay } ?: 0) + if (top < 1f) AHEAD else 0
+        val y = x.copyOf(x.size + d); val b = FloatArray(frame)
+        for (i in y.indices step frame) { val m = minOf(frame, y.size - i); seek.getOrNull(i / frame)?.let { expect(it) }
+            System.arraycopy(y, i, b, 0, m); process(b, m); System.arraycopy(b, 0, y, i, m) }
         var pk = top; for (v in y) pk = maxOf(pk, kotlin.math.abs(v))   // no [HEADROOM] here: behind the brick wall a peak can still lie above the ceiling
         return FloatArray(x.size) { y[it + d] * (top / pk) }
+    }
+
+    /**
+     * Which formants go through: [off] one bit for each that does not (1 = F1, 2 = F2, 4 = F3, 8 = F4 and everything above), [own] the user's
+     * range (lowest to highest Hz) for each, to let through or, if the formant is off, to delete; [AUTO] = the range around the formant itself, wherever it moves.
+     */
+    data class Formants(val off: Int = 0, val own: List<Pair<Float, Float>> = List(4) { AUTO }) {
+        fun on(i: Int) = off shr i and 1 == 0
+        /** Nothing to remove */
+        val all = off == 0 && own.all { it == AUTO }
+        /**
+         * What to remove while F1–F4 are at [hz]: everything outside the ranges of the formants that are on, and always the formants that are
+         * off, with their own ranges if set, even inside another one's own range. [wider] = this much more at the edges that move. An automatic range reaches halfway (on the pitch scale) to the neighbours, F1's down to 0,
+         * F4's up to the top. F4 is weak and at times mistaken for a higher one, so its range starts 15 % above F3 at the latest.
+         */
+        fun holes(hz: DoubleArray, wider: Float = 0f): List<Pair<Float, Float>> {
+            val edge = floatArrayOf(0f, sqrt(hz[0] * hz[1]).toFloat(), sqrt(hz[1] * hz[2]).toFloat(), minOf(sqrt(hz[2] * hz[3]), hz[2] * 1.15).toFloat(), 24000f)
+            return buildList {
+                for (i in 0..3) if (!on(i)) { add(edge[i] - wider to edge[i + 1] + wider); if (own[i] != AUTO) add(own[i]) }
+                var top = 0f; var moves = 0f
+                for (i in (0..3).filter { on(it) }.sortedBy { if (own[it] == AUTO) edge[it] else own[it].first }) {
+                    val w = if (own[i] == AUTO) wider else 0f; val (a, b) = if (own[i] == AUTO) edge[i] to edge[i + 1] else own[i]
+                    if (a > top) add(top - moves to a + w)
+                    if (b > top) { top = b; moves = w }
+                }
+                if (top < 24000f) add(top - moves to 24000f)
+            }
+        }
+        /** Goes into the name of a converted recording, so it is not cut a second time (or is, when the choice has changed since) */
+        val mark get() = if (all) "" else "_f" + toArray().contentHashCode().toUInt().toString(16)
+        fun toArray() = floatArrayOf(off.toFloat()) + own.flatMap { listOf(it.first, it.second) }
+        companion object {
+            val AUTO = 0f to 0f
+            /** Narrowest own range, Hz: its slopes take 90 of them */
+            const val MIN = 200f
+            /** [toArray] back; a damaged range becomes automatic */
+            fun of(a: FloatArray) = if (a.size < 9) Formants() else Formants(a[0].toInt().coerceIn(0, 15),
+                List(4) { val lo = a[1 + 2 * it]; val hi = a[2 + 2 * it]; if (lo >= NOTCH_MIN && hi >= lo + MIN) lo to hi else AUTO })
+            /** Out of any mode's parameters */
+            fun inside(p: FloatArray) = of(p.copyOfRange(FxChain.P_FMT, FxChain.P_FMT + 9))
+            /** As saved in Settings */
+            fun of(saved: String?) = of(saved.orEmpty().split(',').map { it.toFloatOrNull() ?: 0f }.toFloatArray())
+        }
     }
 
     companion object {
@@ -164,6 +266,8 @@ class OutFilter(private val sr: Int) {
         private const val HEADROOM = 0.7f
         private const val LOUD = 0.42
         private const val AHEAD = 240
+        /** Hz; a little more than a slope of the coarse wall */
+        private const val MARGIN = 100f
         private val HP_Q = doubleArrayOf(0.5412, 1.3066)
         private val LP_Q = doubleArrayOf(0.5098, 0.6013, 0.9000, 2.5629)
         /** name (tr key) → (high-pass Hz, low-pass Hz); first entry = off */
@@ -181,11 +285,11 @@ class OutFilter(private val sr: Int) {
         fun left(hp: Float, lp: Float, notches: List<Pair<Float, Float>>): Float =
             BrickWall.keep(if (hp > 25f) hp else 0f, if (lp < 19900f) lp else 24000f, notches, BrickWall.FINE_HZ / 2, 24000.0).sumOf { (a, b) -> maxOf(0.0, b - a - BrickWall.FINE_HZ) }.toFloat()
         /** Settings → the parameters of this filter, in any mode's array */
-        fun put(a: FloatArray, hp: Float, lp: Float, hum: Boolean, cut: Boolean, notches: List<Pair<Float, Float>> = emptyList(), max: Float = 0f, norm: Int = 0, comp: Float = 0f) {
-            a[FxChain.P_OUT_HP] = hp; a[FxChain.P_OUT_LP] = lp; a[FxChain.P_HUM] = if (hum) 1f else 0f; a[FxChain.P_OUT_CUT] = if (cut) 1f else 0f; a[FxChain.P_OUT_MAX] = max; a[FxChain.P_OUT_NORM] = norm.toFloat(); a[FxChain.P_OUT_COMP] = comp
+        fun put(a: FloatArray, hp: Float, lp: Float, hum: Boolean, cut: Boolean, notches: List<Pair<Float, Float>> = emptyList(), max: Float = 0f, norm: Int = 0, comp: Float = 0f, fmt: Formants = Formants()) {
+            a[FxChain.P_OUT_HP] = hp; a[FxChain.P_OUT_LP] = lp; a[FxChain.P_HUM] = if (hum) 1f else 0f; a[FxChain.P_OUT_CUT] = if (cut) 1f else 0f; a[FxChain.P_OUT_MAX] = max; a[FxChain.P_OUT_NORM] = norm.toFloat(); a[FxChain.P_OUT_COMP] = comp; fmt.toArray().copyInto(a, FxChain.P_FMT)
             for (i in 0 until FxChain.NOTCHES) { val (lo, hi) = notches.getOrElse(i) { 0f to 0f }; a[FxChain.P_NOTCH + 2 * i] = lo; a[FxChain.P_NOTCH + 2 * i + 1] = hi } }
         /** As set in Settings, everything else neutral */
         fun saved(sp: android.content.SharedPreferences): FloatArray = FxChain.neutral().also {
-            put(it, sp.getFloat("out_hp", 20f), sp.getFloat("out_lp", 20000f), sp.getBoolean("out_hum", false) || sp.getBoolean("max_priv", false), sp.getBoolean("out_cut", false), notches(sp.getString("out_notch", null)), sp.getFloat("out_max", 0f), sp.getInt("out_norm", 0), sp.getFloat("out_comp", 0f)) }
+            put(it, sp.getFloat("out_hp", 20f), sp.getFloat("out_lp", 20000f), sp.getBoolean("out_hum", false) || sp.getBoolean("max_priv", false), sp.getBoolean("out_cut", false), notches(sp.getString("out_notch", null)), sp.getFloat("out_max", 0f), sp.getInt("out_norm", 0), sp.getFloat("out_comp", 0f), Formants.of(sp.getString("out_fmt", null))) }
     }
 }

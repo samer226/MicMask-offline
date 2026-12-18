@@ -63,25 +63,25 @@ internal fun NumberInputDialog(title: String, unit: String, value: Float, min: F
     }
 }
 
-/** One notch of the output filter: lowest and highest Hz, the second empty for a single frequency. [onDelete] = null for a new one */
+/** One notch of the output filter: lowest and highest Hz, the second empty for a single frequency. [onDelete] = null for a new one. [formant] = the range of that formant instead, at least [OutFilter.Formants.MIN] wide */
 @Composable
-internal fun NotchDialog(old: Pair<Float, Float>?, onDismiss: () -> Unit, onDelete: (() -> Unit)?, onOk: (Pair<Float, Float>) -> Unit) {
+internal fun NotchDialog(old: Pair<Float, Float>?, onDismiss: () -> Unit, onDelete: (() -> Unit)?, formant: String? = null, onOk: (Pair<Float, Float>) -> Unit) {
     fun show(v: Float) = fmtSigned(v).removePrefix("+")
     var from by remember { mutableStateOf(old?.let { show(it.first) } ?: "") }
     var to by remember { mutableStateOf(old?.takeIf { it.second > it.first }?.let { show(it.second) } ?: "") }
     var err by remember { mutableStateOf(false) }
-    WindowDialog(show = true, title = tr("陷波"), onDismissRequest = onDismiss) {
+    WindowDialog(show = true, title = if (formant == null) tr("陷波") else tr("{0} 的范围", formant), onDismissRequest = onDismiss) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             val keys = KeyboardOptions(keyboardType = KeyboardType.Decimal)
             TextField(value = from, onValueChange = { from = it.take(8); err = false }, label = tr("从（Hz）"), singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = keys)
-            TextField(value = to, onValueChange = { to = it.take(8); err = false }, label = tr("到（Hz，留空 = 只去掉一个频率）"), singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = keys)
-            Text(tr("20–20000 Hz，第二个不能比第一个小"), fontSize = 13.sp, color = if (err) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            TextField(value = to, onValueChange = { to = it.take(8); err = false }, label = if (formant == null) tr("到（Hz，留空 = 只去掉一个频率）") else tr("到（Hz）"), singleLine = true, modifier = Modifier.fillMaxWidth(), keyboardOptions = keys)
+            Text(if (formant == null) tr("20–20000 Hz，第二个不能比第一个小") else tr("20–20000 Hz，至少宽 200 Hz"), fontSize = 13.sp, color = if (err) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onDelete != null) TextButton(tr("删除"), onClick = { onDelete(); onDismiss() }, modifier = Modifier.weight(1f))
+                if (onDelete != null) TextButton(if (formant == null) tr("删除") else tr("自动"), onClick = { onDelete(); onDismiss() }, modifier = Modifier.weight(1f))
                 else TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.weight(1f))
                 TextButton(tr("确定"), onClick = {
                     val a = parseNumber(from); val b = if (to.isBlank()) a else parseNumber(to)
-                    if (a == null || b == null || !(a >= OutFilter.NOTCH_MIN && b >= a && b <= 20000f)) err = true else { onOk(a to b); onDismiss() }
+                    if (a == null || b == null || !(a >= OutFilter.NOTCH_MIN && b >= a + (if (formant == null) 0f else OutFilter.Formants.MIN) && b <= 20000f)) err = true else { onOk(a to b); onDismiss() }
                 }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
             }
         }

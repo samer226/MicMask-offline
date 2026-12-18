@@ -108,7 +108,9 @@ class FxChain(private val sr: Int = 48000) {
         const val P_BPM = P_ROBOT + 3; const val P_ECHO_SYNC = P_ROBOT + 4
         /** Loudness of everything that goes out (OutFilter): no sample above this many dB (0 = off), normalizer 0 off / 1 gentle / 2 strong, compressor 0..1 */
         const val P_OUT_MAX = P_ROBOT + 5; const val P_OUT_NORM = P_ROBOT + 6; const val P_OUT_COMP = P_ROBOT + 7
-        const val N = P_ROBOT + 8
+        /** Output filter: which formants go through and the user's own range for each, see OutFilter.Formants */
+        const val P_FMT = P_ROBOT + 8
+        const val N = P_FMT + 9
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

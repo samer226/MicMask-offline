@@ -43,7 +43,7 @@ fun run(p0: FloatArray, semis: Float, x: FloatArray, seed: Long, perturb: ((Floa
         System.arraycopy(x, i, buf, 0, HOP); sh.begin(buf, HOP, semis)
         if (sh.grainMs != grain) { grain = sh.grainMs; ps = PitchShifter(SR, grain) }
         if (base != 1f || sh.movesPitch) for (k in 0 until HOP) buf[k] = ps.process(buf[k], sh.ratio(base))
-        sh.process(buf, HOP); chain.process(buf, HOP); outF.process(buf, HOP)
+        sh.process(buf, HOP); chain.process(buf, HOP); outF.expect(sh.formantHz); outF.process(buf, HOP)
         for (k in 0 until HOP) out[i + k] = buf[k].coerceIn(-1f, 1f); i += HOP
     }
     return out

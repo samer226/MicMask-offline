@@ -191,6 +191,86 @@ class OutFilterTest {
         assertEquals(voice(0.0), voice(0.9), 0.1)
     }
 
+    /** 0.25 s each of a, i, u, e, gliding 50 ms into the next one; [f0] Hz. Returns the sound and F1–F4 at any sample */
+    private fun vowels(f0: Double, secs: Int = 2): Pair<FloatArray, (Int) -> DoubleArray> {
+        val v = listOf(doubleArrayOf(700.0, 1200.0, 2600.0, 3600.0), doubleArrayOf(300.0, 2300.0, 3000.0, 3700.0), doubleArrayOf(320.0, 850.0, 2300.0, 3400.0), doubleArrayOf(500.0, 1800.0, 2550.0, 3500.0))
+        val len = SR / 4; val glide = SR / 20
+        val at = { i: Int -> val a = v[i / len % 4]; val b = v[(i / len + 1) % 4]; val t = ((i % len - (len - glide)).toDouble() / glide).coerceAtLeast(0.0); DoubleArray(4) { a[it] + (b[it] - a[it]) * t } }
+        val z = Array(4) { DoubleArray(2) }; var ph = 0.0; var src = 0.0
+        val x = FloatArray(SR * secs) { i ->
+            ph += f0 / SR; var s = 0.0; if (ph >= 1) { ph -= 1; s = 1.0 }
+            src = src * 0.97 + s; s = src
+            for ((k, f) in at(i).withIndex()) { val r = kotlin.math.exp(-PI * (60 + 30 * k) / SR); val c = 2 * r * kotlin.math.cos(2 * PI * f / SR)
+                val y = s * (1 - c + r * r) + c * z[k][0] - r * r * z[k][1]; z[k][1] = z[k][0]; z[k][0] = y; s = y }
+            s.toFloat() }
+        val pk = x.maxOf { kotlin.math.abs(it) }; for (i in x.indices) x[i] *= 0.5f / pk
+        return x to at
+    }
+    /** Kaiser window whose own leakage stays below −150 dB: F4 lies up to 60 dB under F1, so a common window would show F1 in its place */
+    private val sharp = DoubleArray(4096) { fun i0(x: Double): Double { var s = 1.0; var t = 1.0; var k = 1; while (t > s * 1e-17) { t *= (x / 2 / k) * (x / 2 / k); s += t; k++ }; return s }
+        val r = (it - 2047.5) / 2047.5; i0(16 * sqrt(1 - r * r)) / i0(16.0) }
+    /** dB of [x] within 80 Hz of [f], 4096 samples around [mid] */
+    private fun near(x: FloatArray, mid: Int, f: Double): Double {
+        val re = DoubleArray(8192) { if (it < 4096) x[mid - 2048 + it] * sharp[it] else 0.0 }; val im = DoubleArray(8192); micmask.core.Fft.fft(re, im)
+        var e = 1e-30; for (k in 0..4096) if (kotlin.math.abs(k * SR / 8192.0 - f) < 80) e += re[k] * re[k] + im[k] * im[k]
+        return 10 * log10(e)
+    }
+    private val AUTO = OutFilter.Formants.AUTO
+    private fun only(f: OutFilter.Formants, vararg n: Pair<Float, Float>) = OutFilter(SR).also { it.set(FxChain.neutral().also { p -> OutFilter.put(p, 20f, 20000f, false, false, n.toList(), fmt = f) }) }
+
+    @Test fun formantsThatAreOffAreGoneAndTheOthersStay() {
+        // every formant off alone, every one on alone, one with a notch (the slower wall: the holes have to wait longer for the sound)
+        val jobs = listOf(110.0, 210.0).flatMap { f0 -> val v = vowels(f0); listOf(1, 2, 4, 8, 14, 13, 11, 7, -10).map { v to it } }
+        val bad = jobs.parallelStream().map { (v, off) -> val (x, at) = v; val drop = kotlin.math.abs(off)
+            val y = only(OutFilter.Formants(drop), *(if (off < 0) arrayOf(5000f to 5100f) else emptyArray())).offline(x)
+            val gone = ArrayList<Double>(); val kept = ArrayList<Double>()
+            for (mid in SR / 2 until x.size - SR / 10 step SR / 100) { val len = SR / 4; if (mid % len !in 2048..len - SR / 20 - 2048) continue   // the steady part of each vowel
+                for (k in 0..3) { val f = at(mid)[k]; (if (drop shr k and 1 == 1) gone else kept) += near(y, mid, f) - near(x, mid, f) } }
+            kept.sort(); println("off $off: gone %.0f dB, kept median %.1f, worst %.1f dB".format(gone.max(), kept[kept.size / 2], kept[0]))
+            // a kept formant loses some dB for the moment right after a glide: the hole beside it stays wide until the formant that is off has surely left
+            if (gone.max() < -75 && kept[0] > -12 && kept[kept.size / 2] > -0.5) null else "off $off: gone ${gone.max()}, kept ${kept[0]}" }.toList().filterNotNull()
+        assertEquals(emptyList<String>(), bad)
+    }
+
+    @Test fun onlyTheChosenRangesGoThrough() {
+        // F1 in 300–800 Hz, F2 in 1200–2000 Hz, nothing else
+        val f = OutFilter.Formants(12, listOf(300f to 800f, 1200f to 2000f, AUTO, AUTO))
+        for (hz in listOf(400f, 550f, 700f, 1300f, 1600f)) assertEquals("$hz Hz stays", full, level(only(f), hz), 0.3)
+        for (hz in listOf(50f, 200f, 300f, 800f, 1000f, 1200f, 4000f, 12000f)) assertTrue("$hz Hz leaves ${level(only(f), hz)} dBFS", level(only(f), hz) < -84)
+        // all on, one with its own range: only the gap beside it goes; a formant that is off stays out of another one's range
+        val one = DoubleArray(4) { doubleArrayOf(500.0, 1500.0, 2600.0, 3800.0)[it] }
+        assertEquals(listOf(0f to 300f, 700f to 866f), OutFilter.Formants(0, listOf(300f to 700f, AUTO, AUTO, AUTO)).holes(one).map { it.first to Math.floor(it.second.toDouble()).toFloat() })
+        assertTrue(OutFilter.Formants(14, listOf(300f to 3000f, AUTO, AUTO, AUTO)).holes(one).any { it.first < 900f && it.second > 1900f })
+        // a formant that is off, with its own range: all of that range is gone all the time, wherever the formant is
+        val cut = OutFilter.Formants(2, listOf(AUTO, 900f to 2500f, AUTO, AUTO))
+        for (hz in listOf(900f, 1000f, 1700f, 2400f, 2500f)) assertTrue("$hz Hz leaves ${level(only(cut), hz)} dBFS", level(only(cut), hz) < -84)
+        val (v, _) = vowels(120.0); val z = live(only(cut), v); val seg = DoubleArray(65536) { i -> val t = 2 * PI * i / 65536; z[SR / 4 + i] * (0.35875 - 0.48829 * kotlin.math.cos(t) + 0.14128 * kotlin.math.cos(2 * t) - 0.01168 * kotlin.math.cos(3 * t)) }
+        val im = DoubleArray(65536); micmask.core.Fft.fft(seg, im)
+        val top = (0..32768).filter { it * SR / 65536.0 in 904.0..2496.0 }.maxOf { 10 * log10(4 * (seg[it] * seg[it] + im[it] * im[it]) / 65536 / 65536 / 0.1287 + 1e-30) }; assertTrue("strongest bin of the voice in there $top dBFS", top < -105)
+        // loud noise: not one bin outside the ranges stands out
+        val g = java.util.Random(6); val y = live(only(f), FloatArray(SR * 2) { (g.nextGaussian() * 0.6).toFloat() })
+        val (_, bin) = outside(y, SR / 2, 300f, 2000f); assertTrue("strongest bin outside $bin", bin < -110)
+        // all off: silence; blocks of any size
+        for (n in listOf(HOP, 100, 1000)) assertTrue(live(only(OutFilter.Formants(15)), FloatArray(SR) { sin(2 * PI * 700 * it / SR).toFloat() }, n).all { kotlin.math.abs(it) < 1e-3f })
+        val (x, _) = vowels(130.0, 1); val ten = only(f); val odd = only(f); val u = live(ten, x); val w = live(odd, x, 170)
+        var d = 0.0; var e = 0.0; for (i in 0 until SR - 1000) { d += (u[i] - w[i]).let { it * it }; e += u[i] * u[i] }   // only the crossfades get shorter
+        assertTrue("${10 * log10(d / e)} dB", d < e * 0.003)
+    }
+
+    @Test fun switchingFormantsWhileTalkingDoesNotClick() {
+        val steps = listOf(0, 1, 5, 2, 0).map { OutFilter.Formants(it) } + OutFilter.Formants(8, listOf(300f to 800f, AUTO, AUTO, AUTO)); val o = only(steps[0])
+        val y = live(o, FloatArray(SR * 2) { (0.5 * sin(2 * PI * 600 * it / SR)).toFloat() }) { i -> if (i % (SR / 4) == 0) steps.getOrNull(i / (SR / 4))?.let { f -> o.set(FxChain.neutral().also { p -> OutFilter.put(p, 20f, 20000f, false, false, fmt = f) }) } }
+        // from the first one on the same wall stays in use
+        var step = 0f; for (k in SR / 2 until SR) step = maxOf(step, kotlin.math.abs(y[k] - y[k - 1])); assertTrue("largest step $step", step < 0.35f * 2 * PI.toFloat() * 600 / SR * 1.1f)
+    }
+
+    @Test fun formantChoiceSurvivesSavingAndJunkIsHarmless() {
+        val f = OutFilter.Formants(5, listOf(AUTO, 900f to 2200f, AUTO, 3000f to 8000f)); val p = FxChain.neutral().also { OutFilter.put(it, 20f, 20000f, false, false, fmt = f) }
+        assertEquals(f, OutFilter.Formants.of(f.toArray().joinToString(","))); assertEquals(f, OutFilter.Formants.inside(FxSpec.sanitize(p)))
+        assertTrue(f.mark.isNotEmpty() && OutFilter.Formants().mark.isEmpty() && f.mark != f.copy(off = 4).mark)
+        for (junk in listOf(null, "", "x", "1,2", "0,NaN,NaN,0,0,0,0,0,0", "0,800,300,0,0,0,0,0,0", "0,300,350,0,0,0,0,0,0")) assertTrue("$junk", OutFilter.Formants.of(junk).all)
+    }
+
     @Test fun movingTheBandWhileTalkingDoesNotClick() {
         val o = cut(700f, 1900f); val bands = listOf(700f to 1900f, 710f to 1900f, 720f to 1900f, 730f to 1800f)
         val y = live(o, FloatArray(SR) { (0.5 * sin(2 * PI * 1200 * it / SR)).toFloat() }) { i ->

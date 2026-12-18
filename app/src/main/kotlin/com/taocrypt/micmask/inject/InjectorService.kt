@@ -2621,6 +2621,9 @@ class InjectorService : Binder {
         tap(monBuf, n)
     }
 
+    /** Where the mode at work puts F1–F4, for the output filter's formant removal */
+    private fun seek(hz: FloatArray) { outF.expect(hz); monF.expect(hz) }
+
     /** Bridge threads (they write while the main loop waits for the own recording): the [k] samples taken from the voice-changed buffer + silence, through the output filter like in the main loop */
     private fun bridgeOut(mono: ShortArray, fb: FloatArray, k: Int) {
         for (i in fb.indices) fb[i] = if (i < k && !micOff) mono[i] / 32768f else 0f
@@ -4221,6 +4224,7 @@ class InjectorService : Binder {
                     }
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
+                    val aiSt = if (liveRvcHere) tuneFormant else 0f; seek(FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, aiSt / 12.0).toFloat() })
                     fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                     for (i in 0 until hop) {
                         val v = outF.pcm16(fxBuf[i])
@@ -4257,12 +4261,12 @@ class InjectorService : Binder {
                 }
                 val sp = speech
                 // Speech mode: the mic only feeds the recogniser; the target hears the synthetic voice (or silence), never the mic
-                if (sp != null) { sp.feed(mic, hop); sp.read(fxBuf, hop) } else {
+                if (sp != null) { sp.feed(mic, hop); sp.read(fxBuf, hop); seek(micmask.core.FormantEnvShifter.DEF_HZ) } else {
                 shaper.begin(fxBuf, hop, liveSemis)
                 if (shaper.grainMs != shGrain) { shGrain = shaper.grainMs; shifter = PitchShifter(SR, shGrain) }
                 // Vibrato / jitter / intonation move the pitch every sample, so bypass is decided per block (no clicks around ratio 1)
                 if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
-                shaper.process(fxBuf, hop)
+                shaper.process(fxBuf, hop); seek(shaper.formantHz)
                 }
                 fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
                 for (i in 0 until hop) {

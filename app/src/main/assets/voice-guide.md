@@ -41,7 +41,7 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | Your mood | **Emotion masking** at 100 %, **Pitch compression** at 80 % or more, and **Compression** (Loudness & dynamics) at 100 %. In every mode, AI voices too: the choices marked 🛡 under **Settings → Output loudness** |
 | Melody, sound lengths, vocal cords and other traits that stay when the voice colour changes | **Mask redundant voice traits** (Settings → Privacy) |
 | Someone who knows your settings and runs them backwards | **Irreversible** at 100 %: secret changes every sentence and replaced fine detail that no inverse can bring back |
-| Traces across the whole frequency range | On top of an anonymity profile: **Settings → Output filter**, a narrow band such as 700–1900 Hz, with **Remove everything outside the band**; **Add notch** takes further pieces out of the band. Harder to understand, so test it first |
+| Traces across the whole frequency range | On top of an anonymity profile: **Settings → Output filter**, a narrow band such as 700–1900 Hz, with **Remove everything outside the band**; **Add notch** takes further pieces out of the band, and **Let F1–F4+ through** removes whole formants. Harder to understand, so test it first |
 | How you shape your vowels | **Normalise articulation** at 30–50 % |
 | Breaths, lip smacks and sighs between words | **Remove breaths and mouth noises** |
 | Your phone and microphone (their own colouring links your calls) | **Hide your microphone** at 50 % or more |

@@ -97,6 +97,9 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     /** Algorithmic latency added by the formant stage right now */
     val latencyMs: Float get() = (if (fenv.active) fenv.latencyMs else 0f) + shufD * 1000f / sr
 
+    /** Where the current settings put an average voice's F1–F4, Hz: OutFilter looks for them there */
+    var formantHz = FormantEnvShifter.DEF_HZ; private set
+
     private var semis = 0f
     private var shapeDirty = true; private var shapeSemis = Float.NaN; private var shapeMap = 0f
     private var trackOn = false; private var postOn = false
@@ -320,10 +323,14 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         val moved = semis + p[F.P_EXPR_PITCH] + keepMap
         val base = p[F.P_FORMANT] + p[F.P_BEND_FMT] - p[F.P_FMT_KEEP] * moved + phraseFmt[0]
         val shifted = 2f.pow(moved / 12f)   // the pitch shifter has already moved the formants along
-        fenv.setShape(
-            floatArrayOf(base + p[F.P_F1] + phraseFmt[1], base + p[F.P_F2] + phraseFmt[2], base + p[F.P_F3] + phraseFmt[3], base + p[F.P_F4]),
+        val st = floatArrayOf(base + p[F.P_F1] + phraseFmt[1], base + p[F.P_F2] + phraseFmt[2], base + p[F.P_F3] + phraseFmt[3], base + p[F.P_F4])
+        val hz = floatArrayOf(p[F.P_F1_HZ] * shifted, p[F.P_F2_HZ] * shifted, p[F.P_F3_HZ] * shifted, p[F.P_F4_HZ] * shifted)
+        // moved by the shift, then by the McAdams warp (below 8 kHz); kept apart like the formant engine does
+        formantHz = FloatArray(4) { i -> (hz[i] * 2f.pow(st[i].coerceIn(-12f, 12f) / 12f)).let { if (it < 8000f) 8000f * (it / 8000f).pow(p[F.P_MCADAMS] + phraseFmt[4]) else it }.coerceIn(100f, sr * 0.3f) }
+            .also { for (i in 1..3) it[i] = maxOf(it[i], it[i - 1] * 1.1f) }
+        fenv.setShape(st,
             floatArrayOf(p[F.P_F1_DB], p[F.P_F2_DB], p[F.P_F3_DB], p[F.P_F4_DB]),
-            floatArrayOf(p[F.P_F1_HZ] * shifted, p[F.P_F2_HZ] * shifted, p[F.P_F3_HZ] * shifted, p[F.P_F4_HZ] * shifted),
+            hz,
             // irreversible also swaps your long-term spectrum for a generic one and blurs the formant detail: neither can be
             // run backwards (measured: undo attack 23–31 % → 19 % at Medium, ~20 % → 8 % at Strong)
             (p[F.P_FMT_SHARP] - 0.4f * p[F.P_IRREV]).coerceAtLeast(0f), p[F.P_WHISPER], p[F.P_MCADAMS] + phraseFmt[4],
