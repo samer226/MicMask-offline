@@ -8,7 +8,8 @@ import ai.alkove.Voiceprint
 import java.io.File
 
 /**
- * Voiceprint focus (Alkove Focus, shell-process side): in LiveRvc.pumpLoop, after io.pull and before the history window / input noise reduction / voiceprint gate / RVC,
+ * Voiceprint focus (Alkove Focus, shell-process side): in every mode but AI in InjectorService's live loop, before the voice changer / speech recogniser (through FocusFeed);
+ * in AI mode in LiveRvc.pumpLoop, after io.pull and before the history window / input noise reduction / voiceprint gate / RVC,
  * the 48 kHz mono PCM is run through ai.alkove.Live (Focus + Cue + Timbre), keeping only the enrolled voice (when not enrolled, the nearest, loudest voice).
  * The design draws on the Alkove integration proposal forwarded by a user (alkove-micmask.patch), rewritten to fit the current state of this repository.
  *
@@ -29,7 +30,7 @@ import java.io.File
  *  - Exception / missing model → this voice-changing run bypasses to raw PCM and logs it; it tries again the next time voice changing starts ([reset]).
  *  - One summary log line every 10 s: processing time p50 / max, real-time load, sleep share, input gain, tier, timeout bypass, bypass reason.
  *
- * Threads: [process] is called only on the live-pump thread; processing runs on alkove-focus; [configure] on the binder thread; [reset] on the start-up thread.
+ * Threads: [process] is called only by the live-pump thread (AI) or the live loop (other modes); processing runs on alkove-focus; [configure] on the binder thread; [reset] on the start-up thread.
  * [q] guards the queue and statistics, [lock] guards the Live object.
  */
 class AlkoveFocus(private val dir: File) {
@@ -282,6 +283,8 @@ class AlkoveFocus(private val dir: File) {
             }
         }
         val r = fail ?: why?.takeIf { enabled }
+        // The user switched this on to keep other people out: say so when they get through
+        if (enabled && (fail != null || loadErr != null)) note = "声纹聚焦没有工作：旁人的声音没有被去除"
         if (r != lastReason) { if (r != null) L.w("Focus: bypass ($r)") else if (lastReason != null) L.i("Focus: processing resumed"); lastReason = r }
         if (enabled && now - statT >= STAT_NS) { report(now); statT = now }
         return when (parts.size) {

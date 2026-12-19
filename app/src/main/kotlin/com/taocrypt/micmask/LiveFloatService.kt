@@ -48,6 +48,7 @@ class LiveFloatService : Service() {
         }
         private val MODES get() = listOf("AI", tr("普通"), tr("声卡"))
         private const val ACCENT = 0xFF3482FF.toInt()
+        private val FAV = "★"
         private const val RING_OFF = 0x66FFFFFF
         val LOOK_KEYS = setOf("lf_ball_dp", "lf_ball_alpha", "lf_panel_scale", "lf_panel_alpha", "lf_autohide", "lf_panel_w", "lf_panel_h")
         private const val RING_BUSY = 0xFFFF9F0A.toInt()
@@ -551,7 +552,7 @@ class LiveFloatService : Service() {
         }
         fitDefaultWidth()
         // Sound pack
-        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sfxLoop}|${st?.packsOff}|${st?.micOff}"
+        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sounds?.filter { it.info?.fav == true }?.joinToString { it.id }}|${st?.sfxLoop}|${st?.packsOff}|${st?.micOff}|${st?.coverOn}|${st?.coverCount}"
         if (force || sk != lastSfxKey) {
             lastSfxKey = sk
             sfxRow.removeAllViews()
@@ -559,16 +560,18 @@ class LiveFloatService : Service() {
             if (vm != null && st != null) {
                 val shown = st.sounds.filter { it.pack !in st.packsOff }
                 // All sound packs off: the whole bar (subtitle + spacing + content) is hidden; it is shown again when any pack is turned on or a sound is playing
-                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sfxPlaying == null && !st.micOff
+                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sounds.none { it.info?.fav == true } && st.sfxPlaying == null && !st.micOff && st.coverCount == 0
                 sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
                 sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
                 if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
                 if (st.sfxPlaying != null) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm.stopSound() }) })
-                if (st.micOff || shown.any { SoundBoard.isPhrase(it.pack) }) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
+                if (st.coverCount > 0) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
+                    addView(chip(if (st.coverOn) tr("■ 结束掩护") else tr("现在掩护"), if (st.coverOn) 0xFFE5484D.toInt() else 0x33FFFFFF) { vm.coverNow() }) })
+                if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) }) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
                     addView(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) 0xFFE5484D.toInt() else 0x33FFFFFF) { vm.setMicOff(!st.micOff) }) })
                 // Shown by group: each group has a small subtitle + one horizontally scrolling row
-                shown.groupBy { it.pack }.forEach { (pack, list) ->
-                    val title = when (pack) { SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
+                (st.sounds.filter { it.info?.fav == true }.map { FAV to it } + shown.map { it.pack to it }).groupBy({ it.first }, { it.second }).forEach { (pack, list) ->
+                    val title = when (pack) { FAV -> tr("收藏"); SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
                     sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
                     val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
                     list.forEach { so -> row.addView(chip((if (so.id == st.sfxPlaying) "▶ " else "") + SoundBoard.label(so),

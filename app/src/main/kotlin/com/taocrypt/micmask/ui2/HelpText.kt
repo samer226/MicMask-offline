@@ -25,6 +25,168 @@ internal val HELP: Map<String, Help> = mapOf(
         "Extra loudness added at the very end, in decibels.",
         "Right is louder, left is quieter. A limiter catches the peaks, so high values get denser instead of clipping.",
         "Turn it up if others say you are too quiet; turn it down if the voice crackles. +6 dB is about twice the signal."),
+    "麦克风" to Help(
+        "What your microphone lets through, before anything else happens to your voice.",
+        "Gain, noise gate, range, removed frequencies, hum and loudness. They apply in every mode, live and when recording.",
+        "Leave it alone if your voice is already clear: AI voices and speech recognition work best with the full range."),
+    "模拟麦克风" to Help(
+        "The microphone others seem to hear.",
+        "Its tone, range, hiss, compression and distance, put on the finished voice."),
+    "麦克风增益" to Help(
+        "How loud your microphone is before the voice change.",
+        "Raise it if you speak quietly or hold the phone far away; lower it if loud words crackle.",
+        "+6 dB is about twice the signal."),
+    "麦克风噪声门" to Help(
+        "Closes the microphone while you are silent.",
+        "Sound below the threshold is shut out. If the ends of words disappear, the threshold is too high.",
+        "Start at about −55 dB and raise it until the room goes quiet."),
+    "麦克风最低频率" to Help(
+        "Everything lower is taken out before the voice change.",
+        "Removes rumble, wind and handling noise. Above about 200 Hz your voice gets thin."),
+    "麦克风最高频率" to Help(
+        "Everything higher is taken out before the voice change.",
+        "Removes hiss. Below about 4000 Hz, s and f get hard to tell apart."),
+    "彻底去除范围外的声音" to Help(
+        "Deletes what is outside the range instead of making it quieter.",
+        "Adds about 40 ms of delay. Always on while a frequency range is removed."),
+    "麦克风去掉的频率" to Help(
+        "Up to four frequencies or ranges that are deleted before the voice change.",
+        "Useful against a whistle or a machine nearby. Adds about 80 ms of delay in total."),
+    "去除麦克风嗡声" to Help(
+        "Takes out the hum of power lines and chargers.",
+        "Narrow notches at 50 and 60 Hz and their multiples; your voice keeps its sound."),
+    "自动增益" to Help(
+        "Keeps your voice at the same loudness.",
+        "Gentle follows over a few seconds, strong within a quarter of a second."),
+    "麦克风压缩" to Help(
+        "Makes quiet syllables louder and loud ones quieter.",
+        "Too much brings up the noise of the room."),
+    "麦克风限幅" to Help(
+        "An upper limit for the loudness of the microphone.",
+        "Protects against shouting, knocks and coughs. Quieter sound is not changed."),
+    "换一个麦克风" to Help(
+        "Makes you sound as if you used other hardware.",
+        "The tone, range, hiss and compression of another microphone are put on the finished voice. Sounds and recordings you play get them too, so everything seems to come from one device.",
+        "A recording can give away which phone made it. This hides yours."),
+    "手机麦克风" to Help(
+        "Ready-made settings that imitate a phone's microphone.",
+        "Huawei and Xiaomi models are based on laboratory measurements (POLIPHONE dataset, Salvi et al. 2024, CC BY 4.0). Those marked as an estimate are not measured.",
+        "Two phones of one brand can sound different, so a preset stands for one model. Use \"Match a recording\" to copy a phone you have."),
+    "照着一段录音" to Help(
+        "Copies the microphone tone of a recording.",
+        "MicMask compares the recording with average speech and sets the tone curve, range and hiss. Nothing leaves the phone.",
+        "Use 30 seconds or more of clear speech without music. The speaker's own voice has a small influence."),
+    "麦克风距离" to Help(
+        "How far from the microphone you seem to be.",
+        "Farther away means less bass and highs, and some reflections from the room."),
+    "麦克风底噪" to Help(
+        "The constant soft hiss every microphone has.",
+        "About −70 dB is a good phone, −50 dB an old or cheap one."),
+    "内置压缩" to Help(
+        "How strongly the imitated device evens out loudness by itself.",
+        "Cheap phones and headsets compress a lot."),
+    "过载失真" to Help(
+        "The rough sound of a microphone that is too close or too loud.",
+        "A little makes the voice denser, a lot makes it crackle."),
+    "硬件采样率" to Help(
+        "How finely the imitated device samples the sound.",
+        "8000 Hz is an old phone line, 16000 Hz a Bluetooth headset. Higher tones than the device can record disappear."),
+    "硬件最低频率" to Help(
+        "The lowest tone the imitated microphone picks up.",
+        "Small microphones lose the bass."),
+    "硬件最高频率" to Help(
+        "The highest tone the imitated microphone picks up.",
+        "Old phones and headsets stop at 3400 to 8000 Hz, which makes s and f dull."),
+    "音色曲线" to Help(
+        "How loud the imitated microphone makes each part of the sound.",
+        "Twelve bands from 60 Hz to 15 kHz. The overall loudness stays the same."),
+    "麦克风预设" to Help(
+        "Your own microphone settings under a name.",
+        "A preset keeps both pages, Microphone and Different microphone. Presets are part of every backup."),
+    "备份文件夹" to Help(
+        "Keeps copies of your settings, presets and recordings in a folder you pick.",
+        "You pick the folder once. MicMask fills it with three subfolders: Settings, Presets and Recordings. The copies stay when MicMask is uninstalled: install it again, pick the same folder and restore. Recordings are copied as normal WAV files and are never deleted from the folder.",
+        "Pick a folder that other apps don't upload, because anyone who can open it can read it."),
+    "每天自动备份" to Help(
+        "Makes a backup the first time you open MicMask each day.",
+        "The last 5 backups of your settings and the last 5 of your presets are kept; older ones are deleted. It needs no internet."),
+    "备份声纹" to Help(
+        "Also saves your voiceprint, the data MicMask uses to recognise your voice.",
+        "The file isn't locked, so anyone who gets it could use it to recognise you. Without it you only have to record your voiceprint again after restoring.",
+        "Leave this off unless you keep the backup in a safe place."),
+    "恢复默认设置" to Help(
+        "Puts settings back to how they were when you installed MicMask.",
+        "Reset one part or everything. Your current settings are saved first, so \"Undo the last reset\" brings them back. MicMask restarts afterwards."),
+    "重置时删除" to Help(
+        "Choose what else the reset deletes.",
+        "Everything here is off by default. Presets, recordings and the voiceprint come back with \"Undo the last reset\". Voices and models are too large to save, so those are gone for good."),
+    "新录音" to Help(
+        "Makes a recording in your changed voice.",
+        "Pick Basic or AI, hold the button, speak and let go. MicMask converts it with your current settings. Then listen to it and save it to the library. You can keep as many as your phone has room for; each can be up to 10 minutes long.",
+        "Say things that fit many conversations, such as \"one moment\" or \"let me think\"."),
+    "朗读" to Help(
+        "Reads your typed text aloud in a synthetic voice.",
+        "\"Speak now\" sends it straight into the call, in any mode. Texts you send one after the other are spoken in that order. \"Save to library\" keeps it as a recording. Your own voice is never part of it."),
+    "朗读用的语音" to Help(
+        "The synthetic voice that reads your text.",
+        "Voices are made for one language, shown in brackets. Arabic text switches to an Arabic voice by itself. Download voices with the links on the \"Model download links\" page."),
+    "朗读语速" to Help(
+        "How fast the text is read.",
+        "1.00× is the normal speed of the voice."),
+    "录音库" to Help(
+        "All your recordings, with filters.",
+        "Filter by group, tag, how it was made, voice or language. Details shows everything known about a recording and lets you rename, tag or delete it. Recordings are stored only on this phone."),
+    "快捷录音库" to Help(
+        "Opens your recordings without leaving this page.",
+        "Favourites come first. Send plays a recording into the call. Speak reads a typed text aloud."),
+    "收藏录音" to Help(
+        "Puts this recording first in the lists.",
+        "Favourites are also at the top of the floating window, so you can play one during a call."),
+    "可用来掩护" to Help(
+        "Lets MicMask play this recording to cover a gap.",
+        "Cover recordings play when the AI falls behind or when you tap \"Cover now\". Only those in your current voice are used."),
+    "说话节奏" to Help(
+        "Changes when you say things, so your timing can't be recognised.",
+        "How long you pause, how fast you talk and how long you hold sounds is personal, and programs measure it. MicMask adds random pauses between words and sentences and keeps changing the speed a little. Works in every mode, and in recordings you convert.",
+        "Live speech can only be held back, so this adds delay. It shrinks again whenever you pause."),
+    "节奏变化" to Help(
+        "How strongly your timing is changed.",
+        "Higher means more and longer pauses and bigger changes in speed. 0 % turns it off.",
+        "Try 40 to 60 % first. Above that, conversations can feel slow."),
+    "最长延迟" to Help(
+        "Others never hear you later than this.",
+        "The delay grows with every added pause and shrinks in your own pauses. A shorter limit leaves less room for changes."),
+    "掩护录音" to Help(
+        "Plays a recording in your current voice when the voice changer falls silent.",
+        "Useful when the AI is loading or too slow, while a recording is being converted, or when you tap \"Cover now\". Your microphone is off while one plays. It ends at a natural pause as soon as the voice is back; what you said meanwhile in AI mode (up to 10 s) follows late. Loudness and background are matched, and the same recording never plays twice in a row.",
+        "Choose words that fit anywhere, for example \"One moment, let me think\". Basic voices with random parts sound a little different each time, so they can't match exactly. A careful listener may still notice a repeat."),
+    "自动掩护" to Help(
+        "How long the voice may be missing before a cover recording starts.",
+        "Counts only while you are speaking and nothing comes out. Also used for converting recordings: short conversions stay silent. In Basic mode it starts when the voice changer fails.",
+        "Off means recordings only play when you tap \"Cover now\"."),
+    "填补停顿" to Help(
+        "Fills your pauses, so you seem to talk more and keep your turn.",
+        "Either a quiet murmur made from your changed voice, without words, or short recordings of your own such as \"hm\" or \"so\". It stops the moment you speak.",
+        "Other people hear it. They may find it odd or wait for you to finish."),
+    "用什么填补" to Help(
+        "What is heard while you are silent.",
+        "The murmur uses the last seconds of your changed voice in random order and muffled. Your own recordings are those with \"Can fill pauses\" turned on in the library."),
+    "填补音量" to Help(
+        "How loud the fill is compared with your voice.",
+        "At -20 dB it is just audible. Louder fills count more surely as speech, but people notice them more."),
+    "停顿多久后填补" to Help(
+        "How long you must be silent before the fill starts.",
+        "The time varies a little at random. Normal pauses between sentences are shorter than one second."),
+    "最长填补" to Help(
+        "After this much fill in one pause, MicMask stays quiet.",
+        "Gives others a chance to speak, and keeps a call you walked away from from murmuring on."),
+    "可用来填补停顿" to Help(
+        "Lets MicMask play this recording in your pauses.",
+        "Used by \"Talk time\" in the settings. Best are sounds under two seconds, recorded in the voice you use live."),
+    "躲开语音分析" to Help(
+        "Turns up everything that hides how you feel and speak.",
+        "Programs that judge callers measure melody, stress, loudness, breathing, hesitations and rhythm. This flattens or varies all of them together, on top of your voice. In AI mode the melody is kept narrow as well.",
+        "It can't hide everything: in a test, a detector trained on masked voices still guessed the mood in 45 % of cases (pure luck is 14 %). Your words can still be analysed. Speech mode hides the most. Adds delay through the rhythm change."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -533,7 +695,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "降噪模式" to Help("Uses Android's call processing.", "On = less echo and noise, lower quality. Off = raw microphone, best quality.", "Switch it on when you use the loudspeaker."),
     "回声消除" to Help("The app's own echo remover (experimental).", "Removes your monitored voice when the microphone picks it up again. It cannot remove the other person's voice; use headphones for that."),
     "实时耳返" to Help("Lets you hear your changed voice.", "Plays it to your headphones with a slight delay.", "Do not use it on the loudspeaker: it will feed back."),
-    "紧急静音" to Help("Sends silence at once.", "The voice changer keeps running, but the others hear nothing. The floating window has the same button.", "Safer than pressing Stop in a call, because Stop can let your real voice through."),
+    "紧急静音" to Help("Switches the phone's microphone off at once.", "It is off for every app, phone calls too, so nobody hears your changed voice or your real one. It stays off, even after Stop, until you turn Mute off. The floating window has the same button.", "Safer than pressing Stop in a call, because Stop gives the app your real microphone. Turn Mute off before you need to be heard, for example in an emergency call."),
     "通话接管" to Help("Watches for calls where the others suddenly hear nothing.", "Reconnects the changed voice automatically."),
     "兼容录音" to Help("A second way to read the microphone.", "Used automatically when the normal way fails. On = always use it.", "Only switch it on if recording keeps failing."),
     "悬浮窗开关" to Help(
@@ -545,9 +707,9 @@ internal val HELP: Map<String, Help> = mapOf(
     "控制窗不透明度" to Help("How solid the floating panel looks.", "Left is more see-through, right is solid."),
     "收起后自动贴边半隐藏" to Help("Tucks the ball half into the screen edge after 3 seconds.", "Touch it to bring it back."),
     "声纹模式" to Help(
-        "Makes the AI voice changer listen to you only.",
-        "Off = everything the microphone hears is changed. Gate = speech that does not sound like you is turned down by 20 dB. Focus = your voice is separated from others before it is changed.",
-        "This protects against other people being heard. It does not make you anonymous."),
+        "Makes the voice changer listen to you only.",
+        "Off = everything the microphone hears is changed. Focus = your voice is separated from people nearby and from background sound before it is changed, in every live mode and in record-then-play. Gate = AI voices only: speech that does not sound like you is turned down by 20 dB.",
+        "Focus adds about 0.07 s of delay in Basic and Speech mode. On a phone that is too slow for it, others can get through; the status line then says so. It protects against other people being heard, it does not make you anonymous."),
     "录入声纹" to Help("Teaches the app what your real voice sounds like.", "Speak normally for about 10 seconds. The voiceprint stays on this phone.", "Record it while the voice changer is running for the best match."),
     "删除声纹" to Help("Deletes your stored voiceprint.", "The voiceprint gate is switched off as well."),
     "注册声纹（Alkove）" to Help("Teaches voice focus what you sound like.", "Optional. Without it, the closest and loudest voice is kept."),
@@ -579,9 +741,10 @@ internal val HELP: Map<String, Help> = mapOf(
     "自制声音与匿名指南" to Help(
         "A page that teaches how to build your own voice and how to stay anonymous while still being understood.",
         "It has step-by-step recipes, what helps on phone calls with measured numbers, and an explanation of every vocal feature."),
+    "模型下载链接" to Help("A page with the web address of every file MicMask can use.", "Copy an address into a browser, download the file and import it here. The app itself never goes online."),
     "使用教程" to Help("The complete manual.", "Installation, all modes and common problems."),
     "电池白名单" to Help("Stops Android from closing the app in the background.", "Keeps the app and the floating window alive. The voice changer itself runs separately and is not affected."),
-    "备份与恢复" to Help("Saves your settings to a file, or loads them again.", "Includes presets, sounds and your voiceprint; models are not included.", "The file contains your voiceprint, so keep it private."),
+    "备份与恢复" to Help("Saves your settings to a file, or loads them again.", "Choose what goes in: settings, presets, recordings and sounds, or your voiceprint. Voices and models are never included. Restoring only replaces what the file contains.", "The file isn't locked, so keep it private."),
     "关于 MicMask" to Help("Version, licences and credits.", "Opens the about page."),
 
     // ---- appearance

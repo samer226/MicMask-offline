@@ -214,12 +214,13 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                         TextButton(if (clip.isPlaying("res")) tr("停止") else tr("试听"), onClick = { clip.toggle(ctx, "res", rf) }, modifier = Modifier.weight(1f))
                         TextButton(tr("导出"), onClick = { expOpen = rf }, modifier = Modifier.weight(1f))
                         TextButton(tr("加入音效包"), onClick = { addOpen = true }, modifier = Modifier.weight(1f))
+                        TextButton(tr("存到录音库"), onClick = { vm.saveFile(rf, com.taocrypt.micmask.RecInfo.AI, vm.voiceLabel(com.taocrypt.micmask.ModelStore.DEFAULT_VOICE)) }, modifier = Modifier.weight(1f))
                         TextButton(if (st.speakerMode) tr("设为待发送") else tr("送麦"), onClick = { clip.stop(); vm.sendOrArm(rf) }, modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary())
                     }
                     if (st.speakerMode) Text(tr("未授权 Shizuku：设为待发送后，在变声页用悬浮球外放"), fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
                     if (addOpen) {
-                        val groups = remember { vm.fxGroups() }
+                        val groups = remember { vm.fxGroups().filterNot { com.taocrypt.micmask.SoundBoard.isRec(it) } }
                         var g by remember { mutableStateOf(groups.firstOrNull { it != com.taocrypt.micmask.SoundBoard.PACK_FX } ?: tr("我的音效")) }
                         var nm by remember(rf) { mutableStateOf(rf.nameWithoutExtension.substringBefore("_micmask_").take(40)) }
                         WindowDialog(show = true, title = tr("加入音效包"), onDismissRequest = { addOpen = false }) {

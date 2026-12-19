@@ -24,12 +24,12 @@ DATA = [
     re.compile(r'^\s*' + LIT + r'\s+to\s+fx\(', re.M),               # cardPresets
     re.compile(r'\bCH_NAME\s*=\s*' + LIT),
     # help keys ("area:label" or just the label): the part after ':' is the dialog / row title
-    re.compile(r'\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|Head)\(\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
+    re.compile(r'\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|HzSlider|Head)\(\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
     re.compile(r'\bhelp\s*=\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
     re.compile(r'\b(?:specSection|SpecExpander)\([^"\n]*' + LIT),
 ]
 LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)|val [A-Z]+_NAMES\s*=\s*listOf\(([^\n]*)\)', re.S)   # _NAMES: shown with tr(list[i])
-DYNAMIC = ['自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
+DYNAMIC = ['模拟麦克风', '自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
            # OutFilter.PROFILES, shown with tr(list[i])
            '电话（300–3400 Hz）', '窄带电话（300–3000 Hz）', '最窄（250–2600 Hz）']
 HAN = re.compile(r'[\u4e00-\u9fff]')

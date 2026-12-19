@@ -18,6 +18,7 @@ import kotlin.math.sqrt
  * only the formants and ranges the user wants ([Formants]), the rest removed the same way by holes that follow the voice (see [follow]);
  * the loudness of what is left: normalizer ([FxChain.P_OUT_NORM]), compressor ([FxChain.P_OUT_COMP]), ceiling ([FxChain.P_OUT_MAX]); and the mains hum
  * notches ([FxChain.P_HUM], see [HumNotch]; the basic voice changer also removes hum before its pitch shifter, which would move it).
+ * Before all that, the sound of another microphone ([MicSim]), so that nothing of it gets around the band limit.
  */
 class OutFilter(private val sr: Int) {
     private class Bq { var b0 = 1f; var b1 = 0f; var b2 = 0f; var a1 = 0f; var a2 = 0f; var z1 = 0f; var z2 = 0f
@@ -36,10 +37,11 @@ class OutFilter(private val sr: Int) {
     private var hpHz = 0f; private var lpHz = 0f
 
     /** Any thread; applied at the next [process] */
-    fun set(params: FloatArray) { if (params.size > FxChain.P_OUT_LP) pending = floatArrayOf(params[FxChain.P_OUT_HP], params[FxChain.P_OUT_LP],
+    fun set(params: FloatArray) { if (params.size > FxChain.P_SIM) nextSim = MicSim.inside(params); if (params.size > FxChain.P_OUT_LP) pending = floatArrayOf(params[FxChain.P_OUT_HP], params[FxChain.P_OUT_LP],
         params.getOrElse(FxChain.P_HUM) { 0f }, params.getOrElse(FxChain.P_OUT_CUT) { 0f }, params.getOrElse(FxChain.P_OUT_MAX) { 0f },
         params.getOrElse(FxChain.P_OUT_NORM) { 0f }, params.getOrElse(FxChain.P_OUT_COMP) { 0f }) + FloatArray(9) { params.getOrElse(FxChain.P_FMT + it) { 0f } } + FloatArray(2 * FxChain.NOTCHES) { params.getOrElse(FxChain.P_NOTCH + it) { 0f } } }
     private val hum = HumNotch(sr); private var humOn = false
+    private val sim = MicSimFx(sr); @Volatile private var nextSim = MicSim()
     private val coarse by lazy { BrickWall(sr) }; private val fine by lazy { BrickWall(sr, fine = true) }
     /** The brick wall in use, null = the Butterworth filters do the band; [cutOn] = there is a band whose edges it makes */
     private var wall: BrickWall? = null; private var cutOn = false; private var holes = emptyList<Pair<Float, Float>>()
@@ -142,6 +144,7 @@ class OutFilter(private val sr: Int) {
     private fun clean(x: Float) = if (x.isNaN()) 0f else x.coerceIn(-1f, 1f)
 
     private fun apply(hz: FloatArray) {
+        sim.set(nextSim)
         val h = hz[0]; val l = hz[1]
         val newHp = h > 25f; val newLp = l < 19900f
         if (newHp && h != hpHz) { for (i in 0..1) set(hp[i], h, HP_Q[i], true) }
@@ -177,6 +180,7 @@ class OutFilter(private val sr: Int) {
     fun process(x: FloatArray, n: Int) {
         pending?.let { pending = null; apply(it) }
         if (humOn) hum.process(x, n)
+        sim.process(x, n)
         if (fmt.all) return block(x, 0, n)
         var i = 0; while (i < n) { val m = minOf(n - i, frame - fresh); follow(x, i, m); block(x, i, m); i += m }
     }
@@ -208,7 +212,7 @@ class OutFilter(private val sr: Int) {
     /** A whole recording: same length, the filter's delay taken out, turned down as a whole only if it would clip. [seek] = what to [expect], per 10 ms */
     fun offline(x: FloatArray, seek: List<FloatArray> = emptyList()): FloatArray {
         pending?.let { pending = null; apply(it) }
-        if (!humOn && !hpOn && !lpOn && wall == null && top == 1f) return x
+        if (!humOn && !hpOn && !lpOn && wall == null && top == 1f && !sim.cfg.on) return x
         val d = (wall?.let { it.delay + AHEAD + if (fmt.all) 0 else pre.delay } ?: 0) + if (top < 1f) AHEAD else 0
         val y = x.copyOf(x.size + d); val b = FloatArray(frame)
         for (i in y.indices step frame) { val m = minOf(frame, y.size - i); seek.getOrNull(i / frame)?.let { expect(it) }
@@ -290,6 +294,7 @@ class OutFilter(private val sr: Int) {
             for (i in 0 until FxChain.NOTCHES) { val (lo, hi) = notches.getOrElse(i) { 0f to 0f }; a[FxChain.P_NOTCH + 2 * i] = lo; a[FxChain.P_NOTCH + 2 * i + 1] = hi } }
         /** As set in Settings, everything else neutral */
         fun saved(sp: android.content.SharedPreferences): FloatArray = FxChain.neutral().also {
-            put(it, sp.getFloat("out_hp", 20f), sp.getFloat("out_lp", 20000f), sp.getBoolean("out_hum", false) || sp.getBoolean("max_priv", false), sp.getBoolean("out_cut", false), notches(sp.getString("out_notch", null)), sp.getFloat("out_max", 0f), sp.getInt("out_norm", 0), sp.getFloat("out_comp", 0f), Formants.of(sp.getString("out_fmt", null))) }
+            put(it, sp.getFloat("out_hp", 20f), sp.getFloat("out_lp", 20000f), sp.getBoolean("out_hum", false) || sp.getBoolean("max_priv", false), sp.getBoolean("out_cut", false), notches(sp.getString("out_notch", null)), sp.getFloat("out_max", 0f), sp.getInt("out_norm", 0), sp.getFloat("out_comp", 0f), Formants.of(sp.getString("out_fmt", null)))
+            MicSim.of(sp.getString("mic_sim", null)).put(it) }
     }
 }

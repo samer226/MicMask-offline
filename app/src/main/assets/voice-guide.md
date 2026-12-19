@@ -48,6 +48,7 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | Your speaking rhythm (how long you pause) | **Shuffle pause rhythm** (Settings → Privacy): every pause gets randomly up to 0.25 s longer or shorter |
 | All of the above at once | **Maximum privacy** (Settings → Privacy) turns every protection up for whatever voice you use |
 | Your words, accent and favourite phrases | **Phrases** (Sounds page): ready-made sentences in a synthetic voice, with your microphone off. Otherwise only you: short, plain sentences, spoken slower than usual |
+| People talking near you | **Voice focus** (Settings → Voiceprint recognition): only your voice goes through. Register your voice first |
 | Background sounds and your room | A quiet room, **Remove background sound**, and **Remove mains hum** (Settings → Output filter), which can date a recording |
 
 1. Load an anonymity profile and tap **＋ New profile** with "Current settings" to make your own copy.

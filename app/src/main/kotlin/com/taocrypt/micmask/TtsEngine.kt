@@ -359,7 +359,7 @@ class TtsEngine(private val assetsDir: File, private val modelDir: File) {
         // Reference-side phones -- **taken directly from the offline precomputation in refbin** (Japanese, which the on-device G2P cannot compute).
         // refText is used only for logging/display and does not take part in on-device computation.
         val refPhones: IntArray = ref.phones
-        L.i("$TAG input> text=\"$text\" ref_text=\"$refText\" refPhones=${refPhones.size}")
+        L.i("$TAG input> text=${text.length} chars ref_text=${refText.length} chars refPhones=${refPhones.size}")
 
         // ---------- 2. BERT ----------
         // Official convention: bert.onnx already does repeat_interleave by word2ph internally,

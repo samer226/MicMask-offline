@@ -9,10 +9,6 @@ import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineTtsConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
@@ -113,7 +109,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
             state = "error:" + (t.message ?: t.javaClass.simpleName).replace('|', '/').take(200)
             log('E', "speech mode stopped: ${t.javaClass.simpleName}: ${t.message}")
         } finally {
-            runCatching { vad?.release() }; runCatching { asr?.release() }; tts.values.forEach { runCatching { it.release() } }
+            runCatching { vad?.release() }; runCatching { asr?.release() }; tts.values.forEach { runCatching { it.release() } }; marks?.close(); marks = null
             vad = null; asr = null; tts.clear()
         }
     }
@@ -152,17 +148,14 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         log('I', "speech mode ready in ${(System.nanoTime() - t0) / 1_000_000} ms: ${voices.size} voice(s)")
     }
 
-    private fun ttsFor(i: Int): OfflineTts = tts.getOrPut(i) {
-        val v = voices.getOrNull(i) ?: error("no voice")
-        val dir = File(root, v.rel); val names = dir.list()?.toList().orEmpty()
-        val (kind, keep) = SpeechModels.plan(names + File(dir, "espeak-ng-data").walkTopDown().filter { it.isFile }.map { "espeak-ng-data/" + it.relativeTo(File(dir, "espeak-ng-data")).invariantSeparatorsPath }.toList())
-            ?: error("voice files missing in ${v.rel}")
-        val model = File(dir, keep[0]).path; val tokens = File(dir, "tokens.txt").path; val data = File(dir, "espeak-ng-data").path
-        val mc = if (kind == SpeechKind.KOKORO) OfflineTtsModelConfig(kokoro = OfflineTtsKokoroModelConfig(model = model, voices = File(dir, "voices.bin").path,
-                tokens = tokens, dataDir = data, lexicon = names.filter { it.startsWith("lexicon") && it.endsWith(".txt") }.sorted().joinToString(",") { File(dir, it).path },
-                dictDir = File(dir, "dict").takeIf { it.isDirectory }?.path.orEmpty()), numThreads = 2, provider = "cpu")
-            else OfflineTtsModelConfig(vits = OfflineTtsVitsModelConfig(model = model, tokens = tokens, dataDir = data), numThreads = 2, provider = "cpu")
-        OfflineTts(null, OfflineTtsConfig(model = mc, maxNumSentences = 1))
+    private fun ttsFor(i: Int): OfflineTts = tts.getOrPut(i) { Speaker.open(File(root, (voices.getOrNull(i) ?: error("no voice")).rel)) }
+
+    private var marks: VowelMarks? = null; private var marksBroken = false
+    /** Arabic with its vowel marks, or the text as it is if that doesn't work */
+    private fun marked(text: String): String {
+        val f = File(root, SpeechModels.MARKS)
+        if (marksBroken || !VowelMarks.isArabic(text) || !f.isFile) return text
+        return runCatching { (marks ?: VowelMarks(f).also { marks = it }).add(text) }.getOrElse { marksBroken = true; log('W', "Arabic vowel marks failed: ${it.javaClass.simpleName}"); text }
     }
 
     private fun sentence(pcm16k: FloatArray) {
@@ -183,7 +176,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val vi = SpeechModels.pickVoice(voices.map { it.lang }, lang, def)
         val t1 = System.nanoTime()
         state = "speaking"
-        val a = ttsFor(vi).generate(text, if (vi == def) sid else 0, speed)
+        val a = ttsFor(vi).generate(marked(text), if (vi == def) sid else 0, speed)
         if (a.samples.isEmpty()) log('E', "speech voice $vi makes no sound: its files don't fit this sherpa-onnx version")
         val pcm = Resampler.convert(a.samples, a.sampleRate, SR)
         val t2 = System.nanoTime()

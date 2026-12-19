@@ -60,6 +60,8 @@ class InjectorService : Binder {
     private val shaper = VoiceShaper(SR)
     /** Global output band limit (phone-call quality etc.), last stage of every mode incl. the soundboard; same array as [fx] */
     private val outF = OutFilter(SR)
+    /** The microphone's own settings, before any voice change */
+    private val inF = MicStage(SR)
     /** The same filter for ear return / recording preview, which take the voice without the sound effects */
     private val monF = OutFilter(SR); private val monF32 = FloatArray(SR / 100)
     /** ... and for the comfort noise around a loaded recording ([loop]) */
@@ -68,6 +70,29 @@ class InjectorService : Binder {
     /** Loops of the changed voice, in every mode; before the ear return, or nobody could overdub in time */
     private val loop = Looper(SR)
     private val anon = com.taocrypt.micmask.AnonMeter { models[com.taocrypt.micmask.SpeakerEmbedder.MODEL] }
+    /** Rhythm, talk time and cover recordings: what happens to the finished voice in every mode */
+    private val rhythm = Rhythm(SR); private val talk = TalkTime(SR); private val cover = Cover(SR)
+    @Volatile private var flowCfg = FlowCfg(); private var flowNow: FlowCfg? = null
+    /** Basic and speech mode: when the voice changer failed lately */
+    private val stumbles = ArrayDeque<Long>()
+    /** [missing], [ready] see [Cover.process]. Only used in the liveLoop thread */
+    private fun flow(buf: FloatArray, n: Int, missing: Boolean, ready: Boolean) {
+        flowCfg.let { c -> if (c !== flowNow) { flowNow = c; rhythm.set(c.rhythm, c.maxDelay); talk.set(c.talk, c.talkDb, c.talkEvery, c.talkLongest); cover.after = c.coverAfter.toInt() } }
+        rhythm.process(buf, n)
+        val off = micOff
+        if (off) { voiceTap(buf, n); java.util.Arrays.fill(buf, 0, n, 0f) }   // the ear return keeps the voice, recordings still go out
+        talk.process(buf, n); cover.process(buf, n, missing && !off, ready)
+        if (!off) voiceTap(buf, n)
+        mixSfx(buf, n)
+    }
+    /** The voice changer threw an exception: silence instead of the voice, a cover recording if there is one, and a fresh start. False = it keeps failing */
+    private fun stumble(e: Exception): Boolean {
+        val now = System.nanoTime(); stumbles.addLast(now); while (now - stumbles.first() > 10_000_000_000L) stumbles.removeFirst()
+        slog('E', "voice changer failed (${stumbles.size} in 10 s)", e)
+        shaper.reset(); fxLast?.let { shaper.set(it); fx.set(it) }
+        if (cover.after > 0 && !cover.active) cover.request()
+        return stumbles.size <= 3
+    }
     @Volatile private var fxLast: FloatArray? = null
     /** Only phrases and sounds go out, the voice (changed or not) does not */
     @Volatile private var micOff = false
@@ -81,7 +106,6 @@ class InjectorService : Binder {
     @Volatile private var sfxLoop = false
     /** Voice-pack mixing: layered after the effect chain (music / sound effects are not affected by voice effects), soft limiter prevents clipping */
     private fun mixSfx(buf: FloatArray, n: Int) {
-        if (micOff) java.util.Arrays.fill(buf, 0, n, 0f)
         val a = sfx ?: return
         var p = sfxPos
         val g = sfxGain / 32768f
@@ -161,7 +185,7 @@ class InjectorService : Binder {
         const val TX_GUARD = 29
         /** Offline vocal benchmark, only runs when there is no live audio session. */
         const val TX_RVC_CALIBRATE = 30
-        /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; cleared by TX_LIVE_START (the app re-sends it) */
+        /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; the app also sends it right before every TX_LIVE_START */
         const val TX_LIVE_MUTE = 31
         /**
          * Speech mode (speech → text → synthetic voice, [com.taocrypt.micmask.speech.SpeechChanger]): op(int)
@@ -172,6 +196,8 @@ class InjectorService : Binder {
         const val TX_SPEECH = 32
         /** [Looper]: int op (Looper.OP_*), int scatter type, int scatter depth → int state, loop ms, position ms, 1 = undo possible | 2 = undone */
         const val TX_LOOP = 33
+        /** Recordings for [Cover] and [TalkTime]: op 0 = state only, 1 = kind (0 cover, 1 talk time), n, n files (48k mono s16le), 2 = cover now / stop; returns playing 0/1, number of cover recordings, 1 if op 2 worked */
+        const val TX_CLIPS = 34
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "供音未接入："
         const val GUARD_MAGIC = 0x47524431
@@ -285,7 +311,8 @@ class InjectorService : Binder {
                     if (inApp) { disarm("destroy"); reply?.writeNoException(); return true }
                     // Shizuku destroyed the user service (app process gone, etc.): first unregister the injection and restore, then SIGKILL ourselves.
                     // No longer using System.exit: it runs atexit / static destructors, and may hang while ORT thread pools etc. are still running, leaving the process half-dead with injection still active (exitstuck)
-                    guardExit("Shizuku 销毁用户服务（TX_DESTROY）")
+                    val dead = guardToken?.isBinderAlive == false || guardAppPid > 0 && !InjectorGuard.appAlive(guardAppPid, ctx?.packageName ?: "com.taocrypt.micmask")
+                    "Shizuku 销毁用户服务（TX_DESTROY）".let { if (dead || appLost) appGone(it) else guardExit(it) }
                     return true
                 }
                 TX_GUARD -> {
@@ -306,8 +333,8 @@ class InjectorService : Binder {
                                 lastBeatMs = android.os.SystemClock.elapsedRealtime()
                                 if (tok != null && tok !== guardToken) {
                                     guardToken = tok
-                                    runCatching { tok.linkToDeath({ guardExit("App 进程没了（App 令牌 binder 死亡，pid=$pid）") }, 0) }
-                                        .onFailure { guardExit("App 进程没了（登记时令牌已失效，pid=$pid）") }
+                                    runCatching { tok.linkToDeath({ appGone("App 进程没了（App 令牌 binder 死亡，pid=$pid）") }, 0) }
+                                        .onFailure { appGone("App 进程没了（登记时令牌已失效，pid=$pid）") }
                                 }
                                 slog('I', "watchdog: app pid=$pid uid=$callerUid registered (this injection process pid=${Process.myPid()})")
                             }
@@ -387,7 +414,6 @@ class InjectorService : Binder {
                     return true
                 }
                 TX_LIVE_START -> {
-                    muted = false
                     val n = data.readInt().coerceIn(0, 16)
                     val uids = IntArray(n) { data.readInt() }
                     liveSemis = data.readFloat()
@@ -473,6 +499,8 @@ class InjectorService : Binder {
                             got += name
                         }
                     }
+                    // Only the voice focus files (handed over by Basic and Speech mode): the AI voice delivered earlier stays
+                    if (got.isNotEmpty() && got.all { it in com.taocrypt.micmask.AlkoveStore.FILES }) oldSynth.forEach { (k, p) -> models[k] = java.io.File(p) }
                     // Synthesizer changed (different file, even with the same name, or streaming<->compat): mark it, so the next inference start drops the old synthesizer session first
                     val newSynth = models.filterKeys { it.contains("_stream") }.mapValues { it.value.absolutePath }
                     if (newSynth != oldSynth && engine != null) synthDirty = true
@@ -571,6 +599,15 @@ class InjectorService : Binder {
                     reply?.writeInt((if (loop.canUndo) 1 else 0) or (if (loop.undone) 2 else 0))
                     return true
                 }
+                TX_CLIPS -> {
+                    val op = data.readInt(); var ok = true
+                    if (op == 1) { val kind = data.readInt()
+                        val l = List(data.readInt().coerceIn(0, 64)) { data.readFileDescriptor()?.let { readAll(it) } ?: ByteArray(0) }.map { b -> Clip(ShortArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() }) }
+                        if (kind == 0) cover.load(l) else talk.load(l); slog('I', "${if (kind == 0) "cover" else "talk time"} recordings: ${l.size}, ${l.sumOf { it.pcm.size } / SR} s")
+                    } else if (op == 2) ok = cover.request()
+                    reply?.writeNoException(); reply?.writeInt(if (cover.active) 1 else 0); reply?.writeInt(cover.count); reply?.writeInt(if (ok) 1 else 0)
+                    return true
+                }
                 TX_LIVE_CAPTURE -> {
                     val result = previewCommand(data.readInt())
                     reply?.writeNoException()
@@ -580,7 +617,7 @@ class InjectorService : Binder {
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 256)
                     val a = FloatArray(n) { data.readFloat() }
-                    fx.set(a); shaper.set(a); outF.set(a); monF.set(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
+                    inF.set(a); fx.set(a); shaper.set(a); outF.set(a); monF.set(a); flowCfg = FlowCfg.inside(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
@@ -1428,7 +1465,7 @@ class InjectorService : Binder {
                 InjectorGuard.stopRequested()?.let { guardExit(it); return }
                 val pid = guardAppPid
                 if (pid < 0) continue   // the app has not registered yet (old app / just connected): only respond to stop requests
-                if (pid > 0 && !InjectorGuard.appAlive(pid, pkg)) { guardExit("App 进程已不在（pid=$pid，可能被一键清理 / 强行停止 / 崩溃）"); return }
+                if (pid > 0 && !InjectorGuard.appAlive(pid, pkg)) { appGone("App 进程已不在（pid=$pid，可能被一键清理 / 强行停止 / 崩溃）"); continue }
                 val now = android.os.SystemClock.elapsedRealtime()
                 val idle = now - lastBeatMs
                 val armed = running || policy != null || shmActive
@@ -1485,7 +1522,7 @@ class InjectorService : Binder {
                         beatWarned = true
                         slog('W', "watchdog: while injecting, app has had no transactions at all for ${idle / 1000}s, the app process cannot be seen and the token is broken, withdrawing injection and restoring the real mic")
                         InjectorGuard.record("心跳超时 ${idle / 1000}s（App 进程不可见、令牌已断），已撤掉注入")
-                        guardCleanup("App 令牌已断")
+                        appGone("App 令牌已断")
                     }
                 } else if (idle >= GUARD_BEAT_IDLE_MS) {
                     guardExit("空闲且 App ${idle / 1000}s 没有任何事务（孤儿注入进程）"); return
@@ -1507,6 +1544,30 @@ class InjectorService : Binder {
         }
         runCatching { if (a11yOn) a11yBoost(false) }
         runCatching { btRestore("看门狗：$why") }
+    }
+
+    /** The app died while the voice was being changed, see [appGone] */
+    @Volatile private var appLost = false
+
+    /**
+     * The app process died. If another app is recording the changed voice, keep it taken over and send silence ([holdSilence]) until it stops recording:
+     * ending right away would hand it the real microphone in the middle of a call. A newly started app ends this process with a stop request.
+     */
+    fun appGone(why: String) {
+        synchronized(guardExiting) {
+            if (appLost) return
+            appLost = !inApp && running && (phase == "LIVE" || phase == "HOLD") && recCount() > 0
+        }
+        if (!appLost) { guardExit(why); return }
+        muted = true
+        guardAppPid = -1   // guardLoop now only answers stop requests
+        slog('W', "app process gone ($why) while an app is recording: sending silence until it stops")
+        InjectorGuard.record("$why；仍有应用在录音，只发送静音直到它停止录音")
+        Thread({
+            var quiet = 0
+            while (running && quiet < 4) { Thread.sleep(500); quiet = if (recCount() == 0) quiet + 1 else 0 }
+            guardExit("$why；目标已停止录音")
+        }, "guard-silent").start()
     }
 
     /**
@@ -1731,6 +1792,8 @@ class InjectorService : Binder {
     @Volatile private var tuneCallRecycle = true
     /** Voiceprint focus: shell-side processor (model in MODEL_DIR, voiceprint persisted to MODEL_DIR/alkove/voiceprint.json), kept across engine rebuilds */
     private val focus by lazy { com.taocrypt.micmask.AlkoveFocus(java.io.File(MODEL_DIR)) }
+    /** The same focus for the modes without an AI engine (the engine calls it itself, LiveRvc.pumpLoop); audio thread only */
+    private val focusFeed = FocusFeed(SR * 30 / 1000) { focus.process(it) }
     /** Input device id specified for the current recording (-1 = none specified) */
     @Volatile private var curMicId = -1
     /** Pick the device by the 'input microphone' setting: 1=body mic 2=headset mic (falls back to body mic if not plugged in) 0=auto, a USB/wired headset mic takes priority */
@@ -2246,7 +2309,8 @@ class InjectorService : Binder {
     /** after-alpha.4: target trough for slow reclaiming during silence (the lowest point of the output buffer sawtooth) */
     private val SLOW_VALLEY_MS = 150
     private val micRing = ShortRing(SR * 3)
-    private val outRing = ShortRing(SR * 3)
+    /** 10 s: while a cover recording plays, what the user says meanwhile waits here */
+    private val outRing = ShortRing(SR * 10)
     // Link receive / send tap (removed with the network code): always off now.
     // shortcut: the linkRx branches in the injection loop are unreachable but left in place; delete them once the loop can be re-tested on a phone
     private val linkRx = false
@@ -3321,7 +3385,9 @@ class InjectorService : Binder {
                 am?.activeRecordingConfigurations?.filter { it.clientAudioSessionId != (rec?.audioSessionId ?: -1) }
                     ?.joinToString(" ") { "src=${it.clientAudioSource}" + (runCatching { " uid=" + it.javaClass.getMethod("getClientUid").invoke(it) }.getOrDefault("")) }
             }.getOrNull().orEmpty().ifEmpty { "未知应用" }
-            loop.reset(); shaper.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            focusFeed.reset(); if (!liveExternal) focus.reset()   // AI: the engine resets it
+            rhythm.reset(); talk.reset(); cover.reset(); stumbles.clear(); val micLvl = VoiceLevel(); var sinceSpeech = 1000
+            loop.reset(); shaper.reset(); inF.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -3412,7 +3478,7 @@ class InjectorService : Binder {
                 }
                 statT = now; rdMax = 0; wrMax = 0; obMin = Int.MAX_VALUE; obMax = 0; lastUnder = underruns
             }
-            while (running) {
+            while (running && !appLost) {
                 // ---- Link: open / close the own mic by the 'receive only / bidirectional' switch (send tap = real mic is only opened by the app after TX_LIVE_START, so it must be followed in the loop)
                 if (liveExternal && linkRx) {
                     val rxOnly = linkRxOnly()
@@ -3508,10 +3574,10 @@ class InjectorService : Binder {
                 val capNs = if (capOk) capTs else capEst
                 // The raw microphone never gives continuous pure digital 0: all zeros for 3 consecutive seconds = muted by the system or occupied by another recording.
                 // In noise-reduction mode (VOICE_COMMUNICATION) the noise reduction itself outputs all 0 when not speaking, so no hint can be given on this basis (false alarm on a real device in alpha101)
-                var allZero = rec != null && liveSource != android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION
+                var allZero = rec != null && !muted && liveSource != android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION
                 if (allZero) for (i in 0 until hop) if (inBuf[i].toInt() != 0) { allZero = false; break }
                 // round11 P0: 'Bluetooth headset' is selected and the current recording specifies the Bluetooth mic -> handled by the Bluetooth judgment below, no generic pure-silence hint
-                val btChk = rec != null && tuneMic == 3 && curMicBt && !btFellBack && btStage < 2
+                val btChk = rec != null && !muted && tuneMic == 3 && curMicBt && !btFellBack && btStage < 2
                 if (btChk) {
                     var nz = false
                     for (i in 0 until hop) if (inBuf[i].toInt() != 0) { nz = true; break }
@@ -3639,9 +3705,10 @@ class InjectorService : Binder {
                         } else biSilSec = 0
                     }
                     // Receive only (own mic not opened): the accessibility fallback / muted rebuild below are all related to the own recording, skip
-                    if (rec != null) { lvlHist.addLast(secPk); while (lvlHist.size > 3) lvlHist.removeFirst() }
+                    if (rec != null && !muted) { lvlHist.addLast(secPk); while (lvlHist.size > 3) lvlHist.removeFirst() }
                     // round7 N8: no source switching / rebuilding at all during carrier phone calls (only record the level)
-                    if (rec != null && !carrier) {
+                    // Same while muted: the phone's microphone is off then, the silence is no fault
+                    if (rec != null && !carrier && !muted) {
                         if (preOk && (preOn || preRevoked)) {
                             val risk = echoRisk()
                             if (tgtRecNow > 0) tgtRecLastNs = System.nanoTime()
@@ -3933,7 +4000,7 @@ class InjectorService : Binder {
                 rdMax = maxOf(rdMax, System.nanoTime() - tr0)
                 // ---- software echo cancellation (AEC3): before micRing / noise reduction / PitchShifter / RVC
                 // alpha.18: auto gain (only enabled after switching to a low-gain recording source; when not enabled only measures the per-second raw level peak). The detection logic above has already finished using the raw inBuf
-                if (rec != null) agc.process(inBuf, hop)
+                if (rec != null && !muted) agc.process(inBuf, hop)
                 var mic = inBuf
                 if (tuneAec != 0) {
                     if (rec != null && liveSource == android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION && !sysAecOn && !sysAecWarned) {
@@ -4036,6 +4103,10 @@ class InjectorService : Binder {
                     slog('I', "AEC: turned off"); aecWhy = "未开"
                 }
                 if (vpEnState == 1 && rec != null) vpEnrollFeed(mic, hop)
+                // Enrolling and the level meter keep the plain microphone: a voiceprint must not depend on these settings
+                if (rec != null) mic = inF.process(mic, hop)
+                // Voice focus: people nearby are taken out before the voice changer, the recogniser and the anonymity meter hear the microphone
+                if (!liveExternal) { if (focus.enabled) mic = focusFeed.process(mic) else if (focusFeed.on) { focusFeed.reset(); focus.reset() } }
                 if (liveExternal) {
                     if (rec != null) micRing.write(mic, 0, hop)
                     var e2 = 0.0
@@ -4046,7 +4117,8 @@ class InjectorService : Binder {
                     val bufferedAi = liveRvcHere && !linkRx && (schedPr3 || profileKey != null)
                     val under: Boolean
                     val k: Int
-                    if (bufferedAi) {
+                    val held = cover.holding
+                    if (held) { k = 0; under = false; fadeInNext = true } else if (bufferedAi) {
                         val blockMs = (tierPrimeMs - 80).coerceIn(0, outRing.capacity * 1000 / SR)
                         val before = rvcPlayout.primed
                         val underBefore = rvcPlayout.underruns
@@ -4225,7 +4297,10 @@ class InjectorService : Binder {
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
                     val aiSt = if (liveRvcHere) tuneFormant else 0f; seek(FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, aiSt / 12.0).toFloat() })
-                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
+                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
+                    var m2 = 0.0; for (i in 0 until hop) { val x = mic[i] / 32768.0; m2 += x * x }
+                    if (micLvl.feed(kotlin.math.sqrt(m2 / hop).toFloat())) sinceSpeech = 0 else sinceSpeech++
+                    flow(fxBuf, hop, missing = !held && k < hop && sinceSpeech < 150, ready = if (held) outRing.size() >= prime else k == hop); outF.process(fxBuf, hop)
                     for (i in 0 until hop) {
                         val v = outF.pcm16(fxBuf[i])
                         tapBuf[i] = v.toShort()
@@ -4261,6 +4336,7 @@ class InjectorService : Binder {
                 }
                 val sp = speech
                 // Speech mode: the mic only feeds the recogniser; the target hears the synthetic voice (or silence), never the mic
+                try {
                 if (sp != null) { sp.feed(mic, hop); sp.read(fxBuf, hop); seek(micmask.core.FormantEnvShifter.DEF_HZ) } else {
                 shaper.begin(fxBuf, hop, liveSemis)
                 if (shaper.grainMs != shGrain) { shGrain = shaper.grainMs; shifter = PitchShifter(SR, shGrain) }
@@ -4268,7 +4344,9 @@ class InjectorService : Binder {
                 if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop); seek(shaper.formantHz)
                 }
-                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop); voiceTap(fxBuf, hop); mixSfx(fxBuf, hop); outF.process(fxBuf, hop)
+                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
+                } catch (t: Exception) { if (!stumble(t)) throw t; java.util.Arrays.fill(fxBuf, 0f); shGrain = -1 }
+                flow(fxBuf, hop, missing = false, ready = true); outF.process(fxBuf, hop)
                 for (i in 0 until hop) {
                     val v = outF.pcm16(fxBuf[i])
                     tapBuf[i] = v.toShort()
@@ -4543,7 +4621,7 @@ class InjectorService : Binder {
         val tgOnMic = tg.any { runCatching { it.audioDevice?.type }.getOrNull() in realMic }
         // Real-voice leak: a target hears the real mic, unsilenced, for 2 s straight (the fast re-take-overs below did not fix it) → status leak=1 → the app warns
         val hearsMic = tg.any { runCatching { it.audioDevice?.type in realMic && !it.isClientSilenced }.getOrDefault(false) }
-        if (!hearsMic) { leakSinceNs = 0L; leakFlag = false }
+        if (!hearsMic || muted && am?.isMicrophoneMute == true) { leakSinceNs = 0L; leakFlag = false }
         else if (leakSinceNs == 0L) leakSinceNs = now
         else if (!leakFlag && now - leakSinceNs >= 2_000_000_000L) { leakFlag = true; slog('W', "real-voice leak: target still on the real mic after 2 s ${recDetail()}") }
         // alpha.18: the own recording being routed into the injection channel = the own side and the target both use source 7 (call), sharing one VOIP_TX input (AOSP 14 AudioPolicyManager::getInputForDevice:
@@ -5064,7 +5142,7 @@ class InjectorService : Binder {
             // per-app voices: the app that is recording now (the UI switches voices by it)
             "app=${if (phase == "LIVE") recordingTargets().map { it.second }.firstOrNull { it.isNotEmpty() }.orEmpty() else ""}",
             "slow=${slowApps.statusValue()}",
-            "note=${outHint.ifEmpty { if (tuneFocus != 0 && liveExternal) focus.note else "" }.ifEmpty { engine?.tierNote.orEmpty() }}",
+            "note=${outHint.ifEmpty { if (tuneFocus != 0) focus.note else "" }.ifEmpty { engine?.tierNote.orEmpty() }}",
             "err=$lastError",
         ).joinToString("|")
     }

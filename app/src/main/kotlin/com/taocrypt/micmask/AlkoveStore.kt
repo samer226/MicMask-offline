@@ -1,5 +1,6 @@
 package com.taocrypt.micmask
 
+import ai.alkove.Live
 import ai.alkove.Models
 import ai.alkove.Resampler
 import ai.alkove.VoiceprintLearner
@@ -56,6 +57,24 @@ object AlkoveStore {
         val tmp = File(f.path + ".tmp")
         tmp.writeText(json)
         f.delete(); if (!tmp.renameTo(f)) throw java.io.IOException(tr("改名失败：{0}", f.name))
+    }
+
+    /** A finished recording [x] (48 kHz) with only the registered voice left (not registered: the nearest one), same settings as live. Blocking */
+    fun isolate(ctx: Context, x: ShortArray): ShortArray {
+        val files = MODELS.associate { it.key to (modelFile(ctx, it) ?: throw IllegalStateException(tr("声纹聚焦模型还没下载"))) }
+        Models.load(files.keys, files = files, download = false).use { m ->
+            val vp = loadPrint(ctx)?.let { j -> runCatching { ai.alkove.Voiceprint.fromJson(j) }.getOrNull() }
+            Live(m, SR, gate = false, normalize = false, voiceprint = vp, sleep = true).use { l ->
+                val y = ShortArray(x.size); val buf = FloatArray(SR / 10); var i = 0; var n = 0
+                while (n < y.size && i < x.size + SR) {   // silence after the end pushes out the last samples
+                    for (k in buf.indices) buf[k] = if (i + k < x.size) x[i + k] / 32768f else 0f
+                    i += buf.size
+                    val o = ai.alkove.toInt16(l.push(buf, buf.size).first)
+                    val c = minOf(o.size, y.size - n); System.arraycopy(o, 0, y, n, c); n += c
+                }
+                return y
+            }
+        }
     }
 
     // ---------------------------------------------------------------- Voiceprint learning (Timbre)

@@ -95,7 +95,7 @@ object TtsLibrary {
         rows.add(Entry(dst, 0, System.currentTimeMillis(), emo, text))
         val kept = evict(rows)
         writeIndex(ctx, kept)
-        L.i("TtsLibrary added ${dst.name} (${text.take(12)}…), now ${kept.size}/$MAX entries")
+        L.i("TtsLibrary added ${dst.name} (${text.length} chars), now ${kept.size}/$MAX entries")
     }
 
     /** Record one use: count +1 and refresh the last-used time. The UI calls it on preview / when set as pending-to-send. */

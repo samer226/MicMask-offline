@@ -187,6 +187,8 @@ Thanks to the authors above.
 | mobile-rvc: ideas and defaults for AI live "loudness follow", "formant" and "phase lock" (LiveRvc.kt, PhaseLock.kt, rewritten in Kotlin, formant changed to PSOLA) | MIT (see above) |
 | RVC WebUI: synthesizer / vocoder structure (via mobile-rvc) | MIT (see notices/RVC-MIT.txt) |
 | TTS front-end data tables (GPT-SoVITS / pypinyin / g2pW / chinese-roberta vocabularies) | MIT / MIT / Apache-2.0 / Apache-2.0 |
+| libtashkeel (Musharraf Omer): model that adds Arabic vowel marks, `app/src/main/assets/speech/arabic_marks.onnx`, unchanged | MIT (full text in notices/libtashkeel-MIT.txt) |
+| POLIPHONE (Salvi et al., 2024, https://zenodo.org/records/13903412): microphone measurements of 9 Huawei and Xiaomi phones. The tone curves in `inject/PhoneMics.kt` are derived from them: averaged into 12 bands, strong peaks and dips reduced, range limited | CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) |
 | Built-in sound effects app/src/main/assets/sfx | CC0 1.0 / public domain (see sfx/LICENSES.md) |
 | 3D-Speaker CAM++ speaker embedding model (ONNX exported by sherpa-onnx; the Voiceprint gate downloads it on demand, not distributed with the APK) | Apache-2.0 (see above) |
 | webrtc-aec3-kmp: Kotlin/JNI bindings for software echo cancellation (Maven dependency, includes libwebrtc_aec3_jni.so) | MIT (POM says BSD-3-Clause, see above) |

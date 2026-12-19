@@ -22,15 +22,16 @@ object SoundBoard {
     const val PACK_FX = "效果包"
     const val PACK_LOCAL = "本地"
     /** Built-in effect pack version: add 1 whenever an mp3 in the assets/sfx resources changes; newly added ones get installed */
-    private const val BUILTIN_VER = 3
-    private val ORDER = listOf("大笑", "鼓掌", "欢呼", "唏嘘", "哇哦", "叮", "失败", "冷笑话", "乌鸦")
+    private const val BUILTIN_VER = 4
+    internal val ORDER = listOf("大笑", "鼓掌", "欢呼", "唏嘘", "哇哦", "叮", "失败", "冷笑话", "乌鸦", "女人笑", "摩托车", "火车", "汽车", "狗叫", "婴儿哭", "下雨", "咖啡馆", "门铃", "电话铃", "键盘", "警笛")
 
     fun isFx(s: Sound) = s.pack != PACK_LOCAL
-    /** Preset sounds: the 9 that ship with the app cannot be deleted / renamed (other sounds the user adds to the "预设音效" group can still be deleted as usual) */
+    /** Preset sounds: the ones that ship with the app cannot be deleted / renamed (other sounds the user adds to the "预设音效" group can still be deleted as usual) */
     fun isPreset(s: Sound) = s.pack == PACK_FX && s.name in ORDER
     // the stored name stays Chinese (it is the asset file name and the dedupe key); only the label is translated
     private val EN = mapOf("大笑" to "Laughter", "鼓掌" to "Applause", "欢呼" to "Cheering", "唏嘘" to "Booing", "哇哦" to "Wow",
-        "叮" to "Ding", "失败" to "Sad trombone", "冷笑话" to "Rimshot", "乌鸦" to "Crow")
+        "叮" to "Ding", "失败" to "Sad trombone", "冷笑话" to "Rimshot", "乌鸦" to "Crow", "女人笑" to "Woman laughing", "摩托车" to "Motorcycle", "火车" to "Train", "汽车" to "Car",
+        "狗叫" to "Dog", "婴儿哭" to "Baby crying", "下雨" to "Rain", "咖啡馆" to "Café", "门铃" to "Doorbell", "电话铃" to "Phone ringing", "键盘" to "Keyboard", "警笛" to "Siren")
     fun label(s: Sound): String = if (I18n.english && isPreset(s)) EN[s.name] ?: s.name else s.name
 
     /** On first launch decode the streamer-favorite sound effects in assets/sfx into the "效果包" pack; deleted ones are not restored */
@@ -58,6 +59,11 @@ object SoundBoard {
     /** Groups of ready-made spoken phrases: assets/phrases/index.json + f/ and m/ (female / male synthetic voice, made by tools/phrases.py) */
     const val PHRASE = "💬 "
     fun isPhrase(pack: String) = pack.startsWith(PHRASE)
+    /** Groups of the recording library */
+    const val REC = "🎙 "
+    fun isRec(pack: String) = pack.startsWith(REC)
+    /** Heard instead of the user, so the microphone stays off when the channel is only opened for it */
+    fun isSpoken(pack: String) = isPhrase(pack) || isRec(pack)
 
     /** Decode the phrases of one voice ("f" / "m") into their groups. Replaces the other voice; sounds the user added to these groups stay */
     fun installPhrases(ctx: Context, voice: String, progress: (Int, Int) -> Unit) {
@@ -245,7 +251,7 @@ object SoundBoard {
         return when (ctx.contentResolver.getType(uri)) { "audio/mpeg" -> "mp3"; "audio/ogg" -> "ogg"; "audio/mp4", "audio/aac" -> "m4a"; "audio/wav", "audio/x-wav" -> "wav"; "audio/flac" -> "flac"; else -> "mp3" }
     }
 
-    data class Sound(val pack: String, val name: String, val file: File) {
+    data class Sound(val pack: String, val name: String, val file: File, val info: RecInfo? = null) {
         val id: String get() = "$pack/$name"
         val durMs: Long get() = file.length() / 2 * 1000 / SR
     }
@@ -256,7 +262,12 @@ object SoundBoard {
         (dir(ctx).listFiles() ?: emptyArray()).filter { it.isDirectory }.sortedBy { if (it.name == "本地") "" else it.name }
             .flatMap { d -> (d.listFiles() ?: emptyArray()).filter { it.name.endsWith(".pcm") }
                 .sortedWith(compareBy<File>({ ORDER.indexOf(it.name.removeSuffix(".pcm")).let { i -> if (i < 0) 99 else i } }, { it.lastModified() }))
-                .map { Sound(d.name, it.name.removeSuffix(".pcm"), it) } }
+                .map { f -> Sound(d.name, f.name.removeSuffix(".pcm"), f, infoFile(f).takeIf { it.length() in 1..100_000 }?.let { RecInfo.decode(it.readText()) }) } }
+
+    private fun infoFile(pcm: File) = File(pcm.parentFile, pcm.name.removeSuffix(".pcm") + ".json")
+    fun setInfo(s: Sound, info: RecInfo) { infoFile(s.file).writeText(info.encode()) }
+    fun saveRecording(ctx: Context, group: String, name: String, pcm: ShortArray, info: RecInfo): Sound =
+        save(ctx, REC + group.removePrefix(REC), safe(name), pcm).also { setInfo(it, info.copy(loud = RecInfo.loudness(pcm))) }
 
     fun find(ctx: Context, id: String): Sound? = list(ctx).firstOrNull { it.id == id }
 
@@ -311,12 +322,16 @@ object SoundBoard {
         return Sound(d.name, f.name.removeSuffix(".pcm"), f)
     }
 
-    fun delete(s: Sound) { if (isPreset(s)) return; s.file.delete(); s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() } }
+    fun delete(s: Sound) { if (isPreset(s)) return; s.file.delete(); infoFile(s.file).delete(); s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() } }
 
-    fun rename(s: Sound, newName: String): Boolean {
+    fun rename(s: Sound, newName: String, pack: String = s.pack): Boolean {
         if (isPreset(s)) return false
-        val dst = File(s.file.parentFile, safe(newName) + ".pcm")
-        return !dst.exists() && s.file.renameTo(dst)
+        val dst = File(File(s.file.parentFile!!.parentFile, safe(pack)).also { it.mkdirs() }, safe(newName) + ".pcm")
+        if (dst == s.file) return true
+        if (dst.exists() || !s.file.renameTo(dst)) return false
+        infoFile(s.file).renameTo(infoFile(dst))
+        if (pack != s.pack) s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() }
+        return true
     }
 
     /** Any audio Android can decode -> 48k mono PCM16 (at most MAX_SEC seconds) */

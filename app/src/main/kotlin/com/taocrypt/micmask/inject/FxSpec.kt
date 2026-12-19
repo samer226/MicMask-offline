@@ -188,7 +188,23 @@ object FxSpec {
         Spec(F.P_OUT_NORM, "音量标准化", 0f, 2f, 0f, "onoff", G_HIDDEN),
         Spec(F.P_OUT_COMP, "输出压缩", 0f, 1f, 0f, "%", G_HIDDEN),
         Spec(F.P_FMT, "只保留选中的共振峰", 0f, 15f, 0f, "onoff", G_HIDDEN),
-    ).plus(List(8) { Spec(F.P_FMT + 1 + it, "共振峰范围", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).sortedBy { it.idx }
+    ).plus(List(8) { Spec(F.P_FMT + 1 + it, "共振峰范围", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) })
+        .plus(micSpecs()).plus(flowSpecs()).sortedBy { it.idx }
+
+    /** Same order as [FlowCfg.toArray] */
+    private fun flowSpecs() = listOf(0f to 1f to 0f, 0.2f to 5f to 1.5f, 0f to 3f to 0f, -40f to -6f to -20f, 0.5f to 10f to 2f, 1f to 60f to 10f, 0f to 5000f to 600f)
+        .mapIndexed { i, (r, def) -> Spec(F.P_FLOW + i, "说话节奏", r.first, r.second, def, if (i == 2) "onoff" else "", G_HIDDEN) }
+
+    /** Same order as [MicIn.toArray] and [MicSim.toArray] */
+    private fun micSpecs(): List<Spec> {
+        fun s(i: Int, min: Float, max: Float, def: Float, unit: String) = Spec(i, if (i < F.P_SIM) "麦克风" else "模拟麦克风", min, max, def, unit, G_HIDDEN)
+        var i = F.P_IN
+        return listOf(s(i++, -24f, 24f, 0f, "dB"), s(i++, -80f, -20f, -80f, "gate"), s(i++, 20f, 2000f, 20f, "lowcut"), s(i++, 1000f, 20000f, 20000f, "hicut"),
+            s(i++, 0f, 1f, 0f, "onoff"), s(i++, 0f, 1f, 0f, "onoff"), s(i++, -40f, 0f, 0f, "dB"), s(i++, 0f, 2f, 0f, "onoff"), s(i++, 0f, 1f, 0f, "%")) +
+            List(2 * F.NOTCHES) { s(i++, 0f, 20000f, 0f, "Hz") } + s(i++, 0f, 1f, 0f, "onoff") + List(MicSim.BANDS.size) { s(i++, -MicSim.MAX_DB, MicSim.MAX_DB, 0f, "dB") } +
+            listOf(s(i++, 20f, 2000f, 20f, "lowcut"), s(i++, 1000f, 20000f, 20000f, "hicut"), s(i++, -90f, -30f, -90f, "dB"), s(i++, 0f, 1f, 0f, "%"),
+                s(i++, 0f, 1f, 0f, "%"), s(i++, 0f, MicSim.RATES.size - 1f, 0f, "onoff"), s(i, 0f, 1f, 0f, "%"))
+    }
 
     init {
         check(ALL.size == F.N && ALL.withIndex().all { (i, s) -> s.idx == i }) { "FxSpec must list every index 0 until N exactly once" }

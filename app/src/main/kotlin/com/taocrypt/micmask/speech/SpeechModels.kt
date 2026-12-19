@@ -39,6 +39,7 @@ data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: S
  */
 object SpeechModels {
     const val VAD = "vad/silero_vad.onnx"
+    const val MARKS = "marks/arabic_marks.onnx"
 
     // ---------------------------------------------------------------- pure (unit-tested)
     /** What a folder holds and which of its files (relative, '/'-separated) to keep; null = not a supported model.
@@ -100,6 +101,11 @@ object SpeechModels {
     fun pickVoice(langs: List<String>, lang: String, default: Int): Int =
         langs.indexOfFirst { it.isNotEmpty() && it == lang }.takeIf { it >= 0 } ?: default.coerceIn(0, maxOf(0, langs.size - 1))
 
+    /** [chosen], or for Arabic writing a voice that can read it; null = there is none (a voice of unknown language counts as able to) */
+    fun voiceFor(text: String, chosen: SpeechModel, voices: List<SpeechModel>): SpeechModel? =
+        if (text.none { it in '\u0620'..'\u064A' } || chosen.lang.isEmpty() || chosen.lang in ARABIC_SCRIPT) chosen else voices.firstOrNull { it.lang == "ar" }
+    private val ARABIC_SCRIPT = setOf("ar", "fa", "ur", "ps", "ckb", "ug")
+
     /** A relative path from an untrusted source: no absolute path, no "..", no empty or hidden-trick segments */
     fun safeRel(p: String): Boolean = p.isNotEmpty() && !p.startsWith("/") && '\\' !in p && ':' !in p &&
         p.split('/').all { it.isNotEmpty() && it != "." && it != ".." }
@@ -130,14 +136,18 @@ object SpeechModels {
     fun delete(ctx: Context, m: SpeechModel) { File(root(ctx), m.rel).deleteRecursively() }
 
     /** Bundled Silero VAD, copied out of the APK once */
-    fun vadFile(ctx: Context): File = File(root(ctx), VAD).also { f ->
-        if (!f.isFile) { f.parentFile?.mkdirs(); ctx.assets.open("speech/silero_vad.onnx").use { i -> f.outputStream().use { i.copyTo(it) } } }
+    fun vadFile(ctx: Context): File = bundled(ctx, VAD, "speech/silero_vad.onnx")
+    /** Bundled model that adds Arabic vowel marks */
+    fun marksFile(ctx: Context): File = bundled(ctx, MARKS, "speech/arabic_marks.onnx")
+    private fun bundled(ctx: Context, rel: String, asset: String): File = File(root(ctx), rel).also { f ->
+        if (!f.isFile) { f.parentFile?.mkdirs(); val t = File(f.path + ".part"); ctx.assets.open(asset).use { i -> t.outputStream().use { i.copyTo(it) } }; t.renameTo(f) }
     }
 
     /** Every file of the given models plus the VAD, as (path relative to the speech folder, file) for the injection process */
     fun filesFor(ctx: Context, models: List<SpeechModel>): List<Pair<String, File>> {
         val r = root(ctx)
-        return (models.flatMap { m -> File(r, m.rel).walkTopDown().filter { it.isFile }.toList() } + vadFile(ctx))
+        return (models.flatMap { m -> File(r, m.rel).walkTopDown().filter { it.isFile }.toList() } + vadFile(ctx) +
+            if (models.any { it.kind != SpeechKind.ASR && (it.lang == "ar" || it.lang.isEmpty()) }) listOf(marksFile(ctx)) else emptyList())
             .map { it.relativeTo(r).invariantSeparatorsPath to it }
     }
 

@@ -222,6 +222,7 @@ internal fun TtsPage(vm: MainViewModel, st: UiState) {
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         TextButton(if (clip.isPlaying("res")) tr("停止") else tr("试听"), onClick = { clip.toggle(ctx, "res", f) }, modifier = Modifier.weight(1f))
+                        TextButton(tr("存到录音库"), onClick = { vm.saveFile(f, com.taocrypt.micmask.RecInfo.TTS, "GPT-SoVITS", st.ttsLang, st.ttsText) }, modifier = Modifier.weight(1f))
                         TextButton(tr("送麦"), onClick = { clip.stop(); vm.sendFileToMic(f, st.ttsText) }, modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary())
                     }

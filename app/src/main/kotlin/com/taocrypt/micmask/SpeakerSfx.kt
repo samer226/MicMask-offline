@@ -21,16 +21,28 @@ object SpeakerSfx {
     @Volatile private var sfxLoop = false
     @Volatile private var sfxTrack: Thread? = null
 
-    /** Plays voice-pack material through the speaker (48k mono s16le) */
-    fun playSfx(f: File, gain: Float, loop: Boolean): Int {
+    /** Plays voice-pack material through the speaker (48k mono s16le); [filter] = the output settings, which the injection process would have applied */
+    fun playSfx(f: File, gain: Float, loop: Boolean, filter: FloatArray? = null): Int {
         val b = runCatching { f.readBytes() }.getOrNull() ?: return -1
-        val a = ShortArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() }
+        val x = ShortArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() }
+        val a = if (filter == null) x else com.taocrypt.micmask.inject.OutFilter(SR).also { it.set(filter) }.offline(FloatArray(x.size) { x[it] / 32768f }).let { y -> ShortArray(y.size) { (y[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() } }
         sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = a
         if (sfxTrack == null) sfxTrack = Thread({ sfxOnly() }, "speaker-sfx").also { it.start() }
         return a.size
     }
 
     fun stopSfx() { sfx = null }
+
+    /** Cover recordings through the speaker until [done], then up to the next natural pause. Blocking */
+    fun cover(clips: List<com.taocrypt.micmask.inject.Clip>, filter: FloatArray, done: () -> Boolean) {
+        val c = com.taocrypt.micmask.inject.Cover(SR).also { it.load(clips); it.after = 1 }; if (c.count == 0) return
+        val f = com.taocrypt.micmask.inject.OutFilter(SR).also { it.set(filter) }; val t = newTrack(120)
+        try {
+            t.play(); val buf = FloatArray(HOP); val pcm = ShortArray(HOP)
+            do { java.util.Arrays.fill(buf, 0f); c.process(buf, HOP, !done(), done()); f.process(buf, HOP); toPcm(buf, pcm, HOP); if (t.write(pcm, 0, HOP) < 0) break } while (c.active)
+            t.stop()   // plays what is still queued
+        } finally { runCatching { t.release() } }
+    }
 
     private fun newTrack(bufMs: Int): AudioTrack {
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)

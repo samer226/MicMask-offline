@@ -42,19 +42,29 @@ object BackupManager {
 
     class Done(val manifest: BackupCodec.Manifest, val bytes: Long)
 
+    /** What goes into a backup. The voiceprint identifies the user, so it is only in there on request */
+    data class What(val settings: Boolean = true, val presets: Boolean = true, val sounds: Boolean = true, val voiceprint: Boolean = false) {
+        val parts get() = setOfNotNull(BackupCodec.SETTINGS.takeIf { settings }, BackupCodec.PRESETS.takeIf { presets })
+        val roots get() = listOfNotNull("sounds".takeIf { sounds }, "tts_library".takeIf { sounds }, "voiceprint".takeIf { voiceprint })
+        val nothing get() = parts.isEmpty() && roots.isEmpty()
+    }
+
     /** Back up to a SAF file (blocking, call on an IO thread). Throws on failure */
-    fun backup(ctx: Context, uri: Uri): Done {
+    fun backup(ctx: Context, uri: Uri, what: What = What()): Done =
+        write(ctx, (runCatching { ctx.contentResolver.openOutputStream(uri, "wt") }.getOrNull() ?: ctx.contentResolver.openOutputStream(uri))
+            ?: throw java.io.IOException("openOutputStream null"), what)   // some document providers don't support "wt" (truncate) mode
+
+    internal fun write(ctx: Context, to: java.io.OutputStream, what: What): Done {
         val t0 = System.currentTimeMillis()
         val prefs = BackupCodec.PREF_FILES.associateWith { ctx.getSharedPreferences(it, 0).all }
-        val files = BackupCodec.ROOTS.flatMap { r ->
+        val files = what.roots.flatMap { r ->
             val d = rootDir(ctx, r) ?: return@flatMap emptyList()
             listRoot(d).map { (rel, f) -> BackupCodec.FileItem(r, rel, f) }
         }
         val created = java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX", java.util.Locale.US).format(java.util.Date(t0))
-        val counter = CountingOut((runCatching { ctx.contentResolver.openOutputStream(uri, "wt") }.getOrNull() ?: ctx.contentResolver.openOutputStream(uri))
-            ?: throw java.io.IOException("openOutputStream null"))   // some document providers don't support "wt" (truncate) mode
+        val counter = CountingOut(to)
         val m = counter.use { o ->
-            BackupCodec.pack(o, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), t0, created, prefs, files)
+            BackupCodec.pack(o, BuildConfig.VERSION_NAME, BuildConfig.VERSION_CODE.toLong(), t0, created, prefs, files, what.roots, what.parts)
         }
         L.i("Backup & restore: backup done prefs keys=${m.prefs.values.sum()} files=${m.roots.values.sumOf { it.files }} package size=${counter.n}B elapsed=${System.currentTimeMillis() - t0}ms")
         return Done(m, counter.n)
@@ -69,10 +79,11 @@ object BackupManager {
     private fun stagingDir(ctx: Context) = File(ctx.cacheDir, "backup-restore")
 
     /** Read a backup file: unpack into a staging directory in the cache and validate (blocking). Throws on failure ([BackupCodec.BadBackup] = not a backup / corrupted backup) */
-    fun inspect(ctx: Context, uri: Uri): BackupCodec.Unpacked {
+    fun inspect(ctx: Context, uri: Uri): BackupCodec.Unpacked = inspect(ctx, ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("openInputStream null"))
+    private fun inspect(ctx: Context, from: java.io.InputStream): BackupCodec.Unpacked {
         val st = stagingDir(ctx); st.deleteRecursively(); st.mkdirs()
         try {
-            val u = (ctx.contentResolver.openInputStream(uri) ?: throw java.io.IOException("openInputStream null")).use { BackupCodec.unpack(it, st) }
+            val u = from.use { BackupCodec.unpack(it, st) }
             L.i("Backup & restore: read backup format v${u.manifest.formatVersion} from ${u.manifest.appVersionName}(${u.manifest.appVersionCode}) prefs keys=${u.prefs.values.sumOf { it.size }} files=${u.files.values.sumOf { it.size }} ignored entries=${u.ignored}")
             return u
         } catch (e: Throwable) { st.deleteRecursively(); throw e }
@@ -96,7 +107,7 @@ object BackupManager {
             val sp = ctx.getSharedPreferences(name, 0)
             val cur = sp.all
             val e = sp.edit()
-            for (k in cur.keys) if (BackupCodec.keepPrefKey(name, k)) e.remove(k)
+            for (k in cur.keys) if (BackupCodec.keepPrefKey(name, k) && BackupCodec.partOf(k) in u.manifest.parts) e.remove(k)
             for ((k, v) in map) {
                 val old = cur[k]
                 if (old != null && !sameType(old, v)) { skipped++; continue }
@@ -129,6 +140,40 @@ object BackupManager {
         discard(ctx)
         L.i("Backup & restore: restore done prefs keys=$keys skipped=$skipped files=$files elapsed=${System.currentTimeMillis() - t0}ms")
     }
+
+    // ---------------------------------------------------------------- reset
+
+    /** [sections] = null: every setting. The rest is only deleted if asked for */
+    data class Reset(val sections: Set<BackupCodec.Section>? = null, val presets: Boolean = false, val sounds: Boolean = false, val voiceprint: Boolean = false, val models: Boolean = false)
+
+    /** What the last reset replaced, to undo it. Holds user data, so "Erase my voice data" deletes it too */
+    fun undoFile(ctx: Context) = File(ctx.filesDir, "reset-undo.zip")
+
+    /** Back to the defaults (blocking); the app has to restart afterwards. Throws, with nothing changed yet, if the backup for undoing it cannot be saved. Models cannot be brought back */
+    fun reset(ctx: Context, r: Reset) {
+        val tmp = File(ctx.filesDir, "reset-undo.part")
+        try {
+            write(ctx, tmp.outputStream(), What(true, true, r.sounds, r.voiceprint))
+            if (!tmp.renameTo(undoFile(ctx)) && !(undoFile(ctx).delete() && tmp.renameTo(undoFile(ctx)))) throw java.io.IOException("backup not saved")
+        } finally { tmp.delete() }
+        var keys = 0
+        for (name in BackupCodec.PREF_FILES) {
+            val sp = ctx.getSharedPreferences(name, 0); val e = sp.edit()
+            for (k in sp.all.keys) if (BackupCodec.keepPrefKey(name, k) && if (BackupCodec.partOf(k) == BackupCodec.PRESETS) r.presets
+                else r.sections == null || BackupCodec.Section.of(name, k) in r.sections) { e.remove(k); keys++ }
+            if (!e.commit()) throw java.io.IOException("prefs commit failed: $name")
+        }
+        var files = 0
+        for (root in What(false, false, r.sounds, r.voiceprint).roots) rootDir(ctx, root)?.let { d ->
+            for ((rel, f) in listRoot(d)) if (BackupCodec.keepFile(root, rel) && f.delete()) files++
+            d.walkBottomUp().filter { it != d && it.isDirectory && it.list()?.isEmpty() == true }.forEach { it.delete() } }
+        if (r.models) for (d in listOfNotNull(ctx.filesDir, ctx.getExternalFilesDir(null))) d.listFiles()?.filter { it.isDirectory && (it.name in setOf("models", "speech", "tts") || it.name.startsWith("qnn-")) }
+            ?.forEach { files += com.taocrypt.micmask.deleteContents(it) }
+        L.i("Reset: ${r.sections?.joinToString { it.name } ?: "all settings"}, settings=$keys files=$files presets=${r.presets} sounds=${r.sounds} voiceprint=${r.voiceprint} models=${r.models}")
+    }
+
+    /** Undo the last reset (blocking); restart afterwards */
+    fun undoReset(ctx: Context) { apply(ctx, inspect(ctx, undoFile(ctx).inputStream())); undoFile(ctx).delete() }
 
     private fun sameType(a: Any, b: Any): Boolean = when (a) {
         is String -> b is String; is Int -> b is Int; is Long -> b is Long; is Float -> b is Float

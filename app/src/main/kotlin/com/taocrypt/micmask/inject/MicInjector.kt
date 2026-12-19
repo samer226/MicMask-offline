@@ -925,6 +925,7 @@ object MicInjector {
             Thread {
                 selectSink()
                 val err = runCatching {
+                    sendMuted()   // before the start: a muted restart must not let a moment of voice through
                     startFx?.let { putFx(it(), -1) }   // fails → no start
                     call(InjectorService.TX_LIVE_START, {
                         it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
@@ -939,11 +940,12 @@ object MicInjector {
                 recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; appNow = ""
                 latReset()
                 liveOn = true
-                if (muted) setMuted(true)
+                mutePref(app).edit().putBoolean("live", true).apply()
                 var lastBench = ""
                 setPhase(Phase.LIVE, tr("实时变声中"))
                 var held = false
                 while (liveOn) {
+                    keepMuted(app)
                     val s = status()
                     val kv = s.split("|").mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
                         .associate { it[0] to it[1] }
@@ -989,10 +991,11 @@ object MicInjector {
                         // round9(alpha.21): tr("此机系统录音机在本机开麦时会被系统静音，请用传音（电脑发送变声、手机只接收注入）") tr("此应用在本机开麦时会被系统静音（换录音方式无效），请用传音（电脑发送变声、手机只接收注入）")
                         (if (sinkNow == "shm") zygModuleMismatch?.let { "\n⚠ $it" } ?: "" else "") +
                         (kv["mic"]?.takeIf { it.isNotEmpty() }?.let { "\n⚠ " + if (it.startsWith(InjectorService.ZYG_HINT_PREFIX)) tr("{0} 在录音但没有接入进程内供音：需重启这些应用（设置›进程内供音目标应用 可一键重启）", it.removePrefix(InjectorService.ZYG_HINT_PREFIX)) else tr(it) + (if (it.contains("请用传音")) tr("（若是误判，如换了耳机 / 升级了系统：设置›其他›重置换源）") else "") } ?: "") +
-                        // Original shell-side note text (2.1.1-alpha.6, for i18n_check): tr("注入通道不再取声音（可能被游戏或系统接管），正在重建") tr("声纹聚焦：本机性能不足，已降级") tr("此音色缺标准档（0.3 s）模型，已按 0.5 s 块长运行，延迟偏高；可重新下载该音色") tr("此音色缺省电档（0.5 s）模型，已按标准档运行")
+                        // Original shell-side note text (2.1.1-alpha.6, for i18n_check): tr("注入通道不再取声音（可能被游戏或系统接管），正在重建") tr("声纹聚焦：本机性能不足，已降级") tr("声纹聚焦没有工作：旁人的声音没有被去除") tr("此音色缺标准档（0.3 s）模型，已按 0.5 s 块长运行，延迟偏高；可重新下载该音色") tr("此音色缺省电档（0.5 s）模型，已按标准档运行")
                         (kv["note"]?.takeIf { it.isNotEmpty() }?.let { "\n⚠ " + tr(it) } ?: "")) }
                     Thread.sleep(300)
                 }
+                mutePref(app).edit().putBoolean("live", false).apply()
             }.start()
         }
     }
@@ -1480,16 +1483,58 @@ object MicInjector {
 
     fun stopSfx() { runCatching { call(InjectorService.TX_SFX_STOP) { } } }
 
+    /** Hands over the recordings for cover ([kind] 0) or talk time (1); 48k mono s16le. Returns see [InjectorService.TX_CLIPS] */
+    fun sendClips(kind: Int, files: List<File>): IntArray? = runCatching {
+        val fds = files.take(64).mapNotNull { f -> runCatching { ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY) }.getOrNull() }
+        try { call(InjectorService.TX_CLIPS, { d -> d.writeInt(1); d.writeInt(kind); d.writeInt(fds.size); fds.forEach { d.writeFileDescriptor(it.fileDescriptor) } }) { r -> IntArray(3) { r.readInt() } } }
+        finally { fds.forEach { runCatching { it.close() } } }
+    }.onFailure { L.w("Handing over the recordings failed: ${it.message}") }.getOrNull()
+    /** [toggle] = start a cover recording, or let the one playing end at its next pause */
+    fun cover(toggle: Boolean): IntArray? = if (!liveOn) null else runCatching { call(InjectorService.TX_CLIPS, { it.writeInt(if (toggle) 2 else 0) }) { r -> IntArray(3) { r.readInt() } } }.getOrNull()
+
     /** Looper in the injection process: [op] = Looper.OP_*; returns state, loop ms, position ms, undo bits ([InjectorService.TX_LOOP]), null when there is no live voice */
     fun loop(op: Int, scatter: Int, depth: Int): IntArray? = if (!liveOn) null else runCatching {
         call(InjectorService.TX_LOOP, { it.writeInt(op); it.writeInt(scatter); it.writeInt(depth) }) { r -> IntArray(4) { r.readInt() } } }.getOrNull()
 
-    /** Panic mute: target apps get silence. Kept across restarts of voice changing until turned off */
+    /**
+     * Panic mute: target apps get silence, and the phone's microphone is switched off for every app, so one that is on the real microphone hears nothing either.
+     * Kept across restarts of voice changing, and of this app, until turned off
+     */
     @Volatile var muted = false
         private set
-    fun setMuted(on: Boolean) {
+    private val muteLock = Any()
+    /** "on" = Mute is on, "live" = voice changing is running (still true at the next app start = the app died meanwhile) */
+    private fun mutePref(app: Context) = app.getSharedPreferences("mute", 0)
+
+    /** Returns false if Android did not switch the phone's microphone */
+    fun setMuted(app: Context, on: Boolean): Boolean = synchronized(muteLock) {
         muted = on
-        if (liveOn) runCatching { call(InjectorService.TX_LIVE_MUTE, { it.writeInt(if (on) 1 else 0) }) { } }
+        mutePref(app).edit().putBoolean("on", on).apply()
+        if (binder != null) runCatching { sendMuted() }
+        phoneMic(app, on)
+    }
+    private fun sendMuted() = call(InjectorService.TX_LIVE_MUTE, { it.writeInt(if (muted) 1 else 0) }) { }
+
+    private fun phoneMic(app: Context, off: Boolean): Boolean = runCatching {
+        val am = app.getSystemService(android.media.AudioManager::class.java)
+        if (am.isMicrophoneMute != off) am.isMicrophoneMute = off
+        am.isMicrophoneMute == off
+    }.onFailure { L.w("MicInjector phone microphone off=$off failed: $it") }.getOrDefault(false)
+
+    /** Call apps switch the microphone back on when a call starts. shortcut: checked every 0.3 s while voice changing runs, listen for ACTION_MICROPHONE_MUTE_CHANGED if that gap matters */
+    private fun keepMuted(app: Context) = synchronized(muteLock) { if (muted) phoneMic(app, true) }
+
+    /**
+     * At app start, before anything connects to the injection process. Mute is still on if the microphone is still off. Returns true if the app died while changing
+     * the voice and an app is recording now: then Mute is switched on, because the old injection process (silence until then) ends as soon as this app connects
+     */
+    fun restoreMuted(app: Context): Boolean {
+        if (liveOn) return false   // only the screen was reopened, voice changing never stopped
+        val p = mutePref(app); val am = app.getSystemService(android.media.AudioManager::class.java)
+        val died = p.getBoolean("live", false) && runCatching { am.activeRecordingConfigurations.isNotEmpty() }.getOrDefault(false)
+        p.edit().putBoolean("live", false).apply()
+        muted = p.getBoolean("on", false) && am.isMicrophoneMute
+        return died && !muted && setMuted(app, true)
     }
 
     fun setMonitor(on: Boolean) {
@@ -1681,8 +1726,8 @@ object MicInjector {
     private fun toPcm48kStereo(ctx: Context, wav: File): File {
         val d = Wav.read(wav)
         val mono = OutFilter(48000).also { it.set(OutFilter.saved(Prefs.main(ctx)).also { p ->
-            // converted clips have been through the output stage; only the compressor and the search for formants in what is left of them would change them again
-            if (wav.parentFile?.name == "clips") { p[FxChain.P_OUT_COMP] = 0f
+            // converted clips have been through the output stage; only the compressor, the other microphone and the search for formants in what is left of them would change them again
+            if (wav.parentFile?.name == "clips") { p[FxChain.P_OUT_COMP] = 0f; p[FxChain.P_SIM] = 0f
                 if (wav.nameWithoutExtension.endsWith(OutFilter.Formants.inside(p).mark)) OutFilter.Formants().toArray().copyInto(p, FxChain.P_FMT) } }) }
             .offline(if (d.sampleRate == 48000) d.samples else Resampler.convert(d.samples, d.sampleRate, 48000))
         val out = ByteArray(mono.size * 4)

@@ -20,7 +20,7 @@ class HelpTextTest {
     @Test fun everyParameterHasHelp() = assertEquals(emptyList<String>(), FxSpec.ALL.map { it.label }.filter { it !in HELP })
 
     @Test fun everyHelpButtonHasText() {
-        val call = Regex("""(?:\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|Head)\(|\bhelp = |\b(?:specSection|SpecExpander)\([^"\n]*)"([^"]+)"""")
+        val call = Regex("""(?:\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|HzSlider|Head)\(|\bhelp = |\b(?:specSection|SpecExpander)\([^"\n]*)"([^"]+)"""")
         val used = src.values.flatMap { s -> call.findAll(s).map { it.groupValues[1] } }.toSet()
         assertTrue("found only ${used.size} help buttons: did the call pattern change?", used.size > 100)
         assertEquals(emptyList<String>(), used.filter { it !in HELP })

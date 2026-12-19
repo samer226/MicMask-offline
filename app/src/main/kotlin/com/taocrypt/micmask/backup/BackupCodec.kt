@@ -60,6 +60,8 @@ object BackupCodec {
         "float_y" to "同上",
         "lf_x" to "实时悬浮窗的屏幕像素坐标，换机可能出屏（贴边方向 lf_right 照常备份）",
         "lf_y" to "同上",
+        "backup_tree" to "备份文件夹的访问授权，只在本机有效",
+        "backup_last" to "上次自动备份的时间，目标机自己维护",
     )
 
     /** Key prefixes that are not backed up */
@@ -75,11 +77,29 @@ object BackupCodec {
         return EXCLUDED_PREFIX_REASONS.keys.none { key.startsWith(it) }
     }
 
+    /** Two halves of the settings, which can be backed up and reset separately: presets = what the user saved under a name */
+    const val SETTINGS = "settings"; const val PRESETS = "presets"
+    private val PRESET_PREFIXES = listOf("user_presets_", "mic_presets", "vcfg:")
+    fun partOf(key: String) = if (PRESET_PREFIXES.any { key.startsWith(it) }) PRESETS else SETTINGS
+
+    /** Parts of the app whose settings can be reset on their own */
+    enum class Section(val keys: List<String>) {
+        VOICE(listOf("fx", "expr", "pitch_", "preset_level", "max_priv", "mask_redundant", "pause_shuffle", "app_voices", "flow", "hide_speech")),
+        SOUND(listOf("mic_in", "mic_sim", "out_", "rec_", "m4a_kbps", "aec", "ai_mic", "ai_dn_")),
+        AI(listOf("ai_", "voice_cfg_enabled", "vcfg_active", "vp_", "gpu_")),
+        SPEECH(listOf("tts", "sp_", "speak_")),
+        LOOK(listOf("lf_", "grid_layout", "voice_tab", "sfx_tab")),
+        ;
+        /** The longest matching name decides, so "ai_mic" belongs to the microphone and not to AI */
+        companion object { fun of(file: String, key: String): Section? = if (file == "ui") LOOK else
+            entries.flatMap { s -> s.keys.filter { key.startsWith(it) }.map { s to it.length } }.maxByOrNull { it.second }?.first }
+    }
+
     /** Model / weight extensions: never go into the bundle even if mistakenly placed in a user directory (voiceprint.bin is voiceprint data, not excluded by .bin) */
     val MODEL_EXT = setOf("onnx", "pth", "pt", "ckpt", "index", "alk", "safetensors", "tflite", "mnn", "so", "data", "qnn", "dlc")
 
-    /** The app's 9 built-in preset sound effects (SoundBoard.ORDER, sounds/效果包/<name>.pcm (效果包 = the "effect pack" folder)): installed by the target device itself at startup, not in the bundle, and not deleted on restore */
-    val BUILTIN_SFX = setOf("大笑", "鼓掌", "欢呼", "唏嘘", "哇哦", "叮", "失败", "冷笑话", "乌鸦")
+    /** The app's built-in preset sound effects (SoundBoard.ORDER, sounds/效果包/<name>.pcm (效果包 = the "effect pack" folder)): installed by the target device itself at startup, not in the bundle, and not deleted on restore */
+    val BUILTIN_SFX = com.taocrypt.micmask.SoundBoard.ORDER.toSet()
 
     /** Whether the file at relative path [rel] (separated by /) under a root belongs to user content */
     fun keepFile(root: String, rel: String): Boolean {
@@ -144,6 +164,8 @@ object BackupCodec {
         val roots: Map<String, RootInfo>,
         /** summary counts: userPresets / repos / voiceAliases … */
         val counts: Map<String, Int>,
+        /** which halves of the settings are in it; only those are replaced on restore */
+        val parts: Set<String> = setOf(SETTINGS, PRESETS),
     )
 
     /** Pack: prefs are first filtered by [keepPrefKey], files by [keepFile]. Returns the manifest written */
@@ -156,16 +178,17 @@ object BackupCodec {
         prefs: Map<String, Map<String, Any?>>,
         files: List<FileItem>,
         rootsScanned: Collection<String> = ROOTS,
+        parts: Set<String> = setOf(SETTINGS, PRESETS),
     ): Manifest {
-        val kept = PREF_FILES.filter { it in prefs }.associateWith { f -> filterPrefs(f, prefs.getValue(f)) }
-        val items = files.filter { it.file.isFile && keepFile(it.root, it.rel) }
+        val kept = if (parts.isEmpty()) emptyMap() else PREF_FILES.filter { it in prefs }.associateWith { f -> filterPrefs(f, prefs.getValue(f)).filterKeys { partOf(it) in parts } }
+        val items = files.filter { it.root in rootsScanned && it.file.isFile && keepFile(it.root, it.rel) }
         val roots = linkedMapOf<String, RootInfo>()
         for (r in ROOTS) if (r in rootsScanned) {
             val l = items.filter { it.root == r }
             roots[r] = RootInfo(l.size, l.sumOf { it.file.length() })
         }
         val m = Manifest(FORMAT_VERSION, appVersionName, appVersionCode, createdAtMs, createdAt,
-            kept.mapValues { it.value.size }, roots, summaryCounts(kept))
+            kept.mapValues { it.value.size }, roots, summaryCounts(kept), parts)
         ZipOutputStream(out.buffered()).use { z ->
             z.putNextEntry(ZipEntry(MANIFEST)); z.write(manifestJson(m).toByteArray()); z.closeEntry()
             for ((f, map) in kept) {
@@ -328,6 +351,7 @@ object BackupCodec {
         "prefs" to m.prefs,
         "roots" to m.roots.mapValues { linkedMapOf("files" to it.value.files, "bytes" to it.value.bytes) },
         "counts" to m.counts,
+        "parts" to m.parts.sorted(),
         "excludes" to listOf("models", "voice/model weights", "logs", "crash", "output", "recordings", "clips", "manual", "plugins", "caches"),
     ))
 
@@ -344,7 +368,8 @@ object BackupCodec {
             r to RootInfo((m["files"] as? Number)?.toInt() ?: 0, (m["bytes"] as? Number)?.toLong() ?: 0L)
         }.toMap()
         val counts = (o["counts"] as? Map<*, *>).orEmpty().mapNotNull { (k, v) -> (k as? String)?.let { kk -> (v as? Number)?.let { kk to it.toInt() } } }.toMap()
-        return Manifest(fv, o["appVersionName"] as? String ?: "?", num("appVersionCode"), num("createdAtMs"), o["createdAt"] as? String ?: "", prefs, roots, counts)
+        return Manifest(fv, o["appVersionName"] as? String ?: "?", num("appVersionCode"), num("createdAtMs"), o["createdAt"] as? String ?: "", prefs, roots, counts,
+            (o["parts"] as? List<*>)?.filterIsInstance<String>()?.toSet() ?: setOf(SETTINGS, PRESETS))
     }
 }
 

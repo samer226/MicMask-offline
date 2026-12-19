@@ -37,7 +37,7 @@ object ShellMain {
         val reply = sendBinder("$pkg.shellbinder", svc)
         val token = reply?.getBinder("token")
         if (token == null) { println("ShellMain: app did not accept the binder, exiting"); System.out.flush(); exitVia(svc, "App 没收下 binder") }
-        token!!.linkToDeath({ println("ShellMain: app process is gone, exiting"); System.out.flush(); exitVia(svc, "App 进程没了（ShellMain 令牌 binder 死亡）") }, 0)
+        token!!.linkToDeath({ println("ShellMain: app process is gone"); System.out.flush(); appGone(svc, "App 进程没了（ShellMain 令牌 binder 死亡）") }, 0)
         println("ShellMain ready")
         Looper.loop()
     }
@@ -50,6 +50,12 @@ object ShellMain {
             .onFailure { println("ShellMain guardExit failed: $it") }
         System.out.flush()
         android.os.Process.killProcess(android.os.Process.myPid())
+    }
+
+    /** The service ends the process itself, after sending silence for as long as another app is still recording */
+    private fun appGone(svc: IBinder, why: String) {
+        runCatching { svc.javaClass.getMethod("appGone", String::class.java).invoke(svc, why) }
+            .onFailure { println("ShellMain appGone failed: $it"); exitVia(svc, why) }
     }
 
     /** Call the app's ContentProvider.call directly with shell identity (IActivityManager.getContentProviderExternal) */

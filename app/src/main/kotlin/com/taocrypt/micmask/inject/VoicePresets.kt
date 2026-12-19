@@ -28,8 +28,12 @@ object VoicePresets {
     /** Settings → Privacy → Maximum privacy: the least each protection is turned up to, on top of whatever voice is in use */
     val MAX_PRIVACY = mapOf(F.P_IRREV to 1f, F.P_EMO_MASK to 1f, F.P_RANDOM to 0.4f, F.P_MICFP to 0.7f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f,
         F.P_HUM to 1f, F.P_PAUSE_SHUF to 1f) + REDUNDANT
-    /** The two privacy switches → [a]: turns protections up, never down */
-    fun protect(a: FloatArray, max: Boolean, redundant: Boolean) = (if (max) MAX_PRIVACY else if (redundant) REDUNDANT else emptyMap()).forEach { (i, v) -> a[i] = maxOf(a[i], v) }
+    /** Settings → Privacy → Hide from speech analytics: everything programs that judge a speaker measure besides the words: mood, melody, stress, loudness, breathing, hesitation, rhythm */
+    val SPEECH = mapOf(F.P_EMO_MASK to 1f, F.P_PROSODY to 1f, F.P_COMP to 1f, F.P_TIMING to 1f, F.P_PAUSE_SHUF to 1f, F.P_BREATH_GATE to 1f, F.P_NO_UM to 1f, F.P_ROOM_TONE to 1f, F.P_VNORM to 0.4f,
+        F.P_OUT_NORM to 2f, F.P_FLOW to 0.5f)
+    /** The privacy switches → [a]: turns protections up, never down */
+    fun protect(a: FloatArray, max: Boolean, redundant: Boolean, speech: Boolean = false) =
+        ((if (max) MAX_PRIVACY else if (redundant) REDUNDANT else emptyMap()).entries + (if (speech) SPEECH else emptyMap()).entries).forEach { (i, v) -> a[i] = maxOf(a[i], v) }
 
     /** Values that pick something (a note, a frequency, a speed, a filter edge, a switch) rather than say "how much": kept as the profile sets them */
     private val KEEP_UNITS = setOf("Hz", "hz1", "ms", "ms1", "q", "key", "scale", "note", "chord", "onoff", "robot", "harm", "wave", "bpm", "beat", "lowcut", "hicut", "gate")
