@@ -890,6 +890,17 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     if (!open) return
     // ① Performance and latency: tier is the most used, threads next, core assignment / ADPF rarely touched
     AdvGroupTitle(tr("性能与延迟"), tr("断音、卡顿或想再快一点时先调这里"))
+    val best = com.taocrypt.micmask.SpeedProfile.suggested
+    val profile = com.taocrypt.micmask.SpeedProfile.of(st.aiTier, st.aiFeatTh, st.aiSynTh, vm.aiF0Fcpe(), vm.fcpeReady())
+    ControlHead("速度方案", modifier = Modifier.padding(top = 8.dp))
+    SchedChips(com.taocrypt.micmask.SpeedProfile.entries.map { it.ordinal to tr(it.label) } + (-1 to tr("自定义")), profile?.ordinal ?: -1) { i ->
+        com.taocrypt.micmask.SpeedProfile.entries.getOrNull(i)?.let { vm.setSpeedProfile(it) } }
+    Text(tr("适合这台手机：{0}（最高 {1} GHz）。", tr(best.label), "%.1f".format(com.taocrypt.micmask.SpeedProfile.topKhz / 1e6f)) + " " + when (profile) {
+        com.taocrypt.micmask.SpeedProfile.BUDGET -> tr("每 0.5 秒算一次，最省力，声音来得最晚")
+        com.taocrypt.micmask.SpeedProfile.MID -> tr("每 0.3 秒算一次，速度和负担适中")
+        com.taocrypt.micmask.SpeedProfile.HIGH -> tr("每 0.2 秒算一次，声音来得快，手机要够快")
+        null -> tr("现在用的是你自己的设置")
+    }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
     ControlHead("档位", modifier = Modifier.padding(top = 8.dp))
     // Display order: Auto / Fastest 0.15s / Low latency 0.2s, then Advanced 0.25s / Standard 0.3s / Power saving 0.5s;
     // tier values 0 / 5 / 4 / 3 / 1 / 2 (added later ones got new numbers, old values unchanged)
@@ -986,7 +997,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
     ControlHead("声码器", modifier = Modifier.padding(top = 12.dp))
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        (listOf(tr("自动"), "ORT", "NEON") + if (npuArch != null) listOf("NPU") else emptyList()).forEachIndexed { i, t ->
+        (listOf(0 to tr("自动"), 1 to "ORT", 2 to "NEON", 4 to "GPU") + if (npuArch != null) listOf(3 to "NPU") else emptyList()).forEach { (i, t) ->
             val on = voc == i
             Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
                 .background(if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryContainer)
@@ -1000,7 +1011,8 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         1 -> tr("ONNX Runtime 整图推理（原来的方式）")
         2 -> if (!neonOk) tr("本机 CPU 不支持 fp16 运算，会改用 ORT") else tr("合成器最后一段改用原生 fp16 计算，音质更接近原模型；首次使用要处理模型几秒")
         3 -> if (npuHave) tr("合成器最后一段交给骁龙 NPU；每个音色首次使用要编译约 10 秒，出错自动改用 CPU") else tr("还没下载 NPU 组件，先用 CPU")
-        else -> tr("加载时各方式都测一次，选最快的")
+        4 -> tr("合成器最后一段交给手机显卡，CPU 留给语音识别；任何芯片都能试。每个音色首次使用会核对声音，对不上就自动改用 CPU")
+        else -> tr("加载时各方式都测一次，选最快的。显卡（GPU）只在「性能测试」里一起比较")
     }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
     F0Algo(vm)
     if (npuArch != null) {

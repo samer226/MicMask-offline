@@ -2110,7 +2110,8 @@ class InjectorService : Binder {
 
     private fun calibrationKey(semitones: Float = liveSemis): String? {
         // Version 27 scheduling: does not read or use PR #3's benchmark config (alpha.27 did not have it)
-        if (!schedPr3) return null
+        // Its configs only know ORT and NEON: the GPU runs without one
+        if (!schedPr3 || tuneVoc and LiveRvc.GPU_FLAG != 0) return null
         return runCatching { RvcTuner.cacheKey(models, CpuPin.topology(), calibrationSettings() + "|pitch=$semitones", calLogic()) }
             .onFailure { slog('W', "benchmark cache unavailable: ${describe(it)}") }.getOrNull()
     }

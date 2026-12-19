@@ -150,6 +150,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         const val FORMANT_ENV = 1
         fun formantAlgoLabel(a: Int) = if (a == FORMANT_ENV) "包络（实验）" else "PSOLA"
         const val FUSED_NEON_FLAG = 16
+        /** With 1: the sound generator runs on the GPU. With 0 (auto): the speed test also tries the GPU. Normal starts don't, a first try can take seconds */
+        const val GPU_FLAG = 32
         val NETG_FILES = ModelStore.LIVE_NETG_ALL
         const val SR = 48000
         const val T = 100                 // streaming window frames (10 ms/frame)
@@ -519,8 +521,10 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var hubNpuNote = ""
     /** Pin inference to big cores (ai_pin, default on): non-Dimensity models without a benchmark config pin big cores as in alpha.27; during benchmarking, faster cores / staged pinning may be compared */
     @Volatile var pinBig = true
-    /** Vocoder: 0=auto (pick the fastest measured on this device: ORT whole graph / NEON fp16 / NPU) 1=ORT whole graph 2=NEON fp16 (use if supported) 3=Snapdragon NPU (use if available) */
+    /** Vocoder: 0=auto (pick the fastest measured on this device: ORT whole graph / NEON fp16 / NPU) 1=ORT whole graph 2=NEON fp16 (use if supported) 3=Snapdragon NPU (use if available) 4=GPU */
     @Volatile var vocoder = 0; private set
+    /** This load is a speed test: try the GPU too and time both AI stages at the same time */
+    @Volatile private var tryGpu = false
     /** Returns true = changed, needs to reload */
     /** HuBERT also tries the NPU (bit 3 of setVocoder, value 4) */
     @Volatile var hubWant = false; private set
@@ -530,7 +534,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile var vocTrialFailed = false
     @Volatile private var fusedNeon = false
     fun setVocoder(v: Int): Boolean {
-        val backend = v and 3
+        val gpu = v and GPU_FLAG != 0
+        val backend = if (gpu && v and 3 == 1) 4 else v and 3
+        tryGpu = gpu && backend == 0
         val hubNpu = v and 4 != 0
         val fused = rvcCanUseNeon(backend) && (v and FUSED_NEON_FLAG) != 0
         val changed = backend != vocoder || hubNpu != hubWant || fused != fusedNeon
@@ -551,7 +557,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     fun setGate(gate: Float) { gateDb = gate.coerceIn(-80f, GATE_MAX) }
     fun tune(t: Int, gate: Float, fth: Int, sth: Int): Boolean {
         gateDb = gate.coerceIn(-80f, GATE_MAX)
-        val nt = t.coerceIn(0, 3); val nf = fth.coerceIn(1, 8); val ns = sth.coerceIn(1, 8)
+        val nt = t.coerceIn(0, 5); val nf = fth.coerceIn(1, 8); val ns = sth.coerceIn(1, 8)
         val changed = nt != tier || nf != featThreads || ns != synThreads
         tier = nt; featThreads = nf; synThreads = ns
         return changed
@@ -887,8 +893,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
         } catch (t: Throwable) {
             if (t is java.util.concurrent.CancellationException || t is InterruptedException || (t !is Exception && t !is LinkageError)) throw t
-            vocTrialFailed = true; L.e("live 声码器 ${vp.kind} 试跑失败", t); null
+            if (vp.kind != "GPU") vocTrialFailed = true   // a GPU that can't do it doesn't put the comparison of the others in doubt
+            L.e("live 声码器 ${vp.kind} 试跑失败", t); null
         }
+        /** Time for one block while both AI stages work, with pauses in between as in real use (a resting GPU lowers its clock). ORT when [vp] is null */
+        fun together(vp: VocPath?, phone: FloatArray, pi: LongArray, pf: FloatArray): Long? = runCatching {
+            val z = FloatArray(16320) { (Math.random().toFloat() - 0.5f) * 0.1f }
+            fun ms(work: () -> Unit): Long { val t = System.nanoTime(); work(); return (System.nanoTime() - t) / 1_000_000 }
+            List(6) {
+                Thread.sleep(120)
+                val listen = { featExec.submit(java.util.concurrent.Callable { ms { runHubert(z); runF0(z) } }) }
+                val speak = { synExec.measure { ms { if (vp == null) runOrt(netG!!, phone, pi, pf) else runSplit(vp, phone, pi, pf, rec = false) } } }
+                if (serial && vp?.kind != "GPU") awaitNativeWork { listen().get() } + speak() else { val a = listen(); val s = speak(); maxOf(s, awaitNativeWork { a.get() }) }
+            }.drop(1).sorted()[2]
+        }.onFailure { L.e("live 两段同时测速失败 ${vp?.kind ?: "ORT"}", it) }.getOrNull()
         var chosen: RvcGraphScreen? = fixed?.let { RvcGraphScreen(it.model, -1, it.blockMs) } ?: cached
         if (chosen != null) {
             if (fixed == null) L.i("live using the first benchmark result: ${chosen!!.name} (whole graph ${chosen!!.ortMs}ms/block, block length ${chosen!!.blockMs}ms)")
@@ -897,6 +915,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             var badFile = false
             val files = NETG_FILES.filter { open(it) != null }
             val joint = adaptiveCpu && tier == 0 && vocoder in listOf(0, 2) && files.size > 1 && NeonVocoder.fp16Supported()
+            val gpu = (vocoder == 4 || tryGpu) && tier == 0 && files.size > 1
             val screenedHops = mutableSetOf<Int>()
             for (n in files) {
                 netG?.closeOwned(); netG = null; resident = null
@@ -917,18 +936,19 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     resident = n
                     if (measuredDim == null) prepareFeatures(embOf(s))
                     // Screen one viable NEON path per native graph duration before selecting the graph.
-                    val neon = if (joint && c.blockMs in listOf(300, 500) && c.blockMs !in screenedHops) {
-                        onLog("verifying $n NEON …")
+                    // With the GPU it decides the block length in the same way, or a slow CPU would keep the delay long
+                    val neon = if ((joint || gpu) && c.blockMs in listOf(300, 500) && c.blockMs !in screenedHops) {
+                        onLog("verifying $n ${if (gpu) "GPU" else "NEON"} …")
                         try {
-                            buildVoc(open(n), s)?.use { bench(it, ph, c.blockMs / 10 + XF_FR, runs = 2) }
+                            (if (gpu) buildGpu(open(n), s, ph, pi, pf) else buildVoc(open(n), s))?.use { bench(it, ph, c.blockMs / 10 + XF_FR, runs = 2) }
                         } catch (t: Throwable) {
                             if (t is java.util.concurrent.CancellationException || t is InterruptedException || (t !is Exception && t !is LinkageError)) throw t
-                            L.e("live NEON pre-screen failed $n", t); null
+                            L.e("live ${if (gpu) "GPU" else "NEON"} pre-screen failed $n", t); null
                         }
                     } else null
                     if (neon != null) screenedHops += c.blockMs
                     cands += c.copy(neonMs = neon)
-                    L.i("live benchmark $n ORT=${c.ortMs}ms NEON=${neon ?: "-"}ms block length ${c.blockMs}ms")
+                    L.i("live benchmark $n ORT=${c.ortMs}ms ${if (gpu) "GPU" else "NEON"}=${neon ?: "-"}ms block length ${c.blockMs}ms")
                 }.onFailure {
                     s.closeOwned(); netG = null
                     if (it is java.util.concurrent.CancellationException || it is InterruptedException) throw it
@@ -941,7 +961,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 2 -> cands.filter { it.blockMs > 300 }
                 else -> cands
             }.ifEmpty { if (tier != 0) L.w("live this voice has no ${if (tier == 2) "power-saving" else "standard"} tier model, switching to auto"); cands }
-            chosen = RvcGraphScreen.choose(pool, featMs, serial, tier == 0, vocoder == 2)
+            chosen = RvcGraphScreen.choose(pool, featMs, serial && vocoder != 4, tier == 0, vocoder == 2 || vocoder == 4)
                 ?: throw IllegalStateException(if (badFile) "音色文件损坏或格式不对，请删除该音色后重新下载或导入" else "缺流式合成器模型，请导入实时变声模型包")
         }
         // after-211: this voice-changing session already downshifted successfully (reload after changing parameters / reload), the auto tier uses the downshifted block length directly instead of trying again from the original tier
@@ -992,8 +1012,10 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (fixed != null || ortMs > 0) synMs = ortMs
         val cands = ArrayList<Pair<VocPath, Long>>()
         vocTrialFailed = false
-        if (vocoder == 0 || vocoder == 2) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON 声码器准备失败", it) }.getOrNull()
-            ?.let { vp -> bench(vp, ph0, LEN, screened = pick.neonMs)?.let { cands += vp to it } ?: vp.close() }
+        if (vocoder == 4 || tryGpu) runCatching { buildGpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { L.e("live GPU 声码器准备失败", it) }.getOrNull()
+            ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: vp.close() }
+        if (vocoder == 0 || vocoder == 2 || vocoder == 4 && cands.isEmpty()) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON 声码器准备失败", it) }.getOrNull()
+            ?.let { vp -> bench(vp, ph0, LEN, screened = pick.neonMs.takeIf { vocoder == 0 && !tryGpu || vocoder == 2 })?.let { cands += vp to it } ?: vp.close() }
         if (vocoder == 0 || vocoder == 3) runCatching { buildNpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { vocTrialFailed = true; L.e("live NPU 声码器准备失败", it) }.getOrNull()
             ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: vp.close() }
         if (ortMs >= 0) L.i("live 声码器测速：ORT 整图 ${ortMs}ms")
@@ -1011,10 +1033,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
             if (choice == RvcNpuGrey.Choice.NEON) greyPick = neon?.first
         }
         val forced = cands.firstOrNull { it.first === greyPick } ?: cands.firstOrNull { (vocoder == 2 && it.first.kind == "NEON") || (vocoder == 3 && it.first.kind == "NPU") }
-        val best = forced ?: cands.minByOrNull { it.second }?.takeIf { ortMs < 0 || it.second * 100 < ortMs * 95 }
+        // Speed test: in use both AI stages run at the same time, and an engine beside the CPU (GPU, NPU) slows the listening stage less
+        val both = if (!tryGpu || cands.isEmpty()) null else (listOf<VocPath?>(null) + cands.map { it.first }).associateWith { vp -> together(vp, ph0, pi, pf) }
+            .also { m -> L.i("live 两段同时运行：" + m.entries.joinToString { (vp, ms) -> "${vp?.kind ?: "ORT"} ${ms ?: "-"}ms" }) }
+        val cost = { vp: VocPath?, alone: Long -> both?.let { it[vp] ?: Long.MAX_VALUE / 100 } ?: alone }
+        val best = forced ?: cands.minByOrNull { cost(it.first, it.second) }?.takeIf { ortMs < 0 || cost(it.first, it.second) * 100 < cost(null, ortMs) * 95 }
         for ((vp, _) in cands) if (vp !== best?.first) vp.close()
         if (best != null) {
-            voc = best.first; synMs = best.second; vocNote = if (best.first.kind == "NPU") " · NPU 声码器" else " · NEON 声码器"
+            voc = best.first; synMs = best.second; vocNote = " · ${best.first.kind} 声码器"
+            if (best.first.kind == "GPU" && profile == null) { serial = false; baseSerial = false }   // the stages no longer fight over the CPU
             if (grey != null) vocNote += greyNote(grey, best.first.kind)
             L.i("live 声码器：用 ${best.first.kind}${if (greyPick != null && best.first === greyPick) "（NPU 灰区退路）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}")
         } else if (vocoder != 1) {
@@ -1022,7 +1049,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             L.i("live 声码器：用 ORT 整图（${ortMs}ms）${if (cands.isNotEmpty()) "，拆分通路不更快" else ""}")
         }
         // The downshift carried over by a session is not the benchmark-selected tier, so do not write the tier-selection cache (the next start still follows the benchmark result)
-        if (fixed == null && !resume) runCatching {
+        if (fixed == null && !resume && !tryGpu) runCatching {
             val f = pickCache ?: return@runCatching
             val old = pickRows().filter { it[0] != key }
             val ms = ortMs.takeIf { it > 0 } ?: pick.ortMs
@@ -1210,6 +1237,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     if (prepared == null) L.w("live 换档：块长 ${(bestLen - XF_FR) * 10}ms 的 NPU 声码器不可用，改试 NEON")
                     else L.i("live 换档：块长 ${(bestLen - XF_FR) * 10}ms 的 NPU 声码器已就绪（旧档一直出声）")
                 }
+                if (voc?.kind == "GPU") prepared = runCatching { buildGpu(bestFile, newSynth, ph, pi, pf) }.onFailure { L.e("live 换档：更大块长的 GPU 声码器准备失败", it) }.getOrNull()
                 if (prepared == null) prepared = runCatching { buildVoc(bestFile, newSynth) }
                     .onFailure { L.e("live 换档后声码器准备失败，用 ORT 整图", it) }.getOrNull()
                 prepared?.let { v ->
@@ -1221,7 +1249,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
             // A larger graph cannot retain the QNN vocoder. Verify the replacement has headroom
             // before giving up the working accelerator. CPU-only graph changes use the live tier trial.
-            if (voc?.kind == "NPU") {
+            if (voc?.kind == "NPU" || voc?.kind == "GPU") {
                 val nextBlockMs = (bestLen - XF_FR) * 10
                 val currentBlockMs = BLOCK * 10
                 val currentSynMs = lastSynMs
@@ -1237,8 +1265,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 repeat(2) { infer() }
                 val ms = (System.nanoTime() - start) / 2_000_000.0
                 if (currentSynMs <= 0 || ms > nextBlockMs * 0.6 || ms * currentBlockMs >= currentSynMs * nextBlockMs.toDouble()) {
-                    L.w("live 保留 NPU 声码器：当前 ${currentSynMs}ms/${currentBlockMs}ms，候选（${split?.kind ?: "ORT 整图"}）${"%.0f".format(ms)}ms/${nextBlockMs}ms")
-                    largerMiss = "块长 ${nextBlockMs}ms 的候选（${split?.kind ?: "ORT 整图"}）不比当前 NPU 划算"
+                    L.w("live 保留 ${voc?.kind} 声码器：当前 ${currentSynMs}ms/${currentBlockMs}ms，候选（${split?.kind ?: "ORT 整图"}）${"%.0f".format(ms)}ms/${nextBlockMs}ms")
+                    largerMiss = "块长 ${nextBlockMs}ms 的候选（${split?.kind ?: "ORT 整图"}）不比当前 ${voc?.kind} 划算"
                     return null
                 }
                 L.i("live tier switch candidate: block length ${nextBlockMs}ms ${split?.kind ?: "ORT whole graph"} synthesis ${"%.0f".format(ms)}ms (load ${"%.0f".format(ms * 100 / nextBlockMs)}%), current ${currentSynMs}ms/${currentBlockMs}ms")
@@ -1568,16 +1596,17 @@ class LiveRvc(private val open0: (String) -> Any?) {
             // rt-overload: when set to NPU (or the Dimensity cache picked NPU), first prepare the NPU vocoder for the new voice in the background; the old voice keeps producing sound during preparation,
             // and once ready the synthesizer and the NPU vocoder are swapped in together, no longer going through the ORT int8 whole graph first (the rough 1-36 s transition before).
             // Wait at most HOT_PREBUILD_WAIT_MS (the UI switch timeout is 60 s); on timeout it first produces sound with ORT as before and swaps in once ready. The NPU grey-zone fallback to NEON is also done here
-            val npuFirst = wantVoc && (vocoder == 3 || (vocoder == 0 && liveBackend == "NPU"))
+            val gpu = vocoder == 4 || liveBackend == "GPU"
+            val npuFirst = wantVoc && (gpu || vocoder == 3 || (vocoder == 0 && liveBackend == "NPU"))
             val prep = if (npuFirst) java.util.concurrent.CompletableFuture<HotVoc>().also { fut ->
                 Thread({
-                    fut.complete(runCatching { prepareHotNpu(f, ns, ph, pi, pf, nl, ::bench) }
+                    fut.complete(runCatching { if (gpu) prepareHotGpu(f, ns, ph, pi, pf, ::bench) else prepareHotNpu(f, ns, ph, pi, pf, nl, ::bench) }
                         .onFailure { L.e("live 热切换：后台准备 NPU 声码器出错", it) }.getOrDefault(HotVoc(null, 0, null)))
                 }, "live-hot-voc").start()
             } else null
             var early: HotVoc? = null
             if (prep != null) {
-                onLog("准备新音色的 NPU 声码器 …")
+                onLog(if (gpu) "准备新音色的 GPU 声码器 …" else "准备新音色的 NPU 声码器 …")
                 val tp = System.nanoTime()
                 val until = tp + HOT_PREBUILD_WAIT_MS * 1_000_000L
                 while (!prep.isDone && !stale() && System.nanoTime() < until) runCatching { prep.get(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
@@ -1633,7 +1662,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             if (adaptiveCpu) L.i("RVC_HOT_BACKEND requested=$vocoder cached=${savedPick?.preparedBackend} selected=${if (wantVoc) liveBackend else "ORT"}")
             if (earlyVoc != null) {
                 val e = checkNotNull(early)
-                val note = (if (earlyVoc.kind == "NPU") " · NPU 声码器" else " · NEON 声码器") + (e.grey?.let { greyNote(it, earlyVoc.kind) } ?: "")
+                val note = " · ${earlyVoc.kind} 声码器" + (e.grey?.let { greyNote(it, earlyVoc.kind) } ?: "")
                 benchSummary = hotSummary(e.ms, false, note)
                 benchCfg = "${earlyVoc.kind};${if (hubertNpu) 1 else 0}"
                 L.i("live 热切换：已换上 $pick + ${earlyVoc.kind} 声码器（块长 ${BLOCK * 10}ms，没有 ORT 过渡），从开始切换到出声 ${ms(t0)}ms，旧音色一直出声到换上为止")
@@ -1695,7 +1724,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
             runCatching { ok.await(5, java.util.concurrent.TimeUnit.SECONDS) }
             if (put.compareAndSet(0, 2)) { best.first.close(); benchSummary = hotSummary(ortMs, false, ""); L.i("live 热切换：新声码器已作废"); return null }
-            val note = (if (best.first.kind == "NPU") " · NPU 声码器" else " · NEON 声码器") + (grey?.let { greyNote(it, best.first.kind) } ?: "")
+            val note = " · ${best.first.kind} 声码器" + (grey?.let { greyNote(it, best.first.kind) } ?: "")
             benchSummary = hotSummary(best.second, false, note)
             benchCfg = "${best.first.kind};${if (hubertNpu) 1 else 0}"
             L.i("live 热切换：声码器换成 ${best.first.kind}${if (liveBackend != null && vocoder == 0) "（复用准备结果）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}，后台准备用时 ${ms(tv)}ms（期间 ORT 整图出声）")
@@ -1705,6 +1734,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** Vocoder prepared in the background for a hot switch (rt-overload): [vp] = null means unavailable; [grey] = validation SNR when the NPU grey zone falls back to NEON / ORT */
     private class HotVoc(val vp: VocPath?, val ms: Long, val grey: Double?)
+
+    private fun prepareHotGpu(f: Any?, ns: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray, bench: (VocPath) -> Long?): HotVoc {
+        val vp = runCatching { buildGpu(f, ns, ph, pi, pf) }.onFailure { L.e("live GPU 声码器准备失败", it) }.getOrNull() ?: buildVoc(f, ns) ?: return HotVoc(null, 0, null)
+        return bench(vp)?.let { HotVoc(vp, it, null) } ?: run { vp.close(); HotVoc(null, 0, null) }
+    }
 
     /**
      * Before a hot switch, prepare and trial-run the NPU vocoder for the new voice in the background (the live-hot-voc thread); when NPU validation lands in the grey zone, try NEON fp16 instead and use it only if it keeps up.
@@ -2493,11 +2527,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             // Run the first-half graph once: get the frame count of z (the NPU graph needs a fixed shape); on first validation use 3 sets of inputs with a fixed seed (same result every time for the same voice)
             val probe = VocPath(owner, pre, sp, "", "probe", { _, _, _, _ -> FloatArray(0) }, {})
             val zl = preRun(probe, ph, pi, pf).zl
-            val samples = checkInputs(ph.size).map { (cp, cpi, cpf) ->
-                val o = preRun(probe, cp, cpi, cpf)
-                check(o.zl == zl) { "前半图 z 帧数不一致 ${o.zl} != $zl" }
-                Triple(o.z, o.har, o.cond)
-            }
+            val samples = checkSounds(probe, ph.size, zl)
             var ref: NeonVocoder.Dec? = null
             val dec = try {
                 QnnVocoder.open(env, dir, sp, zl, samples) { a, b, c, d ->
@@ -2511,7 +2541,28 @@ class LiveRvc(private val open0: (String) -> Any?) {
         } catch (e: Throwable) { pre.closeOwned(); throw e }
     }
 
-    /** NPU vocoder validation inputs: fixed seed (independent of the voice), 3 sets of different pitch (about 110 / 220 / 330 Hz), reproducible */
+    private fun checkSounds(probe: VocPath, n: Int, zl: Int) = checkInputs(n).map { (cp, cpi, cpf) ->
+        val o = preRun(probe, cp, cpi, cpf)
+        check(o.zl == zl) { "前半图 z 帧数不一致 ${o.zl} != $zl" }
+        Triple(o.z, o.har, o.cond)
+    }
+
+    /** The sound generator on the phone's GPU, any chip ([GpuVocoder]) */
+    private fun buildGpu(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
+        val t = System.nanoTime()
+        val (sp, pre) = splitFor(f, owner) ?: return null
+        var ref: NeonVocoder.Dec? = null
+        try {
+            val probe = VocPath(owner, pre, sp, "", "probe", { _, _, _, _ -> FloatArray(0) }, {})
+            val zl = preRun(probe, ph, pi, pf).zl
+            val dec = GpuVocoder.open(sp, zl, { checkSounds(probe, ph.size, zl) }) { a, b, c, d -> (ref ?: NeonVocoder.open(sp.blob, effS, false).also { ref = it }).run(a, b, c, d) }
+            if (dec == null) { pre.closeOwned(); return null }
+            L.i("live GPU 声码器就绪：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
+            return VocPath(owner, pre, sp, dec.desc, "GPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
+        } catch (e: Throwable) { pre.closeOwned(); throw e } finally { runCatching { ref?.close() } }
+    }
+
+    /** NPU and GPU vocoder validation inputs: fixed seed (independent of the voice), 3 sets of different pitch (about 110 / 220 / 330 Hz), reproducible */
     private fun checkInputs(n: Int): List<Triple<FloatArray, LongArray, FloatArray>> =
         listOf(110f, 220f, 330f).mapIndexed { k, hz ->
             val r = java.util.Random(0x4D4D4E50L + k)

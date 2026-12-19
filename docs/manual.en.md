@@ -18,17 +18,18 @@
 9. [AI real-time voice changing](#ai-real-time-voice-changing)
 10. [Importing voices](#importing-voices)
 11. [Basic voice changer and sound card](#basic-voice-changer-and-sound-card)
-12. [Floating window](#floating-window)
-13. [File voice conversion, text-to-speech and sound packs](#file-voice-conversion-text-to-speech-and-sound-packs)
-14. [Share and Open with](#share-and-open-with)
-15. [Link](#link) (sending audio between the phone and a PC or another phone)
-16. [Using it in QQ / WeChat / games](#using-it-in-qq--wechat--games)
-17. [Reading the performance status line](#reading-the-performance-status-line)
-18. [Troubleshooting](#troubleshooting)
-19. [Exporting logs and feedback](#exporting-logs-and-feedback)
-20. [Supporting the project](#supporting-the-project)
-21. [Disclaimer and model licensing](#disclaimer-and-model-licensing)
-22. [License](#license)
+12. [Microphone, recordings, covers and rhythm](#microphone-recordings-covers-and-rhythm)
+13. [Floating window](#floating-window)
+14. [File voice conversion, text-to-speech and sound packs](#file-voice-conversion-text-to-speech-and-sound-packs)
+15. [Share and Open with](#share-and-open-with)
+16. [Link](#link) (sending audio between the phone and a PC or another phone)
+17. [Using it in QQ / WeChat / games](#using-it-in-qq--wechat--games)
+18. [Reading the performance status line](#reading-the-performance-status-line)
+19. [Troubleshooting](#troubleshooting)
+20. [Exporting logs and feedback](#exporting-logs-and-feedback)
+21. [Supporting the project](#supporting-the-project)
+22. [Disclaimer and model licensing](#disclaimer-and-model-licensing)
+23. [License](#license)
 
 ---
 
@@ -122,10 +123,16 @@ In the online build, open **Settings → Other → About MicMask**:
 Before switching phones, uninstalling and reinstalling, or clearing data, you can back up everything you've tuned into one file and restore it later with one tap. Location: **Settings → Other → Backup & Restore** (below "Battery whitelist").
 
 - **Back up to file**: choose where to save it (default file name `MicMask-Backup-<date>-<time>.zip`) and a zip is created. The file only exists where you chose; **nothing goes online and nothing is uploaded**. Uninstalling the app wipes the app's own folders, so save it to a public folder such as Downloads (or copy it to a PC / cloud drive yourself), not under `Android/data`.
-- **Included**: all settings (voice parameters, AI advanced parameters, run mode, scope, floating window, appearance and language, Link settings and saved devices, update settings, etc.), user presets, model repository addresses, voice aliases / order / pinning, sound effects you added (the 21 built-in preset effects are not backed up; a fresh install has them), voiceprint enrolment (voiceprint gate and voice focus), and text-to-speech "frequent phrases".
-- **Not included**: model and voice files (they're large; after restoring, import them again; voice names, aliases and similar settings are kept and match up automatically once the voices are back), logs, crash records, recordings, file conversion output, the cached manual, the remote-connection plugin, and state that only belongs to this phone such as benchmark results, the device identifier and privacy consent (re-run the benchmark on a new phone).
+- **Included**: all settings (voice parameters, AI advanced parameters, run mode, scope, floating window, appearance and language, Link settings and saved devices, update settings, etc.), user presets, model repository addresses, voice aliases / order / pinning, sound effects you added (the 21 built-in preset effects are not backed up; a fresh install has them), voiceprint enrolment (voiceprint gate and voice focus; only if you tick it), the recordings in your library, and text-to-speech "frequent phrases".
+- **Not included**: model and voice files (they're large; after restoring, import them again; voice names, aliases and similar settings are kept and match up automatically once the voices are back), logs, crash records, recordings outside the library, file conversion output, the cached manual, the remote-connection plugin, and state that only belongs to this phone such as benchmark results, the device identifier and privacy consent (re-run the benchmark on a new phone).
 - **Restore from file**: pick a zip you backed up before. It first shows the backup time, version and a content summary; after you confirm, it **overwrites** this phone's current settings, presets, sound effects, voiceprints and frequent phrases (downloaded models are not affected), then asks you to restart the app. If voice changing is running it is stopped first.
 - Restoring a backup made by a newer version into an older version shows a warning; settings the older version doesn't know are ignored and the rest is restored as usual. Files that aren't MicMask backups, or damaged files, are rejected outright and nothing is written.
+
+**What goes into the file** (this build): **Back up to file** lets you choose between Settings, Presets, Recordings and sounds, and the Voiceprint. The file isn't encrypted: anyone who gets it can read it, and the voiceprint can identify you, so it is off by default.
+
+**Backup folder** (this build): **Settings → Other → Backup folder**. Pick a folder once; MicMask fills it with the subfolders Settings, Presets and Recordings, when you tap "Back up now" or by itself every day ("Back up every day", the last 5 are kept). Everything in it stays when the app is uninstalled: install it again, pick the same folder, and restore settings, presets or recordings separately. Choose a folder that no other app uploads.
+
+**Reset settings** (this build): **Settings → Other → Reset settings** puts one part or everything back to the original state. Your current settings are saved first, so "Undo the last reset" brings them back. Deleting presets, recordings or models is a separate switch for each and can't be undone.
 
 ---
 
@@ -351,12 +358,20 @@ When expanded it's split into four groups by function, most-used first, and orde
 
 | Group | Contains (top to bottom) |
 | --- | --- |
-| Performance & latency | Tier, feature threads / synthesis threads |
+| Performance & latency | Speed profile, tier, feature threads / synthesis threads |
 | Sound quality & timbre | Silence gate, index ratio (index), unvoiced protection, input noise reduction, output noise reduction, index entry limit (on import) |
 | Inference backend | Vocoder, pitch algorithm, HuBERT on NPU and NPU component (these two only on Snapdragon) |
 | Experimental (collapsed by default) | Scheduling diagnostics (scheduling mode, input backlog handling, pin inference to big cores, performance hint target tightening (ADPF), fall back to NEON when NPU validation falls short), loudness follow, formant, phase lock, first-phrase buffer guard (experimental, only shown on Snapdragon), NEON fused compute (experimental), experimental: CPU/NEON joint benchmark (only shown on non-Dimensity phones using PR #3 scheduling). When collapsed, the title shows "Customized" if anything inside was changed |
 
 Each item is explained below.
+
+**Speed profile** (this build): Budget, Mid-range and High-end set the tier, the threads and the pitch algorithm in one tap; Custom lights up when your own settings match none of them. Below it, the app says which one suits your phone. It decides by the processor (speed, number of fast cores, half-precision arithmetic) and not by brand, because every brand sells phones with very different chips; so it works for Snapdragon, Exynos, Helio, Dimensity, Kirin and Unisoc alike.
+
+| Profile | Tier | Pitch algorithm |
+| --- | --- | --- |
+| Budget | Power saving 0.5s | FCPE if its model is installed, otherwise RMVPE |
+| Mid-range | Standard 0.3s | RMVPE |
+| High-end | Low latency 0.2s | FCPE if its model is installed, otherwise RMVPE |
 
 **Tier**
 
@@ -415,10 +430,15 @@ A benchmark profile only depends on tier, feature / synthesis threads, "Allow be
 
 | Option | Description |
 | --- | --- |
-| Auto (default) | Measures the options and picks the fastest |
+| Auto (default) | Measures the CPU options (and the NPU, if its component is installed) and picks the fastest |
 | ORT | Runs the whole graph with ONNX Runtime on the CPU; best compatibility |
 | NEON | Native fp16 kernels; needs a CPU with ARMv8.2 half-precision instructions |
 | NPU | Hands it to the Snapdragon NPU; each voice has to be compiled on first use, and it falls back to the CPU automatically on error. Only shown on Snapdragon |
+| GPU (this build) | Hands it to the graphics chip through OpenGL ES 3.1, which nearly every phone since about 2016 has. No extra download, any chip family. Falls back to the CPU automatically on error |
+
+**GPU and CPU together** (this build): the AI works in two halves at the same time, one that analyses your speech and one that makes the new sound. With "GPU" the second half leaves the CPU, so the first one has it for itself; "HuBERT on NPU" can be combined with it. This helps most on phones whose CPU is the bottleneck, but a small graphics chip can also be slower than the CPU, and using both warms the phone. So let **AI → Benchmark** decide: it tries ORT, NEON, GPU and NPU with both halves of the AI working, as in real use, and keeps the fastest one whose sound is right. On Dimensity and Helio phones the CPU/NEON test described above follows when the GPU doesn't win. "Auto" without a benchmark never uses the GPU.
+
+The first time each voice uses the GPU, its sound is compared with the exact calculation. Fast half-precision arithmetic is tried first, then full precision; below 20 dB the GPU isn't used for that voice. A phone whose graphics driver crashes during this check won't try it again until the next system update.
 
 The first time each voice uses the NPU, its sound is compared with the original model once (validation). If it differs too much (below 15 dB), the NPU isn't used and it falls back to the CPU as before; if it differs slightly (15–20 dB) and "Fall back to NEON when NPU validation falls short" is on (in scheduling diagnostics; on by default under PR #3 scheduling, off under build-27 scheduling), NEON is tried first: if loading shows it can keep up (synthesis time no more than 75% of the block length) NEON is used, with sound almost identical to the original model but higher CPU load; only if it can't keep up is the ORT full graph used. In both cases an extra hint line appears under the status line; with the ORT full graph it says "sound quality may drop".
 
@@ -557,6 +577,55 @@ These parameters only apply to Basic Voice mode and don't affect the sound card.
 ### Virtual sound card
 
 Location: bottom bar **Voice** → switch to **Virtual Sound Card** at the top. **Needs Shizuku mode**. Provides scene presets and knobs and faders for space, dynamics, EQ / bus and more; good for singing and live streaming. Double-tap a knob or fader to reset it. The monitor switch is in settings; through the speaker it howls, so wear headphones. When the AI Voice page's "Post effect" is set to "Virtual Sound Card", the AI output also gets these parameters. This build adds a fine-controls card with the effects' sub-settings (EQ frequencies and Q, gate release, compressor attack/release, chorus rate/depth, reverb pre-delay/tone, sub-bass frequency).
+
+---
+
+## Microphone, recordings, covers and rhythm
+
+This chapter describes features of this build only.
+
+### Microphone (before the voice change)
+
+Location: **Settings → Microphone**. Everything here happens before your voice is changed, in every mode: microphone gain, noise gate, lowest and highest frequency, removed frequency ranges, microphone hum (50 / 60 Hz), automatic gain, compressor and limiter. Removing ranges adds about 80 ms in total. The narrower the range, the less accurate AI voices, speech recognition and nearby-voice removal become.
+
+### Simulated microphone (after the voice change)
+
+Location: **Settings → Simulated microphone**. Makes the result sound as if it was recorded with other hardware: lowest and highest frequency, a 12-band tone curve, distance from the mouth, background hiss, built-in compression, overload distortion and sample rate.
+
+- **Phone microphone** offers ready-made ones for Samsung, Blackview, Huawei, Tecno, Oppo, Xiaomi and others. Those marked "estimate" are not measured: no public measurements exist for them.
+- **Match a recording**: pick speech recorded with the phone you want to imitate, 30 seconds or more, and MicMask copies its tone.
+- **Microphone presets** saves both pages as one preset.
+
+This changes how the microphone sounds. It can't change what other apps read about your phone's model.
+
+### Library: your own recordings
+
+Location: **Sounds → Recordings**. Record with your current voice settings (AI, Basic or Speech) or let MicMask read a text, then save it with a name, group and tags. Filter by group, tag, how it was made, voice or language; "Details" shows everything known about a recording, including the voice and its settings, length, loudness and date. Favourites appear first in the quick library, which opens from the Voice page, the floating window and the other modes. Recordings stay on this phone.
+
+### Speak: text to speech in Arabic, English and French
+
+Location: **Sounds → Recordings → Speak**, and in the quick buttons of every mode. Type a text and tap "Speak now" to say it into the call, or "Save to library". It uses the Piper and Kokoro voices of Speech mode; the page "Model download links" lists voices for all three languages. Arabic is normally written without vowel marks, which voices need: MicMask adds them by itself. In a test with six sentences that brought the misread words down from 52 % to 5 %.
+
+### Cover recordings
+
+Location: **Settings → Cover recordings**. A cover is a recording in your current voice that plays when the voice changer is silent: while the AI loads, when it is too slow or fails, or when you tap **Cover now**. Switch on "Use as a cover recording" when you save one, for example "One moment, let me think".
+
+- It starts by itself after the time you set (0.6 s at first), fades in, matches the loudness and background of the live voice, and ends at a natural pause as soon as the voice is back. The same recording never plays twice in a row.
+- Your microphone is off while a cover plays. In AI mode, what you said meanwhile (up to 10 s) follows late.
+- In Speech mode a cover starts by itself only after an error, because long gaps are normal there; "Cover now" always works.
+- Basic voices with random parts sound a little different each time, so a recording can't match them exactly, and a careful listener may notice a repeat.
+
+### Speaking rhythm
+
+Location: **Settings → Speaking rhythm**. Adds random pauses between words and sentences and keeps changing the speed and the length of sounds, because your timing can identify you. Live speech can only be held back: "Longest delay" is the most it may add, and the delay shrinks again whenever you pause.
+
+### Talk time
+
+Location: **Settings → Talk time**, off by default. Fills your pauses with a quiet murmur, with your own short recordings ("Can fill pauses"), or both, so that you seem to talk more. The other people hear it too. You set how loud it is, how long a pause must be and when it stops.
+
+### Hide from speech analytics
+
+Location: **Settings → Privacy**. One switch that turns up every protection against programs that judge callers by melody, stress, loudness, breathing, hesitations and rhythm. It can't hide everything: in a test, a detector trained on masked voices still guessed the mood in 45 % of cases (pure luck is 14 %), and your words can still be analysed. Speech mode hides the most.
 
 ---
 

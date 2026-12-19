@@ -65,6 +65,19 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en
 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-en_US-ryan-medium.tar.bz2
 ```
 
+Voice, Arabic: Kareem, male (21 MB). Text without vowel marks is fine, the app adds them:
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ar_JO-kareem-medium-int8.tar.bz2
+```
+
+Voices, French: Siwis, female (21 MB) and Tom, male (67 MB):
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-siwis-medium-int8.tar.bz2
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-tom-medium.tar.bz2
+```
+
 Many voices in one package, several languages (126 MB, slower):
 
 ```

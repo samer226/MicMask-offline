@@ -2079,7 +2079,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAiFormant(v: Float) { prefs.edit().putFloat("ai_formant", v).apply(); vcfgTouch(); com.taocrypt.micmask.inject.MicInjector.tuneFormant = v; clipEngine?.formant = v }
     fun setAiPhaseLock(v: Boolean) { prefs.edit().putBoolean("ai_phase_lock", v).apply(); vcfgTouch(); com.taocrypt.micmask.inject.MicInjector.tunePl = v; commitAiTune() }
     /** Vocoder (pref ai_vocoder = auto / ort / neon16 / npu) → 0 auto, 1 ORT full graph, 2 NEON fp16, 3 Snapdragon NPU */
-    fun aiVocoder(): Int = when (prefs.getString("ai_vocoder", "auto")) { "ort" -> 1; "neon16" -> 2; "npu" -> 3; else -> 0 }
+    fun aiVocoder(): Int = when (prefs.getString("ai_vocoder", "auto")) { "ort" -> 1; "neon16" -> 2; "npu" -> 3; "gpu" -> 4; else -> 0 }
     /** HuBERT (content features) also goes to the Snapdragon NPU; default off */
     fun aiHubNpu(): Boolean = prefs.getBoolean("ai_hubert_npu", false)
     fun setAiHubNpu(on: Boolean) {
@@ -2093,7 +2093,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun aiTuneVoc(): Int {
         val vocoder = aiVocoder()
         val fused = aiFusedNeon() && rvcCanUseNeon(vocoder)
-        return vocoder or (if (aiHubNpu()) 4 else 0) or (if (aiF0Fcpe() && FcpeStore.ready(ctx)) LiveRvc.FCPE_FLAG else 0) or
+        return (if (vocoder == 4) 1 or LiveRvc.GPU_FLAG else vocoder) or (if (aiHubNpu()) 4 else 0) or (if (aiF0Fcpe() && FcpeStore.ready(ctx)) LiveRvc.FCPE_FLAG else 0) or
             (if (fused) LiveRvc.FUSED_NEON_FLAG else 0)
     }
     fun aiFusedNeon() = prefs.getBoolean("ai_fused_neon", false)
@@ -2135,7 +2135,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** Change the vocoder: while running, pushed to the injection process (reloads the synthesizer, 1~3 s pause; first use of NEON also needs splitting the model) */
     fun setAiVocoder(v: Int) {
-        val k = when (v) { 1 -> "ort"; 2 -> "neon16"; 3 -> "npu"; else -> "auto" }
+        val k = when (v) { 1 -> "ort"; 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; else -> "auto" }
         if (k == prefs.getString("ai_vocoder", "auto")) return
         prefs.edit().putString("ai_vocoder", k).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc()
@@ -2188,6 +2188,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Pushed to the running engine after a slider is released / an option is tapped */
     /** round7 R1: 800 ms debounce. Repeatedly tapping the tier / dragging the thread slider pushes only the last one, so the injection process does not reload the model repeatedly within 1–2 s */
     @Volatile private var tuneJob: kotlinx.coroutines.Job? = null
+    fun setSpeedProfile(p: SpeedProfile) {
+        setAiTune(tier = p.tier, feat = SpeedProfile.FEAT, syn = SpeedProfile.SYN); setAiF0(p.fcpe && fcpeReady()); commitAiTune()
+        L.i("UI speed profile → $p (suggested ${SpeedProfile.suggested}, ${SpeedProfile.topKhz / 1000} MHz)")
+    }
     fun commitAiTune() {
         if (!(_state.value.liveOn && _state.value.liveMode == 0)) return
         tuneJob?.cancel()
@@ -3004,7 +3008,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun runLiveBench() {
         // When Dimensity uses PR #3 scheduling, "benchmark" = joint benchmark; after switching to v27 scheduling it returns to the alpha.27 benchmark
-        if (CpuPin.mediaTek && aiSchedPr3()) { calibrateVoice(false); return }
+        val joint = CpuPin.mediaTek && aiSchedPr3()
         if (com.taocrypt.micmask.inject.MicInjector.liveOn || _state.value.liveBenching || threadTune.isActive) return
         if (!LiveRvc.modelPresent(ctx)) { _state.value = _state.value.copy(liveBench = tr("缺实时变声模型，先在模型页导入")); return }
         _state.value = _state.value.copy(liveBenching = true, liveMsg = tr("性能测试中，约 1–2 分钟…"))
@@ -3012,9 +3016,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Test in "fully automatic" mode: tier auto, every vocoder method is tested, and with the NPU component installed even HuBERT is tried on the NPU; after testing, the fastest config is saved
             // Tier / vocoder are specified temporarily for this benchmark only (liveBench parameter), global tune parameters are not changed
             val inj = com.taocrypt.micmask.inject.MicInjector
-            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = if (npuInstalled()) 4 else 0) }.getOrElse { "失败：${it.message}" }
+            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = LiveRvc.GPU_FLAG or (if (npuInstalled()) 4 else 0)) }.getOrElse { "失败：${it.message}" }
             val r = raw.substringBefore('§')
             L.i("UI benchmark result: $raw")
+            // The joint test of MediaTek chips only knows ORT and NEON: it follows when the GPU isn't the fastest
+            if (joint && !raw.substringAfter('§', "").startsWith("GPU")) {
+                if (aiVocoder() == 4) setAiVocoder(0)
+                _state.value = _state.value.copy(liveBenching = false); calibrateVoice(false); return@Thread
+            }
             val voice = _state.value.liveVoice
             if (!r.startsWith("失败")) ctx.getSharedPreferences("live", 0).edit().putString("bench_$voice", r).apply()
             val parts = raw.substringAfter('§', "").split(';').takeIf { it.size >= 2 && !r.startsWith("失败") }
@@ -3026,9 +3035,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val kind = parts[0]; val hub = parts[1]
             // phone15: when NPU/NEON only fell back to ORT because the "trial run errored", do not pin ORT as the setting, leave it "auto" (re-benchmarked each time voice changing starts to pick the fastest; the failed run does not affect the next)
             val trialFailed = parts.getOrNull(2) == "fail" && kind == "ORT"
-            val v = when (kind) { "NEON" -> 2; "NPU" -> 3; else -> if (trialFailed) 0 else 1 }
+            val v = when (kind) { "NEON" -> 2; "NPU" -> 3; "GPU" -> 4; else -> if (trialFailed) 0 else 1 }
             if (trialFailed) L.w("UI 性能测试：拆分声码器试跑出错，声码器保持「自动」而不是钉成 ORT 整图")
-            prefs.edit().putString("ai_vocoder", when (v) { 2 -> "neon16"; 3 -> "npu"; 0 -> "auto"; else -> "ort" }).putBoolean("ai_hubert_npu", hub == "1").apply()
+            prefs.edit().putString("ai_vocoder", when (v) { 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; 0 -> "auto"; else -> "ort" }).putBoolean("ai_hubert_npu", hub == "1").apply()
             setAiTune(tier = 0)
             inj.tuneVoc = aiTuneVoc(); commitAiTune()
             val vocLabel = if (trialFailed) tr("自动（NPU 试跑出错，未固定为 ORT）") else kind

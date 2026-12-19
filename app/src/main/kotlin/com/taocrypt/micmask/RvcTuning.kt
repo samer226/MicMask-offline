@@ -48,13 +48,14 @@ internal data class RvcGraphScreen(val name: String, val ortMs: Long, val blockM
     companion object {
         fun fromCache(name: String, timing: String, hopMs: Int): RvcGraphScreen? {
             val ortMs = timing.substringBefore('|').toLongOrNull()?.takeIf { it in 1..60_000 } ?: return null
-            val backend = timing.substringAfter('|', "").takeIf { it in setOf("ORT", "NEON", "NPU") }
+            val backend = timing.substringAfter('|', "").takeIf { it in setOf("ORT", "NEON", "NPU", "GPU") }
             return RvcGraphScreen(name, ortMs, hopMs, preparedBackend = backend)
         }
 
         fun liveBackend(requested: Int, cached: RvcGraphScreen?, actualHop: Int): String = when (requested) {
             2 -> "NEON"
             3 -> "NPU"
+            4 -> "GPU"
             0 -> cached?.takeIf { it.blockMs == actualHop }?.preparedBackend ?: "ORT"
             else -> "ORT"
         }

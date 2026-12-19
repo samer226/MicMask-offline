@@ -298,7 +298,7 @@ internal object RvcAdpf {
 
 /** "Actual vocoder backend" in the every-20-blocks summary (rt-overload): NPU / NEON fp16 / ORT int8 whole graph (qdq) / ORT whole graph (fp32, d8, compat) */
 internal fun rvcBackendLabel(vocKind: String?, residentOrt: Boolean, graph: String?): String = when {
-    vocKind == "NPU" && !residentOrt -> "NPU"
+    (vocKind == "NPU" || vocKind == "GPU") && !residentOrt -> vocKind
     vocKind == "NEON" && !residentOrt -> "NEON fp16"
     graph != null && graph.endsWith("_qdq.onnx") -> "ORT int8 整图"
     else -> "ORT 整图"

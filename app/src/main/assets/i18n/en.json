@@ -2090,5 +2090,16 @@
   "最长填补": "Longest fill",
   "可用来填补停顿": "Can fill pauses (talk time)",
   "躲开语音分析": "Hide from speech analytics",
-  "一次打开所有针对情绪、语调、重音、音量、呼吸、「嗯」和节奏的保护": "One switch for every protection of emotion, melody, stress, loudness, breathing, \"um\" and rhythm"
+  "一次打开所有针对情绪、语调、重音、音量、呼吸、「嗯」和节奏的保护": "One switch for every protection of emotion, melody, stress, loudness, breathing, \"um\" and rhythm",
+  "速度方案": "Speed profile",
+  "入门机": "Budget",
+  "中端机": "Mid-range",
+  "高端机": "High-end",
+  "适合这台手机：{0}（最高 {1} GHz）。": "Suggested for this phone: {0} (up to {1} GHz).",
+  "每 0.5 秒算一次，最省力，声音来得最晚": "Works every 0.5 s: the lightest, but your voice arrives the latest.",
+  "每 0.3 秒算一次，速度和负担适中": "Works every 0.3 s: a balance of speed and load.",
+  "每 0.2 秒算一次，声音来得快，手机要够快": "Works every 0.2 s: your voice arrives sooner, if the phone can keep up.",
+  "现在用的是你自己的设置": "You are using your own settings.",
+  "合成器最后一段交给手机显卡，CPU 留给语音识别；任何芯片都能试。每个音色首次使用会核对声音，对不上就自动改用 CPU": "The graphics chip makes the sound and the CPU is free to analyse your speech. Works with any chip. The sound is checked the first time a voice is used; if it's wrong, the CPU is used instead.",
+  "加载时各方式都测一次，选最快的。显卡（GPU）只在「性能测试」里一起比较": "Tests each CPU option (and the NPU) when loading and picks the fastest. The GPU is only compared in Benchmark."
 }

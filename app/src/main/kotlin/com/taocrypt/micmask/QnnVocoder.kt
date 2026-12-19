@@ -82,7 +82,12 @@ object QnnVocoder {
 
     // ------------------------------------------------------------ MMVOC16 parsing
 
-    class Conv(val w: FloatArray, val dims: LongArray, val b: FloatArray?, val k: Int, val pad: Int, val stride: Int = 1, val dil: Int = 1)
+    /** [raw] = the weights as half floats, straight from the file */
+    class Conv(private val raw: java.nio.ShortBuffer, val dims: LongArray, val b: FloatArray?, val k: Int, val pad: Int, val stride: Int = 1, val dil: Int = 1, given: FloatArray? = null) {
+        val w by lazy { given ?: FloatArray(raw.limit()) { VocoderSplit.halfToFloat(half(it)) } }
+        fun half(i: Int) = raw.get(i).toInt() and 0xffff
+        fun with(bias: FloatArray?) = Conv(raw, dims, bias, k, pad, stride, dil)
+    }
     class Stage(val rate: Int, val up: Conv, val noise: Conv, val noiseS: Int, val res: List<List<Conv>>)
     class Spec(
         val cin: Int, val c0: Int, val nk: Int, val rb1: Boolean, val upp: Int,
@@ -91,12 +96,12 @@ object QnnVocoder {
     )
 
     fun parse(blob: File): Spec {
-        val b = ByteBuffer.wrap(blob.readBytes()).order(ByteOrder.LITTLE_ENDIAN)
+        val b = VocoderSplit.map(blob).order(ByteOrder.LITTLE_ENDIAN)
         val magic = ByteArray(8).also { b.get(it) }
         require(String(magic, Charsets.ISO_8859_1) == "MMVOC16\u0000") { "不是 MMVOC16" }
         require(b.int == VocoderSplit.FORMAT) { "MMVOC16 版本不符" }
         fun i() = b.int
-        fun f16(n: Int) = FloatArray(n) { VocoderSplit.halfToFloat(b.short.toInt() and 0xffff) }
+        fun f16(n: Int) = b.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().also { it.limit(n); b.position(b.position() + 2 * n) }
         fun f32(n: Int) = FloatArray(n) { b.float }
         val cin = i(); val c0 = i(); val ns = i(); val nk = i(); val rb1 = i() == 1; val upp = i()
         val pk = i(); val ppad = i()
@@ -121,7 +126,7 @@ object QnnVocoder {
         }
         val ch = stages.last().up.dims[1].toInt()
         val qk = i(); val qp = i(); val hasB = i() == 1
-        val post = Conv(f16(ch * qk), longArrayOf(1, ch.toLong(), qk.toLong()), null, qk, qp).let { c -> if (hasB) Conv(c.w, c.dims, f32(1), c.k, c.pad) else c }
+        val post = Conv(f16(ch * qk), longArrayOf(1, ch.toLong(), qk.toLong()), null, qk, qp).let { c -> if (hasB) c.with(f32(1)) else c }
         val up = i(); val dn = i(); val taps = i(); val off = i(); val per = i(); val h = f32(taps)
         return Spec(cin, c0, nk, rb1, upp, pre, stages, post, up, dn, off, per, h)
     }
@@ -214,7 +219,7 @@ object QnnVocoder {
             val u = g.conv(g.lrelu(x, 0.1f), st.up, "up$i", transpose = true)
             val hn = "h$i"
             g.ins += g.vi(11, hn, longArrayOf(1, st.noiseS.toLong(), len.toLong()))
-            val nc = Conv(noiseW(st.noise, st.noiseS), longArrayOf(co, st.noiseS.toLong(), 3), st.noise.b, 3, 1)
+            val nc = Conv(java.nio.ShortBuffer.allocate(0), longArrayOf(co, st.noiseS.toLong(), 3), st.noise.b, 3, 1, given = noiseW(st.noise, st.noiseS))
             val xn = g.node("Add", listOf(u, g.conv(hn, nc, "noise$i")))
             val a1 = g.lrelu(xn, 0.1f)
             var xs: String? = null
@@ -250,6 +255,24 @@ object QnnVocoder {
 
     // ------------------------------------------------------------ running
 
+    /** 48k tail (ConvTranspose(stride=up) + Slice(off::dn)), written the same way as the native vocoder */
+    internal fun tail(sp: Spec, t: Int, o: FloatArray): FloatArray {
+        val nout = t * sp.perFrame
+        if (sp.up == sp.dn) return if (o.size == nout) o else o.copyOf(nout)
+        val taps = sp.h.size; val h = sp.h; val up = sp.up.toLong(); val L = o.size
+        val out = FloatArray(nout)
+        for (j in 0 until nout) {
+            val pos = sp.off + j.toLong() * sp.dn
+            val mlo = if (pos - taps + 1 <= 0) 0L else (pos - taps + 1 + up - 1) / up
+            val mhi = minOf(L - 1L, pos / up)
+            var acc = 0f
+            var m = mlo
+            while (m <= mhi) { acc += o[m.toInt()] * h[(pos - m * up).toInt()]; m++ }
+            out[j] = acc
+        }
+        return out
+    }
+
     class Dec internal constructor(
         private val env: OrtEnvironment, private val s: OrtSession, private val sp: Spec, val t: Int, private val hasCond: Boolean,
         val desc: String,
@@ -272,27 +295,9 @@ object QnnVocoder {
                 s.run(ins).use { res ->
                     val fb = (res.get(0) as OnnxTensor).floatBuffer
                     val y = FloatArray(fb.remaining()); fb.get(y)
-                    return tail(y)
+                    return tail(sp, t, y)
                 }
             } finally { ins.values.forEach { runCatching { it.close() } } }
-        }
-
-        /** 48k tail (ConvTranspose(stride=up) + Slice(off::dn)), written the same way as the native vocoder */
-        private fun tail(o: FloatArray): FloatArray {
-            val nout = t * sp.perFrame
-            if (sp.up == sp.dn) return if (o.size == nout) o else o.copyOf(nout)
-            val taps = sp.h.size; val h = sp.h; val up = sp.up.toLong(); val L = o.size
-            val out = FloatArray(nout)
-            for (j in 0 until nout) {
-                val pos = sp.off + j.toLong() * sp.dn
-                val mlo = if (pos - taps + 1 <= 0) 0L else (pos - taps + 1 + up - 1) / up
-                val mhi = minOf(L - 1L, pos / up)
-                var acc = 0f
-                var m = mlo
-                while (m <= mhi) { acc += o[m.toInt()] * h[(pos - m * up).toInt()]; m++ }
-                out[j] = acc
-            }
-            return out
         }
 
         override fun close() { runCatching { s.close() } }

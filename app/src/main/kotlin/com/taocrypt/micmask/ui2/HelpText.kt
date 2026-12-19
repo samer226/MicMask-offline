@@ -187,6 +187,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "Turns up everything that hides how you feel and speak.",
         "Programs that judge callers measure melody, stress, loudness, breathing, hesitations and rhythm. This flattens or varies all of them together, on top of your voice. In AI mode the melody is kept narrow as well.",
         "It can't hide everything: in a test, a detector trained on masked voices still guessed the mood in 45 % of cases (pure luck is 14 %). Your words can still be analysed. Speech mode hides the most. Adds delay through the rhythm change."),
+    "速度方案" to Help(
+        "Ready-made speed settings for your kind of phone.",
+        "Budget = 0.5 s blocks, Mid-range = 0.3 s, High-end = 0.2 s. Budget and High-end also use the light pitch method FCPE if its model is installed. Custom appears when your own settings match none of them. The suggestion comes from your phone's processor, not from its brand.",
+        "Choose the suggested one, then run Benchmark once to find out whether CPU, GPU or NPU is fastest on your phone. Benchmark sets the block length back to Auto."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -595,8 +599,8 @@ internal val HELP: Map<String, Help> = mapOf(
         "Only applies to files imported after the change."),
     "声码器" to Help(
         "The last step of the AI, which turns its result into sound.",
-        "Auto tests all available methods and uses the fastest. ORT = standard, NEON = optimised CPU code, NPU = Snapdragon AI chip.",
-        "Keep Auto unless a voice sounds wrong."),
+        "Auto tests the CPU methods (and the NPU, if its component is installed) and uses the fastest. ORT = standard, NEON = optimised CPU code, NPU = Snapdragon AI chip, GPU = the graphics chip, on any brand. With GPU or NPU the other half of the AI has the CPU for itself.",
+        "Run Benchmark once: it compares everything with both halves of the AI working and keeps the fastest. The GPU isn't always faster, and it can warm the phone."),
     "音高算法" to Help(
         "The method used to read the pitch of your voice.",
         "RMVPE is the most reliable. FCPE is about four times faster with slightly different pitch and needs its own model file.",
