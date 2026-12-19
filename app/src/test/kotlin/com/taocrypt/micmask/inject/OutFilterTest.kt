@@ -135,6 +135,19 @@ class OutFilterTest {
     private fun capped(db: Float, hp: Float = 20f, lp: Float = 20000f, cut: Boolean = false, vararg n: Pair<Float, Float>) =
         OutFilter(SR).also { it.set(FxChain.neutral().also { p -> OutFilter.put(p, hp, lp, false, cut, n.toList(), db) }) }
 
+    @Test fun eightBitsHave255StepsAndStayInsideTheBandAndUnderTheCeiling() {
+        fun eight(hp: Float = 20f, lp: Float = 20000f, cut: Boolean = false, db: Float = 0f) = OutFilter(SR).also { it.set(FxChain.neutral().also { p -> OutFilter.put(p, hp, lp, false, cut, max = db, bits = 8) }) }
+        val x = FloatArray(SR * 3) { (0.7 * sin(2 * PI * 1003 * it / SR)).toFloat() }
+        val y = live(eight(), x)
+        // silence carries ±2 of 32768 instead of pure 0, everything else sits on a step
+        assertTrue(y.all { val v = Math.round(it * 32768f); v % 256 == 0 || kotlin.math.abs(v) <= 2 }); assertTrue(y.map { Math.round(it * 128f) }.toSet().size in 100..255)
+        for (i in y.indices) assertEquals(x[i], y[i], 0.5f / 128 + 1e-4f)
+        assertTrue("wild input stays in range", live(eight(), FloatArray(SR) { if (it % 2 == 0) 9f else -9f }).all { kotlin.math.abs(it) <= 127f / 128 })
+        assertTrue("ceiling", live(eight(db = -20f), x).all { kotlin.math.abs(it) <= 0.1f })
+        val (sum, _) = outside(live(eight(700f, 1900f, true), x), SR, 700f, 1900f); assertTrue("outside the band $sum dB", sum < -80)
+        val whole = eight().offline(x); for (i in whole.indices) { assertEquals(x[i], whole[i], 0.5f / 128 + 1e-4f); assertEquals(Math.round(whole[i] * 128f) / 128f, whole[i], 0f) }
+    }
+
     @Test fun nothingGoesOutLouderThanTheCeiling() {
         val g = java.util.Random(4)
         // overdriven syllables, single clicks in silence, noise bursts, full-scale square wave, loud rumble

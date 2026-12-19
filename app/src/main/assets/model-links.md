@@ -161,7 +161,7 @@ The repository itself says that its voices come from third parties and that thei
 
 ## Faster AI mode on Snapdragon phones
 
-Qualcomm's NPU runtime (60 MB), under Qualcomm's own licence. It only helps on supported Snapdragon 8 and 7 chips. Import it with **Import model**:
+Qualcomm's NPU runtime (60 MB), under Qualcomm's own licence. It only helps on Snapdragon 888, 8 Gen 1 and newer, 7 Gen 1 and newer, 7s Gen 2 and 6 Gen 1. The **Phone** tab shows whether yours is one of them. Import it with **Import model**:
 
 ```
 https://repo1.maven.org/maven2/com/qualcomm/qti/qnn-runtime/2.42.0/qnn-runtime-2.42.0.aar

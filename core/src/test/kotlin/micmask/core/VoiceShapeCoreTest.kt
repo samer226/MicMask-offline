@@ -153,11 +153,13 @@ class VoiceShapeCoreTest {
 
     @Test fun wavRoundTripsInEveryBitDepth() {
         val x = FloatArray(1000) { (0.8 * sin(it * 0.1)).toFloat() }; val pk = x.maxOf { abs(it) }
-        for ((bits, tol) in listOf(16 to 1e-4f, 24 to 1e-6f, 32 to 1e-7f)) {
+        for ((bits, tol) in listOf(8 to 0.5f / 128 + 1e-6f, 16 to 1e-4f, 24 to 1e-6f, 32 to 1e-7f)) {
             val b = Wav.bytes(x, 44100, pk, bits); val d = Wav.read(b)
             assertEquals(44 + 1000 * bits / 8, b.size); assertEquals(44100, d.sampleRate)
             assertArrayEquals("$bits bit", x, d.samples, tol)
         }
+        val odd = Wav.bytes(x.copyOf(999), 44100, pk, 8); assertEquals("padded to an even length", 44 + 1000, odd.size); assertEquals(999, Wav.read(odd).samples.size)
+        assertEquals("8-bit silence is 128", 128, Wav.bytes(FloatArray(2), 8000, 1f, 8)[44].toInt() and 0xff)
     }
 
     @Test fun formantGainBoostsItsBand() {

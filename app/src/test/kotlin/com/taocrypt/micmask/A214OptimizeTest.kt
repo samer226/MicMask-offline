@@ -150,6 +150,8 @@ class A214OptimizeTest {
         assertEquals("V79", QnnPack.archOf("SM8750-3-AB"))
         assertEquals("V73", QnnPack.archOf(" SM8550 "))
         assertEquals("V75", QnnPack.archOf("SM8650"))
+        assertEquals("8s Gen 3 is not an 8 Gen 3", "V73", QnnPack.archOf("SM8635"))
+        assertEquals(listOf("V69", "V69", "V73", "V73"), listOf("SM7450-AB", "SM7475", "SM7435", "SM6450").map(QnnPack::archOf))
         assertNull(QnnPack.archOf("MT6989"))
         assertNull(QnnPack.archOf(""))
         assertNull(QnnPack.archOf(null))

@@ -148,6 +148,7 @@ import top.yukonga.miuix.kmp.icon.extended.Back
 import top.yukonga.miuix.kmp.icon.extended.Delete
 import top.yukonga.miuix.kmp.icon.extended.Download
 import top.yukonga.miuix.kmp.icon.extended.Edit
+import top.yukonga.miuix.kmp.icon.extended.Info
 import top.yukonga.miuix.kmp.icon.extended.Link
 import top.yukonga.miuix.kmp.icon.extended.Mic
 import top.yukonga.miuix.kmp.icon.extended.Music
@@ -271,6 +272,7 @@ fun V2App(vm: MainViewModel) {
                     "feedback" -> SubPage(tr("反馈问题"), { sub = null }) { FeedbackPage() }
                     "privacy" -> SubPage(tr("隐私说明"), { sub = null }) { PrivacyPage() }
                     "guide" -> SubPage(tr("自制声音与匿名指南"), { sub = null }) { GuidePage() }
+                    "procs" -> SubPage(tr("全部进程"), { sub = null }) { ProcsPage() }
                     "links" -> SubPage(tr("模型下载链接"), { sub = null }) { LinksPage() }
                     "manual" -> SubPage(tr("使用教程"), { sub = null; manualJump = null }) { ManualPage(manualJump) }
                     else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { sub = it }
@@ -388,9 +390,9 @@ fun V2App(vm: MainViewModel) {
 private val tabSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 260f)
 
 private data class Tab(val title: String, val icon: ImageVector)
-private val Tabs get() = listOf(Tab(tr("变声"), MiuixIcons.Mic), Tab(tr("语音"), MiuixIcons.Music), Tab(tr("设置"), MiuixIcons.Settings))
+private val Tabs get() = listOf(Tab(tr("变声"), MiuixIcons.Mic), Tab(tr("语音"), MiuixIcons.Music), Tab(tr("手机"), MiuixIcons.Info), Tab(tr("设置"), MiuixIcons.Settings))
 
-/** Request the home page to switch to a page ([page]: 0 Voice 1 Sounds (sound packs) 2 Settings), the request number increments */
+/** Request the home page to switch to a page ([page]: 0 Voice 1 Sounds (sound packs) 2 Phone 3 Settings), the request number increments */
 internal object PageJump {
     val req = androidx.compose.runtime.mutableIntStateOf(0)
     @Volatile var page = 0
@@ -455,6 +457,7 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                         when (page) {
                             0 -> voicePage(vm, st, open)
                             1 -> soundBoardPage(vm, st, open)
+                            2 -> phonePage(vm, st, pager.currentPage == page, open)
                             else -> settingsPage(vm, st, open)
                         }
                     }
@@ -484,6 +487,14 @@ private fun MainTabs(vm: MainViewModel, st: UiState, ui: UiPrefs, page0: Int, on
                     }
                 }
             }
+        }
+    }
+    // Result of the speed test: it can be started on the Voice and on the Phone tab
+    st.benchDialog?.let { msg ->
+        top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("性能测试结果"), onDismissRequest = { vm.dismissBenchDialog() }) {
+            Text(trDyn(msg), fontSize = 14.sp)
+            top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBenchDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
         }
     }
     // AI / pitch page LiveCard share the ui state, nothing extra to handle
@@ -583,8 +594,26 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
         }
     }
     if (st.speakerMode && !st.liveOn && mode < 2) { ClipRecorder(vm, st, mode); return }
-    // Hold-to-record preview (release to play back, swipe up to cancel)
-    HoldToRecord(vm, st, enabled = mine)
+    // Hold-to-record preview (release to play back, swipe up to cancel); with push to talk it would only record the closed microphone
+    if (mine && st.ptt) TalkButton(vm, st) else HoldToRecord(vm, st, enabled = mine)
+}
+
+/** Push to talk: the others hear the voice only while this, or the button in the floating window, is held */
+@Composable
+private fun TalkButton(vm: MainViewModel, st: UiState) {
+    Box(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp).height(64.dp).clip(RoundedCornerShape(32.dp))
+        .background(if (st.talking) Color(0xFFE5484D) else MiuixTheme.colorScheme.primary)
+        .pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown()
+                try {
+                    vm.talk(true)
+                    while (true) { val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break; if (!c.pressed) break; c.consume() }
+                } finally { vm.talk(false) }   // also when the page disappears under the finger
+            }
+        }, contentAlignment = Alignment.Center) {
+        Text(if (st.talking) tr("● 正在说话，松开就停") else tr("按住说话（现在听不到你）"), color = MiuixTheme.colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
+    }
 }
 
 /** Record-and-play (speaker mode): hold to record, release to convert; swipe up to cancel */
@@ -882,7 +911,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     Row(Modifier.fillMaxWidth().padding(top = 14.dp).clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Text(tr("高级"), Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
-        val custom = st.aiTier != 0 || st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB || st.aiFeatTh != 3 || st.aiSynTh != 4 || vm.aiVocoder() != 0 || vm.aiHubNpu() || vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT ||
+        val custom = st.aiTier != 0 || st.aiGate != com.taocrypt.micmask.LiveRvc.GATE_DB || st.aiFeatTh != 3 || st.aiSynTh != 4 || vm.aiVocoder() != 0 || vm.aiHubNpu() || vm.aiPitchBeside() || vm.indexCap() != com.taocrypt.micmask.IndexConvert.CAP_DEFAULT ||
             vm.aiSchedCustom()
         if (!open && custom) Text(tr("已自定义  "), fontSize = 13.sp, color = MiuixTheme.colorScheme.primary)
         Text(if (open) tr("收起 ▴") else tr("展开 ▾"), fontSize = 13.sp, color = Summary)
@@ -982,7 +1011,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     // ③ Inference backend: vocoder / pitch algorithm; HuBERT NPU and the NPU component are still shown only on Snapdragon (npuArch != null)
     AdvGroupTitle(tr("推理后端"), tr("声码器、音高和 NPU 加速用什么算，一般保持「自动」"))
     var voc by remember(st.liveBench, vm.aiResetGen.intValue) { mutableIntStateOf(vm.aiVocoder()) }
-    var hubNpu by remember(st.liveBench, vm.aiResetGen.intValue) { mutableStateOf(vm.aiHubNpu()) }
+    var hubNpu by remember(st.liveBench, vm.aiResetGen.intValue) { mutableStateOf(vm.aiHubNpu() && vm.procOn("npu")) }
     val neonOk = remember { vm.neonVocoderSupported() }
     val npuArch = remember { vm.npuArch() }
     var npuHave by remember { mutableStateOf(vm.npuInstalled()) }
@@ -1011,7 +1040,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
         1 -> tr("ONNX Runtime 整图推理（原来的方式）")
         2 -> if (!neonOk) tr("本机 CPU 不支持 fp16 运算，会改用 ORT") else tr("合成器最后一段改用原生 fp16 计算，音质更接近原模型；首次使用要处理模型几秒")
         3 -> if (npuHave) tr("合成器最后一段交给骁龙 NPU；每个音色首次使用要编译约 10 秒，出错自动改用 CPU") else tr("还没下载 NPU 组件，先用 CPU")
-        4 -> tr("合成器最后一段交给手机显卡，CPU 留给语音识别；任何芯片都能试。每个音色首次使用会核对声音，对不上就自动改用 CPU")
+        4 -> if (!vm.gpuUsable()) tr("这台手机的显卡不支持计算着色器，会改用 CPU") else tr("合成器最后一段交给手机显卡，CPU 留给语音识别；任何芯片都能试。每个音色首次使用会核对声音，对不上就自动改用 CPU")
         else -> tr("加载时各方式都测一次，选最快的。显卡（GPU）只在「性能测试」里一起比较")
     }, fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
     F0Algo(vm)
@@ -1021,6 +1050,7 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
                 else tr("内容特征提取（HuBERT）交给骁龙 NPU；首次使用要改写并编译模型，约 10–20 秒；不比 CPU 快或校验不通过会自动留在 CPU"))
         NpuPack(vm, npuArch, npuHave) { npuHave = it }
     }
+    Controls(vm, st)
 
     // ④ Experimental: collapsed by default (the expanded state is kept via rememberSaveable, no new setting key)
     var expOpen by rememberSaveable { mutableStateOf(false) }
@@ -1163,7 +1193,7 @@ private fun SchedDiag(vm: MainViewModel) {
 
 /** A row of option blocks in Scheduling diagnostics */
 @Composable
-private fun SchedChips(items: List<Pair<Int, String>>, sel: Int, onPick: (Int) -> Unit) {
+internal fun SchedChips(items: List<Pair<Int, String>>, sel: Int, onPick: (Int) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         items.forEach { (i, t) ->
             val on = sel == i
@@ -1436,13 +1466,6 @@ private fun ImportRow(vm: MainViewModel, st: UiState) {
     }
     Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         TextButton(tr("导入模型"), onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.weight(1f))
-        st.benchDialog?.let { msg ->
-            top.yukonga.miuix.kmp.window.WindowDialog(show = true, title = tr("性能测试结果"), onDismissRequest = { vm.dismissBenchDialog() }) {
-                Text(trDyn(msg), fontSize = 14.sp)
-                top.yukonga.miuix.kmp.basic.TextButton(tr("知道了"), onClick = { vm.dismissBenchDialog() }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary())
-            }
-        }
         TextButton(if (st.liveBenching) tr("测试中…") else if (st.benchTuning) tr("试线程中…") else tr("性能测试"), onClick = { vm.runLiveBench() },
             enabled = !st.liveBenching && !st.benchTuning && !st.liveOn, modifier = Modifier.weight(1f))
     }
@@ -2600,14 +2623,16 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         fun set(n: RecFormat) { r = n; vm.setRecFormat(n) }
         val wavKbps = r.rate * r.bits / 1000
         Column {
-            FoldTitle("recfmt", tr("录音质量"), tr("{0} Hz · {1} 位 · {2} kbps", r.rate, r.bits, wavKbps), f, help = "录音质量") { f = it }
+            FoldTitle("recfmt", tr("录音质量和位深"), tr("{0} Hz · {1} 位 · {2} kbps", r.rate, r.bits, wavKbps) + if (st.outBits == 8) " · " + tr("实时 8 位") else "", f, help = "录音质量") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
                 WindowDropdownPreference(items = listOf(tr("标准"), tr("通话（降噪最强）"), tr("语音识别"), tr("原始（不处理）")), selectedIndex = r.source, title = tr("录音来源"), help = "录音来源",
                     summary = tr("录音里有沙沙声时，选「通话」；「原始」噪声最多。"), onSelectedIndexChange = { set(r.copy(source = it)) })
                 WindowDropdownPreference(items = RecFormat.RATES.map { "$it Hz" }, selectedIndex = RecFormat.RATES.indexOf(r.rate), title = tr("采样率"), help = "采样率",
                     summary = tr("只影响录音；实时变声固定 48000 Hz。"), onSelectedIndexChange = { set(r.copy(rate = RecFormat.RATES[it])) })
-                WindowDropdownPreference(items = listOf(tr("16 位"), tr("24 位"), tr("32 位浮点")), selectedIndex = RecFormat.BITS.indexOf(r.bits), title = tr("位深"), help = "位深",
+                WindowDropdownPreference(items = listOf(tr("8 位"), tr("16 位"), tr("24 位"), tr("32 位浮点")), selectedIndex = RecFormat.BITS.indexOf(r.bits), title = tr("位深"), help = "位深",
                     summary = tr("录音和保存的 AI 结果（WAV）。当前录音码率 {0} kbps。", wavKbps), onSelectedIndexChange = { set(r.copy(bits = RecFormat.BITS[it])) })
+                WindowDropdownPreference(items = listOf(tr("8 位"), tr("16 位")), selectedIndex = if (st.outBits == 8) 0 else 1, title = tr("实时输出位深"), help = "实时输出位深",
+                    summary = tr("实时变声时对方听到的声音；手机最多只能送出 16 位"), onSelectedIndexChange = { vm.setOutBits(if (it == 0) 8 else 16) })
                 WindowDropdownPreference(items = RecFormat.KBPS.map { "$it kbps" }, selectedIndex = RecFormat.KBPS.indexOf(r.m4aKbps), title = tr("M4A 码率"), help = "M4A 码率",
                     summary = tr("导出为 M4A 时使用。"), onSelectedIndexChange = { set(r.copy(m4aKbps = RecFormat.KBPS[it])) })
             }
@@ -2632,6 +2657,8 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item { SmallTitle(tr("隐私")) }
     item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
+            SwitchPreference(checked = st.ptt, onCheckedChange = { vm.setPtt(it) }, title = tr("按住说话"), help = "按住说话",
+                summary = tr("只有按住按钮时对方才听得到你。按钮在变声页和悬浮窗里，所有实时模式都能用"))
             SwitchPreference(checked = st.maxPriv, onCheckedChange = { vm.setMaxPrivacy(it) }, title = tr("最大隐私"), help = "最大隐私",
                 summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿、遮蔽重复的声音特征"))
             SwitchPreference(checked = st.maskRedundant, onCheckedChange = { vm.setMaskRedundant(it) }, title = tr("遮蔽重复的声音特征"), help = "遮蔽重复的声音特征",

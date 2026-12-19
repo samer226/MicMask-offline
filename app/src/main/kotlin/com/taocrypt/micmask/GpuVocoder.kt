@@ -20,11 +20,13 @@ import java.util.concurrent.TimeUnit
 object GpuVocoder {
     const val CHECK_SNR_DB = 20.0
     private const val VERSION = 1
+    /** In the split cache, kept when voices change */
+    const val TUNE = "gpu.tune.json"
 
-    class Dec internal constructor(private val sp: QnnVocoder.Spec, val t: Int, private val prec: String) : java.io.Closeable {
+    class Dec internal constructor(private val sp: QnnVocoder.Spec, val t: Int, internal val prec: String, internal val shape: GpuPlan.Shape) : java.io.Closeable {
         /** An OpenGL context belongs to one thread */
         private val gl = Executors.newSingleThreadExecutor { r -> Thread({ runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }; r.run() }, "gpu-voc").apply { isDaemon = true } }
-        private val plan = GpuPlan(sp, t, prec)
+        private val plan = GpuPlan(sp, t, prec, shape)
         private var context: EGLContext = EGL14.EGL_NO_CONTEXT
         private var surface: EGLSurface = EGL14.EGL_NO_SURFACE
         private val sound = IntArray(GpuPlan.COUNT); private val weights = IntArray(plan.weights.size)
@@ -40,15 +42,7 @@ object GpuVocoder {
 
         private fun start() {
             val t0 = System.nanoTime()
-            val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY); val v = IntArray(2)
-            check(EGL14.eglInitialize(d, v, 0, v, 1)) { "EGL 初始化失败" }
-            val cfg = arrayOfNulls<android.opengl.EGLConfig>(1)
-            check(EGL14.eglChooseConfig(d, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, cfg, 0, 1, v, 0) && v[0] > 0) { "没有 OpenGL ES 3" }
-            // Ahead of the screen's drawing where the driver allows it
-            val first = if ("EGL_IMG_context_priority" in EGL14.eglQueryString(d, EGL14.EGL_EXTENSIONS).orEmpty()) intArrayOf(0x3100, 0x3101) else intArrayOf()
-            context = EGL14.eglCreateContext(d, cfg[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3) + first + EGL14.EGL_NONE, 0)
-            surface = EGL14.eglCreatePbufferSurface(d, cfg[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
-            check(EGL14.eglMakeCurrent(d, surface, surface, context)) { "EGL 上下文创建失败 0x${EGL14.eglGetError().toString(16)}" }
+            val v = IntArray(2); val (c, s) = enter(); context = c; surface = s
             glGetIntegerv(GL_MAJOR_VERSION, v, 0); glGetIntegerv(GL_MINOR_VERSION, v, 1)
             check(v[0] * 10 + v[1] >= 31) { "OpenGL ES ${v[0]}.${v[1]} 没有计算着色器" }
             glGenBuffers(sound.size, sound, 0)
@@ -58,7 +52,7 @@ object GpuVocoder {
             // shortcut: shaders are compiled at every load (1-2 s on slow phones), keep glGetProgramBinary files if that annoys
             for (p in plan.passes) programs.getOrPut(p.shader) { compile(p.shader) }
             fine("准备")
-            desc = "${glGetString(GL_RENDERER)} · $prec · T=$t · ${programs.size} 着色器 · ${(System.nanoTime() - t0) / 1_000_000}ms"
+            desc = "${glGetString(GL_RENDERER)} · $prec · ${shape.x}x${shape.y}${if (shape.flush) "f" else ""} · T=$t · ${programs.size} 着色器 · ${(System.nanoTime() - t0) / 1_000_000}ms"
         }
 
         private fun compile(text: String): Pair<Int, Int> {
@@ -88,7 +82,8 @@ object GpuVocoder {
                 send(weights[plan.passes[0].weights], b); condNow = cond.copyOf()
             }
             var last = 0
-            for (p in plan.passes) {
+            plan.passes.forEachIndexed { i, p ->
+                if (shape.flush && i % 16 == 15) glFlush()
                 val (program, u) = programs.getValue(p.shader)
                 if (program != last) { glUseProgram(program); last = program }
                 glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 0, sound[p.read]); glBindBufferBase(GL_SHADER_STORAGE_BUFFER, 2, sound[p.write])
@@ -104,36 +99,98 @@ object GpuVocoder {
 
         override fun close() {
             runCatching { gl.execute {
-                val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
                 if (context != EGL14.EGL_NO_CONTEXT) {
                     glDeleteBuffers(sound.size, sound, 0); glDeleteBuffers(weights.size, weights, 0); programs.values.forEach { glDeleteProgram(it.first) }
-                    EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-                    EGL14.eglDestroySurface(d, surface); EGL14.eglDestroyContext(d, context); context = EGL14.EGL_NO_CONTEXT
                 }
-                EGL14.eglReleaseThread()
+                leave(context, surface); context = EGL14.EGL_NO_CONTEXT
             } }
             gl.shutdown()
         }
     }
 
+    /** Opens OpenGL ES 3 on this thread, without a screen. Pair it with [leave] on the same thread */
+    private fun enter(): Pair<EGLContext, EGLSurface> {
+        val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY); val v = IntArray(2)
+        check(EGL14.eglInitialize(d, v, 0, v, 1)) { "EGL 初始化失败" }
+        val cfg = arrayOfNulls<android.opengl.EGLConfig>(1)
+        check(EGL14.eglChooseConfig(d, intArrayOf(EGL14.EGL_RENDERABLE_TYPE, 0x40 /* ES3 */, EGL14.EGL_SURFACE_TYPE, EGL14.EGL_PBUFFER_BIT, EGL14.EGL_NONE), 0, cfg, 0, 1, v, 0) && v[0] > 0) { "没有 OpenGL ES 3" }
+        // Ahead of the screen's drawing where the driver allows it
+        val first = if ("EGL_IMG_context_priority" in EGL14.eglQueryString(d, EGL14.EGL_EXTENSIONS).orEmpty()) intArrayOf(0x3100, 0x3101) else intArrayOf()
+        val context = EGL14.eglCreateContext(d, cfg[0], EGL14.EGL_NO_CONTEXT, intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 3) + first + EGL14.EGL_NONE, 0)
+        val surface = EGL14.eglCreatePbufferSurface(d, cfg[0], intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0)
+        if (!EGL14.eglMakeCurrent(d, surface, surface, context)) {
+            val e = EGL14.eglGetError(); leave(context, surface); error("EGL 上下文创建失败 0x${e.toString(16)}")
+        }
+        return context to surface
+    }
+    private fun leave(context: EGLContext, surface: EGLSurface) {
+        val d = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+        if (context != EGL14.EGL_NO_CONTEXT) {
+            EGL14.eglMakeCurrent(d, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+            EGL14.eglDestroySurface(d, surface); EGL14.eglDestroyContext(d, context)
+        }
+        EGL14.eglReleaseThread()
+    }
+
+    /** Name and version of the graphics chip, and whether it can compute (OpenGL ES 3.1). Call it from a background thread that draws nothing */
+    fun device(): Pair<String, Boolean> {
+        val (c, s) = enter()
+        try {
+            val v = IntArray(2); glGetIntegerv(GL_MAJOR_VERSION, v, 0); glGetIntegerv(GL_MINOR_VERSION, v, 1)
+            return "${glGetString(GL_RENDERER)} · OpenGL ES ${v[0]}.${v[1]}" to (v[0] * 10 + v[1] >= 31)
+        } finally { leave(c, s) }
+    }
+
     /** null = this phone's GPU doesn't give the right sound for this voice. [ref] = fp32 reference, used with [samples] only the first time (and after a system update, which can bring a new driver) */
-    fun open(split: NeonVocoder.Split, t: Int, samples: () -> List<Triple<FloatArray, FloatArray, FloatArray?>>, ref: (FloatArray, Int, FloatArray, FloatArray?) -> FloatArray): Dec? {
+    fun open(split: NeonVocoder.Split, t: Int, samples: () -> List<Triple<FloatArray, FloatArray, FloatArray?>>, tune: Boolean = false, ref: (FloatArray, Int, FloatArray, FloatArray?) -> FloatArray): Dec? {
+        val shapes = File(split.blob.parentFile, TUNE); val driver = "$VERSION|${android.os.Build.VERSION.INCREMENTAL}"
+        val known = runCatching { org.json.JSONObject(shapes.readText()) }.getOrNull()?.takeIf { it.optString("key") == driver }?.let { GpuPlan.Shape(it.getInt("x"), it.getInt("y"), it.getBoolean("flush")) }
+        val dec = checked(split, t, known ?: GpuPlan.Shape(), samples, ref) ?: return null
+        if (!tune || known != null) return dec
+        // Speed test: every chip has its favourite way of cutting up the work. Once per phone and system version
+        fun keep(s: GpuPlan.Shape) = shapes.writeText(org.json.JSONObject().put("key", driver).put("x", s.x).put("y", s.y).put("flush", s.flush).toString())
+        keep(dec.shape)   // a driver that crashes while trying takes the process with it: next time the standard way is used without trying
+        val best = runCatching { fastest(dec, QnnVocoder.parse(split.blob), t) }.onFailure { L.e("GPU 声码器调优出错，用默认分组", it) }.getOrNull() ?: return dec
+        keep(best)
+        if (best == dec.shape) return dec
+        val prec = dec.prec; dec.close()
+        return Dec(QnnVocoder.parse(split.blob), t, prec, best)
+    }
+
+    private fun fastest(first: Dec, sp: QnnVocoder.Spec, t: Int): GpuPlan.Shape {
+        val r = java.util.Random(5); val z = FloatArray(sp.cin * t) { r.nextGaussian().toFloat() }; val har = FloatArray(t * sp.upp) { r.nextFloat() - 0.5f }
+        fun us(d: Dec) = List(6) { val a = System.nanoTime(); d.run(z, t, har, null); (System.nanoTime() - a) / 1000 }.drop(1).sorted()[2]
+        val want = listOf(first.run(z, t, har, null))   // its sound has been checked: the others must give the same
+        fun us(s: GpuPlan.Shape) = runCatching { Dec(sp, t, first.prec, s).use { d -> check(match(want, listOf(d.run(z, t, har, null))) >= CHECK_SNR_DB) { "声音不一致" }; us(d) } }.onFailure { L.w("GPU 分组 $s 不可用：${it.message}") }.getOrDefault(Long.MAX_VALUE)
+        val times = LinkedHashMap<GpuPlan.Shape, Long>(); times[first.shape] = us(first)
+        for (s in GpuPlan.SHAPES) times.getOrPut(s) { us(s) }
+        val whole = times.minByOrNull { it.value }!!.key; whole.copy(flush = true).let { times[it] = us(it) }
+        L.i("GPU 分组测速（微秒）：" + times.entries.joinToString { "${it.key.x}x${it.key.y}${if (it.key.flush) "f" else ""}=${it.value}" })
+        return times.minByOrNull { it.value }!!.key
+    }
+
+    /** How well [got] matches [want], in dB over all of them */
+    internal fun match(want: List<FloatArray>, got: List<FloatArray>): Double {
+        var sig = 0.0; var err = 0.0
+        want.forEachIndexed { k, w -> for (i in w.indices) { val d = (got[k][i] - w[i]).toDouble(); sig += w[i].toDouble() * w[i]; err += d * d } }
+        return if (err.isNaN()) -99.0 else 10 * kotlin.math.log10(sig / maxOf(err, 1e-30))
+    }
+
+    private fun checked(split: NeonVocoder.Split, t: Int, shape: GpuPlan.Shape, samples: () -> List<Triple<FloatArray, FloatArray, FloatArray?>>, ref: (FloatArray, Int, FloatArray, FloatArray?) -> FloatArray): Dec? {
         val meta = File(split.blob.parentFile, split.blob.name.removeSuffix(".mmvoc") + ".gpu$t.json"); val key = "$VERSION|${android.os.Build.VERSION.INCREMENTAL}"
         fun write(prec: String, why: String) = meta.writeText(org.json.JSONObject().put("key", key).put("prec", prec).put("why", why).toString())
         val sp = QnnVocoder.parse(split.blob)
         runCatching { org.json.JSONObject(meta.readText()) }.getOrNull()?.takeIf { it.optString("key") == key }?.let { j ->
             val prec = j.optString("prec")
-            if (prec.isNotEmpty()) return Dec(sp, t, prec)
+            if (prec.isNotEmpty()) return Dec(sp, t, prec, shape)
             L.w("GPU 声码器：之前判定不可用（${j.optString("why")}）"); return null
         }
         val given = samples(); val want = given.map { (z, har, cond) -> ref(z, t, har, cond) }; var why = ""
         for (prec in listOf("mediump", "highp")) {
             write("", "校验时进程中断")   // a driver that crashes takes the process with it: don't try it again
-            val dec = try { Dec(sp, t, prec) } catch (e: Throwable) { meta.delete(); throw e }
+            val dec = try { Dec(sp, t, prec, shape) } catch (e: Throwable) { meta.delete(); throw e }
             val snr = runCatching {
-                var sig = 0.0; var err = 0.0
-                given.forEachIndexed { k, (z, har, cond) -> val y = dec.run(z, t, har, cond); for (i in y.indices) { val d = (y[i] - want[k][i]).toDouble(); sig += want[k][i].toDouble() * want[k][i]; err += d * d } }
-                10 * kotlin.math.log10(sig / maxOf(err, 1e-30))
+                match(want, given.map { (z, har, cond) -> dec.run(z, t, har, cond) })
             }.onFailure { dec.close(); meta.delete(); L.e("GPU 声码器校验出错", it); return null }.getOrThrow()
             why += (if (why.isEmpty()) "与 fp32 原生声码器 SNR " else " · ") + "$prec ${"%.1f".format(snr)} dB"
             val ok = snr >= CHECK_SNR_DB; L.i("GPU 声码器校验：$why（≥$CHECK_SNR_DB）→ ${if (ok) "通过" else "不通过"}，${dec.desc}")

@@ -10,7 +10,7 @@ import kotlin.math.abs
 /**
  * Minimal WAV read/write.
  * Read: supports PCM 8/16/24/32-bit integer and IEEE float32, mono/multichannel (automatically downmixed to mono).
- * Write: 16 / 24-bit PCM or 32-bit float.
+ * Write: 8 / 16 / 24-bit PCM or 32-bit float.
  */
 object Wav {
 
@@ -82,23 +82,24 @@ object Wav {
         return Data(out, sampleRate)
     }
 
-    /** Write a mono WAV scaled to [peak]; [bits] = 16 or 24 (PCM) or 32 (float) */
+    /** Write a mono WAV scaled to [peak]; [bits] = 8, 16 or 24 (PCM) or 32 (float) */
     fun write(file: File, samples: FloatArray, sampleRate: Int, peak: Float = 0.95f, bits: Int = 16) {
         file.parentFile?.mkdirs()
         file.writeBytes(bytes(samples, sampleRate, peak, bits))
     }
 
     fun bytes(samples: FloatArray, sampleRate: Int, peak: Float = 0.95f, bits: Int = 16): ByteArray {
-        require(bits == 16 || bits == 24 || bits == 32) { "bits $bits" }
+        require(bits == 8 || bits == 16 || bits == 24 || bits == 32) { "bits $bits" }
         var maxAbs = 1e-12f
         for (s in samples) if (abs(s) > maxAbs) maxAbs = abs(s)
         val gain = peak / maxAbs
 
         val bytesPer = bits / 8
         val dataLen = samples.size * bytesPer
-        val bb = ByteBuffer.allocate(44 + dataLen).order(ByteOrder.LITTLE_ENDIAN)
+        val pad = dataLen and 1   // chunks are aligned to even byte boundaries
+        val bb = ByteBuffer.allocate(44 + dataLen + pad).order(ByteOrder.LITTLE_ENDIAN)
         bb.put("RIFF".toByteArray(Charsets.US_ASCII))
-        bb.putInt(36 + dataLen)
+        bb.putInt(36 + dataLen + pad)
         bb.put("WAVE".toByteArray(Charsets.US_ASCII))
         bb.put("fmt ".toByteArray(Charsets.US_ASCII))
         bb.putInt(16)
@@ -113,6 +114,7 @@ object Wav {
         for (s in samples) {
             val v = (s * gain).coerceIn(-1f, 1f)
             when (bits) {
+                8 -> bb.put((Math.round(v * 128f).coerceAtMost(127) + 128).toByte())   // unsigned, unlike the others
                 16 -> bb.putShort((v * 32767f).toInt().toShort())
                 24 -> { val i = (v * 8388607f).toInt(); bb.put(i.toByte()); bb.put((i shr 8).toByte()); bb.put((i shr 16).toByte()) }
                 else -> bb.putFloat(v)

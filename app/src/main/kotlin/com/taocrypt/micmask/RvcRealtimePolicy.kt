@@ -1,5 +1,17 @@
 package com.taocrypt.micmask
 
+/**
+ * Speed test, both halves of the AI running: while the phone keeps up (80 % of a block), what counts is the delay, and that is both halves one after the other. Once it doesn't, only keeping up counts.
+ * Only for comparing: the two cases are far apart, and 5 % more is 5 % more in both.
+ */
+internal fun rvcTogetherCost(listen: Long, speak: Long, blockMs: Int, serial: Boolean): Long {
+    val busy = if (serial) listen + speak else maxOf(listen, speak)
+    return if (busy * 10 <= blockMs * 8L) listen + speak else busy * 100
+}
+
+/** Vocoder choice (0 automatic … 4 GPU) with the CPU switched off: an automatic choice goes to a processor that is there ([gpu], [npu] = present and switched on). The NPU first, it was the fastest in every measurement */
+internal fun rvcWay(vocoder: Int, cpu: Boolean, gpu: Boolean, npu: Boolean) = if (vocoder != 0 || cpu) vocoder else if (npu) 3 else if (gpu) 4 else 0
+
 internal fun rvcCanUseNeon(vocoder: Int) = vocoder == 0 || vocoder == 2
 
 /** Both layouts use the same decoder weights. The caller serializes access to the native handle. */

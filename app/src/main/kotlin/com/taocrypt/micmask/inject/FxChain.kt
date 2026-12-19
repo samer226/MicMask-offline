@@ -114,7 +114,11 @@ class FxChain(private val sr: Int = 48000) {
         const val P_IN = P_FMT + 9; const val P_SIM = P_IN + MicIn.SIZE
         /** Rhythm, talk time and cover recordings ([FlowCfg]); set from Settings, in every mode */
         const val P_FLOW = P_SIM + MicSim.SIZE
-        const val N = P_FLOW + FlowCfg.SIZE
+        /** Bits of everything that goes out live: 16 or 8 (OutFilter) */
+        const val P_OUT_BITS = P_FLOW + FlowCfg.SIZE
+        /** Push to talk: 1 while the button is not held, the microphone is closed (MicStage); never saved */
+        const val P_SHUT = P_OUT_BITS + 1
+        const val N = P_SHUT + 1
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

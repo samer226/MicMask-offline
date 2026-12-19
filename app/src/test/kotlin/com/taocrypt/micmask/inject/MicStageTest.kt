@@ -30,6 +30,22 @@ class MicStageTest {
 
     @Test fun nothingSetChangesNothing() { val x = tone(440f, 0.3f); assertSame(x, stage(MicIn()).process(x)); assertSame(x, stage(MicIn()).offline(x)) }
 
+    @Test fun pushToTalkLetsNothingPastUnlessHeld() {
+        fun set(s: MicStage, shut: Boolean, c: MicIn) = s.set(FxChain.neutral().also { c.put(it); it[FxChain.P_SHUT] = if (shut) 1f else 0f })
+        // also with a filter that still holds sound from before the button was pressed
+        for (c in listOf(MicIn(), MicIn(hp = 500f, lp = 4000f, cut = true))) {
+            val x = tone(1000f, 0.5f, 0.01f); val s = MicStage(sr); val hiss = if (c.off) 0 else 12   // a brick wall makes its own hiss (1.5 on average) instead of pure silence
+            set(s, true, c); s.reset()
+            fun loud() = s.process(x, 480).take(480).maxOf { abs(it.toInt()) }
+            repeat(30) { assertTrue("closed", loud() <= hiss) }
+            set(s, false, c); val first = s.process(x, 480).copyOf(480); assertTrue("opens without a click", abs(first[0].toInt()) < 300)
+            repeat(20) { loud() }; assertEquals("open; behind a brick wall at 70 %", 0.5 * 32767 * (if (c.off) 1.0 else 0.7), loud().toDouble(), 300.0)
+            set(s, true, c); repeat(20) { loud() }; repeat(10) { assertTrue("closed again", loud() <= hiss) }
+        }
+        val x = tone(440f, 0.3f, 0.01f); val s = MicStage(sr); set(s, true, MicIn()); s.reset(); s.process(x, 480); set(s, false, MicIn()); s.process(x, 480)
+        assertSame("open = untouched", x, s.process(x, 480))
+    }
+
     @Test fun rangeAndGainAndGate() {
         val band = MicIn(hp = 500f, lp = 4000f, cut = true)
         assertTrue(db(stage(band).offline(tone(200f, 0.3f))) < -75); assertTrue(db(stage(band).offline(tone(8000f, 0.3f))) < -75)

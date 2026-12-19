@@ -979,7 +979,7 @@ object MicInjector {
                     if (app != appNow) { appNow = app; main.post { onTargetApp?.invoke(app) } }
                     if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { onEchoRisk?.invoke() } }
                     if (kv["stuck"] == "1" && !stuckFired) { stuckFired = true; L.w("MicInjector injection process reports inference loading stuck, restarting the injection process automatically"); main.post { onEngineStuck?.invoke() } }
-                    benchNow = kv["bench"].orEmpty()
+                    benchNow = kv["bench"].orEmpty(); procNow = kv["proc"].orEmpty()
                     kv["recPath"]?.takeIf { it.isNotEmpty() }?.let { recPathNow = it }
                     kv["under"]?.toLongOrNull()?.let { underNow = it }
                     kv["bench"]?.takeIf { it.isNotEmpty() && it != lastBench }?.let { b -> lastBench = b; onBench?.invoke(b) }
@@ -1222,6 +1222,8 @@ object MicInjector {
     @Volatile var engGen = -1
     @Volatile var engState = ""
     @Volatile var benchNow = ""
+    /** LiveRvc.procs of the running AI voice, empty when none runs */
+    @Volatile var procNow = ""
     /** Basic mode anonymity meter (voiceprint similarity of output vs. mic), null until measured */
     @Volatile var anonNow: Float? = null
     /** Speech mode, from the injection process's status: state (loading / listening / speaking / error:…) and the latest sentence */
@@ -1351,11 +1353,24 @@ object MicInjector {
         call(InjectorService.TX_OUT_STATE) { r -> r.readInt() to r.readInt() }
     }.getOrNull()
 
-    class SysStat(val cpu: Float, val temp: Float, val rssMb: Int, val underruns: Long)
+    class SysStat(val cpu: Float, val temp: Float, val rssMb: Int, val underruns: Long, val gpu: Int, val self: Float)
     /** Requires the injection service to be connected (live voice changing is on or just stopped); returns null on failure */
     fun sysStat(): SysStat? = runCatching {
-        call(InjectorService.TX_SYS_STAT) { r -> SysStat(r.readFloat(), r.readFloat(), r.readInt(), r.readLong()) }
+        call(InjectorService.TX_SYS_STAT) { r -> SysStat(r.readFloat(), r.readFloat(), r.readInt(), r.readLong(), if (r.dataAvail() > 0) r.readInt() else -1, if (r.dataAvail() > 0) r.readFloat() else -1f) }
     }.getOrNull()
+
+    /** All processes as the injection process sees them; null when it isn't connected or is too old */
+    internal fun procs(): List<com.taocrypt.micmask.ProcWatch.Row>? = if (binder?.pingBinder() != true) null else runCatching { call(InjectorService.TX_PROCS) { com.taocrypt.micmask.ProcWatch.read(it) } }.getOrNull()
+    /** Starts the injection process without changing any voice. Blocking; null = connected, otherwise the reason */
+    fun connect(ctx: Context): String? {
+        if (binder?.pingBinder() != true && !shizukuPermitted()) return notReadyMsg()
+        val done = java.util.concurrent.CountDownLatch(1); val ph0 = errSeq
+        ensureBound(ctx.applicationContext) { done.countDown() }
+        val until = System.nanoTime() + 60_000_000_000L
+        while (!done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)) if (errSeq != ph0 || System.nanoTime() > until) return lastErr.ifEmpty { tr("注入服务启动失败") }
+        if (phase == Phase.CONNECTING) setPhase(Phase.IDLE, tr("变声进程已启动"))   // no session follows that would change it
+        return null
+    }
 
     /** Advanced real-time AI parameters (set by MainViewModel from prefs) */
     @Volatile var tuneTier = 0

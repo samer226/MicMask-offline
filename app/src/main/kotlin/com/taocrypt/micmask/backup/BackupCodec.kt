@@ -84,7 +84,7 @@ object BackupCodec {
 
     /** Parts of the app whose settings can be reset on their own */
     enum class Section(val keys: List<String>) {
-        VOICE(listOf("fx", "expr", "pitch_", "preset_level", "max_priv", "mask_redundant", "pause_shuffle", "app_voices", "flow", "hide_speech")),
+        VOICE(listOf("fx", "expr", "pitch_", "preset_level", "max_priv", "mask_redundant", "pause_shuffle", "ptt", "app_voices", "flow", "hide_speech")),
         SOUND(listOf("mic_in", "mic_sim", "out_", "rec_", "m4a_kbps", "aec", "ai_mic", "ai_dn_")),
         AI(listOf("ai_", "voice_cfg_enabled", "vcfg_active", "vp_", "gpu_")),
         SPEECH(listOf("tts", "sp_", "speak_")),

@@ -33,16 +33,17 @@ object QnnPack {
         "libQnnHtpV81Stub.so" to "2428bc53fe0c1108ab2a0aef784c294755d69caaccbf4f15a7ecedd585a3f62e",
     )
 
-    /** SoC → HTP architecture. Only V75 (Snapdragon 8 Gen 3) was verified on a real device, the rest are guesses */
+    /** SoC → HTP architecture, from Google LiteRT (supported_soc.csv) and Meta ExecuTorch (qc_schema.py), which agree where both list a chip. SM7635 and SM8735 are in neither and are guesses. Only V75 (8 Gen 3) was verified
+     *  on a real device. V68 chips below the 8 series (778G and similar) are left out: the models need half-float arithmetic, and no source confirms it for them */
     /** 2.1.4-alpha.1 (after PR #5): SoC model normalisation — trim, uppercase, strip suffixes like "-AB", then strip a trailing P (SM8650-AB → SM8650) */
     internal fun socKey(soc: String?): String? = soc?.trim()?.uppercase()?.substringBefore('-')?.trim()?.removeSuffix("P")?.takeIf { it.isNotEmpty() }
     fun archOf(soc: String?): String? = when (socKey(soc)) {
         "SM8350" -> "V68"
-        "SM8450", "SM8475" -> "V69"
-        "SM8550", "SM7675", "SM7635" -> "V73"
+        "SM8450", "SM8475", "SM7475", "SM7450", "SM7425" -> "V69"
+        "SM8550", "SM8635", "SM7675", "SM7635", "SM7435", "SM6450" -> "V73"
         // round10 P2: Snapdragon 7 Gen 3. Based on Google LiteRT supported_soc.csv "Qualcomm,SM7550,v73"; not verified on a real device, a failed trial run falls back to ORT / NEON
         "SM7550" -> "V73"
-        "SM8650", "SM8635" -> "V75"
+        "SM8650" -> "V75"
         "SM8750", "SM8735" -> "V79"
         "SM8850", "SM8845" -> "V81"
         else -> null

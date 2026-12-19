@@ -90,7 +90,7 @@ Besides AI real-time voice changing, MicMask offers a basic voice changer (pitch
 | Storage | The APK is a few tens of MB; each voice needs tens of MB more; the file conversion sentence model is about 75 MB; the text-to-speech models are added separately |
 | Other | Real-time injection needs one of Shizuku, root or the system permission module; headphones recommended |
 
-> Since the 2.1 test builds, Snapdragon phones can hand the vocoder and HuBERT to the NPU for acceleration (see [Advanced parameters](#advanced-parameters)); other chips use the CPU only. The GPU is not used.
+> Since the 2.1 test builds, Snapdragon phones can hand the vocoder and HuBERT to the NPU for acceleration (see [Advanced parameters](#advanced-parameters)); the other chips can use the GPU for the vocoder (this build), else everything runs on the CPU.
 
 ---
 
@@ -436,7 +436,22 @@ A benchmark profile only depends on tier, feature / synthesis threads, "Allow be
 | NPU | Hands it to the Snapdragon NPU; each voice has to be compiled on first use, and it falls back to the CPU automatically on error. Only shown on Snapdragon |
 | GPU (this build) | Hands it to the graphics chip through OpenGL ES 3.1, which nearly every phone since about 2016 has. No extra download, any chip family. Falls back to the CPU automatically on error |
 
-**GPU and CPU together** (this build): the AI works in two halves at the same time, one that analyses your speech and one that makes the new sound. With "GPU" the second half leaves the CPU, so the first one has it for itself; "HuBERT on NPU" can be combined with it. This helps most on phones whose CPU is the bottleneck, but a small graphics chip can also be slower than the CPU, and using both warms the phone. So let **AI → Benchmark** decide: it tries ORT, NEON, GPU and NPU with both halves of the AI working, as in real use, and keeps the fastest one whose sound is right. On Dimensity and Helio phones the CPU/NEON test described above follows when the GPU doesn't win. "Auto" without a benchmark never uses the GPU.
+**CPU, GPU and NPU together** (this build): the AI voice has three jobs: understanding your speech, measuring its pitch, and making the new voice. The first two and the third always run at the same time. Giving them to different processors means they no longer slow each other down: for example the NPU understands the speech while the CPU measures the pitch, and the GPU makes the voice.
+
+- **Use the processor / the graphics chip / the AI chip**: three switches, all on at first. Switched off means never used. What your phone doesn't have is grey and skipped. The CPU can't be left out completely: the pitch and the first half of the voice always need it, and it takes over when something else fails.
+- **Use CPU, GPU and NPU together**: sets the split above right away, with whatever your phone has.
+- **Measure pitch at the same time**: the pitch no longer waits for the speech analysis. Faster on phones with many fast cores, slower on phones with few. With the analysis on the NPU this always happens.
+
+Using all of them isn't always the fastest: a small graphics chip can be slower than the CPU, and more processors warm the phone. So let **Benchmark** decide. It tries ORT, NEON, GPU and NPU one by one, finds the best way to split the work for your graphics chip, runs both halves of the AI at the same time as in real use, checks whether the pitch should wait, and then tries different numbers of CPU threads. The fastest combination whose sound is right is saved. It measures instead of going by brand, so it works for every chip family: Snapdragon, Exynos, Dimensity, Helio, Kirin and Unisoc. On Dimensity and Helio phones the CPU/NEON test described above follows when the GPU doesn't win. "Auto" without a benchmark never tries the GPU.
+
+| Chips from 2022 on | CPU | GPU | NPU |
+| --- | --- | --- | --- |
+| Snapdragon 8 Gen 1 and newer, 7 Gen 1 and newer, 7s Gen 2, 6 Gen 1 | yes | yes | yes, with Qualcomm's component (only tested on 8 Gen 3) |
+| Other Snapdragon | yes | yes | no |
+| Dimensity, Helio | yes | yes | no: tested through Android's own interface, it was seven times slower than the CPU and the result was wrong |
+| Exynos, Kirin, Unisoc | yes | yes | no: they need their makers' own tools |
+
+The GPU part has been checked against the exact calculation on a PC, but not yet on phones.
 
 The first time each voice uses the GPU, its sound is compared with the exact calculation. Fast half-precision arithmetic is tried first, then full precision; below 20 dB the GPU isn't used for that voice. A phone whose graphics driver crashes during this check won't try it again until the next system update.
 
@@ -493,7 +508,8 @@ Location: **Settings → Voice settings**.
 Location: **Settings → Recording quality**. Applies to record-then-play and saved recordings; live voice changing always runs at 48000 Hz.
 
 - **Recording source**: Standard (default), Call (strongest noise reduction), Speech recognition, or Raw (no processing). If recordings contain hiss or static, try **Call**; Raw has the most noise.
-- **Sample rate**: 16000 to 48000 Hz (default 48000). **Bit depth**: 16 bit, 24 bit or 32-bit float, for recordings and saved WAV files. If the phone can't record with a setting, the closest one that works is used.
+- **Sample rate**: 16000 to 48000 Hz (default 48000). **Bit depth**: 8 bit, 16 bit, 24 bit or 32-bit float, for recordings and saved WAV files. If the phone can't record with a setting, the closest one that works is used.
+- **Live output bit depth** (this build): 16 bit (default) or 8 bit, for the voice the others hear live, in every mode. 8 bit sounds grainy and drops very quiet sounds. 24 and 32 bit aren't offered because MicMask hands its sound to other apps in 16 bit.
 - **M4A bitrate**: 64 to 256 kbps, used when you export as M4A.
 
 ### Voiceprint recognition
@@ -563,6 +579,7 @@ Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-lat
 - **More voiceprint protection** (this build): **Hide your microphone** (a secret random colouring each session buries your device's own frequency response), **Remove background sound** (a noise gate inside the voice engine: steady room sound, fans and traffic go, about 30 ms delay), **Remove breaths and mouth noises** (quiet sounds between words are turned down after 120 ms) and **Normalise articulation** (each vowel's resonances move toward your average). **Settings → Output filter → Remove mains hum** takes out the 50/60 Hz grid hum, which can date and place a recording; the Basic voice changer removes it before its pitch shifter. **Settings → Privacy → Shuffle pause rhythm** makes every pause up to 0.25 s longer or shorter at random (a delay that changes only while you are silent, so words are never cut), which hides your speaking rhythm; Basic mode only, adds 0–0.25 s of delay.
 - **Hide your mood and rhythm** (Voiceprint protection, this build): **Pitch compression** shrinks every pitch movement toward your average, sudden jumps included (measured on 26 voices at 80 %: range 3.3 → 1.2 semitones, jumps 2.3 → 0.7). **Neutral melody and loudness** replaces your melody with a made-up one. **Shuffle sound timing** makes sounds and pauses randomly longer or shorter (0–0.1 s of delay). **Hide your vocal cords** scrambles the pulse shape, **Artificial silence** puts the same faint noise in every pause, and **Remove "um" and "uh"** mutes long steady fillers (it sometimes hits a real word). For loudness, use **Compression** at 100 %: a 12 dB louder outburst came out about 1 dB louder.
 - **Mask redundant voice traits** (Settings → Privacy, this build): one switch that turns up what a new voice colour leaves alone: neutral melody, compression, emotion masking, sound timing, vocal cords, artificial silence and some vowel normalising. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Not measured against recognition software yet.
+- **Push to talk** (Settings → Privacy, or the chip in the floating window, this build): the others hear you only while you hold the button on the Voice page or in the floating window. It closes the microphone before the voice changer, so nothing you said before pressing gets out, even with the delay of the AI voice. Phrases, sounds and cover recordings still go out.
 - **Maximum privacy** (Settings → Privacy, this build): one switch that turns on all of the above, whatever voice you use: Irreversible and Emotion masking at 100 %, a new random variation each session, hidden microphone, background, breath and hum removal, shuffled pauses and masked redundant traits. With an AI voice it replaces your pitch habits, removes the hum and evens out the volume. Your own sliders stay as they are.
 - **If voice changing breaks down** (this build): the others hear silence instead of your real voice until you tap Stop, and the phone vibrates. One limit: if Android ends the injection process itself (or Shizuku stops), the real microphone comes back; you then get the alarm "Voice changing stopped unexpectedly".
 - **Output filter** (Settings, this build): the last step in every mode. Pick a phone band (300–3400, 300–3000, 250–2600 Hz) or a narrow one (700–1900, 800–1900, 700–1500, 800–1500, 800–1300, 850–1500, 850–1850, 1000–2000, 1000–1800, 1200–1800 Hz), or set the low cut (up to 2000 Hz) and high cut yourself. **Remove everything outside the band** leaves nothing there instead of only making it quieter; about 40 ms more delay. **Add notch** removes a single frequency or a range inside the band completely, for example 1100–1200 Hz out of 1000–1500 Hz: up to four, which you set, change and delete yourself, with or without a band. With a notch, everything outside the band is always removed completely too. The sound fades back in over about 45 Hz on each side; the filter then delays by about 80 ms. **Let F1 / F2 / F3 / F4+ through**: switch off the formants you don't want and they are deleted, peak and all, followed as they move with your voice (not at one fixed frequency). Each formant has a **range**: automatic, or your own in Hz (at least 200 Hz wide). On: only its range goes through, and what lies in no range is deleted. Off: the whole range you set is deleted all the time, as well as the formant itself. At least one formant stays on; about 80 ms more delay, 120 ms with a notch. Ear return, recording preview and record-then-play use the filter too.
@@ -844,6 +861,16 @@ How to read it:
 
 - "Real-time factor" (i.e. "×block") stays above 0.9 and dropouts keep increasing → switch to the Power saving 0.5s tier, close background apps or cool the phone down; on Dimensity phones, stop voice changing and run the "Benchmark" once.
 - The "over budget" warning only appears when a single feature or synthesis stage exceeds the block length, or block ready to push exceeds twice the block length; at most once every 5 seconds.
+
+### The Phone tab (this build)
+
+Location: bottom bar **Phone**. It only reads values: nothing is stored or sent.
+
+- **Phone specs**: model, Android version, chip, processor cores with their top speeds, graphics chip, AI chip, memory and storage.
+- **In use now**: updated every few seconds while the tab is open. Load of the processor, the graphics chip and the memory, MicMask's own share, temperature, and the delay of the running AI voice. The load of the whole processor can only be read while the voice changer runs. The graphics load can be read on many Snapdragon, MediaTek and Exynos phones; others show "Unavailable". No phone shows the load of its AI chip, so the tab only says whether MicMask uses it.
+- **All processes** (under "In use now"): every program running on the phone with its share of the processor and its memory, updated every 3 seconds. Filter by apps, system or MicMask, and sort by CPU or memory. Under MicMask you also see each part of the AI: understanding the speech, the pitch, making the voice. Android shows an app only its own processes, so the full list needs MicMask's voice process: tap "Show all processes" to start it through Shizuku or ROOT (no voice is changed by that). In system permission mode only MicMask's own processes can be shown. The page only looks: it can't close programs, and nothing is stored or sent.
+- **Who does what**: which processor does which job, with the switches described under [AI real-time voice changing](#ai-real-time-voice-changing).
+- **How fast it can be**: the benchmark. Import the AI models and a voice first. Afterwards it lists, for pieces of 0.15 to 0.5 seconds, how much of the time the phone is busy and how far the voice lags behind you. Up to 80% runs smoothly, up to 100% is tight, above that the sound breaks up. Below are the times of each processor. The figures come from one voice in a short test, so a hot phone or a game in the foreground will be slower; the app you talk in adds its own delay.
 
 ### Latency too high? (one-tap self-check)
 

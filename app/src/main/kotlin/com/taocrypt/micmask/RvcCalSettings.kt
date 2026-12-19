@@ -14,5 +14,5 @@ package com.taocrypt.micmask
  */
 object RvcCalSettings {
     fun of(tier: Int, feat: Int, syn: Int, pin: Boolean, indexRate: Float, vocoder: Int): String =
-        listOf("s3", tier, feat, syn, pin, if (indexRate > 0.01f) "idx" else "noidx", vocoder and LiveRvc.FCPE_FLAG.inv()).joinToString("|")
+        listOf("s3", tier, feat, syn, pin, if (indexRate > 0.01f) "idx" else "noidx", vocoder and (LiveRvc.FCPE_FLAG or LiveRvc.BESIDE_FLAG or LiveRvc.NO_CPU_FLAG or LiveRvc.NO_GPU_FLAG or LiveRvc.NO_NPU_FLAG).inv()).joinToString("|")
 }

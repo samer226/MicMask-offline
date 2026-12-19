@@ -38,7 +38,10 @@ data class MicIn(val gain: Float = 0f, val gate: Float = -80f, val hp: Float = 2
     }
 }
 
-/** Runs [MicIn] on the microphone, right after echo cancellation */
+/**
+ * Runs [MicIn] on the microphone, right after echo cancellation. Before it, the gate of push to talk ([FxChain.P_SHUT]): here and not at the output, because the
+ * AI is up to a second behind. What was said while the button was held still comes out whole after it is let go, and nothing from before it was pressed does.
+ */
 class MicStage(private val sr: Int = 48000) {
     private val filter = OutFilter(sr)
     @Volatile private var pending: MicIn? = null
@@ -48,13 +51,17 @@ class MicStage(private val sr: Int = 48000) {
     private var out = ShortArray(0); private var buf = FloatArray(0)
 
     /** Any thread; applied at the next block */
-    fun set(params: FloatArray) { pending = MicIn.inside(params) }
-    fun reset() { filter.reset(); env = 0f; open = 0f }
+    fun set(params: FloatArray) { pending = MicIn.inside(params); shut = params.getOrElse(FxChain.P_SHUT) { 0f } >= 0.5f }
+    fun reset() { clear(); talk = if (shut) 0f else 1f }
+    private fun clear() { filter.reset(); env = 0f; open = 0f }
+    @Volatile private var shut = false
+    /** 1 = the microphone is open, 0 = closed; 5 ms from one to the other */
+    private var talk = 1f; private val talkStep = 200f / sr
 
     private fun apply() {
         val c = pending ?: return; pending = null
         if (c == cfg) return
-        if (cfg.off) reset()
+        if (cfg.off) clear()
         cfg = c; gain = 10f.pow(c.gain / 20f); gate = if (c.gate > -79f) 10f.pow(c.gate / 20f) else 0f
         filter.set(FxChain.neutral().also { OutFilter.put(it, c.hp, c.lp, c.hum, c.cut, c.notch, c.max, c.norm, c.comp) })
     }
@@ -71,9 +78,11 @@ class MicStage(private val sr: Int = 48000) {
     /** The same array if nothing is set, else one that is valid until the next call */
     fun process(mic: ShortArray, n: Int = mic.size): ShortArray {
         apply()
-        if (cfg.off) return mic
+        val gated = shut || talk < 1f
+        if (cfg.off && !gated) return mic
         if (out.size < n) { out = ShortArray(n); buf = FloatArray(n) }
-        for (i in 0 until n) buf[i] = mic[i] / 32768f
+        for (i in 0 until n) { if (gated) talk = (if (shut) talk - talkStep else talk + talkStep).coerceIn(0f, 1f); buf[i] = mic[i] / 32768f * talk }
+        if (cfg.off) { for (i in 0 until n) out[i] = (buf[i] * 32768f).toInt().toShort(); return out }
         level(buf, n); filter.process(buf, n)
         for (i in 0 until n) out[i] = filter.pcm16(buf[i]).toShort()
         return out

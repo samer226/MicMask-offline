@@ -143,7 +143,7 @@ class InjectorService : Binder {
         const val TX_LIVE_CAPTURE = 18
         /** Effect chain parameters: int n, n x float (FxChain.P_*) */
         const val TX_LIVE_FX = 19
-        /** Performance info: returns cpu%(float) cpuTemp(float, -1=unknown) selfRssMb(int) underruns(long) */
+        /** Performance info: returns cpu%(float) cpuTemp(float, -1=unknown) selfRssMb(int) underruns(long) gpu%(int, -1=unknown) self cpu%(float, -1=unknown) */
         const val TX_SYS_STAT = 20
         /** Voice pack: fd(48k mono s16le) + gain + loop; 22 stops */
         const val TX_SFX_PLAY = 21
@@ -198,6 +198,8 @@ class InjectorService : Binder {
         const val TX_LOOP = 33
         /** Recordings for [Cover] and [TalkTime]: op 0 = state only, 1 = kind (0 cover, 1 talk time), n, n files (48k mono s16le), 2 = cover now / stop; returns playing 0/1, number of cover recordings, 1 if op 2 worked */
         const val TX_CLIPS = 34
+        /** Every process of the phone, see ProcWatch.write */
+        const val TX_PROCS = 35
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "供音未接入："
         const val GUARD_MAGIC = 0x47524431
@@ -719,10 +721,16 @@ class InjectorService : Binder {
                     reply?.writeInt(outRing.size() * 1000 / SR)
                     return true
                 }
+                TX_PROCS -> {
+                    val rows = procWatch.sample()
+                    reply?.writeNoException()
+                    reply?.let { com.taocrypt.micmask.ProcWatch.write(it, rows) }
+                    return true
+                }
                 TX_SYS_STAT -> {
                     reply?.writeNoException()
                     reply?.writeFloat(cpuPct()); reply?.writeFloat(cpuTemp())
-                    reply?.writeInt(selfRssMb()); reply?.writeLong(underruns)
+                    reply?.writeInt(selfRssMb()); reply?.writeLong(underruns); reply?.writeInt(com.taocrypt.micmask.PhoneInfo.gpuBusy()); reply?.writeFloat(selfPct())
                     return true
                 }
                 TX_STATUS -> {
@@ -1936,7 +1944,7 @@ class InjectorService : Binder {
         val measured = profileKey != null || safeKey != null
         val e = engine
         // Pitch algorithm (alpha.27) is not part of the benchmark config: always hot-switched directly on the engine, never triggers a rebuild
-        e?.setPitch(tuneVoc and LiveRvc.FCPE_FLAG != 0)
+        e?.setPitch(tuneVoc and LiveRvc.FCPE_FLAG != 0); if (!measured) e?.pitchBeside = tuneVoc and LiveRvc.BESIDE_FLAG != 0   // a measured config was timed without it
         val vocChanged = !measured && e?.setVocoder(tuneVoc) == true
         val threadsChanged = !measured && e?.tune(tuneTier, tuneGate, tuneFeat, tuneSyn) == true
         // With a benchmark config the tier / threads are decided by the config (a change goes through the rebuild below), the silence gate still takes effect immediately
@@ -5072,6 +5080,14 @@ class InjectorService : Binder {
         cpuPrevIdle = idle; cpuPrevTotal = total
         if (dt <= 0) -1f else (100f * (dt - di) / dt)
     }.getOrDefault(-1f)
+    private val procWatch by lazy { com.taocrypt.micmask.ProcWatch.onPhone() }
+    private var selfCpu = 0L; private var selfAt = 0L
+    /** This process (the AI runs here) since the last call, in percent of all cores */
+    private fun selfPct(): Float {
+        val c = android.os.Process.getElapsedCpuTime(); val t = android.os.SystemClock.elapsedRealtime(); val dc = c - selfCpu; val dt = t - selfAt; val first = selfAt == 0L
+        selfCpu = c; selfAt = t
+        return if (first || dt <= 0) -1f else dc * 100f / (dt * Runtime.getRuntime().availableProcessors())
+    }
     /** CPU temperature for the floating window: only valid CPU/SoC sensors count (see [zoneTemp]), returns -1 if none */
     private fun cpuTemp(): Float = zoneTemp(cpuOnly = true)?.first ?: -1f
 
@@ -5128,6 +5144,7 @@ class InjectorService : Binder {
             "under=$underruns",
             "eng=${engine?.takeIf { engineState == "运行" }?.stats() ?: engineState}",
             "bench=${engine?.benchSummary ?: ""}",
+            "proc=${engine?.takeIf { engineState == "运行" }?.procs ?: ""}",
             "perf=${engine?.takeIf { engineState == "运行" }?.perf() ?: ""}",
             "anon=${anon.score.takeIf { !it.isNaN() }?.let { "%.2f".format(java.util.Locale.ROOT, it) } ?: ""}",
             "sp=${speech?.state?.replace('|', '/') ?: ""}",

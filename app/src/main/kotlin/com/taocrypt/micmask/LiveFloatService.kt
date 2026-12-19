@@ -84,6 +84,7 @@ class LiveFloatService : Service() {
     private lateinit var recBtn: TextView
     private lateinit var playBtn: TextView
     private lateinit var recRow: LinearLayout
+    private lateinit var talkBtn: TextView
     private lateinit var sfxRow: LinearLayout
     /** The "Sound pack" subtitle and spacing: when all sound packs are off (and no sound is playing) it is hidden together with sfxRow, leaving no blank space (2.1.1-alpha.27) */
     private val sfxHead = ArrayList<View>()
@@ -160,6 +161,7 @@ class LiveFloatService : Service() {
         }
         recBtn = recButton()
         playBtn = playButton()
+        talkBtn = talkButton().apply { visibility = View.GONE }
         padView = touchPad().apply { visibility = if (padOn) View.VISIBLE else View.GONE }
         recRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL; visibility = View.GONE
@@ -187,6 +189,7 @@ class LiveFloatService : Service() {
                 (modeRow.parent as? ViewGroup)?.removeView(modeRow); addView(modeRow) })
             addView(padView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sdp(120)).apply { topMargin = sdp(8) })
             addView(recRow)
+            addView(talkBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(8) })
             addView(space(8)); addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; addView(presetRow) })
             addView(postWrap)
             sfxHead.clear()
@@ -515,6 +518,7 @@ class LiveFloatService : Service() {
         // Mode buttons
         modeRow.removeAllViews()
         recRow.visibility = if (speaker) View.VISIBLE else View.GONE
+        talkBtn.visibility = if (on && st?.ptt == true) View.VISIBLE else View.GONE; paintTalk(st)
         if (speaker) {
             MODES.take(2).forEachIndexed { i, n ->
                 modeRow.addView(chip(n, if (mode == i) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.pickMode(i) })
@@ -538,6 +542,7 @@ class LiveFloatService : Service() {
             // Panic mute: red while on; the target apps get silence
             val muted = st?.liveMuted == true
             modeRow.addView(chip(tr("静音"), if (muted) 0xFFE5484D.toInt() else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.togglePanicMute() })
+            modeRow.addView(chip(tr("按住说话"), if (st?.ptt == true) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.setPtt(st?.ptt != true) })
             if (mode == 1) modeRow.addView(chip(tr("触控板"), if (padOn) ACCENT else 0x33FFFFFF, R1) {
                 padOn = !padOn; padView.visibility = if (padOn) View.VISIBLE else View.GONE; refresh(true) })
         }
@@ -667,6 +672,22 @@ class LiveFloatService : Service() {
             h.postDelayed({ paintRec(vm()?.state?.value) }, 80); scheduleHide()
         }
     }
+    private fun paintTalk(st: UiState?) {
+        val held = st?.talking == true
+        talkBtn.text = if (held) tr("● 正在说话，松开就停") else tr("按住说话（现在听不到你）"); talkBtn.background = round(if (held) 0xFFE5484D.toInt() else ACCENT, R1)
+    }
+    /** Hold to talk. A view of its own, not a chip: those are made anew every second, which would let go of the button */
+    private fun talkButton() = TextView(this).apply {
+        setTextColor(Color.WHITE); textSize = 14f * ps; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
+        setPadding(sdp(12), sdp(14), sdp(12), sdp(14))
+        setOnTouchListener { v, e ->
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { cancelHide(); v.parent?.requestDisallowInterceptTouchEvent(true); runCatching { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }; vm()?.talk(true) }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { vm()?.talk(false); h.postDelayed({ paintTalk(vm()?.state?.value) }, 350); scheduleHide() }
+            }
+            paintTalk(vm()?.state?.value); true
+        }
+    }
     private fun recButton() = TextView(this).apply {
         setTextColor(Color.WHITE); textSize = 14f * ps; gravity = Gravity.CENTER; typeface = Typeface.DEFAULT_BOLD
         setPadding(sdp(12), sdp(12), sdp(12), sdp(12))
@@ -716,6 +737,7 @@ class LiveFloatService : Service() {
     }
 
     private fun remove() {
+        vm()?.talk(false)   // the window can close under the finger
         h.removeCallbacksAndMessages(null)
         root?.let { runCatching { wm.removeViewImmediate(it) } }
         root = null; running = false

@@ -64,7 +64,7 @@ object NeonVocoder {
             val base = x.name.substringBefore("__", "")
             val gone = base.isEmpty() || dir.parentFile?.listFiles()?.none { it.isFile && it.nameWithoutExtension == base } != false
             val stale = x.name.startsWith(model.nameWithoutExtension + "__") && !x.name.startsWith(keep + ".")
-            if (x.isFile && (gone || stale)) x.delete()
+            if (x.isFile && (gone || stale) && x.name != GpuVocoder.TUNE) x.delete()
         }
     }
 

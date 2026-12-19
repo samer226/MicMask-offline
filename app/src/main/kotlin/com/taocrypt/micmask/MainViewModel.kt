@@ -301,6 +301,10 @@ data class UiState(
     val coverOn: Boolean = false, val coverCount: Int = 0,
     /** Microphone off, only phrases and sounds go out; ends with the session, never saved */
     val micOff: Boolean = false,
+    /** Push to talk: switched on (saved), and the button held right now */
+    val ptt: Boolean = false, val talking: Boolean = false,
+    /** Live output: 16 or 8 bits */
+    val outBits: Int = 16,
     /** Pause shuffle (basic mode) */
     val pauseShuffle: Boolean = false,
     /** The microphone before the voice change, the microphone others seem to hear after it, and the user's presets of both (every mode) */
@@ -751,7 +755,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             _state.value = _state.value.copy(importName = base)
                             val fallback = if (com.taocrypt.micmask.inject.MicInjector.privMode) QnnPack.fallbackDir(ctx.filesDir, arch) else null
                             runCatching { ctx.contentResolver.openInputStream(u)!!.use { QnnPack.installFromAar(it, QnnPack.appDir(ctx, arch), arch, fallback) { ctx.getExternalFilesDir(null) } } }
-                                .onSuccess { n++; _state.value = _state.value.copy(importDone = n) }
+                                .onSuccess { n++; syncTune(); _state.value = _state.value.copy(importDone = n) }
                                 .onFailure { L.e("NPU component import failed", it); compatErr = listOfNotNull(compatErr, "$base：${it.message}").joinToString("；") }
                         } else if (base.lowercase().endsWith(".zip")) {
                             ctx.contentResolver.openInputStream(u)!!.use { raw ->
@@ -1017,7 +1021,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.stopLive(ctx)
         LiveService.stop(ctx)
         SpeakerSfx.stopSfx()
-        _state.value = _state.value.copy(liveOn = false, micOff = false, liveMsg = tr("已停止"), sfxPlaying = null)
+        _state.value = _state.value.copy(liveOn = false, micOff = false, talking = false, liveMsg = tr("已停止"), sfxPlaying = null); held = false
         L.i("UI stop (floating window)")
     }
 
@@ -1058,7 +1062,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Signature of the current conversion parameters: AI = voice + pitch + tier, Basic = pitch + effects */
     private fun clipSig(mode: Int): String {
         val st = _state.value
-        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.outNotch}|${st.outMax}|${st.outNorm}|${st.outComp}|${st.outFmt}|${st.micIn}|${st.micSim}|${st.maxPriv}|${st.maskRedundant}|${st.hideSpeech}|${st.flow.rhythm}|${st.flow.maxDelay}|${if (focusOn()) AlkoveStore.printTime(ctx) ?: 0 else ""}"
+        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.outNotch}|${st.outMax}|${st.outNorm}|${st.outComp}|${st.outFmt}|${st.outBits}|${st.micIn}|${st.micSim}|${st.maxPriv}|${st.maskRedundant}|${st.hideSpeech}|${st.flow.rhythm}|${st.flow.maxDelay}|${if (focusOn()) AlkoveStore.printTime(ctx) ?: 0 else ""}"
         return if (mode == 0) "0|$out|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}"
         else "1|$out|${st.pauseShuffle}|${st.pitchSemis}|${st.fx.joinToString(",")}|${st.expr.encode()}"
     }
@@ -1271,11 +1275,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (inj.liveOn || _state.value.liveOn) {
-            stopSoundLocal()
+            stopSoundLocal(); held = false
             inj.stopLive(ctx)
             // Inference is in the shell process and stops with DISARM
             LiveService.stop(ctx)
-            _state.value = _state.value.copy(liveOn = false, micOff = false, liveMsg = if (inj.muted) tr("已停止。「静音」仍开着：手机麦克风保持关闭，直到你关掉它") else tr("已停止"))
+            _state.value = _state.value.copy(liveOn = false, micOff = false, talking = false, liveMsg = if (inj.muted) tr("已停止。「静音」仍开着：手机麦克风保持关闭，直到你关掉它") else tr("已停止"))
             return
         }
         // alpha.32: this phone's shell is remembered to lack audio routing permission (same device + same authorization mode + same version) → show the explanation directly, do not start injection, log only this one line
@@ -1307,7 +1311,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cb: (String) -> Unit = { msg ->
             val ended = msg.startsWith("已停止") || msg.contains("失败") || msg.startsWith("缺") || msg.startsWith("没找到") || msg.contains("Shizuku") ||
                 msg.startsWith("Stopped") || msg.contains("fail", true) || msg.startsWith("Missing") || msg.startsWith("Not found") || msg.startsWith("Couldn't find")
-            _state.value = _state.value.copy(liveOn = inj.liveOn || !ended, micOff = _state.value.micOff && (inj.liveOn || !ended), liveMsg = msg, anonLive = if (ended) null else inj.anonNow,
+            if (ended && !inj.liveOn) held = false
+            _state.value = _state.value.copy(liveOn = inj.liveOn || !ended, micOff = _state.value.micOff && (inj.liveOn || !ended), talking = held, liveMsg = msg, anonLive = if (ended) null else inj.anonNow,
                 livePerf = if (ended) "" else inj.perfLine, livePerfDetail = if (ended) "" else inj.perfDetail, livePerfFluent = if (ended) null else inj.perfFluent)
             if (ended && !inj.liveOn && !_state.value.liveAi) LiveService.stop(ctx)
             if (_state.value.liveMode == 3) {
@@ -1345,7 +1350,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var fgDone = false
             // round7 N13: Basic voice changing with 0 semitones and no effects = the original voice (the user thinks "no effect"); prompt once at start and write it to the log
             val fxNow = activeFx()
-            if (_state.value.liveMode == 1 && _state.value.liveSemis == 0f && fxNow.contentEquals(FxChain.neutral().also { it[FxChain.P_OUT] = fxNow[FxChain.P_OUT] })) {
+            if (_state.value.liveMode == 1 && _state.value.liveSemis == 0f && fxNow.contentEquals(FxChain.neutral().also { it[FxChain.P_OUT] = fxNow[FxChain.P_OUT]; it[FxChain.P_SHUT] = fxNow[FxChain.P_SHUT] })) {
                 L.i("UI Basic voice changing: 0 semitones and no effects, the output is the original voice")
                 _state.value = _state.value.copy(toast = tr("半音为 0 且没开音效：声音不会变化"))
             }
@@ -1461,9 +1466,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
             .also { aiHabits(st).copyInto(it, FxChain.P_F0_MAP) }
-    }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut, st.outNotch, st.outMax, st.outNorm, st.outComp, st.outFmt)
+    }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut, st.outNotch, st.outMax, st.outNorm, st.outComp, st.outFmt, st.outBits)
         st.micIn.put(it); st.micSim.put(it); st.flow.put(it)
-        it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f
+        it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f; it[FxChain.P_SHUT] = if (st.ptt && !held) 1f else 0f
         com.taocrypt.micmask.inject.VoicePresets.protect(it, st.maxPriv, st.maskRedundant, st.hideSpeech) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
     private fun aiHabits(st: UiState = _state.value) = floatArrayOf(if (st.maxPriv || st.hideSpeech) 1f else st.aiF0Map, st.aiF0Tgt, if (st.hideSpeech) minOf(1f, st.aiF0Spread) else st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
@@ -1493,8 +1498,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private fun sendFx(st: UiState = _state.value) =
-        com.taocrypt.micmask.inject.MicInjector.setFx(activeFx(st), if (st.liveMode == 0) st.aiPostFx else -1)
+    /** One at a time, and push to talk always as it is now: a slider's settings that arrive late must not open the microphone again */
+    private fun sendFx(st: UiState = _state.value) = synchronized(fxOrder) {
+        com.taocrypt.micmask.inject.MicInjector.setFx(activeFx(st.copy(ptt = _state.value.ptt)), if (st.liveMode == 0) st.aiPostFx else -1) }
+    private val fxOrder = Any()
     /** after-211: AI post effects. See AiPostFx for src; takes effect immediately while voice changing (only setFx, no model reload) */
     fun setAiPostFx(src: Int) {
         val v = AiPostFx.sanitize(src)
@@ -1669,6 +1676,28 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
+    fun setPtt(on: Boolean) {
+        talkEnd?.cancel(); held = false; _state.value = _state.value.copy(ptt = on, talking = false); prefs.edit().putBoolean("ptt", on).apply()
+        L.i("UI push to talk → $on")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    private var talkEnd: kotlinx.coroutines.Job? = null
+    /** What counts for the microphone; [UiState.talking] only shows it. Two threads changing the state at once can lose a change, and a lost release would leave the microphone open */
+    @Volatile private var held = false
+    /** The button of push to talk went down or up (main thread). The microphone stays open for another 0.3 s, so the last word isn't cut */
+    fun talk(down: Boolean) {
+        talkEnd?.cancel()
+        if (!_state.value.ptt || down == held) return
+        fun set() { held = down; _state.value = _state.value.copy(talking = down); Thread { runCatching { sendFx() } }.start() }
+        if (down) set() else talkEnd = viewModelScope.launch { kotlinx.coroutines.delay(300); set() }
+    }
+    fun setOutBits(bits: Int) {
+        _state.value = _state.value.copy(outBits = bits); prefs.edit().putInt("out_bits", bits).apply()
+        L.i("UI live output → $bits bits")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
     fun setOutCut(on: Boolean) {
         _state.value = _state.value.copy(outCut = on); prefs.edit().putBoolean("out_cut", on).apply()
         L.i("UI output filter: remove everything outside the band → $on")
@@ -1789,7 +1818,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
             outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), outNotch = com.taocrypt.micmask.inject.OutFilter.notches(prefs.getString("out_notch", null)),
-            outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false),
+            outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), ptt = prefs.getBoolean("ptt", false), outBits = if (prefs.getInt("out_bits", 16) == 8) 8 else 16,
             hideSpeech = prefs.getBoolean("hide_speech", false), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
             micIn = com.taocrypt.micmask.inject.MicIn.of(prefs.getString("mic_in", null)), micSim = com.taocrypt.micmask.inject.MicSim.of(prefs.getString("mic_sim", null)), micPresets = MicPreset.decode(prefs.getString("mic_presets", null)), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
@@ -2083,6 +2112,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** HuBERT (content features) also goes to the Snapdragon NPU; default off */
     fun aiHubNpu(): Boolean = prefs.getBoolean("ai_hubert_npu", false)
     fun setAiHubNpu(on: Boolean) {
+        if (on) useProc("npu")
         if (on == aiHubNpu()) return
         prefs.edit().putBoolean("ai_hubert_npu", on).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc()
@@ -2091,10 +2121,48 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Value sent to the inference engine: vocoder 0..3, plus 4 when HuBERT is on the NPU, plus 8 when pitch uses FCPE (and the model is downloaded) (LiveRvc.FCPE_FLAG),
      *  plus 16 for NEON fused compute (PR #3, experimental, default off) (LiveRvc.FUSED_NEON_FLAG; the PR originally used 8, which conflicts with FCPE, changed to 16 when merging) */
     fun aiTuneVoc(): Int {
-        val vocoder = aiVocoder()
+        val vocoder = aiWay()
         val fused = aiFusedNeon() && rvcCanUseNeon(vocoder)
-        return (if (vocoder == 4) 1 or LiveRvc.GPU_FLAG else vocoder) or (if (aiHubNpu()) 4 else 0) or (if (aiF0Fcpe() && FcpeStore.ready(ctx)) LiveRvc.FCPE_FLAG else 0) or
-            (if (fused) LiveRvc.FUSED_NEON_FLAG else 0)
+        return (if (vocoder == 4) 1 or LiveRvc.GPU_FLAG else vocoder) or (if (aiHubNpu() && procOn("npu")) 4 else 0) or procOff() or (if (aiF0Fcpe() && FcpeStore.ready(ctx)) LiveRvc.FCPE_FLAG else 0) or
+            (if (fused) LiveRvc.FUSED_NEON_FLAG else 0) or (if (aiPitchBeside()) LiveRvc.BESIDE_FLAG else 0)
+    }
+    // ---- Processors the AI may use: cpu / gpu / npu, all on by default. The CPU can't be left out where it is the only one
+    fun procOn(p: String) = prefs.getBoolean("ai_use_$p", true)
+    /** [aiVocoder] after the switches */
+    fun aiWay() = if (procOn("cpu")) aiVocoder() else rvcWay(aiVocoder(), false, procOn("gpu") && gpuUsable(), procOn("npu") && npuInstalled())
+    private fun procOff() = (if (procOn("cpu")) 0 else LiveRvc.NO_CPU_FLAG) or (if (procOn("gpu")) 0 else LiveRvc.NO_GPU_FLAG) or (if (procOn("npu")) 0 else LiveRvc.NO_NPU_FLAG)
+    private fun useProc(p: String) { if (!procOn(p)) { prefs.edit().putBoolean("ai_use_$p", true).apply(); com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc(); aiResetGen.intValue++ } }
+    fun setProc(p: String, on: Boolean) {
+        prefs.edit().putBoolean("ai_use_$p", on).apply()
+        if (!on && p == when (aiVocoder()) { 1, 2 -> "cpu"; 3 -> "npu"; 4 -> "gpu"; else -> "" }) setAiVocoder(0)   // a fixed choice on it becomes automatic
+        com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc(); commitAiTune(); aiResetGen.intValue++
+        L.i("AI processor $p → $on")
+    }
+    fun aiPitchBeside() = prefs.getBoolean("ai_pitch_beside", false)
+    fun setAiPitchBeside(on: Boolean) {
+        prefs.edit().putBoolean("ai_pitch_beside", on).apply()
+        com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc()
+        L.i("AI pitch beside speech analysis → $on")
+    }
+    /** Of this phone only: a backup from another one must not bring its speed along */
+    private val SPEED_KEY = "speed_report@${android.os.Build.DEVICE}"
+    /** Last speed test and the voice it ran with */
+    internal fun speedReport() = prefs.getString(SPEED_KEY, null)?.let(SpeedReport::parse)?.to(prefs.getString("$SPEED_KEY.voice", "").orEmpty())
+    fun aiModelReady() = LiveRvc.modelPresent(ctx)
+    internal fun phoneSpecs() = PhoneInfo.specs(ctx, when {
+        npuArch() == null -> tr("没有 MicMask 能用的")
+        npuInstalled() -> "Hexagon ${npuArch()} · " + tr("可以用")
+        else -> "Hexagon ${npuArch()} · " + tr("还没导入 NPU 组件")
+    })
+    /** Blocking, about half a second: one look at how busy the phone is. The second value only while the voice changer runs (an app itself can't read it) */
+    internal fun phoneLoad() = LatencyProbe.collect(ctx, _state.value.aiTier, "") to com.taocrypt.micmask.inject.MicInjector.let { if (it.liveOn) it.sysStat() else null }
+
+    /** Compute shaders need OpenGL ES 3.1 */
+    fun gpuUsable() = (ctx.getSystemService(android.app.ActivityManager::class.java)?.deviceConfigurationInfo?.reqGlEsVersion ?: 0) >= 0x30001
+    /** GPU makes the voice, NPU analyses the speech, CPU does the pitch and the rest. What the phone doesn't have is left out; the engine also falls back by itself */
+    fun useAllProcessors() {
+        listOf("cpu", "gpu", "npu").forEach { useProc(it) }
+        setAiVocoder(if (gpuUsable()) 4 else 0); setAiHubNpu(npuInstalled()); commitAiTune(); aiResetGen.intValue++
     }
     fun aiFusedNeon() = prefs.getBoolean("ai_fused_neon", false)
     fun setAiFusedNeon(on: Boolean) {
@@ -2136,6 +2204,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Change the vocoder: while running, pushed to the injection process (reloads the synthesizer, 1~3 s pause; first use of NEON also needs splitting the model) */
     fun setAiVocoder(v: Int) {
         val k = when (v) { 1 -> "ort"; 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; else -> "auto" }
+        when (v) { 1, 2 -> useProc("cpu"); 3 -> useProc("npu"); 4 -> useProc("gpu") }   // choosing a way switches its processor on
         if (k == prefs.getString("ai_vocoder", "auto")) return
         prefs.edit().putString("ai_vocoder", k).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc()
@@ -2153,7 +2222,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val arch = npuArch() ?: return
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val dirs = QnnPack.appDirs(ctx, arch, allowInternal = true)   // delete both (the fallback directory may have been installed earlier in system permission mode)
-            val ok = QnnPack.deleteAll(dirs)
+            val ok = QnnPack.deleteAll(dirs); syncTune()
             L.i("NPU 组件：已删除 ${dirs.joinToString { it.path }}（成功=$ok）")
         }
     }
@@ -2319,7 +2388,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun resetAiTune(clearAllVoices: Boolean = false) {
         // Global items
-        setAiTune(0, LiveRvc.GATE_DB, 3, 4); setAiVocoder(0); setAiHubNpu(false); setAiFusedNeon(false)
+        setAiTune(0, LiveRvc.GATE_DB, 3, 4); setAiVocoder(0); setAiHubNpu(false); setAiFusedNeon(false); setAiPitchBeside(false); listOf("cpu", "gpu", "npu").forEach { useProc(it) }
         // alpha.31: the scheduling diagnostic items go back to "auto + platform defaults" (keys cleared, defaults follow the scheduling path)
         prefs.edit().remove("ai_sched").remove("ai_backlog").remove("ai_adpf_tight").remove("ai_npu_grey_neon").apply()
         syncSched()
@@ -3016,9 +3085,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Test in "fully automatic" mode: tier auto, every vocoder method is tested, and with the NPU component installed even HuBERT is tried on the NPU; after testing, the fastest config is saved
             // Tier / vocoder are specified temporarily for this benchmark only (liveBench parameter), global tune parameters are not changed
             val inj = com.taocrypt.micmask.inject.MicInjector
-            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = LiveRvc.GPU_FLAG or (if (npuInstalled()) 4 else 0)) }.getOrElse { "失败：${it.message}" }
+            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = LiveRvc.GPU_FLAG or (if (npuInstalled() && procOn("npu")) 4 else 0) or procOff()) }.getOrElse { "失败：${it.message}" }
             val r = raw.substringBefore('§')
             L.i("UI benchmark result: $raw")
+            // For the Phone page. shortcut: the thread search that follows can make it a little faster than this, measure again after it if that matters
+            SpeedReport.parse(raw.substringAfter('§', ""))?.let { prefs.edit().putString(SPEED_KEY, raw.substringAfter('§')).putString("$SPEED_KEY.voice", _state.value.liveVoice).apply() }
             // The joint test of MediaTek chips only knows ORT and NEON: it follows when the GPU isn't the fastest
             if (joint && !raw.substringAfter('§', "").startsWith("GPU")) {
                 if (aiVocoder() == 4) setAiVocoder(0)
@@ -3034,10 +3105,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val kind = parts[0]; val hub = parts[1]
             // phone15: when NPU/NEON only fell back to ORT because the "trial run errored", do not pin ORT as the setting, leave it "auto" (re-benchmarked each time voice changing starts to pick the fastest; the failed run does not affect the next)
-            val trialFailed = parts.getOrNull(2) == "fail" && kind == "ORT"
+            val trialFailed = "fail" in parts && kind == "ORT"
             val v = when (kind) { "NEON" -> 2; "NPU" -> 3; "GPU" -> 4; else -> if (trialFailed) 0 else 1 }
             if (trialFailed) L.w("UI 性能测试：拆分声码器试跑出错，声码器保持「自动」而不是钉成 ORT 整图")
-            prefs.edit().putString("ai_vocoder", when (v) { 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; 0 -> "auto"; else -> "ort" }).putBoolean("ai_hubert_npu", hub == "1").apply()
+            prefs.edit().putString("ai_vocoder", when (v) { 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; 0 -> "auto"; else -> "ort" }).putBoolean("ai_hubert_npu", hub == "1").putBoolean("ai_pitch_beside", "beside" in parts).apply()
+            if (v == 1 || v == 2) useProc("cpu")   // switched off, but nothing else worked
             setAiTune(tier = 0)
             inj.tuneVoc = aiTuneVoc(); commitAiTune()
             val vocLabel = if (trialFailed) tr("自动（NPU 试跑出错，未固定为 ORT）") else kind

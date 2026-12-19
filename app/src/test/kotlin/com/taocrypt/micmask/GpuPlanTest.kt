@@ -54,20 +54,25 @@ class GpuPlanTest {
     @Test fun everyPassIsComplete() {
         // 9: not a multiple of the four moments per step. 4 = full size, seconds of work, only with the graphics card
         for (rb1 in listOf(true, false)) for (t in listOf(9, 12) + if (rb1 && System.getenv("GPU_CHECK") != null) listOf(4) else listOf()) {
-            val sp = spec(rb1, t == 4); val p = GpuPlan(sp, t)
+            val sp = spec(rb1, t == 4)
+            val z = Array(sp.cin) { FloatArray(t) { rnd.nextGaussian().toFloat() } }; val har = FloatArray(t * sp.upp) { (0.5 * Math.sin(it * 0.05)).toFloat() }
+            val ref = plain(sp, z, har); assertTrue(ref.any { kotlin.math.abs(it) > 0.05f })
+            // The way the work is cut up must not change the sound. Full size only once: its files are large
+            for (shape in if (t == 4) GpuPlan.SHAPES.take(1) else GpuPlan.SHAPES) {
+            assertTrue("every ES 3.1 chip can do this", shape.x * shape.y <= 128 && shape.x <= 128 && shape.y <= 128)
+            val p = GpuPlan(sp, t, shape = shape); assertEquals(p.samples, ref.size)
             assertTrue(p.passes.none { "null" in it.shader })
             assertTrue("a pass never reads what it writes", p.passes.all { it.write != it.read && it.write != it.add })
             assertEquals("pre, post, up, noise, resblocks, sums", 2 + 4 * (2 + 3 * (if (rb1) 6 else 2) + 2), p.passes.size)
             assertEquals(GpuPlan.OUT, p.passes.last().write); assertTrue(p.passes.map { it.shader }.toSet().size <= 40)
             val written = hashSetOf(GpuPlan.Z, GpuPlan.HAR)
             p.passes.forEach { assertTrue(it.read in written && (it.add < 0 || it.add in written)); written += it.write }
-            val z = Array(sp.cin) { FloatArray(t) { rnd.nextGaussian().toFloat() } }; val har = FloatArray(p.samples) { (0.5 * Math.sin(it * 0.05)).toFloat() }
-            val ref = plain(sp, z, har); assertEquals(p.samples, ref.size); assertTrue(ref.any { kotlin.math.abs(it) > 0.05f })
-            val dir = System.getenv("GPU_CHECK")?.let { File(it, "${if (rb1) "rb1" else "rb2"}_$t") } ?: continue
+            val dir = System.getenv("GPU_CHECK")?.let { File(it, "${if (rb1) "rb1" else "rb2"}_${t}_${shape.x}x${shape.y}") } ?: continue
             dir.mkdirs(); fun floats(n: String, a: FloatArray) = File(dir, n).writeBytes(ByteBuffer.allocate(a.size * 4).order(ByteOrder.nativeOrder()).also { it.asFloatBuffer().put(a) }.array())
             floats("0.bin", FloatArray(sp.cin * t) { z[it % sp.cin][it / sp.cin] }); floats("1.bin", har); floats("ref.bin", ref)
             p.weights.map { it() }.forEachIndexed { i, w -> File(dir, "w$i.bin").writeBytes(ByteArray(w.remaining()).also { w.duplicate().get(it) }) }
             File(dir, "plan.json").writeText(MiniJson.write(mapOf("sizes" to p.sizes.toList(), "passes" to p.passes.map { mapOf("shader" to it.shader, "x" to it.x, "y" to it.y, "read" to it.read, "weights" to it.weights, "write" to it.write, "add" to it.add, "ints" to it.ints.toList()) })))
+            }
         }
     }
 }

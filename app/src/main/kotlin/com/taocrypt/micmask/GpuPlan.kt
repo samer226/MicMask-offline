@@ -11,7 +11,10 @@ import java.nio.ByteOrder
  * Sound is stored as [time][channels / 4] vec4. Weights are half floats, 4x4 blocks in the order the loops read them; four moments are computed at once because they share their weights.
  * [prec] = precision of the sums: mediump (half floats on most phones, about twice as fast) or highp.
  */
-class GpuPlan(val sp: QnnVocoder.Spec, val t: Int, private val prec: String = "mediump") {
+class GpuPlan(val sp: QnnVocoder.Spec, val t: Int, private val prec: String = "mediump", shape: Shape = Shape()) {
+    /** How the work is cut up: [x] times [y] work items per group (at most 128, every ES 3.1 chip can do that), [flush] = hand it over in portions, so the GPU starts while the rest is still being prepared. Which is fastest differs between chips */
+    data class Shape(val x: Int = 8, val y: Int = 8, val flush: Boolean = false)
+    private val LX = shape.x; private val LY = shape.y
     /** [read], [add], [write] = sound buffers (-1 = none), [weights] = index into [weights] (-1 = none), [ints] = the shader's uniform u (length, dilation, padding) */
     class Pass(val shader: String, val x: Int, val y: Int, val read: Int, val weights: Int, val write: Int, val add: Int, val ints: IntArray)
     val passes = ArrayList<Pass>()
@@ -127,6 +130,6 @@ y[t * $co4 + o] = vec4(s) + r[t * $co4 + o]; }
 
     companion object {
         const val Z = 0; const val HAR = 1; const val A = 2; const val B = 3; const val C = 4; const val T = 5; const val N = 6; const val OUT = 7; const val COUNT = 8
-        private const val LX = 8; private const val LY = 8
+        val SHAPES = listOf(Shape(), Shape(16, 4), Shape(4, 4), Shape(16, 8), Shape(32, 4))
     }
 }

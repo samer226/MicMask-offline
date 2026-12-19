@@ -191,6 +191,42 @@ internal val HELP: Map<String, Help> = mapOf(
         "Ready-made speed settings for your kind of phone.",
         "Budget = 0.5 s blocks, Mid-range = 0.3 s, High-end = 0.2 s. Budget and High-end also use the light pitch method FCPE if its model is installed. Custom appears when your own settings match none of them. The suggestion comes from your phone's processor, not from its brand.",
         "Choose the suggested one, then run Benchmark once to find out whether CPU, GPU or NPU is fastest on your phone. Benchmark sets the block length back to Auto."),
+    "手机配置" to Help(
+        "Shows what this phone is made of.",
+        "The chip, its processor cores, the graphics chip (GPU), the AI chip (NPU), memory and storage. It only reads them: nothing is stored or sent.",
+        "Only Snapdragon NPUs can be used, with Qualcomm's component imported. On other brands the CPU and GPU do the work."),
+    "正在使用" to Help(
+        "Shows how busy the phone is, updated every few seconds.",
+        "Load of the processor, the graphics chip and the memory, MicMask's own share, and the temperature. Some values can only be read while the voice changer runs, and some phones hide the GPU load.",
+        "A processor near 100% or a hot phone makes the voice break up."),
+    "处理器分工" to Help(
+        "Shows which processor does which part of the AI voice, and lets you choose.",
+        "The AI has three parts: understanding your speech, measuring the pitch, and making the new voice. Giving them to different processors lets them run at the same time. Basic mode needs none of this.",
+        "If you aren't sure, run the speed test below: it chooses for you."),
+    "音高同时算" to Help(
+        "Measures the pitch while your speech is still being analysed.",
+        "It can shorten the wait on phones with many fast cores. On phones with few of them both jobs get in each other's way.",
+        "The speed test finds out which is better and sets this switch."),
+    "能跑多快" to Help(
+        "Tests the AI voice on this phone and sets the fastest combination.",
+        "It tries the CPU (two ways), the GPU and the NPU one by one, tunes how the GPU splits its work, runs them together as in real use, and then tries different numbers of CPU threads. The list shows how much of the time each piece length takes: up to 80% runs smoothly.",
+        "Takes 1–2 minutes plus the thread test. Let the phone cool down first, and run it again after a system update."),
+    "使用处理器（CPU）" to Help(
+        "Lets the main processor make the AI voice.",
+        "Switch it off to give that work to the graphics chip or the AI chip, for example when a game needs the processor. It can't be left out completely: the pitch and the first half of the voice always need it, and it takes over if the others fail.",
+        "Grey means this phone has nothing else that could do the work."),
+    "使用显卡（GPU）" to Help(
+        "Lets the graphics chip make the AI voice.",
+        "When on, the speed test tries it and uses it if it is the fastest. When off, it is never used.",
+        "Switch it off if games stutter while the voice changer runs. Grey means this phone's GPU can't compute."),
+    "使用 AI 芯片（NPU）" to Help(
+        "Lets the AI chip of Snapdragon phones work for the AI voice.",
+        "It can analyse your speech, make the voice, or both, and leaves the CPU free. When off, it is never used, even if its component is installed.",
+        "Grey means the phone has no NPU that MicMask can use, or Qualcomm's component isn't imported yet."),
+    "全部进程" to Help(
+        "Lists every program that is running on the phone, updated every 3 seconds.",
+        "You see how much of the processor and memory each one uses, so you can find what slows the voice down. Under MicMask you also see which part of the AI works how hard. It only looks: nothing is closed, stored or sent.",
+        "100% means all processor cores together. Memory includes parts that programs share, so the numbers add up to more than is really used."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -914,10 +950,14 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes the loud parts of each word quieter and lifts the rest.",
         "Works in every mode, on the finished sound. The other compressor, on the Basic page, shapes the voice itself; with both on, the sound can get dense and tiring.",
         "In our test shouting came out 6 dB louder than calm speech at 30%, 2 dB at 60% and 1 dB at 100%, instead of 10 dB. 100% is best for anonymity, 30% for a natural sound."),
+    "按住说话" to Help(
+        "The others hear you only while you hold the button.",
+        "The button appears on the Voice page and in the floating window while the voice changer runs. It closes the microphone itself, before the voice changer, in every live mode. Phrases, sounds and cover recordings still go out. After you let go it stays open for 0.3 seconds, so the last word isn't cut; with the AI voice the end arrives a little later.",
+        "Turn on the floating window to use it during a call. On the Voice page the button takes the place of the preview button. If the app or the window closes while you hold it, the microphone closes too."),
     "录音质量" to Help(
         "How \"record first, then play\" and the File page record your voice.",
         "Choose the microphone processing, sample rate, bit depth and the bit rate of M4A exports. A WAV's bit rate follows from sample rate × bit depth and is shown in the title.",
-        "Live voice changing is not affected: it always runs at 48000 Hz."),
+        "Live voice changing always runs at 48000 Hz. Of the settings here, only Live output bit depth changes it."),
     "录音来源" to Help(
         "How much the phone cleans up the microphone before recording.",
         "Standard is what live voice changing uses. Call removes the most background noise. Voice recognition and Raw leave the sound untouched, so hiss stays in.",
@@ -928,8 +968,12 @@ internal val HELP: Map<String, Help> = mapOf(
         "Keep 48000 Hz unless you need small files. If the phone can't do the chosen rate, the nearest working one is used."),
     "位深" to Help(
         "How finely loudness is stored.",
-        "16 bit is CD quality. 24 and 32 bit keep more detail in very quiet recordings but make files 1.5 to 2 times bigger.",
-        "The result of \"record first, then play\" is always 16 bit."),
+        "16 bit is CD quality. 24 and 32 bit keep more detail in very quiet recordings but make files 1.5 to 2 times bigger. 8 bit halves the size and sounds grainy, like an old computer or answering machine; very quiet parts disappear.",
+        "What is lost with 8 bit can't be brought back, so keep 16 or more for recordings you want to convert later. The result of \"record first, then play\" is always a 16-bit file; its sound follows Live output bit depth."),
+    "实时输出位深" to Help(
+        "How finely loudness is stored in the voice the others hear live.",
+        "16 bit is normal. 8 bit leaves only 255 steps of loudness: the voice gets a grainy hiss while you speak, and very quiet sounds disappear. It works in every mode, also for phrases, sounds and \"record first, then play\".",
+        "There is no 24 or 32 bit here because MicMask hands its sound to other apps in 16 bit. If you speak softly, turn on the normalizer (Output loudness), or 8 bit gets rough. With a brick-wall band, a notch or a switched-off formant the rounding happens before the filter, so nothing comes back outside. Don't count on it for anonymity: that hasn't been measured."),
     "M4A 码率" to Help(
         "Size and quality of results exported as M4A.",
         "Higher = better and bigger. 128 kbps is already very good for speech; 256 kbps is close to the maximum the format allows for one channel."),

@@ -26,7 +26,7 @@ data class RecFormat(val rate: Int = 48000, val bits: Int = 16, val source: Int 
     companion object {
         // shortcut: no 96 kHz, everything after the recording runs at 48 kHz or less
         val RATES = listOf(16000, 24000, 32000, 44100, 48000)
-        val BITS = listOf(16, 24, 32)
+        val BITS = listOf(8, 16, 24, 32)
         /** AAC-LC allows at most 288 kbps for mono at 48 kHz */
         val KBPS = listOf(64, 96, 128, 192, 256)
         val SOURCES = listOf(MediaRecorder.AudioSource.MIC, MediaRecorder.AudioSource.VOICE_COMMUNICATION,
@@ -113,7 +113,7 @@ class Recorder(private val ctx: Context) {
 
         val sources = listOf(RecFormat.SOURCES[fmt.source], MediaRecorder.AudioSource.VOICE_RECOGNITION, MediaRecorder.AudioSource.MIC).distinct()
         val rates = listOf(fmt.rate, 48000, 44100, 16000).distinct()
-        // more than 16 bits are captured as float
+        // more than 16 bits are captured as float, 8 as 16
         val encodings = if (fmt.bits > 16) listOf(AudioFormat.ENCODING_PCM_FLOAT, AudioFormat.ENCODING_PCM_16BIT) else listOf(AudioFormat.ENCODING_PCM_16BIT)
 
         outer@ for (src in sources) {
@@ -162,7 +162,7 @@ class Recorder(private val ctx: Context) {
 
         record = rec
         srcRate = chosenRate
-        bits = if (rec.audioFormat == AudioFormat.ENCODING_PCM_FLOAT) fmt.bits else 16
+        bits = if (rec.audioFormat == AudioFormat.ENCODING_PCM_FLOAT) fmt.bits else minOf(fmt.bits, 16)
         running = true
         _state.value = State(recording = true, sampleRate = chosenRate)
 
