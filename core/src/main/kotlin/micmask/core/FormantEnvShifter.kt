@@ -63,6 +63,8 @@ class FormantEnvShifter(
         const val MAX_DB = 18f
         /** Average frequency of an unchanged voice's hiss: above it is an "s", below it a "sh" */
         const val SIB_HZ = 5000f
+        /** Where [evenStops] puts voiceless consonants, dB below the loudest moment */
+        private const val STOP_DB = 16.0
         /** Default formant anchors (Hz): F1, F2, F3, F4+ */
         val DEF_HZ = floatArrayOf(500f, 1500f, 2600f, 3800f)
         /** Per-bin gain limit ±24 dB (prevents blow-ups when the envelope estimate is abnormal) */
@@ -135,11 +137,11 @@ class FormantEnvShifter(
      */
     private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
                       val mcadams: Float = 1f, val morph: Float = 0f, val scramble: Float = 0f, val denoise: Float = 0f, val vnorm: Float = 0f,
-                      val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false) {
+                      val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false, val stops: Float = 0f) {
         val uniform = st.all { it == st[0] }
         val noGain = db.all { abs(it) < 0.05f }
         val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
-            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f && sib < 0.005f && !rebuild
+            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f && sib < 0.005f && !rebuild && stops < 0.005f
         /** The formants differ from each other (or are pulled to their averages), so it matters where they are */
         val tracked = !uniform || !noGain || vnorm >= 0.005f
         fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams && vnorm == o.vnorm
@@ -166,7 +168,7 @@ class FormantEnvShifter(
         val v = clean(st, -MAX_SEMIS, MAX_SEMIS, 0f)
         val c = cfg
         if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f &&
-                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f && c.sib == 0f && !c.rebuild)) cfg = uniformCfg(v)
+                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f && c.sib == 0f && !c.rebuild && c.stops == 0f)) cfg = uniformCfg(v)
     }
 
     /**
@@ -175,12 +177,13 @@ class FormantEnvShifter(
      * [mcadams]: 0.5..1.5 (1 = off); [morph]: 0..1 generic-speaker morph;
      * [scramble]: 0..1 share of the fine structure above ~1.5 kHz replaced by envelope-shaped noise (see [scramble]);
      * [denoise]: 0..1 background-sound removal (see [denoise]); [vnorm]: 0..1 pulls F1–F3 toward their running averages (vowel space);
-     * [sib]: 0..1 gives every "s" and "sh" the same shape ([sibilant]), [sibHz] = the line between the two; [rebuild]: new sound from [VoiceRebuilder], needs [source].
+     * [sib]: 0..1 gives every "s" and "sh" the same shape ([sibilant]), [sibHz] = the line between the two; [rebuild]: new sound from [VoiceRebuilder], needs [source];
+     * [stops]: 0..1 makes voiceless consonants equally strong ([evenStops]), needs [source].
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
     fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
                  mcadams: Float = 1f, morph: Float = 0f, scramble: Float = 0f, denoise: Float = 0f, vnorm: Float = 0f,
-                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false) {
+                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f) {
         val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
         val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
         val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
@@ -188,12 +191,12 @@ class FormantEnvShifter(
         val c = cfg
         val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f),
             clean(scramble, 0f, 1f, 0f), clean(denoise, 0f, 1f, 0f), clean(vnorm, 0f, 1f, 0f),
-            clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild)
+            clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild, clean(stops, 0f, 1f, 0f))
         if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph && c.scramble == n.scramble &&
-                c.denoise == n.denoise && c.sib == n.sib && c.sibHz == n.sibHz && c.rebuild == n.rebuild)) cfg = n
+                c.denoise == n.denoise && c.sib == n.sib && c.sibHz == n.sibHz && c.rebuild == n.rebuild && c.stops == n.stops)) cfg = n
     }
 
-    /** Pitch of the voice in the next block, Hz (0 = none): for rebuild. Audio thread */
+    /** Pitch of the voice in the next block, Hz (0 = none): for rebuild and stops. Audio thread */
     fun source(f0: Float) { srcF0 = f0 }
     private var srcF0 = 0f
     /** Made when first needed: most voices never use it */
@@ -204,7 +207,7 @@ class FormantEnvShifter(
     fun reset() {
         mode = Mode.BYPASS; total = 0L; nextEnd = 0L
         ring.fill(0f); acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L
-        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset(); nzOk = false; fmN = 0; sibTop = -200.0; srcF0 = 0f; made?.reset()
+        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset(); nzOk = false; fmN = 0; sibTop = -200.0; stopTop = -200.0; srcF0 = 0f; made?.reset()
     }
 
     /** Process buf[off, off+len) in place; output has the same length as the input */
@@ -469,6 +472,7 @@ class FormantEnvShifter(
         }
         // new noise in every frame, without a window: the overlapping frames add up to half of what the same wave would. What was rebuilt is noise already
         if (c.sib >= 0.005f) sibilant(c.sib.toDouble(), c.sibHz.toDouble(), if (c.rebuild) 2 / VoiceRebuilder.NOISE_UP else 2.0)
+        if (c.stops >= 0.005f) evenStops(c.stops.toDouble())
         // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0
         rfft.inverse(sRe, sIm, fr)
@@ -601,6 +605,22 @@ class FormantEnvShifter(
             val ph = (rng ushr 11) * (2.0 * PI / (1L shl 53)); val dry = cos(b * PI / 2); val wet = sin(b * PI / 2) * g * t[k]
             sRe[k] = sRe[k] * dry + wet * cos(ph); sIm[k] = sIm[k] * dry + wet * sin(ph)
         }
+    }
+
+    // ---------------------------------------------------------------- standard p, t, k
+    private var stopTop = -200.0
+
+    /**
+     * How hard you say p, t, k and the other voiceless consonants is a habit no change of pitch or resonances touches: their level moves 70 % of the way to
+     * [STOP_DB] below the loudest recent moment. All of them, because a "t" can't be told from the start of an "s" while it is spoken. What is far quieter is background and stays.
+     */
+    private fun evenStops(a: Double) {
+        var e = 1e-20; for (k in 1 until nb) e += sRe[k] * sRe[k] + sIm[k] * sIm[k]
+        val db = 10 * kotlin.math.log10(e / (winPow * m / 2)); stopTop = maxOf(db, stopTop - 0.05)
+        if (srcF0 > 0f) return
+        val sure = ((db - stopTop + 34) / 6).coerceIn(0.0, 1.0)
+        val g = exp(a * sure * (0.7 * (stopTop - STOP_DB - db)).coerceIn(-12.0, 6.0) / 20 * 2.302585092994046)
+        for (k in 0 until nb) { sRe[k] *= g; sIm[k] *= g }
     }
 
     /** Seeds the noise of [whisper] / [scramble] (irreversible mode passes a secret, so the noise can't be replayed) */

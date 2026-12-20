@@ -4,7 +4,7 @@
 - **To be anonymous:** start from an anonymity profile with 🛡🛡🛡 or more at the strength you use, not from a normal voice. Changing only the pitch does not hide you: anyone who knows the settings can run it backwards. **Warm & anonymous** has 🛡🛡🛡 even at Light; Unlinkable, Irreversible, Cute, Soft & sweet and Gentle reach 🛡🛡🛡 at Medium.
 - **Strength:** Light / Medium / Strong above the profiles changes every built-in voice at once. The shields under each voice are measured for the strength you chose.
 - **For phone calls:** start at **Light** strength with **Warm & anonymous** (🛡🛡🛡) or **Anonymous woman** (🛡, the clearest). Stronger settings hide you better, but the words get hard to understand over a call. Try one with a friend before you rely on it.
-- **The phone's own dialer can't be changed.** MicMask works in apps that use the microphone (internet calls), not in normal SIM calls. See "Phone calls (3G / UMTS)" below for ways around it.
+- **The phone's own dialer can't be changed.** On one phone MicMask works in apps that use the microphone (internet calls), not in normal SIM calls. With a cable to a second phone it works for every call. See "Phone calls (3G / UMTS)" below for ways around it.
 
 ## Make your own voice
 
@@ -87,7 +87,7 @@ So a normal anonymity profile protects you from people who don't know what you u
 **How to get a changed voice into a phone call.** Android sends a SIM call's microphone straight to the modem, where no app can change it. These ways avoid that:
 
 1. **Call through an internet-calling app that can dial normal phone numbers.** MicMask changes the voice in that app as usual, and the person you call answers on their ordinary phone. The calling service knows your account and number.
-2. **Use two phones.** The first runs MicMask with Live Monitor on. Connect its headphone output to the headset-microphone input of the second phone with a suitable adapter cable, and make the call on the second phone. *This has not been tested with this build.*
+2. **Use two phones and a cable.** Switch on **Settings → Run mode → Cable to another phone** on the phone with MicMask, connect its headphone socket to the microphone side of a Y-splitter on the second phone, and make the call there. You usually need a "line to microphone" adapter (about −40 dB) in between. **Optimise for calls** cuts your voice to what the call can carry without making your band wider. Keep the plug in the second phone: if it comes out, that phone uses its own microphone and hears your real voice. *Not tested on real phones yet.*
 3. **Record, then play.** In Normal mode record a sentence and play the changed version next to the second phone. It needs no cable, but it is slow. Speak out of range of the second phone's microphone.
 
 **What we measured.** 52 sentences spoken by 26 people went through a profile and then through a 3G speech codec (AMR, 12.2 kbit/s). One program tried to name the speaker, another tried to write down the words. Guessing the speaker would be right 4 % of the time.

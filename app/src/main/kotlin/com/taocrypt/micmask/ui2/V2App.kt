@@ -213,7 +213,8 @@ fun V2App(vm: MainViewModel) {
     val ctx = LocalContext.current
     val ui = remember { UiPrefs(ctx) }
     val controller = remember(ui.mode, ui.monet, ui.key) { ui.controller() }
-    OledTheme(controller, ui.oled) {
+    val dir = if (com.taocrypt.micmask.I18n.rtl) androidx.compose.ui.unit.LayoutDirection.Rtl else androidx.compose.ui.unit.LayoutDirection.Ltr
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides dir) { OledTheme(controller, ui.oled) {
         val isLight = MiuixTheme.colorScheme.background.luminance() >= 0.5f
         val window = (ctx as? Activity)?.window
         SideEffect {
@@ -384,7 +385,7 @@ fun V2App(vm: MainViewModel) {
                 LinearProgressIndicator(progress = st.importDone.toFloat() / st.importTotal.coerceAtLeast(1))
             }
         }
-    }
+    } }
 }
 
 private val tabSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 260f)
@@ -830,7 +831,8 @@ private fun ModeSwitch(vm: MainViewModel, st: UiState) {
     Row(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 4.dp)
         .clip(androidx.compose.foundation.shape.RoundedCornerShape(16.dp)).background(MiuixTheme.colorScheme.secondaryContainer).padding(4.dp)) {
         // Three segments: English does not fit in full names, so short forms are used
-        (if (com.taocrypt.micmask.I18n.english) listOf("AI", "Basic", "Card", "Speech") else listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声"))).forEachIndexed { i, n ->
+        when (com.taocrypt.micmask.I18n.code) { "en" -> listOf("AI", "Basic", "Card", "Speech"); "fr" -> listOf("IA", "Base", "Carte", "Parole"); "ar" -> listOf("ذكاء", "أساسي", "بطاقة", "كلام")
+            else -> listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")) }.forEachIndexed { i, n ->
             val sel = st.voiceTab == i
             val bg by animateColorAsState(if (sel) primary else androidx.compose.ui.graphics.Color.Transparent, tween(260), label = "seg$i")
             Box(Modifier.weight(1f).clip(androidx.compose.foundation.shape.RoundedCornerShape(12.dp)).background(bg)
@@ -2649,7 +2651,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
     item {
         var f by rememberFold("mode")
         Column {
-            FoldTitle("mode", tr("运行模式"), (if (st.privMode) tr("系统权限实时") else if (st.speakerMode) tr("普通模式（录播）") else tr("Shizuku 实时")) +
+            FoldTitle("mode", tr("运行模式"), (if (st.cable) tr("音频线") else if (st.privMode) tr("系统权限实时") else if (st.speakerMode) tr("普通模式（录播）") else tr("Shizuku 实时")) +
                 (if (st.zygMode && st.zygAvail && st.zygTargets.isNotEmpty()) tr(" · 进程内供音") else ""), f, help = "运行模式") { f = it }
             if (!f) PermModeCard(vm, st, open)
         }
@@ -2666,6 +2668,8 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 if (st.pttKey != 0 && !st.pttKeyOk) ArrowPreference(title = tr("允许使用按键"), help = "实体按键", summary = tr("还没有开启：在系统的无障碍设置里打开「MicMask 按键说话」"),
                     onClick = { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } })
             }
+            SwitchPreference(checked = st.bleepSounds, onCheckedChange = { vm.setBleep(sounds = it) }, title = tr("去掉笑声、咳嗽和叹气"), help = "去掉笑声、咳嗽和叹气",
+                summary = tr("对方听到的是静音。声音会晚 {0} 秒", "%.1f".format(com.taocrypt.micmask.speech.Bleeper.DELAY_S)))
             SwitchPreference(checked = st.bleepOn, onCheckedChange = { vm.setBleep(on = it) }, title = tr("屏蔽词"), help = "屏蔽词",
                 summary = tr("说到这些词时，对方只听到哔声。声音会晚 {0} 秒", "%.1f".format(com.taocrypt.micmask.speech.Bleeper.DELAY_S)))
             if (st.bleepOn) {
@@ -2732,8 +2736,8 @@ private fun ThemePage(ui: UiPrefs) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
         SmallTitle(tr("语言"))
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            WindowDropdownPreference(items = listOf(tr("跟随系统"), "简体中文", "English"),
-                selectedIndex = com.taocrypt.micmask.I18n.lang.coerceIn(0, 2), title = tr("界面语言"), help = "界面语言",
+            WindowDropdownPreference(items = listOf(tr("跟随系统"), "简体中文", "English", "Français", "العربية"),
+                selectedIndex = com.taocrypt.micmask.I18n.lang.coerceIn(0, 4), title = tr("界面语言"), help = "界面语言",
                 summary = tr("日志以英文为主（不随界面语言变化）"),
                 onSelectedIndexChange = { v ->
                     if (v != com.taocrypt.micmask.I18n.lang) {
@@ -3022,8 +3026,8 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
                 listOf(0 to tr("Shizuku 模式"), 1 to tr("ROOT 模式"), 2 to tr("普通模式")).forEach { (mode, name) ->
                     val isNormal = mode == 2
                     // When system permission mode is in effect none of the three buttons is selected, and tapping any one exits system permission mode (same as the original logic when st.privMode=false)
-                    val sel = !st.privMode && (if (isNormal) effNormal else !effNormal && st.rootMode == (mode == 1))
-                    val selMode = !st.privMode && !isNormal && !st.forceNormal && st.rootMode == (mode == 1)
+                    val sel = !st.cable && !st.privMode && (if (isNormal) effNormal else !effNormal && st.rootMode == (mode == 1))
+                    val selMode = !st.cable && !st.privMode && !isNormal && !st.forceNormal && st.rootMode == (mode == 1)
                     val bg by animateColorAsState(if (sel) primary else MiuixTheme.colorScheme.surfaceContainer, label = "perm")
                     val fg = if (sel) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSurface
                     Column(Modifier.weight(1f).clip(RoundedCornerShape(14.dp)).background(bg)
@@ -3037,6 +3041,7 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
             }
             Text(when {
                 st.liveOn -> tr("变声中不能切换，先关闭变声。")
+                st.cable -> tr("音频线模式：变声从这部手机的耳机孔出来，进入另一部手机的麦克风。不需要 Shizuku 或 Root，普通电话也能用。")
                 st.privMode -> tr("系统权限模式：MicMask 已作为系统特权应用安装（Magisk/KernelSU 模块），自带音频路由权限，注入服务在 App 内运行，不需要 Shizuku 或 Root 授权。适用于 shell 没有 MODIFY_AUDIO_ROUTING 的机型。实验功能。")
                 effNormal -> tr("普通模式：不使用 Shizuku。变声和音效从扬声器外放，AI/普通变声为「录一句再放」的录播方式，声卡不可用；对方可能听到原声。") +
                     if (!st.forceNormal && !permitted) (if (st.rootMode) tr("\nRoot 未授权，点上方「ROOT 模式」重新申请。") else tr("\nShizuku 未授权，点上方「Shizuku 模式」申请。")) else ""
@@ -3044,6 +3049,7 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
                 else -> tr("Shizuku 模式：把变声直接送进目标应用的麦克风，支持实时 AI 变声、普通变声和虚拟声卡。")
             }, fontSize = 12.sp, color = Summary)
         }
+        CableRows(vm, st)
         // Shown only when the app has been granted MODIFY_AUDIO_ROUTING (system permission module flashed)
         if (st.privAvail) WindowDropdownPreference(items = listOf(tr("关"), tr("开启")), selectedIndex = if (st.privMode) 1 else 0, title = tr("系统权限模式"), help = "系统权限模式",
             summary = if (st.liveOn) tr("变声中不可修改，先关闭变声") else if (st.privMode) tr("已开启：App 自带音频路由权限，不需要 Shizuku / Root") else tr("已检测到系统权限，可开启"),

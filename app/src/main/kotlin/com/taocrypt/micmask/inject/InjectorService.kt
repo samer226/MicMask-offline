@@ -256,6 +256,8 @@ class InjectorService : Binder {
     @Volatile private var sinkWant = 0
     /** This live voice changing is using the shared channel (no AudioPolicy registered, no injection track built) */
     @Volatile private var shmActive = false
+    /** Cable to another phone: in this mode [shmActive] is set too (no policy, nothing injected), and this takes the sound */
+    @Volatile private var cable: CableOut? = null
     @Volatile private var worker: Thread? = null
     @Volatile private var running = false
     @Volatile private var targetUids = IntArray(0)
@@ -403,8 +405,8 @@ class InjectorService : Binder {
                                     else ShmSink.open()?.also { ShmSink.close() } ?: run { ShmSink.setState(false); ShmSink.close(); null }
                                 if (detail == null && ShmSink.status().contains("selinux=fail")) detail = "模块的 SELinux 规则没有生效（status: selinux=fail）"
                             }
-                            sinkWant = if (want == 1 && detail == null) 1 else 0
-                            slog(if (detail != null) 'W' else 'I', "feed mode → " + (if (sinkWant == 1) "进程内供音（模块，共享通道 ${ShmSink.DIR}）" else "AudioPolicy 注入") +
+                            sinkWant = if (want == 2 && inApp) 2 else if (want == 1 && detail == null) 1 else 0
+                            slog(if (detail != null) 'W' else 'I', "feed mode → " + (if (sinkWant == 1) "进程内供音（模块，共享通道 ${ShmSink.DIR}）" else if (sinkWant == 2) "cable to another phone" else "AudioPolicy 注入") +
                                 (detail?.let { "；进程内供音不可用：$it" } ?: "") + (if (want == 1 && targets != null) "；白名单 ${targets.lines().count { it.isNotBlank() }} 个" else "") +
                                 (if (sinkWant == 1) "；模块 status=${ShmSink.status().replace('\n', ' ')} 统计头(version|build)=${ShmSink.statHdr().ifEmpty { "未初始化" }}" else ""))
                             reply?.writeInt(sinkWant)
@@ -763,10 +765,14 @@ class InjectorService : Binder {
         disarm("re-arm")
         // round7 N12: system apps (system phone com.android.phone uid 1001, etc.) cannot be taken over by injection, give a human-readable hint (the app side already filters first)
         if (uids.any { it < 10000 }) return "目标里有系统应用（uid ${uids.filter { it < 10000 }.joinToString()}，如系统电话），不能变声：只支持微信、QQ、游戏等网络语音"
-        if (Build.VERSION.SDK_INT < 29) return "需要 Android 10 及以上"
+        if (Build.VERSION.SDK_INT < 29 && sinkWant != 2) return "需要 Android 10 及以上"
         // In-process feeding: no AudioPolicy is registered, so MODIFY_AUDIO_ROUTING is not needed; if the shared channel cannot be opened, fall back to AudioPolicy (the log records the reason)
         var shm = false
-        if (live && sinkWant == 1) {
+        if (live && sinkWant == 2) {
+            val line = CableOut(am ?: return "AudioManager 不可用", SR, { lv, m -> slog(lv, m) }) { newMediaTrack(100) }
+            line.open()?.let { return it }
+            cable = line; shm = true
+        } else if (live && sinkWant == 1) {
             val e = ShmSink.open()
             if (e == null) { shm = true; ShmSink.setState(true) }
             else slog('W', "in-process feeding cannot be opened ($e), falling back to AudioPolicy injection this time")
@@ -782,7 +788,7 @@ class InjectorService : Binder {
             // priv-app host: the real-mic recording is first declared privacy-sensitive (it does not matter if the target app's concurrent recording is muted, it reads the shared audio), then switched to non-privacy when muted
             ShellAudioRecord.privacySensitive = inApp
             shmSeen.clear(); shmIdleSec = 0; shmIdleWarned = false
-            slog('I', "feed mode: in-process feeding (module). AudioPolicy is not registered; the target app must be in the module whitelist and started after the whitelist takes effect" +
+            if (cable == null) slog('I', "feed mode: in-process feeding (module). AudioPolicy is not registered; the target app must be in the module whitelist and started after the whitelist takes effect" +
                 (if (inApp) "；真麦按隐私敏感录音（被静音时改非隐私）" else ""))
         } else {
             ShellAudioRecord.privacySensitive = false
@@ -1547,7 +1553,7 @@ class InjectorService : Binder {
             slog('W', "watchdog: disarm did not finish in 1.5 s ($why), unregistering the injection policy directly")
             running = false
             runCatching { track?.stop() }; runCatching { track?.release() }
-            runCatching { if (shmActive) { ShmSink.close(); shmActive = false } }
+            runCatching { if (shmActive) { if (cable == null) ShmSink.close(); cable?.close(); cable = null; shmActive = false } }
             runCatching { unregister() }
         }
         runCatching { if (a11yOn) a11yBoost(false) }
@@ -1622,11 +1628,11 @@ class InjectorService : Binder {
     @Volatile private var pendingSpeech: com.taocrypt.micmask.speech.SpeechChanger? = null
     private val speechDir get() = java.io.File(MODEL_DIR, "speech")
     /** Words to bleep out, set by TX_SPEECH op 4; the live loop makes the bleeper at its start and when they change */
-    @Volatile private var bleepWords = emptyList<String>(); @Volatile private var bleepTone = false; @Volatile private var bleepNew = true
+    @Volatile private var bleepWords = emptyList<String>(); @Volatile private var bleepTone = false; @Volatile private var bleepSounds = false; @Volatile private var bleepNew = true
     @Volatile private var bleeper: com.taocrypt.micmask.speech.Bleeper? = null
     private fun renewBleeper() {
-        bleepNew = false; val words = bleepWords; bleeper?.stop()
-        bleeper = if (words.isEmpty()) null else com.taocrypt.micmask.speech.Bleeper(bleepTone, { lv, m -> slog(lv, m) }) { com.taocrypt.micmask.speech.SherpaEar(java.io.File(speechDir, "kws"), words) }
+        bleepNew = false; val words = bleepWords; val sounds = bleepSounds; bleeper?.stop()
+        bleeper = if (words.isEmpty() && !sounds) null else com.taocrypt.micmask.speech.Bleeper(bleepTone, { lv, m -> slog(lv, m) }) { com.taocrypt.micmask.speech.WordEar.open(speechDir, words, sounds) }
     }
 
     private fun speechCommand(data: Parcel): String? = when (data.readInt()) {
@@ -1668,8 +1674,8 @@ class InjectorService : Binder {
             null
         }
         3 -> { speech?.say(data.readString().orEmpty()); null }
-        4 -> { bleepWords = data.readString().orEmpty().split('\n').filter { it.isNotEmpty() }; bleepTone = data.readInt() == 1; bleepNew = true
-            slog('I', "bleeping words: ${bleepWords.size} words"); null }   // how many, never which
+        4 -> { bleepWords = data.readString().orEmpty().split('\n').filter { it.isNotEmpty() }; bleepTone = data.readInt() == 1; bleepSounds = data.readInt() == 1; bleepNew = true
+            slog('I', "bleeping: ${bleepWords.size} words, sounds=$bleepSounds"); null }   // how many, never which
         else -> "unknown op"
     }
 
@@ -1818,6 +1824,7 @@ class InjectorService : Binder {
         val mics = am?.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS) ?: return null
         val head = mics.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_USB_HEADSET || it.type == android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET }
         val builtin = mics.firstOrNull { it.type == android.media.AudioDeviceInfo.TYPE_BUILTIN_MIC }
+        if (cable != null) return builtin   // a "headset microphone" would be the cable itself
         if (warn && tuneMic == 2 && head == null) slog('W', "input microphone set to headset mic, but no USB/wired headset mic found → using body mic")
         // phone15: Bluetooth headset (SCO / LE Audio). If not connected, fall back to 'auto' (wired/USB headset mic first, otherwise body mic); 'auto' never actively picks Bluetooth (behaviour unchanged)
         // round11 P0: in this voice-changing session the Bluetooth headset mic was judged all-zero and fell back -> pick as 'auto'
@@ -2640,7 +2647,7 @@ class InjectorService : Binder {
 
     private fun setMonitor(on: Boolean) {
         if (on) {
-            if (monTrack != null) return
+            if (monTrack != null || cable != null) return   // the socket is taken: an ear return would go to the other phone a second time
             // 2.1.1-alpha.7: capacity 60 -> 100 ms (only a cap, the actual queue is held at about 40 ms by MonQueue), leaving margin for writer jitter and reducing dropped writes
             runCatching { newMediaTrack(100).also { it.play(); monTrack = it } }
                 .onSuccess { slog('I', "ear return on (headphones recommended, speakers will howl)") }
@@ -3486,7 +3493,7 @@ class InjectorService : Binder {
                 rxResyncSec = 0; liveDrop0 = liveDropSamples
                 if (rc != lastRec) { slog('I', "target recording count $lastRec → $rc ${recDetail()}"); lastRec = rc }
                 echoTick(rec != null, rc)
-                if (shmActive) shmReport(rc)
+                if (shmActive && cable == null) shmReport(rc)
                 if (liveRvcHere && !linkRx) {
                     val mic = micRing.stats()
                     val out = outRing.stats()
@@ -4586,6 +4593,7 @@ class InjectorService : Binder {
     }
     /** Package names of target apps currently recording (excluding ourselves); empty if unavailable */
     private fun recordingTargets(): List<Pair<Int, String>> = runCatching {
+        if (cable != null) return emptyList()   // the one who listens is on another phone
         val list = am?.activeRecordingConfigurations ?: return emptyList()
         val c = android.media.AudioRecordingConfiguration::class.java
         val gu = c.getMethod("getClientUid")
@@ -4877,6 +4885,7 @@ class InjectorService : Binder {
     @Volatile private var muted = false
     private fun writeOutLive(b: ByteArray, mono: ShortArray): Boolean {
         if (muted) { java.util.Arrays.fill(b, 0); java.util.Arrays.fill(mono, 0) }
+        cable?.let { it.write(mono, mono.size); return true }
         if (shmActive) { ShmSink.write(mono, 0, mono.size); return true }
         if (cycling || trackRebuilding) { liveDropSamples += b.size / FRAME_BYTES; return true }
         if (!nbWrite) {
@@ -5007,6 +5016,7 @@ class InjectorService : Binder {
         runCatching { track?.stop() }
         runCatching { track?.release() }
         track = null
+        cable?.let { it.close(); cable = null; shmActive = false; slog('I', "cable closed") }
         if (shmActive) { ShmSink.close(); shmActive = false; slog('I', "in-process feeding stopped (target apps switch back to the real mic)") }
         unregister()
         phase = "IDLE"
@@ -5143,7 +5153,8 @@ class InjectorService : Binder {
             "phase=$phase",
             "uid=${Process.myUid()}/rec${ShellAudioRecord.REC_UID}",
             "perm=${if (hasRoutingPermission()) 1 else 0}",
-            "sink=${if (shmActive) "shm" else "policy"}",
+            "sink=${if (cable != null) "cable" else if (shmActive) "shm" else "policy"}",
+            "cable=${cable?.state.orEmpty()}",
             "target=${if (scopeAll) "auto" else targetUids.joinToString(",")}",
             "trig=$trigger",
             "recs=${recCount()}",

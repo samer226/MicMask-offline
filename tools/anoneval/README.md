@@ -264,11 +264,41 @@ These numbers were measured before the formant engine was rewritten (2026-12-14)
 - One speaker is 4 points and there is one recording each: ±3 speakers is noise.
 - Vosk copes with rebuilt voices (21 %) and with resonances moved up 5 semitones (25 %), not with both (56 %). The spectra of both versions are equally close to the original's, so this may be the recogniser's limit; nobody has listened yet.
 
+Profile "Rebuilt voice" (`run.sh presets 52`, two runs; the worse one counts):
+
+| strength | named, plain % | named after undo % | words misheard % |
+|---|---|---|---|
+| Light | 12 / 15 | 12 / 12 | 31 / 32 |
+| Medium | 4 / 8 | 12 / 12 | 43 / 45 |
+| Strong | 8 / 4 | 8 / 8 | 47 / 49 |
+
+## Laughs, coughs, sneezes, sighs (2026-12-20)
+
+CED-tiny (int8) on the last second, every 0.25 s; 46 ESC-50 recordings (not in this repository), 3 s each between two 3 s pieces of LibriSpeech. Removed: the middle half of every second that is loud
+and has less than 6 % "Speech". Energy removed: laughs 85 %, coughs 89 %, sneezes 91 %, breaths and sighs 97 %; speech lost 3.0 %, the same with everything 16 dB quieter. The model's own "laughter" and "cough" scores alone found only a third.
+Measured with the logic of `SoundEar`, rewritten in Python.
+
 ## Bleeping out words (2026-12-20)
 
 The 3.3 M English keyword spotter (int8, three splits per word, 8 paths, boost 1.5, threshold 0.1) on 30 recordings, 23 words of six letters and more:
 21 of 24 caught, 4 false alarms in 4 minutes. With short everyday words ("there", "could") and one split per word: 68 %. From the start of a word to the answer: median 0.75 s, at most 1.09 s, so the microphone
 is held back 1.2 s. Check of the result: of 20 words Vosk heard before, 1 was left; of 391 other words 43 were lost or changed.
+
+## "Optimise for calls" (2026-12-20)
+
+What the cable mode sends, through AMR-NB 12.2 kbit/s (the encoder and decoder that come with Windows), 7 LibriSpeech speakers of 9 s each, Light strength. Pitch and resonances are the median change from before to after the codec;
+the last two columns are the louder side outside the band (60 or 100 to 3400 Hz, or the narrower band set), compared with the voice.
+
+| voice | option | pitch st | F1 / F2 / F3 st | outside, sent dB | outside, after the call dB |
+|---|---|---|---|---|---|
+| unchanged | off / on | 0.00 / 0.00 | +0.3 −0.1 −0.5 / 0.0 0.0 −0.1 | −22 / −67 | −28 / −50 |
+| Rebuilt voice | off / on | 0.00 / 0.00 | −0.2 0.0 −0.4 / −0.1 −0.2 −0.5 | −26 / −67 | −33 / −49 |
+| Balanced | off / on | 0.00 / 0.00 | +0.3 −0.1 −0.2 / −0.2 0.0 0.0 | −22 / −62 | −27 / −47 |
+| Cute | off / on | 0.00 / 0.00 | −0.5 −0.3 −0.4 / +0.1 −0.3 −0.3 | −24 / −74 | −31 / −48 |
+| Rebuilt, own band 700–1900 | on | 0.00 | +0.1 0.0 +0.1 | −66 | −38 |
+| Balanced, own band 300–3000 | on | 0.00 | −0.1 −0.1 −0.1 | −68 | −33 |
+
+The noise outside a narrow band comes from the codec. Not covered: the cable, the second phone's own processing, HD voice, a real network.
 
 ## Over a 3G call (`call/call.sh`)
 

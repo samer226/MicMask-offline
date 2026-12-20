@@ -24,7 +24,7 @@ object VoicePresets {
      * and speed, the speaker in pulse shape, sound lengths and vowels. With one of them changed or filtered out, the others still tell; these
      * cover what a new voice colour leaves alone. Neutral melody at 100 % includes full pitch compression.
      */
-    val REDUNDANT = mapOf(F.P_PROSODY to 1f, F.P_COMP to 1f, F.P_EMO_MASK to 1f, F.P_TIMING to 1f, F.P_PHASE to 1f, F.P_ROOM_TONE to 1f, F.P_VNORM to 0.4f, F.P_SIB_STD to 1f)
+    val REDUNDANT = mapOf(F.P_PROSODY to 1f, F.P_COMP to 1f, F.P_EMO_MASK to 1f, F.P_TIMING to 1f, F.P_PHASE to 1f, F.P_ROOM_TONE to 1f, F.P_VNORM to 0.4f, F.P_SIB_STD to 1f, F.P_STOP_STD to 1f)
     /** Settings → Privacy → Maximum privacy: the least each protection is turned up to, on top of whatever voice is in use */
     val MAX_PRIVACY = mapOf(F.P_IRREV to 1f, F.P_EMO_MASK to 1f, F.P_RANDOM to 0.4f, F.P_MICFP to 0.7f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f,
         F.P_HUM to 1f, F.P_PAUSE_SHUF to 1f) + REDUNDANT
@@ -137,6 +137,8 @@ object VoicePresets {
         VoicePreset("防关联匿名", 0f, p(F.P_VOICE_SLOTS to 1f, F.P_EMO_MASK to 1f, F.P_LOWCUT to 300f, F.P_HICUT to 3400f), true),
         // Cannot be undone: knowing these settings does not give the real voice back (secret per-phrase changes, replaced fine structure)
         VoicePreset("不可还原匿名", 0f, p(F.P_F0_MAP to 1f, F.P_F0_TGT to 130f, F.P_MCADAMS to 1.25f, F.P_FORMANT to -2f, F.P_RANDOM to 0.4f, F.P_IRREV to 1f), true),
+        // Made from scratch, so there is nothing to undo; the resonances stay where they are, because moving them costs a rebuilt voice half its words
+        VoicePreset("重建匿名", 0f, p(F.P_REBUILD to 1f, F.P_F0_MAP to 1f, F.P_F0_TGT to 165f, F.P_FMT_KEEP to 1f, F.P_SIB_STD to 1f, F.P_STOP_STD to 1f, F.P_RANDOM to 0.4f, F.P_IRREV to 0.25f), true),
         VoicePreset("匿名女声", 0f, mtf(205f, 3f, 2.5f, F.P_MCADAMS to 0.85f, F.P_IRREV to 0.7f, F.P_BREATH to 0.1f, F.P_LOWCUT to 110f), true),
         // Warm and cute, still built to hide you: pitch habits replaced, resonances warped (McAdams), secret per-phrase changes and
         // replaced fine structure (irreversible), a random voice per session. Keep timbre 100 % so a low voice going up does not turn chipmunk.
@@ -156,7 +158,7 @@ object VoicePresets {
      * Anonymity per profile at Light / Medium / Strong, measured with tools/anoneval (CAM++ on 26 LibriSpeech speakers, 2 × 8 s each):
      * how often the recogniser still names the right person from the changed voice (unchanged 100 %, guessing 4 %).
      * 4 = ≤ 15 %, 3 = ≤ 25 %, 2 = ≤ 40 %, 1 = ≤ 70 %, 0 = more (still recognisable). Not listened to.
-     * Measured twice (2026-12-15 and 2026-12-17): 防关联匿名, 不可还原匿名, 可爱匿名; the lower rating counts.
+     * Measured twice (2026-12-15 and 2026-12-17): 防关联匿名, 不可还原匿名, 可爱匿名, 重建匿名 (2026-12-20); the lower rating counts.
      */
     val SHIELDS: Map<String, IntArray> = mapOf(
         "原声" to intArrayOf(0, 0, 0),
@@ -211,6 +213,7 @@ object VoicePresets {
         "最强匿名" to intArrayOf(1, 3, 3),
         "防关联匿名" to intArrayOf(3, 2, 2),
         "不可还原匿名" to intArrayOf(1, 2, 2),
+        "重建匿名" to intArrayOf(3, 4, 4),
         "匿名女声" to intArrayOf(1, 2, 2),
         "可爱匿名" to intArrayOf(1, 3, 3),
         "软萌匿名" to intArrayOf(2, 3, 3),

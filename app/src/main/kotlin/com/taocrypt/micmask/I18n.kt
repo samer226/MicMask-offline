@@ -11,7 +11,8 @@ import java.util.Locale
  * Runtime UI translation. Chinese literals in the source are the keys (interpolations written as {0}{1}…);
  * in English they are looked up in assets/i18n/en.json, falling back to Chinese when missing.
  *
- * - Language setting: int "lang" in prefs "ui": 0 follow system (English when the system language isn't Chinese), 1 Simplified Chinese, 2 English
+ * - Language setting: int "lang" in prefs "ui": 0 follow system (English for a language the app doesn't have), 1 Simplified Chinese, 2 English, 3 French, 4 Arabic.
+ *   French (fr.json) and Arabic (ar.json) fall back to English for what they lack; help texts and the manual exist in English only
  * - State lives in Compose mutableState: places in Compose that call [tr] recompose automatically after a language switch
  * - The shell process (injection service) doesn't call [init] and is always Chinese; logs are not translated
  */
@@ -19,33 +20,43 @@ object I18n {
     const val PREFS = "ui"
     const val KEY = "lang"
 
-    /** 0 follow system 1 Simplified Chinese 2 English */
+    /** See above, 0..4 */
     var lang by mutableIntStateOf(0); private set
-    /** Whether the UI is currently English (system language already taken into account) */
+    /** Whether the UI is in any language but Chinese (system language already taken into account) */
     var english by mutableStateOf(false); private set
 
+    /** The language shown: zh, en, fr or ar */
+    var code by mutableStateOf("zh"); private set
+    /** Arabic runs from right to left */
+    val rtl get() = code == "ar"
+
     @Volatile private var en: Map<String, String> = emptyMap()
+    @Volatile private var app: Context? = null
+    /** French or Arabic, on top of [en] */
+    @Volatile private var own: Map<String, String> = emptyMap()
     @Volatile private var loaded = false
     @Volatile private var dyn = DynTr(emptyMap())
 
     fun init(ctx: Context) {
         val app = ctx.applicationContext ?: ctx
+        // "1.5" on every phone: with a French or Arabic system it would be "1,5" or "١٫٥", which the number fields and saved settings can't read back
+        Locale.setDefault(Locale.Category.FORMAT, Locale.US)
         if (!loaded) synchronized(this) {
             if (!loaded) {
-                fun load(name: String): Map<String, String> = runCatching {
-                    val o = org.json.JSONObject(app.assets.open(name).bufferedReader().use { it.readText() })
-                    val m = HashMap<String, String>(o.length() * 2)
-                    o.keys().forEach { k -> m[k] = o.optString(k) }
-                    m
-                }.getOrElse { L.w("Failed to load English translation ($name): ${it.message}"); emptyMap() }
+                this.app = app
                 en = load("i18n/en.json")
-                // en.dyn.json: text composed outside tr() (shell-process status, exception messages); only trDyn uses it
-                dyn = DynTr(load("i18n/en.dyn.json") + en)
                 loaded = true
             }
         }
         apply(app.getSharedPreferences(PREFS, 0).getInt(KEY, 0))
     }
+
+    private fun load(name: String): Map<String, String> = runCatching {
+        val o = org.json.JSONObject(app!!.assets.open(name).bufferedReader().use { it.readText() })
+        val m = HashMap<String, String>(o.length() * 2)
+        o.keys().forEach { k -> m[k] = o.optString(k) }
+        m
+    }.getOrElse { L.w("Failed to load translation ($name): ${it.message}"); emptyMap() }
 
     /** Switch language and save */
     fun set(ctx: Context, v: Int) {
@@ -53,17 +64,25 @@ object I18n {
         apply(v)
     }
 
+    private var shown = ""
     private fun apply(v: Int) {
-        lang = v
-        english = when (v) {
-            1 -> false
-            2 -> true
-            else -> Locale.getDefault().language != "zh"
+        val now = pick(v, Locale.getDefault().language)
+        synchronized(this) {
+            if (now != shown) {
+                own = if (now == "fr" || now == "ar") load("i18n/$now.json") else emptyMap()
+                // en.dyn.json: text composed outside tr() (shell-process status, exception messages); only trDyn uses it
+                dyn = DynTr(load("i18n/en.dyn.json") + en + own)
+                shown = now
+            }
         }
+        lang = v; english = now != "zh"; code = now
     }
 
+    /** The language for setting [v] on a phone set to [system] */
+    internal fun pick(v: Int, system: String): String = when (v) { 1 -> "zh"; 2 -> "en"; 3 -> "fr"; 4 -> "ar"; else -> if (system in setOf("zh", "fr", "ar")) system else "en" }
+
     fun tr(zh: String, vararg a: Any?): String {
-        var s = if (english) en[zh]?.takeIf { it.isNotEmpty() } ?: zh else zh
+        var s = if (english) (own[zh] ?: en[zh])?.takeIf { it.isNotEmpty() } ?: zh else zh
         // Chinese arguments (shell messages, exception text) are translated too
         if (a.isNotEmpty()) for (i in a.indices) s = s.replace("{$i}", a[i].let { if (english && it is String) dyn.tr(it) else it.toString() })
         return s

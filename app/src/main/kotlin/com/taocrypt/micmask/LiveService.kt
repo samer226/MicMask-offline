@@ -149,7 +149,7 @@ class LiveService : Service() {
         val n = build(this)
         // System permission mode: the real mic is recorded in the App process, and going to the background needs a microphone-type foreground service so the system does not mute it (Android 11+).
         // Other modes still use only mediaPlayback (recording is in the shell process), not entered here
-        if (Build.VERSION.SDK_INT >= 30 && MicInjector.privMode && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= 30 && MicInjector.local && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
             runCatching { startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE) }
                 .onFailure { L.w("System permission mode: microphone foreground service failed to start (${it.message}), falling back to the media playback type; recording may be muted after switching to the background"); startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK) }
         } else if (Build.VERSION.SDK_INT >= 29) startForeground(NID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)

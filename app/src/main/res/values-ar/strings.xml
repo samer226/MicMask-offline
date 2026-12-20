@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">استيراد إلى MicMask</string>
+    <string name="key_talk_name">MicMask اضغط للتحدث</string>
+    <string name="key_talk_desc">يتيح لك الضغط باستمرار على زر الصوت أو زر السماعة السلكية للتحدث أثناء فتح تطبيق آخر. ترى هذه الخدمة ضغطات الأزرار فقط، ولا تقرأ الشاشة ولا تخزّن أو ترسل شيئاً.</string>
+    <string name="quick_start">بدء تغيير الصوت</string>
+    <string name="quick_desc">بدء تغيير الصوت وإيقافه</string>
+</resources>

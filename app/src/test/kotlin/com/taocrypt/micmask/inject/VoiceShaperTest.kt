@@ -471,6 +471,20 @@ class VoiceShaperTest {
             assertEquals("rebuilt, as loud as before", rms(low, from, from + SR / 4), rms(run(q, low), from, from + SR / 4), 0.02)
     }
 
+    @Test fun voicelessConsonantsComeOutEquallyStrongAndVowelsStay() {
+        val p = params(FxChain.P_STOP_STD to 1f); val v = vowel(150f, 0.3f); val gap = FloatArray(SR * 6 / 100); val n = SR * 5 / 100; val lat = (0.03 * SR).toInt()
+        /** vowel, closure, burst, closure, three times */
+        fun word(amp: Float) = (v + gap + hiss(1500f, 4500f, amp, 0.05f) + gap).let { it + it + it }
+        val len = word(0.1f).size / 3; val at = 2 * len + v.size + gap.size
+        fun burst(x: FloatArray, q: FloatArray, l: Int) = run(q, x).let { 20 * kotlin.math.log10(rms(it, at + l, at + l + n)) }
+        val soft = word(0.02f); val hard = word(0.12f); val off = FxChain.neutral()
+        val before = burst(hard, off, 0) - burst(soft, off, 0); val after = burst(hard, p, lat) - burst(soft, p, lat)
+        println("voiceless consonants: %.1f dB apart, %.1f dB after".format(before, after))
+        assertTrue(before > 14 && after < before * 0.6)
+        val y = run(p, hard); val mid = 2 * len + SR / 10
+        assertTrue("vowels stay", (mid until mid + SR / 10).all { abs(y[it + lat] - hard[it]) < 0.02f })
+    }
+
     @Test fun rebuiltVoiceHasTheNewPitchTheSameLoudnessAndNothingOfTheOldWave() {
         val p = params(FxChain.P_REBUILD to 1f); val v = vowel(120f, 1.5f); val from = SR / 2; val to = SR * 5 / 4
         for (st in listOf(0f, 5f, -3f)) {

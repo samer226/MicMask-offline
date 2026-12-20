@@ -305,8 +305,10 @@ data class UiState(
     val ptt: Boolean = false, val talking: Boolean = false,
     /** Button of the phone or headset for it (KeyTalk.codes), 0 = none; and whether Android lets KeyTalkService see buttons */
     val pttKey: Int = 0, val pttKeyOk: Boolean = false,
+    /** Cable to another phone: on, what kind of call it is for (CableOut.band; 0 = any), and its level in dB */
+    val cable: Boolean = false, val cableCall: Int = 1, val cableDb: Float = -20f,
     /** Words bleeped out of the microphone: on, the words as typed, a tone instead of silence */
-    val bleepOn: Boolean = false, val bleepWords: String = "", val bleepTone: Boolean = true,
+    val bleepOn: Boolean = false, val bleepWords: String = "", val bleepTone: Boolean = true, val bleepSounds: Boolean = false,
     /** Live output: 16 or 8 bits */
     val outBits: Int = 16,
     /** Pause shuffle (basic mode) */
@@ -496,6 +498,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             com.taocrypt.micmask.inject.MicInjector.privMode = prefs.getBoolean("priv_mode", false) && !com.taocrypt.micmask.inject.MicInjector.forceNormal
         }
+        com.taocrypt.micmask.inject.MicInjector.cableMode = prefs.getBoolean("cable_on", false); com.taocrypt.micmask.inject.CableOut.gainDb = prefs.getFloat("cable_db", -20f)
+        com.taocrypt.micmask.inject.MicInjector.onCable = { gone -> if (gone) alarm(tr("音频线断开了，对方现在听不到声音。插回去就会继续")) else toast(tr("音频线已接好")) }
         if (com.taocrypt.micmask.inject.MicInjector.rootMode && !com.taocrypt.micmask.inject.MicInjector.forceNormal && !com.taocrypt.micmask.inject.MicInjector.privMode)
             Thread { com.taocrypt.micmask.inject.MicInjector.checkRoot(); android.os.Handler(android.os.Looper.getMainLooper()).post { refreshInjectState() } }.start()
         // In-process audio supply (the module's Zygisk part): enabled automatically the first time it is detected as available (the allowlist is empty by default, it only really takes effect once a target app is chosen); afterwards follow the user's choice
@@ -761,7 +765,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             val arch = npuArch()
                             if (arch == null) { compatErr = listOfNotNull(compatErr, tr("{0}：这台手机不支持 NPU 加速", base)).joinToString("；"); continue }
                             _state.value = _state.value.copy(importName = base)
-                            val fallback = if (com.taocrypt.micmask.inject.MicInjector.privMode) QnnPack.fallbackDir(ctx.filesDir, arch) else null
+                            val fallback = if (com.taocrypt.micmask.inject.MicInjector.local) QnnPack.fallbackDir(ctx.filesDir, arch) else null
                             runCatching { ctx.contentResolver.openInputStream(u)!!.use { QnnPack.installFromAar(it, QnnPack.appDir(ctx, arch), arch, fallback) { ctx.getExternalFilesDir(null) } } }
                                 .onSuccess { n++; syncTune(); _state.value = _state.value.copy(importDone = n) }
                                 .onFailure { L.e("NPU component import failed", it); compatErr = listOfNotNull(compatErr, "$base：${it.message}").joinToString("；") }
@@ -1006,6 +1010,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshInjectState() {
         val inj = com.taocrypt.micmask.inject.MicInjector
         val txt = when {
+            inj.cableMode -> tr("音频线模式（在 App 内变声，不需要 Shizuku 或 Root）")
             inj.privMode -> tr("系统权限模式（App 自带音频路由权限）") + (if (inj.binder != null) tr("，注入服务：") + inj.ping() else "")
             inj.rootMode -> if (inj.rootOk) tr("Root 已授权") + (if (inj.binder != null) tr("，注入服务：") + inj.ping() else "") else tr("Root 未授权（在 Magisk / KernelSU / APatch 里允许 MicMask）")
             !inj.shizukuRunning() -> tr("Shizuku 未运行（先装 Shizuku 并用无线调试启动）")
@@ -1181,14 +1186,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             _state.value = _state.value.copy(clipStage = tr("只保留你的声音"))
                             AlkoveStore.isolate(ctx, all).also { clipAlone = key to it }
                         }
-                    }.let { y ->
-                        val words = bleepList(st0).filter { it !in com.taocrypt.micmask.speech.WordPieces.unknown(it) }
-                        if (words.isEmpty()) y else {
-                            _state.value = _state.value.copy(clipStage = tr("屏蔽词"))
-                            val ear = com.taocrypt.micmask.speech.SherpaEar(com.taocrypt.micmask.speech.SpeechModels.wordFiles(ctx).first().second.parentFile!!, words)
-                            try { com.taocrypt.micmask.speech.Bleeper.offline(y, ear, st0.bleepTone && mode != 0) } finally { ear.close() }
-                        }
-                    }
+                    }.let { y -> _state.value = _state.value.copy(clipStage = tr("屏蔽词")); withEar(st0) { com.taocrypt.micmask.speech.Bleeper.offline(y, it, st0.bleepTone && mode != 0) } ?: y }
                     val seek = ArrayList<FloatArray>()   // where F1–F4 are to be expected, per 10 ms
                     val changed: ShortArray = if (mode == 0) {
                         val voice = ModelStore.currentVoice(ctx) ?: throw IllegalStateException(tr("还没有音色，先在变声页下载"))
@@ -1376,7 +1374,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             var fgDone = false
             // round7 N13: Basic voice changing with 0 semitones and no effects = the original voice (the user thinks "no effect"); prompt once at start and write it to the log
             val fxNow = activeFx()
-            if (_state.value.liveMode == 1 && _state.value.liveSemis == 0f && fxNow.contentEquals(FxChain.neutral().also { it[FxChain.P_OUT] = fxNow[FxChain.P_OUT]; it[FxChain.P_SHUT] = fxNow[FxChain.P_SHUT] })) {
+            if (_state.value.liveMode == 1 && _state.value.liveSemis == 0f && fxNow.contentEquals(FxChain.neutral().also { it[FxChain.P_OUT] = fxNow[FxChain.P_OUT]; it[FxChain.P_SHUT] = fxNow[FxChain.P_SHUT]; if (_state.value.cable) com.taocrypt.micmask.inject.CableOut.fit(it, _state.value.cableCall) })) {
                 L.i("UI Basic voice changing: 0 semitones and no effects, the output is the original voice")
                 _state.value = _state.value.copy(toast = tr("半音为 0 且没开音效：声音不会变化"))
             }
@@ -1495,7 +1493,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut, st.outNotch, st.outMax, st.outNorm, st.outComp, st.outFmt, st.outBits)
         st.micIn.put(it); st.micSim.put(it); st.flow.put(it)
         it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f; it[FxChain.P_SHUT] = if (st.ptt && !held) 1f else 0f
-        com.taocrypt.micmask.inject.VoicePresets.protect(it, st.maxPriv, st.maskRedundant, st.hideSpeech) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
+        com.taocrypt.micmask.inject.VoicePresets.protect(it, st.maxPriv, st.maskRedundant, st.hideSpeech)
+        if (st.cable) com.taocrypt.micmask.inject.CableOut.fit(it, st.cableCall) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
     private fun aiHabits(st: UiState = _state.value) = floatArrayOf(if (st.maxPriv || st.hideSpeech) 1f else st.aiF0Map, st.aiF0Tgt, if (st.hideSpeech) minOf(1f, st.aiF0Spread) else st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
         val prev = _state.value
@@ -1712,12 +1711,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** For the live microphone. Speech mode leaves the words out by itself; an AI voice would make a strange noise out of the tone */
     private fun liveBleep(): com.taocrypt.micmask.inject.MicInjector.Bleep {
         val st = _state.value; val words = if (st.liveMode == 3) emptyList() else bleepList(st).filter { it !in com.taocrypt.micmask.speech.WordPieces.unknown(it) }
-        return com.taocrypt.micmask.inject.MicInjector.Bleep(if (words.isEmpty()) emptyList() else com.taocrypt.micmask.speech.SpeechModels.wordFiles(ctx), words, st.bleepTone && st.liveMode != 0)
+        val sounds = st.bleepSounds && st.liveMode != 3
+        return com.taocrypt.micmask.inject.MicInjector.Bleep(com.taocrypt.micmask.speech.SpeechModels.earFiles(ctx, words.isNotEmpty(), sounds), words, st.bleepTone && st.liveMode != 0, sounds)
+    }
+    /** For a recording: null = nothing to take out */
+    private fun <T> withEar(st: UiState, use: (com.taocrypt.micmask.speech.WordEar) -> T): T? {
+        val words = bleepList(st).filter { it !in com.taocrypt.micmask.speech.WordPieces.unknown(it) }
+        if (words.isEmpty() && !st.bleepSounds) return null
+        com.taocrypt.micmask.speech.SpeechModels.earFiles(ctx, words.isNotEmpty(), st.bleepSounds)
+        val ear = com.taocrypt.micmask.speech.WordEar.open(com.taocrypt.micmask.speech.SpeechModels.root(ctx), words, st.bleepSounds)
+        return try { use(ear) } finally { ear.close() }
     }
     private var bleepSend: kotlinx.coroutines.Job? = null
-    fun setBleep(on: Boolean = _state.value.bleepOn, words: String = _state.value.bleepWords, tone: Boolean = _state.value.bleepTone) {
-        _state.value = _state.value.copy(bleepOn = on, bleepWords = words.take(2000), bleepTone = tone)
-        prefs.edit().putBoolean("bleep_on", on).putString("bleep_words", words.take(2000)).putBoolean("bleep_tone", tone).apply()
+    fun setBleep(on: Boolean = _state.value.bleepOn, words: String = _state.value.bleepWords, tone: Boolean = _state.value.bleepTone, sounds: Boolean = _state.value.bleepSounds) {
+        _state.value = _state.value.copy(bleepOn = on, bleepWords = words.take(2000), bleepTone = tone, bleepSounds = sounds)
+        prefs.edit().putBoolean("bleep_on", on).putString("bleep_words", words.take(2000)).putBoolean("bleep_tone", tone).putBoolean("bleep_sounds", sounds).apply()
         bleepSend?.cancel()
         if (!_state.value.liveOn) return
         bleepSend = viewModelScope.launch(Dispatchers.IO) {
@@ -1869,7 +1877,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), outNotch = com.taocrypt.micmask.inject.OutFilter.notches(prefs.getString("out_notch", null)),
             outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), ptt = prefs.getBoolean("ptt", false), outBits = if (prefs.getInt("out_bits", 16) == 8) 8 else 16,
             hideSpeech = prefs.getBoolean("hide_speech", false), pttKey = prefs.getInt("ptt_key", 0).coerceIn(0, 3),
-            bleepOn = prefs.getBoolean("bleep_on", false), bleepWords = prefs.getString("bleep_words", "").orEmpty(), bleepTone = prefs.getBoolean("bleep_tone", true), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
+            cable = com.taocrypt.micmask.inject.MicInjector.cableMode, cableCall = prefs.getInt("cable_call", 1).coerceIn(0, 2), cableDb = com.taocrypt.micmask.inject.CableOut.gainDb,
+            bleepOn = prefs.getBoolean("bleep_on", false), bleepWords = prefs.getString("bleep_words", "").orEmpty(), bleepTone = prefs.getBoolean("bleep_tone", true), bleepSounds = prefs.getBoolean("bleep_sounds", false), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
             micIn = com.taocrypt.micmask.inject.MicIn.of(prefs.getString("mic_in", null)), micSim = com.taocrypt.micmask.inject.MicSim.of(prefs.getString("mic_sim", null)), micPresets = MicPreset.decode(prefs.getString("mic_presets", null)), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
@@ -2264,7 +2273,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** null = this device is not a known Snapdragon; otherwise the HTP architecture */
     fun npuArch(): String? = QnnPack.deviceArch()
     /** In system permission mode the injection service is in the App process, so the App-internal fallback directory is recognized (the shell process of Shizuku / ROOT cannot read it) */
-    private fun npuDirs(arch: String) = QnnPack.appDirs(ctx, arch, allowInternal = com.taocrypt.micmask.inject.MicInjector.privMode)
+    private fun npuDirs(arch: String) = QnnPack.appDirs(ctx, arch, allowInternal = com.taocrypt.micmask.inject.MicInjector.local)
     /** Queried fresh every time (after the external / fallback directory is deleted by a cleaner app, the UI returns to "not downloaded") */
     fun npuInstalled(): Boolean = npuArch()?.let { QnnPack.installedDir(npuDirs(it), it) != null } ?: false
     /** Delete the NPU component */
@@ -3063,6 +3072,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * the floating window ([fromFloat]) shows a Toast, and it opens only if tapped again within 4 seconds. Turning the ear monitor off, or with headphones on, takes effect directly
      */
     fun requestLiveMonitor(on: Boolean, fromFloat: Boolean = false) {
+        if (on && _state.value.cable) { toast(tr("音频线模式下没有耳返：耳机孔接着另一部手机")); return }
         if (!on || !speakerOut()) { setLiveMonitor(on); return }
         if (!fromFloat) { _state.value = _state.value.copy(monSpeakerAsk = true); return }
         val now = System.currentTimeMillis()
@@ -3750,6 +3760,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setPermMode(mode: Int) {
         val inj = com.taocrypt.micmask.inject.MicInjector
         if (inj.liveOn || _state.value.liveOn) { toast(tr("请先关闭变声，再切换模式")); return }
+        if (inj.cableMode) setCable(false)
         // Switching from system permission mode back to Shizuku/ROOT/Basic: first unregister the injection service in this process (not entered here when not in system permission mode)
         if (inj.privMode) {
             inj.resetBackend()
@@ -3767,6 +3778,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("UI permission mode → ${listOf("Shizuku", "ROOT", "Basic")[mode]}")
         if (!normal && !inj.shizukuPermitted()) requestShizuku() else refreshInjectState()
     }
+
+    /** Cable to another phone, see CableOut; off returns to the run mode chosen before */
+    fun setCable(on: Boolean) {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (inj.liveOn || _state.value.liveOn) { toast(tr("请先关闭变声，再切换模式")); return }
+        if (on == inj.cableMode) return
+        inj.resetBackend(); inj.cableMode = on
+        prefs.edit().putBoolean("cable_on", on).apply(); _state.value = _state.value.copy(cable = on)
+        L.i("UI cable to another phone → $on")
+        refreshInjectState()
+    }
+    fun setCableCall(call: Int) {
+        _state.value = _state.value.copy(cableCall = call); prefs.edit().putInt("cable_call", call).apply()
+        L.i("UI cable: call type → $call")
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setCableDb(db: Float) { com.taocrypt.micmask.inject.CableOut.gainDb = db; _state.value = _state.value.copy(cableDb = db); prefs.edit().putFloat("cable_db", db).apply() }
 
     /** System permission mode switch (the UI shows it only when the App has been granted MODIFY_AUDIO_ROUTING); turning it off returns to the previous Shizuku/ROOT choice */
     fun setPrivMode(on: Boolean) {
@@ -4673,7 +4702,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val t0 = System.currentTimeMillis()
                 fileCancel = false
                 FileVcService.start(ctx, s.srcName ?: "", { fileCancel = true; FileVcService.update(ctx, tr("正在取消…"), -1f) })
-                val out = try { convertSegmented(audio, cfg) } finally { FileVcService.stop(ctx) }
+                val out = try { convertSegmented(withEar(s) { _state.value = _state.value.copy(stage = tr("屏蔽词")); com.taocrypt.micmask.speech.Bleeper.silence16(audio, it) } ?: audio, cfg) } finally { FileVcService.stop(ctx) }
                 val ms = System.currentTimeMillis() - t0
                 val stamp = SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
                 val base = (s.srcName ?: "audio").substringBeforeLast('.') + "_micmask_$stamp"

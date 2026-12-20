@@ -10,8 +10,8 @@ class BleeperTest {
     private val sr = 48000; private val hop = 480
     /** Finds one "word" from 2.0 to 2.5 s, as soon as 2.8 s have been heard */
     private class Ear(var fail: Boolean = false) : WordEar { private var n = 0L; private var done = false
-        override fun hear(x: FloatArray): List<ClosedFloatingPointRange<Float>> { n += x.size; if (fail && n > 16000) error("broken")
-            return if (!done && n >= 2.8 * 16000) { done = true; listOf(2.0f..2.5f) } else emptyList() } }
+        override fun hear(x: FloatArray): List<Found> { n += x.size; if (fail && n > 16000) error("broken")
+            return if (!done && n >= 2.8 * 16000) { done = true; listOf(Found(2.0f, 2.5f)) } else emptyList() } }
 
     /** Live speed doesn't matter, only that the spotter keeps up: wait for it after every block */
     private fun live(tone: Boolean, sec: Int, ear: WordEar): ShortArray {
@@ -37,6 +37,20 @@ class BleeperTest {
     @Test fun aRecordingKeepsItsLength() {
         val x = ShortArray(sr * 4) { 5000 }; val y = Bleeper.offline(x, Ear(), false)
         assertEquals(x.size, y.size); assertEquals(0, at(y, 2.2)); assertEquals(5000, at(y, 1.5)); assertEquals(5000, at(y, 3.2)); assertEquals("the recording itself stays", 5000, at(x, 2.2))
+    }
+
+    @Test fun laughsAndCoughsGoSilentlyAndSpeechStays() {
+        // a "laugh" changes its sign with every sample, "speech" every second one on average
+        val r = java.util.Random(1)
+        fun speech(s: Int) = FloatArray(16000 * s) { (r.nextFloat() - 0.5f) * 0.2f }
+        val laugh = FloatArray(32000) { if (it % 2 == 0) 0.06f else -0.06f }
+        val ear = SoundEar({ x -> val flips = x.indices.count { it > 0 && x[it] * x[it - 1] < 0f }; if (flips > x.size * 8 / 10) Pair(0.01f, 0.02f) else Pair(0.8f, 0f) })
+        val x = speech(3) + laugh + speech(3); val y = Bleeper.silence16(x, ear)
+        assertEquals(x.size, y.size); assertTrue("the laugh is gone", (16000 * 31 / 10 until 16000 * 49 / 10).all { y[it] == 0f })
+        for (s in listOf(1.0, 2.5, 5.2, 6.0, 7.5)) (s * 16000).toInt().let { a -> assertTrue("speech at $s s", (a until a + 1600).all { y[it] == x[it] }) }
+        val quiet = SoundEar({ _ -> 0f to 0f }); assertTrue("silence isn't judged", quiet.hear(FloatArray(48000)).isEmpty())
+        assertTrue("no tone for a sound", Bleeper.offline(ShortArray(48000 * 4) { 5000 }, object : WordEar { var n = 0
+            override fun hear(x: FloatArray) = if (n++ == 0) listOf(Found(1f, 2f, true)) else emptyList() }, true).let { z -> (60000 until 90000).all { z[it].toInt() == 0 } })
     }
 
     @Test fun wordsAreSplitTheWayTheSpotterLearnedThem() {

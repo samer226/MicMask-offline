@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="share_label">Importer dans MicMask</string>
+    <string name="key_talk_name">MicMask : appuyer pour parler</string>
+    <string name="key_talk_desc">Permet de maintenir un bouton de volume ou le bouton d\'un casque filaire pour parler pendant qu\'une autre application est ouverte. Ce service ne voit que les boutons : il ne lit pas l\'écran, n\'enregistre et n\'envoie rien.</string>
+    <string name="quick_start">Démarrer la voix</string>
+    <string name="quick_desc">Démarre et arrête le changement de voix</string>
+</resources>

@@ -60,7 +60,7 @@ object MicInjector {
 
     /** Run a self-check once when voice changing starts, log only */
     fun auditPlayAudio() {
-        if (privMode) { L.i("Audio self-check: in system-privilege mode the app may not query other apps' appops, skipping"); return }
+        if (local) { L.i("Audio self-check: in system-privilege mode the app may not query other apps' appops, skipping"); return }
         if (!shizukuPermitted()) return
         val m = mutedByAppOps()
         if (m.isNotEmpty()) L.w("Audio self-check: PLAY_AUDIO is denied for these apps, so they get no sound at all (not written by MicMask): ${m.joinToString { "${it.first}=${it.second}" }}; can be restored in one tap at Settings → Audio restore")
@@ -72,7 +72,7 @@ object MicInjector {
      * Returns the result for the user to see. Needs Shizuku.
      */
     fun repairAudio(app: Context): String {
-        if (privMode) { runCatching { stopLive() }; return tr("已停止变声并还原麦克风（系统权限模式无法检查其他应用是否被禁止播放声音）") }
+        if (local) { runCatching { stopLive() }; return tr("已停止变声并还原麦克风（系统权限模式无法检查其他应用是否被禁止播放声音）") }
         if (!shizukuPermitted()) return if (rootMode) tr("需要 Root 授权才能还原") else tr("需要 Shizuku 授权才能还原")
         runCatching { stopLive() }
         // The comment always said "clean up leftover injection processes" but it was never done before: keep the one currently connected, end the rest (exitstuck)
@@ -96,7 +96,7 @@ object MicInjector {
     }
 
     /** In ROOT mode: su is available; in Shizuku mode: the Shizuku service is running */
-    fun shizukuRunning(): Boolean = if (privMode) true else if (rootMode) rootOk else runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+    fun shizukuRunning(): Boolean = if (local) true else if (rootMode) rootOk else runCatching { Shizuku.pingBinder() }.getOrDefault(false)
 
     // ------------------------------------------------------------ ROOT mode (2.1-alpha.8)
     /**
@@ -181,17 +181,17 @@ object MicInjector {
         else if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) tr("还没授权 Shizuku") else tr("Shizuku 没有运行")
 
     /** Whether voice changing goes through Shizuku injection (authorized and the user did not choose Normal mode) */
-    fun shizukuGranted(): Boolean = !forceNormal && shizukuPermitted()
+    fun shizukuGranted(): Boolean = cableMode || !forceNormal && shizukuPermitted()
 
     /** Whether Shizuku itself is authorized (ignoring the user's chosen mode; used by audio restore / self-check / the authorization page) */
-    fun shizukuPermitted(): Boolean = if (privMode) true else if (rootMode) rootOk else runCatching {
+    fun shizukuPermitted(): Boolean = if (local) true else if (rootMode) rootOk else runCatching {
         shizukuRunning() && !Shizuku.isPreV11() &&
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
     }.getOrDefault(false)
 
     fun requestShizuku(ctx: Context? = null, onResult: (Boolean) -> Unit) {
         val appC = ctx?.applicationContext ?: appCtx
-        if (privMode) { onResult(true); return }
+        if (local) { onResult(true); return }
         if (rootMode) { Thread { onResult(checkRoot()) }.start(); return }
         if (!shizukuRunning()) { onResult(false); return }
         if (shizukuPermitted()) { onResult(true); return }
@@ -290,7 +290,7 @@ object MicInjector {
         bindAttempt = 0; selfLaunched = false
         val app = ctx.applicationContext
         appCtx = app
-        if (privMode) {
+        if (local) {
             // System-privilege mode: the app itself has MODIFY_AUDIO_ROUTING, the injection service is instantiated directly in the app process, no shell process is started
             Thread { startLocal(app) }.start()
             return
@@ -441,6 +441,13 @@ object MicInjector {
      * It is true only when [privGranted] is true and the user chose (or was automatically given, the first time) system-privilege mode; when false, Shizuku / ROOT / Normal mode are unchanged by a single line.
      */
     @Volatile var privMode = false
+    /** Cable to another phone (see [CableOut]): the voice changer runs in the app itself and injects nothing, so it needs no permission but the microphone */
+    @Volatile var cableMode = false
+    /** The voice changer's service lives in the app process */
+    val local get() = privMode || cableMode
+    /** The cable was pulled out (true) or is back (false) */
+    @Volatile var onCable: ((Boolean) -> Unit)? = null
+    @Volatile private var cableGone = false
     @Volatile private var localSvc: InjectorService? = null
 
     // ------------------------------------------------------------ in-process audio feed (the module's Zygisk part)
@@ -507,6 +514,7 @@ object MicInjector {
 
     /** Choose the feed method before starting live voice changing (called on the injection service thread): if the in-process feed conditions are not met, fall back to AudioPolicy and log the reason */
     private fun selectSink() {
+        if (cableMode) { runCatching { call(InjectorService.TX_SINK, { it.writeInt(1); it.writeInt(2); it.writeString(null) }) { } }; sinkNow = "cable"; return }
         val want = zygMode
         val why = when {
             !want -> null
@@ -539,9 +547,9 @@ object MicInjector {
 
     private fun startLocal(app: Context) {
         try {
-            if (!privGranted(app)) { synchronized(pendingAfterBind) { pendingAfterBind.clear() }; setPhase(Phase.ERROR, notReadyMsg()); return }
+            if (!cableMode && !privGranted(app)) { synchronized(pendingAfterBind) { pendingAfterBind.clear() }; setPhase(Phase.ERROR, notReadyMsg()); return }
             if (localSvc == null) {
-                val ex = privHiddenApi()
+                val ex = if (cableMode) "cable mode" else privHiddenApi()
                 val cap = app.checkSelfPermission("android.permission.CAPTURE_AUDIO_OUTPUT") == PackageManager.PERMISSION_GRANTED
                 val ai = app.applicationInfo
                 L.i("MicInjector system-privilege mode: uid=${android.os.Process.myUid()} routing permission=yes CAPTURE_AUDIO_OUTPUT=${if (cap) "yes" else "no"} " +
@@ -590,7 +598,7 @@ object MicInjector {
     fun shellCmd(cmd: String): String = shell(cmd)
 
     /** Run a command as shell via Shizuku (newProcess is private in API 13, called by reflection) */
-    private fun shell(cmd: String): String = if (privMode) localExec(cmd) else if (rootMode) suExec(cmd) else runCatching {
+    private fun shell(cmd: String): String = if (local) localExec(cmd) else if (rootMode) suExec(cmd) else runCatching {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
         val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
@@ -615,7 +623,7 @@ object MicInjector {
      * Every pid, reason and result is logged. Needs Shizuku / Root; system-privilege mode has no separate process and returns directly. Returns a summary for the user.
      */
     fun sweepInjectors(app: Context?, why: String, keep: Int = -1): String = synchronized(sweepLock) {
-        if (privMode) return tr("系统权限模式没有独立的注入进程")
+        if (local) return tr("系统权限模式没有独立的注入进程")
         if (!shizukuPermitted()) return if (rootMode) tr("需要 Root 授权才能结束注入进程") else tr("需要 Shizuku 授权才能结束注入进程")
         val pkg = app?.packageName ?: BuildConfig.APPLICATION_ID
         val dir = InjectorGuard.DIR
@@ -658,7 +666,7 @@ object MicInjector {
      * Called when the app connects to the injection service, on the startup check, on cleanup, and before exporting logs.
      */
     fun importGuardLog(app: Context?) {
-        if (privMode || !shizukuPermitted()) return
+        if (local || !shizukuPermitted()) return
         val f = InjectorGuard.LOG
         val t = shell("[ -s $f ] && cat $f && : > $f")
         if (t.isNotBlank() && !t.startsWith("ERR")) t.lines().filter { it.isNotBlank() }.takeLast(100).forEach { L.i("injection process cleanup record: $it") }
@@ -705,7 +713,7 @@ object MicInjector {
         val since = if (connElapsed > 0) now - connElapsed else -1
         L.w("MicInjector injection service disconnect details: pid=$pid ${since}ms after connecting, last call=${txName(lastTx)}(${if (lastTxAt > 0) "${now - lastTxAt}ms ago" else "-"})" +
             (if (expected) " 预期内（$expectWhy）" else " 非 App 主动结束"))
-        if (expected || privMode || connWallMs == 0L) return
+        if (expected || local || connWallMs == 0L) return
         val since0 = connWallMs - 5000
         connWallMs = 0L
         val app = appCtx
@@ -749,7 +757,7 @@ object MicInjector {
      * Waits up to about 8 s for the Shizuku binder / Root check to be ready; if the user has already started connecting to the injection service in the meantime, do nothing (the connection flow cleans up by itself).
      */
     fun startupSweep(app: Context) {
-        if (privMode || forceNormal) return
+        if (local || forceNormal) return
         Thread {
             var n = 0
             while (n++ < 32 && !shizukuPermitted()) Thread.sleep(250)
@@ -777,13 +785,13 @@ object MicInjector {
         }.getOrNull()
         // System-privilege mode: the injection service is in the app process, the records are in no_backup/injector-models
         runCatching { names.forEach { File(File(app.noBackupFilesDir, "injector-models"), it).delete() } }
-        val viaShell = if (!privMode && shizukuPermitted()) runCatching {
+        val viaShell = if (!local && shizukuPermitted()) runCatching {
             shell("rm -f " + names.joinToString(" ") { "/data/local/tmp/micmask-models/$it" } + " && echo ok").trim()
         }.getOrNull() else null
         runCatching { clearShellNoRoute(app) }
         runCatching { clearShizukuCompat(app) }
         L.i("clear source-switch records: injection process=${viaSvc ?: "not connected/old version"} shell=${viaShell ?: "unavailable"}")
-        return if (viaSvc != null || viaShell?.endsWith("ok") == true || privMode) tr("已重置换源，下次变声重新判定")
+        return if (viaSvc != null || viaShell?.endsWith("ok") == true || local) tr("已重置换源，下次变声重新判定")
             else tr("没有 Shizuku / Root 授权，无法重置换源")
     }
 
@@ -791,7 +799,7 @@ object MicInjector {
     fun wipeShellTraces(app: Context): Boolean {
         val names = listOf("shellmain.log", "alkove/voiceprint.json")
         runCatching { names.forEach { File(File(app.noBackupFilesDir, "injector-models"), it).delete() } }   // system-privilege mode
-        if (privMode) return true
+        if (local) return true
         if (!shizukuPermitted()) return false
         return runCatching { shell("rm -f " + names.joinToString(" ") { "/data/local/tmp/micmask-models/$it" } + " && echo ok").trim().endsWith("ok") }.getOrDefault(false)
     }
@@ -900,7 +908,7 @@ object MicInjector {
         val sys = uids0.filter { it < 10000 }
         val uids = uids0.filter { it >= 10000 }.toIntArray()
         if (sys.isNotEmpty()) L.w("MicInjector the targets contain system apps uid=${sys.joinToString()} (such as the system phone), which cannot be voice-changed, skipped")
-        if (uids.isEmpty() && !scopeAuto) {
+        if (uids.isEmpty() && !scopeAuto && !cableMode) {
             val msg = if (sys.isNotEmpty()) tr("系统电话（运营商通话）等系统应用不能变声，只支持微信、QQ、游戏等网络语音") else tr("没找到目标 App：{0}", targetPkg)
             L.w("MicInjector live voice changing not started: $msg")
             status(tr("启动失败：{0}", msg)); return
@@ -918,8 +926,8 @@ object MicInjector {
             status(tr("启动失败：{0}", tr("当前 Shizuku 不是官方版"))); return
         }
         // System-privilege mode records the real mic inside the app process and needs the app's own recording permission (in Shizuku/ROOT mode the shell records, not needed)
-        if (privMode && app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-            status(tr("系统权限模式需要录音权限：请在系统设置里允许 MicMask 使用麦克风")); return
+        if (local && app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            status(tr(if (cableMode) "需要麦克风权限才能录音" else "系统权限模式需要录音权限：请在系统设置里允许 MicMask 使用麦克风")); return
         }
         ensureBound(app) {
             Thread {
@@ -938,7 +946,7 @@ object MicInjector {
                     if (ShellRouteGate.isRoutingErr(err) && !privMode) rememberShellNoRoute(app)
                     main.post { status(tr("启动失败：{0}", err)) }; setPhase(Phase.ERROR, tr("实时变声启动失败：{0}", err)); return@Thread
                 }
-                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; bleepBad = false; appNow = ""
+                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; bleepBad = false; cableGone = false; appNow = ""
                 latReset()
                 liveOn = true
                 mutePref(app).edit().putBoolean("live", true).apply()
@@ -976,6 +984,7 @@ object MicInjector {
                     val leak = kv["leak"] == "1"
                     if (leak && !leakNow) { L.w("MicInjector injection process reports a real-voice leak"); main.post { onLeak?.invoke() } }
                     leakNow = leak
+                    (kv["cable"] == "unplugged").let { if (it != cableGone) main.post { onCable?.invoke(it) }; cableGone = it }
                     (kv["bleep"] == "error").let { if (it && !bleepBad) main.post { onBleepError?.invoke() }; bleepBad = it }
                     val app = kv["app"].orEmpty()
                     if (app != appNow) { appNow = app; main.post { onTargetApp?.invoke(app) } }
@@ -1035,6 +1044,7 @@ object MicInjector {
 
     /** Returns true if the shell is remembered as lacking audio routing permission in the current mode; if the record is invalidated (mode change / upgrade / system upgrade), it is cleared and one log line written */
     fun shellRouteBlocked(ctx: Context): Boolean {
+        if (cableMode) return false
         val key = routeGateKey()
         val store = routeStore(ctx.applicationContext ?: ctx)
         val old = store.get()
@@ -1089,7 +1099,7 @@ object MicInjector {
     }
 
     /** Returns true if this device is remembered as a third-party Shizuku compat build and self-start does not work either (same device + Shizuku mode + same version + same Shizuku manager) */
-    fun shizukuCompatBlocked(ctx: Context): Boolean = !privMode && !rootMode && shizukuCompatCheck(ctx) == ShizukuCompatGate.Check.BLOCKED
+    fun shizukuCompatBlocked(ctx: Context): Boolean = !local && !rootMode && shizukuCompatCheck(ctx) == ShizukuCompatGate.Check.BLOCKED
 
     private fun onCompatDeath(ctx: Context) {
         val key = shizukuCompatKey(ctx)
@@ -1134,7 +1144,7 @@ object MicInjector {
         val b = binder
         binder = null
         if (b != null && b !is InjectorService) exitInjector(b, why) else if (b is InjectorService) runCatching { val d = Parcel.obtain(); val r = Parcel.obtain(); try { b.transact(InjectorService.TX_DISARM, d, r, 0) } finally { d.recycle(); r.recycle() } }
-        if (!privMode) sweepInjectors(app, why)
+        if (!local) sweepInjectors(app, why)
         setPhase(Phase.IDLE, tr("推理卡住，已重启注入服务"))
     }
 
@@ -1264,15 +1274,15 @@ object MicInjector {
         return null
     }
 
-    /** Words to bleep out (none = off), the word spotter's [files] like in [sendSpeech], and whether a [tone] takes their place */
-    class Bleep(val files: List<Pair<String, File>>, val words: List<String>, val tone: Boolean)
+    /** Words to bleep out (none = off), whether laughs and coughs go too, the [files] of the models needed like in [sendSpeech], and whether a [tone] takes the words' place */
+    class Bleep(val files: List<Pair<String, File>>, val words: List<String>, val tone: Boolean, val sounds: Boolean)
     /** Asked at every start, before the audio runs; fails → no start */
     @Volatile var startBleep: (() -> Bleep)? = null
     /** The word spotter failed, the others hear silence */
     @Volatile var onBleepError: (() -> Unit)? = null
     @Volatile private var bleepBad = false
-    fun putBleep(b: Bleep): String? = (if (b.words.isEmpty()) null else putSpeechFiles(b.files)) ?:
-        call(InjectorService.TX_SPEECH, { p -> p.writeInt(4); p.writeString(b.words.joinToString("\n")); p.writeInt(if (b.tone) 1 else 0) }) { it.readString() }
+    fun putBleep(b: Bleep): String? = putSpeechFiles(b.files) ?:
+        call(InjectorService.TX_SPEECH, { p -> p.writeInt(4); p.writeString(b.words.joinToString("\n")); p.writeInt(if (b.tone) 1 else 0); p.writeInt(if (b.sounds) 1 else 0) }) { it.readString() }
 
     fun speechSay(text: String) { runCatching { call(InjectorService.TX_SPEECH, { p -> p.writeInt(3); p.writeString(text) }) { } } }
     /** Recording path of this live voice-changing session (shell status recPath=), underrun count (under=); for statistics, ""/-1 if unavailable */
@@ -1592,7 +1602,7 @@ object MicInjector {
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)
         setPhase(Phase.IDLE, tr("实时变声已停止，真麦克风已还原"))
-        if (app != null && !privMode && !forceNormal) {
+        if (app != null && !local && !forceNormal) {
             val keep = if (ok) injPid.takeIf { it > 0 } else -1
             if (ok && keep == null) return   // the current injection process is an old version (does not report pid): cannot tell which one it is, leave it alone
             Thread { runCatching { sweepInjectors(app, if (ok) "停止：清理其他注入进程" else if (b == null) "停止：未连接注入服务，结束所有注入进程" else "停止：当前注入服务无响应，全部结束", keep ?: -1) } }.start()

@@ -341,7 +341,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
             // run backwards (measured: undo attack 23–31 % → 19 % at Medium, ~20 % → 8 % at Strong)
             (p[F.P_FMT_SHARP] - 0.4f * p[F.P_IRREV]).coerceAtLeast(0f), p[F.P_WHISPER], p[F.P_MCADAMS] + phraseFmt[4],
             maxOf(p[F.P_MORPH], p[F.P_IRREV]), p[F.P_IRREV], p[F.P_DENOISE], p[F.P_VNORM],
-            p[F.P_SIB_STD], FormantEnvShifter.SIB_HZ * (if (rebuild) 1f else 2f.pow((semis + p[F.P_EXPR_PITCH] + sibMap) / 12f)), rebuild)
+            p[F.P_SIB_STD], FormantEnvShifter.SIB_HZ * (if (rebuild) 1f else 2f.pow((semis + p[F.P_EXPR_PITCH] + sibMap) / 12f)), rebuild, p[F.P_STOP_STD])
     }
 
     // ------------------------------------------------------------------ pitch modulation
@@ -434,7 +434,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
             n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow || irrev > 0f || n[F.P_BREATH_GATE] > 0f ||
-            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut || robot > 0 || harmType > 0 || rebuild
+            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut || robot > 0 || harmType > 0 || rebuild || n[F.P_STOP_STD] > 0f
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
             n[F.P_F0_MAP] > 0f || rndSt != 0f || n[F.P_TUNE] > 0f || mask > 0f || n[F.P_BEND_PITCH] != 0f || irrev > 0f || flatten || robot > 0
@@ -517,7 +517,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
 
     /** In place, after the pitch shifter */
     fun process(x: FloatArray, n: Int) {
-        if (rebuild) { val base = 2f.pow(semis / 12f); repeat(n) { ratio(base) }; fenv.source(if (srcSt.isNaN()) 0f else 100f * 2f.pow(srcSt / 12f) * lastRatio) }
+        if (rebuild) { val base = 2f.pow(semis / 12f); repeat(n) { ratio(base) } }
+        if (rebuild || p[F.P_STOP_STD] > 0f) fenv.source(if (srcSt.isNaN()) 0f else 100f * 2f.pow(srcSt / 12f) * lastRatio)
         fenv.process(x, 0, n)
         harm.process(x, n)
         voc.process(x, n, vocRoot)

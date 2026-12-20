@@ -246,6 +246,26 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes your voice from scratch instead of changing it.",
         "Only three things from you get through: the pitch, the loudness in coarse steps, and which of 256 shared sound shapes, averaged from 26 strangers, come closest at each moment. The tone and the noise are newly made, so your breath, your vocal cords, your room and your microphone are gone, and there is nothing left to undo.",
         "It sounds less natural, and words get harder to understand. In our test a small recogniser misheard 27 % of the words instead of 10 %, and a speaker recogniser still knew 42 of 100 people. Best together with \"Replace pitch habits\" and \"Keep natural timbre\" at 100 %: then it knew 19 of 100 (guessing: 4), with 28 % of the words misheard. Moving the resonances a lot at the same time costs many more words. About 30 ms of delay."),
+    "去掉笑声、咳嗽和叹气" to Help(
+        "Replaces laughs, coughs, sneezes, sighs and throat clearing with silence.",
+        "The voice changer turns them into a strange version of your own laugh, and people who know you may still recognise it. A small model on the phone listens ahead and takes out what is loud but isn't speech, so your voice is held back for about a second. In a test on a PC it removed 85 to 97 % of them and about 3 % of the speech. Works in Basic and AI mode, on the sound card, for recordings and for File voice conversion.",
+        "A laugh that starts right after a word is heard for a moment. Singing or humming without clear words is removed too. Needs some extra computing power. With \"Bleep out words\" on as well, the delay stays the same."),
+    "统一“p”“t”“k”力度（隐藏辅音习惯）" to Help(
+        "Makes your p, t, k and the other voiceless consonants equally strong.",
+        "How hard you say them is a habit, and changes of pitch or resonance leave it alone. At 100 % their loudness moves most of the way to one standard level. Vowels stay as they are.",
+        "It is one small clue among many, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
+    "用音频线接另一部手机" to Help(
+        "Turns this phone into the microphone of another phone.",
+        "You speak into this phone. The changed voice leaves through its headphone socket (or a USB-C adapter) and goes into the other phone, which makes the call. On the other phone a Y-splitter separates the plug: the cable goes into its microphone side, your headphones into its headphone side, so you hear the call there. It works with every app and with normal phone calls, because the other phone only sees a headset microphone. This phone uses its own built-in microphone. If the cable comes out of this phone or the app stops, the others hear silence, and nothing is played through the loudspeaker. Careful: if the plug comes out of the OTHER phone, that phone switches to its own microphone and the others hear your real voice.",
+        "A plain cable is often not enough. A headphone socket is about a hundred times too loud for a microphone input, and many phones take it for a pressed headset button. Use an adapter called \"line to microphone\" or \"headset attenuator\" (about −40 dB). Switch off equaliser and Dolby on this phone. If you hear a hum, unplug the chargers."),
+    "为通话优化" to Help(
+        "Fits the sound to what a phone call can carry.",
+        "A normal call over 2G or 3G (UMTS) only carries about 100 to 3400 Hz, an HD call up to about 6400 Hz. Everything else is cut off completely before it leaves this phone, and loud peaks are held 6 dB down so they can't distort the other phone's input. Your band is never made wider: if you set 700 to 1900 Hz, it stays 700 to 1900 Hz. Pitch, resonances, melody and timing of your changed voice stay exactly as they are.",
+        "Choose \"Normal call\" if you're not sure. The network compresses every call after that, and nobody can switch that off: it removes changes above the band and adds a little noise of its own."),
+    "音频线音量" to Help(
+        "How loud your voice goes into the other phone.",
+        "A microphone input needs very little. Set this phone's media volume to about half, start at −30 dB and raise the level until the others understand you well.",
+        "Crackling or a harsh sound means it's too loud: then lower this level, not only the volume of the call."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -577,7 +597,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "It makes mistakes in both directions: a drawn-out \"so…\" can vanish, and a lively \"um\" can stay."),
     "遮蔽重复的声音特征" to Help(
         "Your voice repeats the same information in several places. Mood is in melody, loudness, brightness and speed; who you are is also in sound lengths, the pulse of your vocal cords and your vowels. Changing or filtering one of them leaves the others. This switch covers the ones a new voice colour leaves alone.",
-        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds 100 %, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
+        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds and Standard consonants 100 %, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
         "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like, so combine it with an anonymity profile. Not measured against recognition software yet."),
     "最大隐私" to Help(
         "One switch for every protection, on top of the voice you are using.",
@@ -807,7 +827,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "关于 MicMask" to Help("Version, licences and credits.", "Opens the about page."),
 
     // ---- appearance
-    "界面语言" to Help("Language of the app.", "The app restarts its screen when you change it. This help is only available in English."),
+    "界面语言" to Help("Language of the app.", "The app restarts its screen when you change it. French and Arabic were translated by a machine; expert texts, this help and the manual are in English."),
     "深浅色" to Help("Light or dark screen.", "\"Follow system\" switches together with the phone."),
     "纯黑背景" to Help("Uses real black in dark mode.", "Saves a little battery on OLED screens."),
     "莫奈取色" to Help("Builds the app's colours from one colour.", "Off = the standard blue look."),
@@ -1173,6 +1193,7 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
     "邪恶女王" to "Male → female villain: lower, creaky and dark, with slow sneering glides.",
     "甜心女王" to "Male → female, sweet and bubbly: high, bright, ends go up.",
     "烟嗓女王" to "Male → female, husky: low, breathy and a little rough.",
+    "重建匿名" to "A voice made from scratch: your pitch goes to one standard height, and only shared sound shapes are left of your own voice, so there is nothing to undo. Clearest at Light, where a small recogniser misheard 31 % of the words; at Medium and Strong almost half.",
     "不可还原匿名" to "A neutral, moderately deep voice that cannot be undone: secret changes every sentence and replaced fine detail, so even someone who knows these settings can't get your voice back.",
     "匿名女声" to "Male → female and hard to trace: a natural woman's voice with the irreversible changes on top.",
     "可爱匿名" to "Cute, small and bright with rising endings, built for strong anonymity: irreversible, a new voice each session.",

@@ -139,8 +139,10 @@ object SpeechModels {
     fun vadFile(ctx: Context): File = bundled(ctx, VAD, "speech/silero_vad.onnx")
     /** Bundled model that adds Arabic vowel marks */
     fun marksFile(ctx: Context): File = bundled(ctx, MARKS, "speech/arabic_marks.onnx")
-    /** Bundled word spotter for bleeping out words (see Bleeper) */
-    fun wordFiles(ctx: Context): List<Pair<String, File>> = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "scores.txt").map { "kws/$it" to bundled(ctx, "kws/$it", "speech/kws/$it") }
+    /** Bundled models for bleeping out words and for taking out laughs and coughs (see Bleeper) */
+    fun earFiles(ctx: Context, words: Boolean, sounds: Boolean): List<Pair<String, File>> =
+        ((if (words) listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "scores.txt").map { "kws/$it" } else emptyList()) + (if (sounds) listOf("tag/model.onnx", "tag/labels.csv") else emptyList()))
+            .map { it to bundled(ctx, it, "speech/$it") }
     private fun bundled(ctx: Context, rel: String, asset: String): File = File(root(ctx), rel).also { f ->
         if (!f.isFile) { f.parentFile?.mkdirs(); val t = File(f.path + ".part"); ctx.assets.open(asset).use { i -> t.outputStream().use { i.copyTo(it) } }; t.renameTo(f) }
     }

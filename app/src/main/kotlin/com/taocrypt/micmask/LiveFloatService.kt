@@ -206,6 +206,7 @@ class LiveFloatService : Service() {
             addView(space(8)); addView(bottomWrap)
         }
         root = LinearLayout(this).apply {
+            layoutDirection = if (I18n.rtl) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
             orientation = LinearLayout.VERTICAL; gravity = if (dockRight) Gravity.END else Gravity.START; addView(ball); addView(panel)
         }
         attachDrag(ball)
