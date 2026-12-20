@@ -30,6 +30,7 @@ tools/anoneval/run.sh                # every profile
 tools/anoneval/run.sh slots,phone    # only profiles whose name contains one of these
 tools/anoneval/run.sh presets       # every built-in voice at Light / Medium / Strong, with the undo attack
 tools/anoneval/run.sh presets 0-3,52  # only these entries of VoicePresets.ALL (by index)
+tools/anoneval/run.sh codebook VoiceShapes.kt 256  # learns core/…/VoiceShapes.kt again (the sound shapes of "Rebuild the voice")
 ```
 
 The script writes WAV samples of speakers 0 and 5 to `$MICMASK_EVAL/out/`, so you can listen to them.
@@ -245,6 +246,29 @@ What these numbers mean:
 - The harness's own slot draw reached 12–15 % link in earlier rounds. That gap is within the noise for 26 speakers and depends on how often both sessions land on the same slot (about 1 in 5).
 
 These numbers were measured before the formant engine was rewritten (2026-12-14) and have not been repeated since.
+
+## Standard s-sounds and Rebuild the voice (2026-12-20)
+
+26 LibriSpeech speakers, one new recording each; CAM++ knows them from two unchanged ones. Words: Vosk small English, whole recording.
+
+| setting | words misheard % | speaker named % (guess 4) |
+|---|---|---|
+| unchanged | 10 | 100 |
+| Standard s-sounds | 10 | 100 |
+| pitch replaced (165 Hz) | 27 | 35 |
+| Rebuild the voice | 27 | 42 (earlier runs: 35, 38) |
+| Rebuild + pitch replaced | 48 | 4 |
+| Rebuild + pitch replaced, natural timbre kept | 28 | 19 (earlier runs: 8, 19) |
+
+- One shape for the whole spectrum instead of three parts: 50 % misheard, 12 % named. Without any rounding to shared shapes 16 % were misheard, so the new tone and noise themselves cost little.
+- One speaker is 4 points and there is one recording each: ±3 speakers is noise.
+- Vosk copes with rebuilt voices (21 %) and with resonances moved up 5 semitones (25 %), not with both (56 %). The spectra of both versions are equally close to the original's, so this may be the recogniser's limit; nobody has listened yet.
+
+## Bleeping out words (2026-12-20)
+
+The 3.3 M English keyword spotter (int8, three splits per word, 8 paths, boost 1.5, threshold 0.1) on 30 recordings, 23 words of six letters and more:
+21 of 24 caught, 4 false alarms in 4 minutes. With short everyday words ("there", "could") and one split per word: 68 %. From the start of a word to the answer: median 0.75 s, at most 1.09 s, so the microphone
+is held back 1.2 s. Check of the result: of 20 words Vosk heard before, 1 was left; of 391 other words 43 were lost or changed.
 
 ## Over a 3G call (`call/call.sh`)
 

@@ -927,6 +927,7 @@ object MicInjector {
                 val err = runCatching {
                     sendMuted()   // before the start: a muted restart must not let a moment of voice through
                     startFx?.let { putFx(it(), -1) }   // fails → no start
+                    startBleep?.let { b -> putBleep(b())?.let { return@runCatching it } }
                     call(InjectorService.TX_LIVE_START, {
                         it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
                         it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
@@ -937,7 +938,7 @@ object MicInjector {
                     if (ShellRouteGate.isRoutingErr(err) && !privMode) rememberShellNoRoute(app)
                     main.post { status(tr("启动失败：{0}", err)) }; setPhase(Phase.ERROR, tr("实时变声启动失败：{0}", err)); return@Thread
                 }
-                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; appNow = ""
+                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; bleepBad = false; appNow = ""
                 latReset()
                 liveOn = true
                 mutePref(app).edit().putBoolean("live", true).apply()
@@ -975,6 +976,7 @@ object MicInjector {
                     val leak = kv["leak"] == "1"
                     if (leak && !leakNow) { L.w("MicInjector injection process reports a real-voice leak"); main.post { onLeak?.invoke() } }
                     leakNow = leak
+                    (kv["bleep"] == "error").let { if (it && !bleepBad) main.post { onBleepError?.invoke() }; bleepBad = it }
                     val app = kv["app"].orEmpty()
                     if (app != appNow) { appNow = app; main.post { onTargetApp?.invoke(app) } }
                     if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { onEchoRisk?.invoke() } }
@@ -1238,13 +1240,7 @@ object MicInjector {
         val ph0 = errSeq
         ensureBound(ctx.applicationContext) { Thread {
             err = runCatching {
-                for (batch in files.chunked(64)) {
-                    val pfds = batch.map { (rel, f) -> rel to android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
-                    val e = try {
-                        call(InjectorService.TX_SPEECH, { p -> p.writeInt(1); p.writeInt(pfds.size); pfds.forEach { (r, fd) -> p.writeString(r); p.writeFileDescriptor(fd.fileDescriptor) } }) { it.readString() }
-                    } finally { pfds.forEach { runCatching { it.second.close() } } }
-                    if (e != null) return@runCatching e
-                }
+                putSpeechFiles(files)?.let { return@runCatching it }
                 call(InjectorService.TX_SPEECH, { p -> p.writeInt(2); p.writeString(cfg.orEmpty()) }) { it.readString() }
             }.getOrElse { it.message ?: tr("调用失败") }
             done.countDown()
@@ -1256,6 +1252,27 @@ object MicInjector {
         }
         return err
     }
+
+    private fun putSpeechFiles(files: List<Pair<String, File>>): String? {
+        for (batch in files.chunked(64)) {
+            val pfds = batch.map { (rel, f) -> rel to android.os.ParcelFileDescriptor.open(f, android.os.ParcelFileDescriptor.MODE_READ_ONLY) }
+            val e = try {
+                call(InjectorService.TX_SPEECH, { p -> p.writeInt(1); p.writeInt(pfds.size); pfds.forEach { (r, fd) -> p.writeString(r); p.writeFileDescriptor(fd.fileDescriptor) } }) { it.readString() }
+            } finally { pfds.forEach { runCatching { it.second.close() } } }
+            if (e != null) return e
+        }
+        return null
+    }
+
+    /** Words to bleep out (none = off), the word spotter's [files] like in [sendSpeech], and whether a [tone] takes their place */
+    class Bleep(val files: List<Pair<String, File>>, val words: List<String>, val tone: Boolean)
+    /** Asked at every start, before the audio runs; fails → no start */
+    @Volatile var startBleep: (() -> Bleep)? = null
+    /** The word spotter failed, the others hear silence */
+    @Volatile var onBleepError: (() -> Unit)? = null
+    @Volatile private var bleepBad = false
+    fun putBleep(b: Bleep): String? = (if (b.words.isEmpty()) null else putSpeechFiles(b.files)) ?:
+        call(InjectorService.TX_SPEECH, { p -> p.writeInt(4); p.writeString(b.words.joinToString("\n")); p.writeInt(if (b.tone) 1 else 0) }) { it.readString() }
 
     fun speechSay(text: String) { runCatching { call(InjectorService.TX_SPEECH, { p -> p.writeInt(3); p.writeString(text) }) { } } }
     /** Recording path of this live voice-changing session (shell status recPath=), underrun count (under=); for statistics, ""/-1 if unavailable */

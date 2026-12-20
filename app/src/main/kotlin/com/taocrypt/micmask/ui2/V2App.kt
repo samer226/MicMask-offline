@@ -2659,6 +2659,24 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
             SwitchPreference(checked = st.ptt, onCheckedChange = { vm.setPtt(it) }, title = tr("按住说话"), help = "按住说话",
                 summary = tr("只有按住按钮时对方才听得到你。按钮在变声页和悬浮窗里，所有实时模式都能用"))
+            if (st.ptt) {
+                val ctx = LocalContext.current
+                WindowDropdownPreference(items = listOf(tr("只用屏幕按钮"), tr("音量减"), tr("音量加"), tr("有线耳机按键")), selectedIndex = st.pttKey, title = tr("实体按键"), help = "实体按键",
+                    summary = tr("在其他应用里也能按住说话；按住时音量不变"), onSelectedIndexChange = { vm.setPttKey(it) })
+                if (st.pttKey != 0 && !st.pttKeyOk) ArrowPreference(title = tr("允许使用按键"), help = "实体按键", summary = tr("还没有开启：在系统的无障碍设置里打开「MicMask 按键说话」"),
+                    onClick = { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } })
+            }
+            SwitchPreference(checked = st.bleepOn, onCheckedChange = { vm.setBleep(on = it) }, title = tr("屏蔽词"), help = "屏蔽词",
+                summary = tr("说到这些词时，对方只听到哔声。声音会晚 {0} 秒", "%.1f".format(com.taocrypt.micmask.speech.Bleeper.DELAY_S)))
+            if (st.bleepOn) {
+                val bad = com.taocrypt.micmask.speech.WordPieces.unknown(st.bleepWords)
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    TextField(value = st.bleepWords, onValueChange = { vm.setBleep(words = it) }, label = tr("每行一个词，只支持英文字母"), modifier = Modifier.fillMaxWidth())
+                    if (bad.isNotEmpty()) Text(tr("听不出这些词，不会屏蔽：{0}", bad.joinToString(", ")), Modifier.padding(top = 6.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.error)
+                    Text(tr("不是每次都能听出来：别指望它挡住绝不能说出去的内容"), Modifier.padding(top = 6.dp), fontSize = 12.sp, color = Summary)
+                }
+                SwitchPreference(checked = st.bleepTone, onCheckedChange = { vm.setBleep(tone = it) }, title = tr("用哔声代替"), help = "用哔声代替", summary = tr("关：静音。AI 变声里总是静音"))
+            }
             SwitchPreference(checked = st.maxPriv, onCheckedChange = { vm.setMaxPrivacy(it) }, title = tr("最大隐私"), help = "最大隐私",
                 summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿、遮蔽重复的声音特征"))
             SwitchPreference(checked = st.maskRedundant, onCheckedChange = { vm.setMaskRedundant(it) }, title = tr("遮蔽重复的声音特征"), help = "遮蔽重复的声音特征",

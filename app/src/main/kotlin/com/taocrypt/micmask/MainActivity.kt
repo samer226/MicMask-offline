@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
             val vm: MainViewModel = viewModel()
             vmRef = vm
             com.taocrypt.micmask.ui2.V2App(vm)
-            LaunchedEffect(Unit) { withFrameNanos { }; firstFrame = true; CrashGuard.onFirstFrame(applicationContext) }
+            LaunchedEffect(Unit) { withFrameNanos { }; firstFrame = true; CrashGuard.onFirstFrame(applicationContext); vm.startIfAsked() }
         }
         if (CrashGuard.safeMode) android.widget.Toast.makeText(this,
             tr("安全模式：本次未加载插件与实验功能、未自动连接。下次正常打开即恢复。"), android.widget.Toast.LENGTH_LONG).show()
@@ -77,6 +77,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         vmRef?.refreshQqWatchState()
+        vmRef?.refreshKeyTalk()
         vmRef?.refreshInjectState()
         vmRef?.refreshFloatingState()
         vmRef?.refreshLiveFloat()

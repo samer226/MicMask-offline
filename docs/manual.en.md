@@ -19,17 +19,18 @@
 10. [Importing voices](#importing-voices)
 11. [Basic voice changer and sound card](#basic-voice-changer-and-sound-card)
 12. [Microphone, recordings, covers and rhythm](#microphone-recordings-covers-and-rhythm)
-13. [Floating window](#floating-window)
-14. [File voice conversion, text-to-speech and sound packs](#file-voice-conversion-text-to-speech-and-sound-packs)
-15. [Share and Open with](#share-and-open-with)
-16. [Link](#link) (sending audio between the phone and a PC or another phone)
-17. [Using it in QQ / WeChat / games](#using-it-in-qq--wechat--games)
-18. [Reading the performance status line](#reading-the-performance-status-line)
-19. [Troubleshooting](#troubleshooting)
-20. [Exporting logs and feedback](#exporting-logs-and-feedback)
-21. [Supporting the project](#supporting-the-project)
-22. [Disclaimer and model licensing](#disclaimer-and-model-licensing)
-23. [License](#license)
+13. [Quick settings tile and widget](#quick-settings-tile-and-widget)
+14. [Floating window](#floating-window)
+15. [File voice conversion, text-to-speech and sound packs](#file-voice-conversion-text-to-speech-and-sound-packs)
+16. [Share and Open with](#share-and-open-with)
+17. [Link](#link) (sending audio between the phone and a PC or another phone)
+18. [Using it in QQ / WeChat / games](#using-it-in-qq--wechat--games)
+19. [Reading the performance status line](#reading-the-performance-status-line)
+20. [Troubleshooting](#troubleshooting)
+21. [Exporting logs and feedback](#exporting-logs-and-feedback)
+22. [Supporting the project](#supporting-the-project)
+23. [Disclaimer and model licensing](#disclaimer-and-model-licensing)
+24. [License](#license)
 
 ---
 
@@ -578,8 +579,11 @@ Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-lat
 - **Irreversible** (Voiceprint protection, this build): ordinary pitch and resonance changes can be undone by anyone who knows the settings. This control adds what cannot: a secret change of resonances, McAdams warp and pitch at every new sentence (from the phone's secure random generator, never stored), the fine detail above about 1.5 kHz replaced by speech-shaped noise, your long-term average spectrum swapped for a generic one, blurred formant detail and smoothed pitch wobble. About 30 ms more delay.
 - **More voiceprint protection** (this build): **Hide your microphone** (a secret random colouring each session buries your device's own frequency response), **Remove background sound** (a noise gate inside the voice engine: steady room sound, fans and traffic go, about 30 ms delay), **Remove breaths and mouth noises** (quiet sounds between words are turned down after 120 ms) and **Normalise articulation** (each vowel's resonances move toward your average). **Settings → Output filter → Remove mains hum** takes out the 50/60 Hz grid hum, which can date and place a recording; the Basic voice changer removes it before its pitch shifter. **Settings → Privacy → Shuffle pause rhythm** makes every pause up to 0.25 s longer or shorter at random (a delay that changes only while you are silent, so words are never cut), which hides your speaking rhythm; Basic mode only, adds 0–0.25 s of delay.
 - **Hide your mood and rhythm** (Voiceprint protection, this build): **Pitch compression** shrinks every pitch movement toward your average, sudden jumps included (measured on 26 voices at 80 %: range 3.3 → 1.2 semitones, jumps 2.3 → 0.7). **Neutral melody and loudness** replaces your melody with a made-up one. **Shuffle sound timing** makes sounds and pauses randomly longer or shorter (0–0.1 s of delay). **Hide your vocal cords** scrambles the pulse shape, **Artificial silence** puts the same faint noise in every pause, and **Remove "um" and "uh"** mutes long steady fillers (it sometimes hits a real word). For loudness, use **Compression** at 100 %: a 12 dB louder outburst came out about 1 dB louder.
-- **Mask redundant voice traits** (Settings → Privacy, this build): one switch that turns up what a new voice colour leaves alone: neutral melody, compression, emotion masking, sound timing, vocal cords, artificial silence and some vowel normalising. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Not measured against recognition software yet.
-- **Push to talk** (Settings → Privacy, or the chip in the floating window, this build): the others hear you only while you hold the button on the Voice page or in the floating window. It closes the microphone before the voice changer, so nothing you said before pressing gets out, even with the delay of the AI voice. Phrases, sounds and cover recordings still go out.
+- **Standard s-sounds** (Voiceprint protection, this build): every "s" and "sh" gets the same standard hiss, because where yours has its energy depends on your teeth and tongue. Words stay as clear as before. It takes away one clue only, so use it with an anonymity profile.
+- **Rebuild the voice** (Voiceprint protection, this build): the voice is made from scratch. Only your pitch, your loudness in coarse steps and the nearest of 256 shared sound shapes get through; breath, vocal cords, room and microphone don't. Measured with 26 people: a recogniser still named 42 % of them, and a small speech recogniser misheard 27 % of the words (10 % without). With **Replace pitch habits** and **Keep natural timbre** at 100 % it named 19 % (guessing: 4 %) at 28 % misheard. Raising or lowering the resonances a lot at the same time costs many more words. It sounds less natural than the other controls.
+- **Mask redundant voice traits** (Settings → Privacy, this build): one switch that turns up what a new voice colour leaves alone: neutral melody, compression, emotion masking, sound timing, vocal cords, artificial silence, standard s-sounds and some vowel normalising. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Not measured against recognition software yet.
+- **Push to talk** (Settings → Privacy, or the chip in the floating window, this build): the others hear you only while you hold the button on the Voice page or in the floating window. It closes the microphone before the voice changer, so nothing you said before pressing gets out, even with the delay of the AI voice. Phrases, sounds and cover recordings still go out. **Hardware button** lets you hold a volume button, or the button of a wired headset, while another app is open; the volume doesn't change. Switch on "MicMask push to talk" in Android's accessibility settings once (if Android calls it a restricted setting: App info of MicMask → three dots → Allow restricted settings). That service sees button presses only, not the screen. Bluetooth headset buttons don't work, and no button works while the screen is off.
+- **Bleep out words** (Settings → Privacy, this build): the others hear a beep, or silence, instead of words you choose. A small speech model listens ahead on the phone, so your voice arrives 1.2 s later. Works in Basic and AI mode, on the sound card and for "record first, then play"; Speech mode leaves the words out of the text; File voice conversion doesn't use it. English only; write other names the way an English speaker would. In our test it caught 21 of 24 chosen words, with about one false beep a minute for 23 words, and now and then it clips a neighbouring word. Don't rely on it for something nobody may hear. Sound that hasn't been checked is never sent: while the model loads or if it fails, the others hear silence.
 - **Maximum privacy** (Settings → Privacy, this build): one switch that turns on all of the above, whatever voice you use: Irreversible and Emotion masking at 100 %, a new random variation each session, hidden microphone, background, breath and hum removal, shuffled pauses and masked redundant traits. With an AI voice it replaces your pitch habits, removes the hum and evens out the volume. Your own sliders stay as they are.
 - **If voice changing breaks down** (this build): the others hear silence instead of your real voice until you tap Stop, and the phone vibrates. One limit: if Android ends the injection process itself (or Shizuku stops), the real microphone comes back; you then get the alarm "Voice changing stopped unexpectedly".
 - **Output filter** (Settings, this build): the last step in every mode. Pick a phone band (300–3400, 300–3000, 250–2600 Hz) or a narrow one (700–1900, 800–1900, 700–1500, 800–1500, 800–1300, 850–1500, 850–1850, 1000–2000, 1000–1800, 1200–1800 Hz), or set the low cut (up to 2000 Hz) and high cut yourself. **Remove everything outside the band** leaves nothing there instead of only making it quieter; about 40 ms more delay. **Add notch** removes a single frequency or a range inside the band completely, for example 1100–1200 Hz out of 1000–1500 Hz: up to four, which you set, change and delete yourself, with or without a band. With a notch, everything outside the band is always removed completely too. The sound fades back in over about 45 Hz on each side; the filter then delays by about 80 ms. **Let F1 / F2 / F3 / F4+ through**: switch off the formants you don't want and they are deleted, peak and all, followed as they move with your voice (not at one fixed frequency). Each formant has a **range**: automatic, or your own in Hz (at least 200 Hz wide). On: only its range goes through, and what lies in no range is deleted. Off: the whole range you set is deleted all the time, as well as the formant itself. At least one formant stays on; about 80 ms more delay, 120 ms with a notch. Ear return, recording preview and record-then-play use the filter too.
@@ -643,6 +647,17 @@ Location: **Settings → Talk time**, off by default. Fills your pauses with a q
 ### Hide from speech analytics
 
 Location: **Settings → Privacy**. One switch that turns up every protection against programs that judge callers by melody, stress, loudness, breathing, hesitations and rhythm. It can't hide everything: in a test, a detector trained on masked voices still guessed the mood in 45 % of cases (pure luck is 14 %), and your words can still be analysed. Speech mode hides the most.
+
+---
+
+## Quick settings tile and widget
+
+This build. Both start and stop the voice changer without looking for the app.
+
+- **Tile**: pull down the quick settings, tap the pencil (Edit) and drag **MicMask** in. It shows the running mode. On a locked phone it asks you to unlock first.
+- **Widget**: long-press the home screen → Widgets → **MicMask**. Blue = off, red = running.
+
+They start the mode you used last. If MicMask was closed, it opens first and then starts. Stopping gives your real voice back to the other app, the same as Stop in the app.
 
 ---
 

@@ -121,6 +121,50 @@
                 android:resource="@xml/qq_watch_config" />
         </service>
 
+        <!-- Push to talk with a volume or headset button: sees button presses only -->
+        <service
+            android:name=".KeyTalkService"
+            android:exported="true"
+            android:label="@string/key_talk_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/key_talk_config" />
+        </service>
+
+        <!-- Start / stop from the quick settings and the home screen. Not exported: no other app may switch the voice changer off -->
+        <activity
+            android:name=".QuickStartActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
+        <service
+            android:name=".LiveTile"
+            android:exported="true"
+            android:icon="@drawable/ic_notify"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+        <receiver
+            android:name=".LiveWidget"
+            android:exported="false"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/live_widget" />
+        </receiver>
+
         <!-- Floating window: floats above QQ, one tap plays the pending voice message once (the precondition of the speaker path is that QQ stays in the foreground) -->
         <service
             android:name=".FloatingPlayService"

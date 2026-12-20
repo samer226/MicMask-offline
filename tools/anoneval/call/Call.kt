@@ -51,7 +51,7 @@ fun process(p: FloatArray, x: FloatArray, seed: Long): FloatArray {
     val sh = VoiceShaper(SR, seed).also { it.set(p) }; val chain = FxChain(SR).also { it.set(p) }; val ps = PitchShifter(SR, 40); val out = FloatArray(x.size); val buf = FloatArray(HOP); var i = 0
     while (i + HOP <= x.size) {
         System.arraycopy(x, i, buf, 0, HOP); sh.begin(buf, HOP, 0f)
-        if (sh.movesPitch) for (k in 0 until HOP) buf[k] = ps.process(buf[k], sh.ratio(1f))
+        if (sh.shifts(1f)) for (k in 0 until HOP) buf[k] = ps.process(buf[k], sh.ratio(1f))
         sh.process(buf, HOP); chain.process(buf, HOP); System.arraycopy(buf, 0, out, i, HOP); i += HOP
     }
     val pk = out.maxOf { abs(it) }.coerceAtLeast(1e-3f); for (k in out.indices) out[k] *= 0.8f / pk

@@ -118,7 +118,9 @@ class FxChain(private val sr: Int = 48000) {
         const val P_OUT_BITS = P_FLOW + FlowCfg.SIZE
         /** Push to talk: 1 while the button is not held, the microphone is closed (MicStage); never saved */
         const val P_SHUT = P_OUT_BITS + 1
-        const val N = P_SHUT + 1
+        /** What still gives a masked voice away, part two (formant engine): one "s" and "sh" for everybody; a new voice from pitch, loudness and shared sound shapes */
+        const val P_SIB_STD = P_SHUT + 1; const val P_REBUILD = P_SHUT + 2
+        const val N = P_REBUILD + 1
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

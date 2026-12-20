@@ -42,7 +42,7 @@ fun run(p0: FloatArray, semis: Float, x: FloatArray, seed: Long, perturb: ((Floa
     while (i + HOP <= x.size) {
         System.arraycopy(x, i, buf, 0, HOP); sh.begin(buf, HOP, semis)
         if (sh.grainMs != grain) { grain = sh.grainMs; ps = PitchShifter(SR, grain) }
-        if (base != 1f || sh.movesPitch) for (k in 0 until HOP) buf[k] = ps.process(buf[k], sh.ratio(base))
+        if (sh.shifts(base)) for (k in 0 until HOP) buf[k] = ps.process(buf[k], sh.ratio(base))
         sh.process(buf, HOP); chain.process(buf, HOP); outF.expect(sh.formantHz); outF.process(buf, HOP)
         for (k in 0 until HOP) out[i + k] = buf[k].coerceIn(-1f, 1f); i += HOP
     }
@@ -58,6 +58,7 @@ fun main(a: Array<String>) {
     if (a.getOrNull(2) == "presets") { presetsMain(a); return }
     if (a.getOrNull(2) == "bands") { bandsMain(a); return }
     if (a.getOrNull(2) == "dump") { dumpMain(a); return }
+    if (a.getOrNull(2) == "codebook") { codebookMain(a); return }
     val pool = java.util.concurrent.LinkedBlockingQueue<SpeakerEmbedder>().also { q -> repeat(6) { q += SpeakerEmbedder(File(a[0]), 1) } }
     fun emb(x: FloatArray): FloatArray? { val e = pool.take(); try { return emb(e, x) } finally { pool += e } }
     val spk = File(a[1]).listFiles()!!.filter { it.isDirectory }.sortedBy { it.name }

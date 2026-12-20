@@ -113,15 +113,15 @@ object SpeechModels {
     fun safeName(s: String): String = s.replace(Regex("[^A-Za-z0-9._-]"), "_").trim('.').ifEmpty { "model" }
 
     /** The models a session uses (recogniser + every voice, so each language finds its voice) and the injection process's config JSON;
-     *  null without a recogniser or a voice */
-    fun config(models: List<SpeechModel>, p: SpeechPrefs): Pair<List<SpeechModel>, String>? {
+     *  null without a recogniser or a voice. [leaveOut] = words not to be spoken */
+    fun config(models: List<SpeechModel>, p: SpeechPrefs, leaveOut: List<String> = emptyList()): Pair<List<SpeechModel>, String>? {
         val asr = models.firstOrNull { it.kind == SpeechKind.ASR && it.rel == p.asr } ?: models.firstOrNull { it.kind == SpeechKind.ASR } ?: return null
         val voices = models.filter { it.kind != SpeechKind.ASR }.ifEmpty { return null }
         val json = org.json.JSONObject().put("asr", asr.rel).put("asrLang", asr.lang.ifEmpty { p.lang })   // an English-only Whisper stays English
             .put("voices", org.json.JSONArray(voices.map { org.json.JSONObject().put("rel", it.rel).put("kind", it.kind.dir).put("lang", it.lang) }))
             .put("def", voices.indexOfFirst { it.rel == p.voice }.coerceAtLeast(0)).put("sid", p.sid)
             .put("speed", p.speed.toDouble()).put("pause", p.pause.toDouble())
-            .put("fillers", p.fillers).put("replace", p.replace)
+            .put("fillers", p.fillers).put("replace", p.replace + leaveOut.joinToString("") { "\n$it =" })
         return (listOf(asr) + voices) to json.toString()
     }
 
@@ -139,6 +139,8 @@ object SpeechModels {
     fun vadFile(ctx: Context): File = bundled(ctx, VAD, "speech/silero_vad.onnx")
     /** Bundled model that adds Arabic vowel marks */
     fun marksFile(ctx: Context): File = bundled(ctx, MARKS, "speech/arabic_marks.onnx")
+    /** Bundled word spotter for bleeping out words (see Bleeper) */
+    fun wordFiles(ctx: Context): List<Pair<String, File>> = listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "scores.txt").map { "kws/$it" to bundled(ctx, "kws/$it", "speech/kws/$it") }
     private fun bundled(ctx: Context, rel: String, asset: String): File = File(root(ctx), rel).also { f ->
         if (!f.isFile) { f.parentFile?.mkdirs(); val t = File(f.path + ".part"); ctx.assets.open(asset).use { i -> t.outputStream().use { i.copyTo(it) } }; t.renameTo(f) }
     }

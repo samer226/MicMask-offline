@@ -227,6 +227,25 @@ internal val HELP: Map<String, Help> = mapOf(
         "Lists every program that is running on the phone, updated every 3 seconds.",
         "You see how much of the processor and memory each one uses, so you can find what slows the voice down. Under MicMask you also see which part of the AI works how hard. It only looks: nothing is closed, stored or sent.",
         "100% means all processor cores together. Memory includes parts that programs share, so the numbers add up to more than is really used."),
+    "实体按键" to Help(
+        "Hold a volume button, or the button of a wired headset, instead of the one on the screen.",
+        "It works while another app is open. MicMask keeps the press to itself, so the volume stays as it is and the headset button doesn't hang up. Android only passes buttons on through its accessibility settings, so you have to switch on \"MicMask push to talk\" there once. That service sees button presses only; it can't read the screen.",
+        "If Android calls it a restricted setting: open App info of MicMask, tap the three dots, choose \"Allow restricted settings\", then try again. Bluetooth headset buttons don't work, and neither does any button while the screen is off."),
+    "屏蔽词" to Help(
+        "Replaces words you choose with a beep before your voice leaves the phone.",
+        "A small speech model on the phone listens ahead, so your voice is held back for about a second. It works in Basic and AI mode, on the sound card and for \"record first, then play\". Speech mode simply leaves the words out. Sound that hasn't been checked is never sent: while the model loads or if it fails, the others hear silence.",
+        "It understands English only. Longer, unusual words are caught more often than short ones. For names from other languages, write them the way an English speaker would."),
+    "用哔声代替" to Help(
+        "What the others hear in place of the word.",
+        "On: a beep. Off: silence, which is less noticeable. AI voices always use silence, because they would turn the beep into a strange noise."),
+    "统一“s”“sh”音（隐藏齿音特征）" to Help(
+        "Gives everyone the same \"s\" and the same \"sh\".",
+        "Where your \"s\" has its energy depends on your teeth and tongue, and other voice changes leave it alone. At 100 % the hiss of every \"s\" and \"sh\" is replaced by one standard noise, as loud as yours. Vowels and soft sounds like \"f\" stay as they are. Words stayed as clear as before in our test.",
+        "It only takes away one clue: on its own a recogniser still knew everyone in our test, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
+    "重建声音（全部重新合成）" to Help(
+        "Makes your voice from scratch instead of changing it.",
+        "Only three things from you get through: the pitch, the loudness in coarse steps, and which of 256 shared sound shapes, averaged from 26 strangers, come closest at each moment. The tone and the noise are newly made, so your breath, your vocal cords, your room and your microphone are gone, and there is nothing left to undo.",
+        "It sounds less natural, and words get harder to understand. In our test a small recogniser misheard 27 % of the words instead of 10 %, and a speaker recogniser still knew 42 of 100 people. Best together with \"Replace pitch habits\" and \"Keep natural timbre\" at 100 %: then it knew 19 of 100 (guessing: 4), with 28 % of the words misheard. Moving the resonances a lot at the same time costs many more words. About 30 ms of delay."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -558,7 +577,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "It makes mistakes in both directions: a drawn-out \"so…\" can vanish, and a lively \"um\" can stay."),
     "遮蔽重复的声音特征" to Help(
         "Your voice repeats the same information in several places. Mood is in melody, loudness, brightness and speed; who you are is also in sound lengths, the pulse of your vocal cords and your vowels. Changing or filtering one of them leaves the others. This switch covers the ones a new voice colour leaves alone.",
-        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
+        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds 100 %, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
         "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like, so combine it with an anonymity profile. Not measured against recognition software yet."),
     "最大隐私" to Help(
         "One switch for every protection, on top of the voice you are using.",

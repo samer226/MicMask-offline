@@ -190,7 +190,8 @@ object FxSpec {
         Spec(F.P_FMT, "只保留选中的共振峰", 0f, 15f, 0f, "onoff", G_HIDDEN),
     ).plus(List(8) { Spec(F.P_FMT + 1 + it, "共振峰范围", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) })
         .plus(micSpecs()).plus(flowSpecs())
-        .plus(listOf(Spec(F.P_OUT_BITS, "实时输出位深", 8f, 16f, 16f, "onoff", G_HIDDEN), Spec(F.P_SHUT, "按住说话", 0f, 1f, 0f, "onoff", G_HIDDEN))).sortedBy { it.idx }
+        .plus(listOf(Spec(F.P_OUT_BITS, "实时输出位深", 8f, 16f, 16f, "onoff", G_HIDDEN), Spec(F.P_SHUT, "按住说话", 0f, 1f, 0f, "onoff", G_HIDDEN),
+            Spec(F.P_SIB_STD, "统一“s”“sh”音（隐藏齿音特征）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_REBUILD, "重建声音（全部重新合成）", 0f, 1f, 0f, "onoff", G_PRIVACY))).sortedBy { it.idx }
 
     /** Same order as [FlowCfg.toArray] */
     private fun flowSpecs() = listOf(0f to 1f to 0f, 0.2f to 5f to 1.5f, 0f to 3f to 0f, -40f to -6f to -20f, 0.5f to 10f to 2f, 1f to 60f to 10f, 0f to 5000f to 600f)

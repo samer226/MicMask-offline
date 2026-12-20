@@ -28,8 +28,14 @@ class LiveService : Service() {
 
         fun start(ctx: Context, target: String, semis: Float, source: Int, status: (String) -> Unit) {
             pending = Triple(target, semis, status) to source
+            if (!launch(ctx)) { pending = null; status(tr("启动失败：{0}", tr("请先打开 MicMask，再开始"))) }
+        }
+
+        /** Android 12+ refuses when the app has been off the screen for more than a few seconds */
+        private fun launch(ctx: Context): Boolean {
             starting = true; pendingStop = false
-            ctx.startForegroundService(Intent(ctx, LiveService::class.java))
+            return runCatching { ctx.startForegroundService(Intent(ctx, LiveService::class.java)) }
+                .onFailure { starting = false; L.w("LiveService: the system refused the foreground service: ${it.message}") }.isSuccess
         }
 
         fun stop(ctx: Context) {
@@ -41,8 +47,7 @@ class LiveService : Service() {
         /** Basic Voice / sound card: only post the persistent notification (inference does not run in the App process) */
         fun notifyOnly(ctx: Context) {
             pending = null
-            starting = true; pendingStop = false
-            ctx.startForegroundService(Intent(ctx, LiveService::class.java))
+            launch(ctx)
         }
 
         /** Notification "Stop" callback (set by the ViewModel, goes through the same stop flow as inside the App) */
@@ -177,6 +182,7 @@ class LiveService : Service() {
 
     override fun onDestroy() {
         running = false
+        runCatching { QuickStart.refreshWidgets(applicationContext) }
         super.onDestroy()
     }
 }

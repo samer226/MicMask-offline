@@ -34,7 +34,7 @@ class VoiceShaperTest {
             sh.begin(buf, HOP, semis)
             if (sh.grainMs != grain) { grain = sh.grainMs; ps = PitchShifter(SR, grain) }
             var r = base
-            if (base != 1f || sh.movesPitch) for (k in 0 until HOP) { r = sh.ratio(base); buf[k] = ps.process(buf[k], r) }
+            if (sh.shifts(base)) for (k in 0 until HOP) { r = sh.ratio(base); buf[k] = ps.process(buf[k], r) }
             ratios?.add(r)
             sh.process(buf, HOP)
             System.arraycopy(buf, 0, out, i, HOP); i += HOP
@@ -440,6 +440,54 @@ class VoiceShaperTest {
         val voice = (1..3).map { k -> lvl(y, 2 * k * seg + seg / 4, lat) - lvl(x, 2 * k * seg + seg / 4, 0) }.average()
         println("background removal: pauses %+.1f dB, voice %+.1f dB".format(pause, voice))
         assertTrue(pause < -8 && abs(voice) < 2)
+    }
+
+    /** Share of the energy between [lo] and [hi] Hz, and the average frequency of what is there */
+    private fun band(y: FloatArray, from: Int, lo: Float, hi: Float): Pair<Double, Double> {
+        val n = 4096; val pw = DoubleArray(n / 2)
+        for (b in 0 until 8) { val re = DoubleArray(n) { y[from + b * n / 2 + it] * (0.5 - 0.5 * kotlin.math.cos(2 * PI * it / n)) }; val im = DoubleArray(n)
+            micmask.core.Fft.fft(re, im); for (k in pw.indices) pw[k] += re[k] * re[k] + im[k] * im[k] }
+        var s = 0.0; var f = 0.0; for (k in pw.indices) { val hz = k * SR.toDouble() / n; if (hz >= lo && hz < hi) { s += pw[k]; f += pw[k] * hz } }
+        return s / pw.sum() to f / s
+    }
+    /** A hiss between [lo] and [hi] Hz */
+    private fun hiss(lo: Float, hi: Float, amp: Float, sec: Float = 1f): FloatArray {
+        val r = java.util.Random(3); val k = 60; val ph = FloatArray(k) { r.nextFloat() * 6.28f }; val fr = FloatArray(k) { lo + (hi - lo) * (it + r.nextFloat()) / k }
+        return FloatArray((SR * sec).toInt()) { i -> var s = 0.0; for (j in 0 until k) s += sin(2 * PI * fr[j] * i / SR + ph[j]); (s * amp / sqrt(k / 2.0)).toFloat() }
+    }
+
+    @Test fun standardSibilantsMakeEveryoneHissTheSame() {
+        val p = params(FxChain.P_SIB_STD to 1f); val from = SR / 2
+        fun mid(x: FloatArray, q: FloatArray) = band(run(q, x), from, 1500f, 14000f).second
+        val low = hiss(5200f, 6200f, 0.1f); val high = hiss(8500f, 10000f, 0.1f); val sh = hiss(2800f, 3900f, 0.1f)
+        assertTrue(abs(mid(low, FxChain.neutral()) - mid(high, FxChain.neutral())) > 3000)
+        assertTrue("two different s", abs(mid(low, p) - mid(high, p)) < 300)
+        assertTrue("sh stays sh", mid(sh, p) < mid(low, p) - 1500)
+        val v = vowel(150f, 1.2f); val y = run(p, v); val lat = (0.03 * SR).toInt()
+        assertTrue("vowels stay", (from until from + SR / 4).all { abs(y[it + lat] - v[it]) < 0.02f })
+        assertEquals("as loud as before", rms(low, from, from + SR / 4), rms(run(p, low), from, from + SR / 4), 0.02)
+        assertArrayEquals(low, run(params(FxChain.P_SIB_STD to 0f), low), 0f)
+        for (q in listOf(params(FxChain.P_REBUILD to 1f), params(FxChain.P_REBUILD to 1f, FxChain.P_SIB_STD to 1f)))
+            assertEquals("rebuilt, as loud as before", rms(low, from, from + SR / 4), rms(run(q, low), from, from + SR / 4), 0.02)
+    }
+
+    @Test fun rebuiltVoiceHasTheNewPitchTheSameLoudnessAndNothingOfTheOldWave() {
+        val p = params(FxChain.P_REBUILD to 1f); val v = vowel(120f, 1.5f); val from = SR / 2; val to = SR * 5 / 4
+        for (st in listOf(0f, 5f, -3f)) {
+            val y = run(p, v, st); val want = 120f * 2f.pow(st / 12f)
+            assertEquals("pitch at $st st", want, f0Of(y, from, to), want * 0.02f)
+            assertEquals("level at $st st", 20 * kotlin.math.log10(rms(v, from, to)), 20 * kotlin.math.log10(rms(y, from, to)), 2.0)
+        }
+        // the same sound with other phases is another wave, but the rebuilt one can't tell them apart
+        val r = java.util.Random(1); val ph = DoubleArray(21) { r.nextDouble() * 6.28 }
+        val w = FloatArray(v.size) { i -> var s = 0.0; for (k in 1..20) s += sin(2 * PI * 120 * k * i / SR + ph[k]) / k; (0.3 * s).toFloat() }
+        fun shape(x: FloatArray) = listOf(0f to 500f, 500f to 1500f, 1500f to 4000f).map { (a, b) -> 10 * kotlin.math.log10(band(run(p, x), from, a, b).first) }
+        shape(v).zip(shape(w)).forEach { (a, b) -> assertEquals(a, b, 2.5) }
+        assertTrue("silence stays silence", run(p, FloatArray(SR)).all { abs(it) < 1e-4f })
+        val x = burstsWithRoomNoise(); val seg = SR * 6 / 10; val y = run(p, x)
+        assertTrue("the room is gone once it has been heard", rms(y, 3 * seg + seg / 3, 4 * seg - seg / 10) < 1e-4)
+        val late = FloatArray(SR * 2) + x   // digital silence first, like before push to talk is pressed
+        assertTrue("also after a closed microphone", run(p, late).let { z -> rms(z, 2 * SR + 5 * seg + seg / 3, 2 * SR + 6 * seg - seg / 10) } < 1e-4)
     }
 
     @Test fun breathGateTurnsDownQuietSoundsBetweenWords() {

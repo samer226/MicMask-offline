@@ -303,6 +303,10 @@ data class UiState(
     val micOff: Boolean = false,
     /** Push to talk: switched on (saved), and the button held right now */
     val ptt: Boolean = false, val talking: Boolean = false,
+    /** Button of the phone or headset for it (KeyTalk.codes), 0 = none; and whether Android lets KeyTalkService see buttons */
+    val pttKey: Int = 0, val pttKeyOk: Boolean = false,
+    /** Words bleeped out of the microphone: on, the words as typed, a tone instead of silence */
+    val bleepOn: Boolean = false, val bleepWords: String = "", val bleepTone: Boolean = true,
     /** Live output: 16 or 8 bits */
     val outBits: Int = 16,
     /** Pause shuffle (basic mode) */
@@ -463,6 +467,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.onUnexpectedStop = { alarm(tr("变声意外停止：正在录音的应用现在会听到你的真实声音")) }
         com.taocrypt.micmask.inject.MicInjector.onTargetApp = { pkg -> onTargetApp(pkg) }
         com.taocrypt.micmask.inject.MicInjector.onLeak = { alarm(tr("警告：对方应用正在直接听你的真实声音（没被变声）。先别说话，点「静音」或重新开始变声")) }
+        com.taocrypt.micmask.inject.MicInjector.onBleepError = { alarm(tr("屏蔽词出错，现在只发送静音。关掉「屏蔽词」或重新开始变声")) }
         com.taocrypt.micmask.inject.MicInjector.onEchoRisk = {
             if (prefs.getBoolean("echo_hint_off", false)) L.i("UI speaker echo prompt: 'do not show again' is set, not shown")
             else {
@@ -530,7 +535,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             privMode = com.taocrypt.micmask.inject.MicInjector.privMode, privAvail = privAvail)
         // The ViewModel shows the Toast directly with the system Toast: also visible when the App is in the background (floating window actions)
         viewModelScope.launch {
-            _state.collect { st -> st.toast?.let { msg ->
+            var shownOn: Boolean? = null; var shownMode = 0   // what the widgets show
+            _state.collect { st ->
+                if (st.liveOn != shownOn || st.liveMode != shownMode) { shownOn = st.liveOn; shownMode = st.liveMode; runCatching { QuickStart.refreshWidgets(ctx) } }
+                st.toast?.let { msg ->
                 android.widget.Toast.makeText(ctx, trDyn(msg), android.widget.Toast.LENGTH_SHORT).show()
                 _state.value = _state.value.copy(toast = null)
             } }
@@ -963,9 +971,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Whether this service's QQ watcher is enabled in the system "Accessibility" list */
-    private fun isQqWatchEnabled(): Boolean {
-        val want = ctx.packageName + "http://x/" + QqWatchService::class.java.name
-        val want2 = ctx.packageName + "/" + QqWatchService::class.java.name
+    private fun isQqWatchEnabled() = accessibilityOn(QqWatchService::class.java)
+    private fun accessibilityOn(service: Class<*>): Boolean {
+        val want = ctx.packageName + "http://x/" + service.name
+        val want2 = ctx.packageName + "/" + service.name
         val flat = runCatching {
             android.provider.Settings.Secure.getString(
                 ctx.contentResolver,
@@ -1172,6 +1181,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             _state.value = _state.value.copy(clipStage = tr("只保留你的声音"))
                             AlkoveStore.isolate(ctx, all).also { clipAlone = key to it }
                         }
+                    }.let { y ->
+                        val words = bleepList(st0).filter { it !in com.taocrypt.micmask.speech.WordPieces.unknown(it) }
+                        if (words.isEmpty()) y else {
+                            _state.value = _state.value.copy(clipStage = tr("屏蔽词"))
+                            val ear = com.taocrypt.micmask.speech.SherpaEar(com.taocrypt.micmask.speech.SpeechModels.wordFiles(ctx).first().second.parentFile!!, words)
+                            try { com.taocrypt.micmask.speech.Bleeper.offline(y, ear, st0.bleepTone && mode != 0) } finally { ear.close() }
+                        }
                     }
                     val seek = ArrayList<FloatArray>()   // where F1–F4 are to be expected, per 10 ms
                     val changed: ShortArray = if (mode == 0) {
@@ -1214,7 +1230,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             for (k in 0 until hop) buf[k] = if (k < n) dry[i + k] else 0f
                             shaper.begin(buf, hop, st0.pitchSemis); seek += shaper.formantHz
                             if (sh == null) sh = com.taocrypt.micmask.inject.PitchShifter(SoundBoard.SR, shaper.grainMs)
-                            if (ratio != 1f || shaper.movesPitch) for (k in 0 until hop) buf[k] = sh.process(buf[k], shaper.ratio(ratio))
+                            if (shaper.shifts(ratio)) for (k in 0 until hop) buf[k] = sh.process(buf[k], shaper.ratio(ratio))
                             shaper.process(buf, hop)
                             fx.process(buf, hop)
                             for (k in 0 until n) out[i + k] = (buf[k].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
@@ -1265,6 +1281,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+
+    /** The tile or widget was tapped while the app was closed: start now. Shizuku may take a moment to answer */
+    fun startIfAsked() {
+        if (!QuickStart.take()) return
+        viewModelScope.launch {
+            var n = 0; while (speakerMode() && n++ < 20) kotlinx.coroutines.delay(250)
+            if (!_state.value.liveOn && !com.taocrypt.micmask.inject.MicInjector.liveOn) toggleLive()
+        }
+    }
 
     @Volatile private var lastStuckMs = 0L
     fun toggleLive() {
@@ -1329,6 +1354,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         inj.startFx = { activeFx() }
+        inj.startBleep = { liveBleep() }
         if (_state.value.liveAi) {
             if (!LiveRvc.modelPresent(ctx)) {
                 L.w("开始 AI 变声：缺流式合成器模型（没有可用音色），不启动")   // round7 N14: refusing to start is also written to the log
@@ -1682,6 +1708,29 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
+    private fun bleepList(st: UiState = _state.value) = if (st.bleepOn) com.taocrypt.micmask.speech.WordPieces.words(st.bleepWords) else emptyList()
+    /** For the live microphone. Speech mode leaves the words out by itself; an AI voice would make a strange noise out of the tone */
+    private fun liveBleep(): com.taocrypt.micmask.inject.MicInjector.Bleep {
+        val st = _state.value; val words = if (st.liveMode == 3) emptyList() else bleepList(st).filter { it !in com.taocrypt.micmask.speech.WordPieces.unknown(it) }
+        return com.taocrypt.micmask.inject.MicInjector.Bleep(if (words.isEmpty()) emptyList() else com.taocrypt.micmask.speech.SpeechModels.wordFiles(ctx), words, st.bleepTone && st.liveMode != 0)
+    }
+    private var bleepSend: kotlinx.coroutines.Job? = null
+    fun setBleep(on: Boolean = _state.value.bleepOn, words: String = _state.value.bleepWords, tone: Boolean = _state.value.bleepTone) {
+        _state.value = _state.value.copy(bleepOn = on, bleepWords = words.take(2000), bleepTone = tone)
+        prefs.edit().putBoolean("bleep_on", on).putString("bleep_words", words.take(2000)).putBoolean("bleep_tone", tone).apply()
+        bleepSend?.cancel()
+        if (!_state.value.liveOn) return
+        bleepSend = viewModelScope.launch(Dispatchers.IO) {
+            kotlinx.coroutines.delay(1000)   // still typing
+            if (_state.value.liveMode == 3) { withContext(Dispatchers.Main) { setSpeechCfg(_state.value.speechCfg) }; return@launch }
+            runCatching { com.taocrypt.micmask.inject.MicInjector.putBleep(liveBleep()) }.getOrElse { it.message }?.let { e -> withContext(Dispatchers.Main) { alarm(tr("屏蔽词没有生效：{0}", e)) } }
+        }
+    }
+    fun setPttKey(key: Int) {
+        talk(false); _state.value = _state.value.copy(pttKey = key); prefs.edit().putInt("ptt_key", key).apply(); refreshKeyTalk()
+        L.i("UI push to talk button → $key")
+    }
+    fun refreshKeyTalk() { _state.value = _state.value.copy(pttKeyOk = accessibilityOn(KeyTalkService::class.java)) }
     private var talkEnd: kotlinx.coroutines.Job? = null
     /** What counts for the microphone; [UiState.talking] only shows it. Two threads changing the state at once can lose a change, and a lost release would leave the microphone open */
     @Volatile private var held = false
@@ -1819,7 +1868,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
             outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), outNotch = com.taocrypt.micmask.inject.OutFilter.notches(prefs.getString("out_notch", null)),
             outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), ptt = prefs.getBoolean("ptt", false), outBits = if (prefs.getInt("out_bits", 16) == 8) 8 else 16,
-            hideSpeech = prefs.getBoolean("hide_speech", false), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
+            hideSpeech = prefs.getBoolean("hide_speech", false), pttKey = prefs.getInt("ptt_key", 0).coerceIn(0, 3),
+            bleepOn = prefs.getBoolean("bleep_on", false), bleepWords = prefs.getString("bleep_words", "").orEmpty(), bleepTone = prefs.getBoolean("bleep_tone", true), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
             micIn = com.taocrypt.micmask.inject.MicIn.of(prefs.getString("mic_in", null)), micSim = com.taocrypt.micmask.inject.MicSim.of(prefs.getString("mic_sim", null)), micPresets = MicPreset.decode(prefs.getString("mic_presets", null)), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
@@ -4059,7 +4109,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).putBoolean("sp_fillers", c.fillers).putString("sp_replace", c.replace).apply()
         _state.value = _state.value.copy(speechCfg = c)
         if (!(_state.value.liveOn && _state.value.liveMode == 3)) return
-        val (ms, json) = com.taocrypt.micmask.speech.SpeechModels.config(_state.value.speechModels, c) ?: return
+        val (ms, json) = com.taocrypt.micmask.speech.SpeechModels.config(_state.value.speechModels, c, bleepList()) ?: return
         // only a different recogniser brings new files; everything else is settings
         val files = if (c.asr != old.asr) com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, ms) else emptyList()
         viewModelScope.launch(Dispatchers.IO) {
@@ -4069,7 +4119,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun speechSay(text: String) { if (text.isNotBlank()) Thread { com.taocrypt.micmask.inject.MicInjector.speechSay(text) }.start() }
     /** Speech mode start: models and config reach the injection process before the session, so the real mic is never passed on */
     private fun speechThenStart(start: () -> Unit) {
-        val c = com.taocrypt.micmask.speech.SpeechModels.config(com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechPrefs())
+        val c = com.taocrypt.micmask.speech.SpeechModels.config(com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechPrefs(), bleepList())
         if (c == null) {
             _state.value = _state.value.copy(liveOn = false, liveMsg = tr("先导入一个 Whisper 识别模型和至少一个语音"))
             LiveService.stop(ctx); return

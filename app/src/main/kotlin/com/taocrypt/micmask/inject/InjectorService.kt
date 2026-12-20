@@ -1621,6 +1621,13 @@ class InjectorService : Binder {
     @Volatile private var speech: com.taocrypt.micmask.speech.SpeechChanger? = null
     @Volatile private var pendingSpeech: com.taocrypt.micmask.speech.SpeechChanger? = null
     private val speechDir get() = java.io.File(MODEL_DIR, "speech")
+    /** Words to bleep out, set by TX_SPEECH op 4; the live loop makes the bleeper at its start and when they change */
+    @Volatile private var bleepWords = emptyList<String>(); @Volatile private var bleepTone = false; @Volatile private var bleepNew = true
+    @Volatile private var bleeper: com.taocrypt.micmask.speech.Bleeper? = null
+    private fun renewBleeper() {
+        bleepNew = false; val words = bleepWords; bleeper?.stop()
+        bleeper = if (words.isEmpty()) null else com.taocrypt.micmask.speech.Bleeper(bleepTone, { lv, m -> slog(lv, m) }) { com.taocrypt.micmask.speech.SherpaEar(java.io.File(speechDir, "kws"), words) }
+    }
 
     private fun speechCommand(data: Parcel): String? = when (data.readInt()) {
         1 -> {
@@ -1661,6 +1668,8 @@ class InjectorService : Binder {
             null
         }
         3 -> { speech?.say(data.readString().orEmpty()); null }
+        4 -> { bleepWords = data.readString().orEmpty().split('\n').filter { it.isNotEmpty() }; bleepTone = data.readInt() == 1; bleepNew = true
+            slog('I', "bleeping words: ${bleepWords.size} words"); null }   // how many, never which
         else -> "unknown op"
     }
 
@@ -3395,6 +3404,7 @@ class InjectorService : Binder {
                     ?.joinToString(" ") { "src=${it.clientAudioSource}" + (runCatching { " uid=" + it.javaClass.getMethod("getClientUid").invoke(it) }.getOrDefault("")) }
             }.getOrNull().orEmpty().ifEmpty { "未知应用" }
             focusFeed.reset(); if (!liveExternal) focus.reset()   // AI: the engine resets it
+            renewBleeper()
             rhythm.reset(); talk.reset(); cover.reset(); stumbles.clear(); val micLvl = VoiceLevel(); var sinceSpeech = 1000
             loop.reset(); shaper.reset(); inF.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
@@ -4116,6 +4126,8 @@ class InjectorService : Binder {
                 if (rec != null) mic = inF.process(mic, hop)
                 // Voice focus: people nearby are taken out before the voice changer, the recogniser and the anonymity meter hear the microphone
                 if (!liveExternal) { if (focus.enabled) mic = focusFeed.process(mic) else if (focusFeed.on) { focusFeed.reset(); focus.reset() } }
+                if (bleepNew) renewBleeper()
+                if (rec != null) bleeper?.let { mic = it.process(mic, hop) }
                 if (liveExternal) {
                     if (rec != null) micRing.write(mic, 0, hop)
                     var e2 = 0.0
@@ -4350,7 +4362,7 @@ class InjectorService : Binder {
                 shaper.begin(fxBuf, hop, liveSemis)
                 if (shaper.grainMs != shGrain) { shGrain = shaper.grainMs; shifter = PitchShifter(SR, shGrain) }
                 // Vibrato / jitter / intonation move the pitch every sample, so bypass is decided per block (no clicks around ratio 1)
-                if (ratio != 1f || shaper.movesPitch) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
+                if (shaper.shifts(ratio)) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop); seek(shaper.formantHz)
                 }
                 fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
@@ -4381,7 +4393,7 @@ class InjectorService : Binder {
                 slog('E', "liveLoop", t)
             }
         } finally {
-            curRec = null; loop.reset()
+            curRec = null; loop.reset(); bleeper?.stop(); bleeper = null
             a11yThread?.interrupt(); a11yThread = null
             if (a11yOn) a11yBoost(false)
             watchdog?.interrupt()
@@ -5157,6 +5169,7 @@ class InjectorService : Binder {
             "mic=$micHint",
             "echo=${if (echoFlag) 1 else 0}",
             "leak=${if (leakFlag) 1 else 0}",
+            "bleep=${bleeper?.state.orEmpty()}",
             // per-app voices: the app that is recording now (the UI switches voices by it)
             "app=${if (phase == "LIVE") recordingTargets().map { it.second }.firstOrNull { it.isNotEmpty() }.orEmpty() else ""}",
             "slow=${slowApps.statusValue()}",
