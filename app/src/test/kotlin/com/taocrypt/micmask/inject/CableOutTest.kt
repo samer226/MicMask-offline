@@ -47,4 +47,21 @@ class CableOutTest {
         for (outside in listOf(60.0, 3900.0, 4500.0, 5000.0, 7500.0, 9000.0, 12000.0)) assertTrue("$outside Hz ${at(x, outside)}", at(x, outside) < -75)
         assertTrue(x.drop(48000).maxOf { abs(it) } <= 0.56f)
     }
+
+    /** The last step: a quiet cable, a clock that runs away and a button in the middle must not bring back what the filter took out */
+    @Test fun levelAndTimingDontWidenTheBand() {
+        val x = ShortArray(48000 * 3) { i -> (listOf(750.0, 1230.0, 1840.0).sumOf { 5000 * sin(2 * PI * it * i / 48000) }).toInt().toShort() }
+        for (db in listOf(0f, -30f, -50f)) for (speed in listOf(1.0, 1 + CableFeed.MAX_DRIFT, 1 - CableFeed.MAX_DRIFT)) {
+            val f = CableFeed(48000); val y = ArrayList<Float>(); val out = FloatArray(960); val g = Math.pow(10.0, db / 20.0).toFloat()
+            for (i in 0 until x.size / 480) { val k = f.run(x.copyOfRange(i * 480, i * 480 + 480), 480, speed, g, out); for (j in 0 until k) y += out[j] }
+            assertEquals(x.size / speed, y.size.toDouble(), 4.0)
+            val z = y.toFloatArray(); val voice = at(z, 1230.0 * speed)
+            assertEquals("level at $db dB", 20 * log10(5000 / 32768.0) + db, voice, 0.3)
+            for (hz in listOf(60.0, 300.0, 500.0, 2300.0, 3000.0, 4100.0, 6000.0, 11000.0, 20000.0)) assertTrue("$db dB, speed $speed, $hz Hz: ${at(z, hz) - voice}", at(z, hz) - voice < -80)
+        }
+        val f = CableFeed(48000); val out = FloatArray(960); val b = ShortArray(480) { 20000 }
+        f.run(b, 480, 1.0, 1f, out); assertTrue("starts softly", out[0] == 0f && (1 until 480).all { abs(out[it] - out[it - 1]) < 0.005f })
+        repeat(3) { f.run(b, 480, 1.0, 1f, out) }; f.run(b, 480, 1.0, 0f, out); assertTrue("and stops softly", (1 until 480).all { abs(out[it] - out[it - 1]) < 0.003f })
+        assertEquals(1.0, f.speed(1920.0, 1920), 0.0); assertEquals(1.0, f.speed(2200.0, 1920), 0.0); assertTrue(f.speed(3500.0, 1920) > 1.001); assertTrue(f.speed(500.0, 1920) < 0.999)
+    }
 }

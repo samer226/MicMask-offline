@@ -769,7 +769,7 @@ class InjectorService : Binder {
         // In-process feeding: no AudioPolicy is registered, so MODIFY_AUDIO_ROUTING is not needed; if the shared channel cannot be opened, fall back to AudioPolicy (the log records the reason)
         var shm = false
         if (live && sinkWant == 2) {
-            val line = CableOut(am ?: return "AudioManager 不可用", SR, { lv, m -> slog(lv, m) }) { newMediaTrack(100) }
+            val line = CableOut(am ?: return "AudioManager 不可用", SR, { lv, m -> slog(lv, m) }) { newMediaTrack(100, AudioFormat.ENCODING_PCM_FLOAT) }
             line.open()?.let { return it }
             cable = line; shm = true
         } else if (live && sinkWant == 1) {
@@ -2539,15 +2539,15 @@ class InjectorService : Binder {
         playPreview(c.pcm, c.length)
     }
 
-    private fun newMediaTrack(bufMs: Int): AudioTrack {
+    private fun newMediaTrack(bufMs: Int, enc: Int = AudioFormat.ENCODING_PCM_16BIT): AudioTrack {
         val attrs = android.media.AudioAttributes.Builder()
             .setUsage(android.media.AudioAttributes.USAGE_MEDIA)
             .setContentType(android.media.AudioAttributes.CONTENT_TYPE_MUSIC).build()
         val fmt = AudioFormat.Builder().setSampleRate(SR).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build()
-        val min = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            .setEncoding(enc).build()
+        val min = AudioTrack.getMinBufferSize(SR, AudioFormat.CHANNEL_OUT_MONO, enc)
         val b = AudioTrack.Builder().setAudioAttributes(attrs).setAudioFormat(fmt)
-            .setBufferSizeInBytes(maxOf(min, SR * bufMs / 1000 * 2))
+            .setBufferSizeInBytes(maxOf(min, SR * bufMs / 1000 * if (enc == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2))
         if (Build.VERSION.SDK_INT >= 26) b.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
         // Android 17: building an AudioTrack in the shell process without a Context throws Cannot create AudioTrack (measured on Redmi 24117RK2CC), so pass shellCtx
         if (Build.VERSION.SDK_INT >= 34) shellCtx?.let { c ->
@@ -4884,8 +4884,8 @@ class InjectorService : Binder {
      */
     @Volatile private var muted = false
     private fun writeOutLive(b: ByteArray, mono: ShortArray): Boolean {
+        cable?.let { it.write(mono, mono.size, muted); return true }
         if (muted) { java.util.Arrays.fill(b, 0); java.util.Arrays.fill(mono, 0) }
-        cable?.let { it.write(mono, mono.size); return true }
         if (shmActive) { ShmSink.write(mono, 0, mono.size); return true }
         if (cycling || trackRebuilding) { liveDropSamples += b.size / FRAME_BYTES; return true }
         if (!nbWrite) {

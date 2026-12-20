@@ -261,11 +261,11 @@ internal val HELP: Map<String, Help> = mapOf(
     "为通话优化" to Help(
         "Fits the sound to what a phone call can carry.",
         "A normal call over 2G or 3G (UMTS) only carries about 100 to 3400 Hz, an HD call up to about 6400 Hz. Everything else is cut off completely before it leaves this phone, and loud peaks are held 6 dB down so they can't distort the other phone's input. Your band is never made wider: if you set 700 to 1900 Hz, it stays 700 to 1900 Hz. Pitch, resonances, melody and timing of your changed voice stay exactly as they are.",
-        "Choose \"Normal call\" if you're not sure. The network compresses every call after that, and nobody can switch that off: it removes changes above the band and adds a little noise of its own."),
+        "Choose \"Normal call\" if you're not sure. The network compresses every call after that, and nobody can switch that off: it removes changes above the band and adds a little noise of its own. Some phones and networks also make up higher tones so that a call sounds fuller. They make them from your changed voice: what was cut off never left this phone and can't come back."),
     "音频线音量" to Help(
         "How loud your voice goes into the other phone.",
-        "A microphone input needs very little. Set this phone's media volume to about half, start at −30 dB and raise the level until the others understand you well.",
-        "Crackling or a harsh sound means it's too loud: then lower this level, not only the volume of the call."),
+        "A microphone input needs very little. Set this phone's media volume to about half. With a \"line to microphone\" adapter start at −10 dB, because the adapter already makes the sound quieter; without one start at −30 dB. Then raise the level until the others understand you well.",
+        "Crackling or a harsh sound means it's too loud: then lower this level, not only the volume of the call. An overloaded input also makes sound outside your band, so rather a little too quiet than too loud."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",

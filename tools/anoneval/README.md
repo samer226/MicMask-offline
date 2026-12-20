@@ -298,6 +298,9 @@ the last two columns are the louder side outside the band (60 or 100 to 3400 Hz,
 | Rebuilt, own band 700–1900 | on | 0.00 | +0.1 0.0 +0.1 | −66 | −38 |
 | Balanced, own band 300–3000 | on | 0.00 | −0.1 −0.1 −0.1 | −68 | −33 |
 
+The last step before the cable (`CableFeed`: level and clock drift) keeps what is outside the band at −75 dB for 100–3400 and 700–1900 Hz and −78 dB for 80–6400 Hz, at 0, −30 and −50 dB level and at up to 0.3 % speed change (three recordings
+of the rebuilt voice). The first version scaled 16-bit samples and dropped samples: −46 dB at −30 dB level, −28 dB at −50 dB, −31 dB while correcting the clock.
+
 The noise outside a narrow band comes from the codec. Not covered: the cable, the second phone's own processing, HD voice, a real network.
 
 ## Over a 3G call (`call/call.sh`)

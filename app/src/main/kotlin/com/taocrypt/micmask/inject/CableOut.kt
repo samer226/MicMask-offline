@@ -5,8 +5,38 @@ import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.AudioTrack
-import com.taocrypt.micmask.MonQueue
+import kotlin.math.abs
 import kotlin.math.pow
+
+/**
+ * Level and timing on the last step, done so that the band stays as narrow as the output filter made it. Lowering 16-bit samples leaves rounding noise (28 dB below the voice at −50 dB), and dropping
+ * samples to keep up with the other clock is a click: both are sound outside the band. So: float samples, every change of level over 10 ms, and a speed that differs by at most [MAX_DRIFT].
+ */
+class CableFeed(private val sr: Int) {
+    companion object { const val MAX_DRIFT = 0.003 }
+    private val old = FloatArray(3); private var at = 0.0; private var gain = 0f
+    fun reset() { old.fill(0f); at = 0.0; gain = 0f }
+    /** Silence came in between (underrun): start softly again */
+    fun fadeIn() { gain = 0f }
+
+    /** [x] at [speed] (1 = as it is) and [level] into [out]; returns how many samples. 3 samples of delay */
+    fun run(x: ShortArray, n: Int, speed: Double, level: Float, out: FloatArray): Int {
+        fun s(i: Int) = if (i < 3) old[i] else x[i - 3] / 32768f
+        val step = 100f / sr; var k = 0
+        // sample at+1 … of old + x; four neighbours each (Catmull-Rom)
+        while (at.toInt() + 3 < n + 3) {
+            val i = at.toInt(); val t = (at - i).toFloat(); val b = s(i + 1)
+            val y = if (t == 0f) b else { val a = s(i); val c = s(i + 2); val d = s(i + 3); b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))) }
+            gain += (level - gain).coerceIn(-step, step)
+            out[k++] = y * gain; at += speed
+        }
+        at -= n; val e = FloatArray(3) { s(n + it) }; e.copyInto(old)
+        return k
+    }
+
+    /** Speed for a queue of [queued] samples on average that should be [target]: alone within 8 ms, then gently */
+    fun speed(queued: Double, target: Int): Double { val off = (queued - target) / sr; return if (abs(off) < 0.008) 1.0 else 1 + (off * 0.15).coerceIn(-MAX_DRIFT, MAX_DRIFT) }
+}
 
 /**
  * The changed voice on a cable: out of this phone's headphone socket (or a USB adapter) into the microphone input of another phone, which makes the call. Works for every call,
@@ -16,7 +46,7 @@ import kotlin.math.pow
  * so whatever fails here, it hears silence and not the real voice; pulled out over there, it switches to its own microphone, which nothing here can prevent.
  * One thread writes; [close] comes after it has ended.
  */
-class CableOut(private val am: AudioManager, private val sr: Int, private val log: (Char, String) -> Unit, private val newTrack: () -> AudioTrack) {
+class CableOut(private val am: AudioManager, private val sr: Int, private val log: (Char, String) -> Unit, private val newTrack: () -> AudioTrack) {   // a float track
     companion object {
         /** Best first: a socket made for it, the headphone socket, then USB adapters. A headset with a microphone counts too: some cables look like one */
         private val ORDER = listOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
@@ -45,9 +75,9 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
     /** on / unplugged / off */
     @Volatile var state = "off"; private set
     private var track: AudioTrack? = null
-    private val queue = MonQueue(sr, 40); private var written = 0L; private var under = -1
+    private val feed = CableFeed(sr); private val target = sr * 40 / 1000; private var queued = target.toDouble(); private var written = 0L; private var under = 0
     private var checked = false; private var ticks = 0
-    private var out = ShortArray(0); private val zeros = ShortArray(sr / 10)
+    private val out = FloatArray(sr / 50); private val zeros = FloatArray(sr / 10)
     /** Keeps other apps' sound and notifications out of the call */
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
@@ -64,7 +94,7 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
         val t = runCatching { newTrack() }.getOrElse { log('E', "cable: no audio track: ${it.message}"); return false }
         if (!t.setPreferredDevice(d)) { t.release(); log('W', "cable: the system refused output ${d.type}"); return false }
         runCatching { t.play() }.onFailure { t.release(); return false }
-        queue.reset(); written = 0; under = -1; checked = false; ticks = 0; track = t; state = "on"
+        feed.reset(); queued = target.toDouble(); written = 0; under = 0; checked = false; ticks = 0; track = t; state = "on"
         log('I', "cable: playing into output ${d.type}")
         return true
     }
@@ -75,8 +105,10 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
         log('W', "cable: $why, silent until it is back")
     }
 
-    /** Audio thread, never waits */
-    fun write(x: ShortArray, n: Int) {
+    private fun silence(t: AudioTrack, n: Long) { val w = t.write(zeros, 0, n.coerceIn(0, zeros.size.toLong()).toInt(), AudioTrack.WRITE_NON_BLOCKING); if (w > 0) written += w }
+
+    /** Audio thread, never waits. [n] up to 10 ms */
+    fun write(x: ShortArray, n: Int, muted: Boolean) {
         ticks++
         val t = track ?: run { if (ticks % 50 == 0) plug(); return }
         // where the sound really goes: right after the start and then 20 times a second. Until that is known to be the cable, only silence is played
@@ -85,14 +117,15 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
             if (type != null && type !in ORDER) { unplug("output went to $type"); ticks = 0; return }
             if (type != null) checked = true else if (ticks > 100 && !checked) { unplug("no output after a second"); ticks = 0; return }
         }
-        if (out.size < n) out = ShortArray(n)
-        val g = if (checked) 10f.pow(gainDb / 20f) else 0f
-        for (i in 0 until n) out[i] = (x[i] * g).toInt().toShort()
-        val head = t.playbackHeadPosition.toLong() and 0xffffffffL; val u = t.underrunCount
-        queue.plan((written - head).coerceAtLeast(0), under in 0 until u, n, headMoving = head > 0); under = u
-        var pre = queue.prefill
-        while (pre > 0) { val w = t.write(zeros, 0, minOf(pre, zeros.size), AudioTrack.WRITE_NON_BLOCKING); if (w <= 0) break; written += w; pre -= w }
-        val skip = queue.skip.coerceIn(0, n); val w = t.write(out, skip, n - skip, AudioTrack.WRITE_NON_BLOCKING)
+        val head = t.playbackHeadPosition.toLong() and 0xffffffffL; val now = (written - head).coerceAtLeast(0)
+        if (head == 0L) { if (now < target) silence(t, target - now); return }   // not running yet
+        val u = t.underrunCount
+        if (u > under && now < target / 2) { silence(t, target - now); feed.fadeIn(); queued = target.toDouble() }
+        under = u
+        if (now > target * 2) { feed.fadeIn(); return }   // a hiccup of the system let sound pile up: leave this block out
+        queued += (now - queued) * 0.02
+        val k = feed.run(x, n, feed.speed(queued, target), if (checked && !muted) 10f.pow(gainDb / 20f) else 0f, out)
+        val w = t.write(out, 0, k, AudioTrack.WRITE_NON_BLOCKING)
         if (w < 0) { unplug("write=$w"); ticks = 0 } else written += w
     }
 
