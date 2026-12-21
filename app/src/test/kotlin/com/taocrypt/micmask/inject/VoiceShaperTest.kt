@@ -657,4 +657,149 @@ class VoiceShaperTest {
         assertEquals(200f * 2f.pow(5f / 12f), f0Of(run(params(FxChain.P_BEND_PITCH to 5f), x), SR / 2, x.size), 3f)
         assertTrue(run(params(FxChain.P_BEND_FMT to -6f), x).all { it.isFinite() })
     }
+
+    // ------------------------------------------------------------------ vocal features, part three
+
+    /** Shifter ratio of every sample (no audio processing), for pitch-modulation tests */
+    private fun sampleRatios(p: FloatArray, x: FloatArray): FloatArray {
+        val sh = VoiceShaper(SR, 1L).also { it.set(p) }; val buf = FloatArray(HOP); val r = FloatArray(x.size / HOP * HOP)
+        for (b in 0 until x.size / HOP) { System.arraycopy(x, b * HOP, buf, 0, HOP); sh.begin(buf, HOP, 0f); for (k in 0 until HOP) r[b * HOP + k] = sh.ratio(1f) }
+        return r
+    }
+
+    @Test fun naturalVibratoWaitsForAHeldSoundAndItsSpeedDrifts() {
+        val x = vowel(150f, 3f)
+        fun st(r: FloatArray, i: Int) = 12f * kotlin.math.log2(r[i])
+        fun swing(r: FloatArray, a: Int, b: Int) = (a until b).maxOf { abs(st(r, it)) }
+        fun periods(r: FloatArray) = (SR + 1 until r.size).filter { st(r, it - 1) < 0f && st(r, it) >= 0f }.zipWithNext { a, b -> (b - a) * 1000f / SR }
+        val nat = sampleRatios(params(FxChain.P_VIB_DEPTH to 0.5f, FxChain.P_VIB_NAT to 1f, FxChain.P_VIB_DELAY to 400f), x)
+        val plain = sampleRatios(params(FxChain.P_VIB_DEPTH to 0.5f), x)
+        val pn = periods(nat); val pp = periods(plain)
+        println("natural vibrato: first 0.3 s %.3f st (plain %.3f), later %.2f st; periods %.0f–%.0f ms (plain %.0f–%.0f)".format(
+            swing(nat, 0, SR * 3 / 10), swing(plain, 0, SR * 3 / 10), swing(nat, SR, x.size), pn.min(), pn.max(), pp.min(), pp.max()))
+        assertTrue("nothing before the delay", swing(nat, 0, SR * 3 / 10) < 0.02f)
+        assertTrue("the plain vibrato starts at once", swing(plain, 0, SR * 3 / 10) > 0.45f)
+        assertEquals("then the full depth, ± its drift", 0.5f, swing(nat, SR, x.size), 0.2f)
+        assertTrue("its speed drifts", pn.max() - pn.min() > 6f && pp.max() - pp.min() < 1f)
+    }
+
+    /** A 120 Hz pulse through four resonators, [f] = (F1, F2) per segment of [seg] samples, cycling; F3 2800 and F4 3800 Hz always (without them the
+     *  tracker takes the F2 of "e" and "i" for an F3, as it would never happen in speech) */
+    private fun formantVowels(f: List<Pair<Double, Double>>, seg: Int, cycles: Int): FloatArray {
+        fun res(fr: Double, bw: Double): DoubleArray { val r = kotlin.math.exp(-PI * bw / SR); return doubleArrayOf(2 * r * kotlin.math.cos(2 * PI * fr / SR), -r * r) }
+        val n = seg * f.size * cycles; val x = FloatArray(n); val z = DoubleArray(8); val r3 = res(2800.0, 160.0); val r4 = res(3800.0, 200.0)
+        for (i in 0 until n) {
+            val (f1, f2) = f[(i / seg) % f.size]
+            var y = if (i % (SR / 120) == 0) 1.0 else 0.0
+            for ((k, r) in listOf(res(f1, 90.0), res(f2, 120.0), r3, r4).withIndex()) { val o = y + r[0] * z[2 * k] + r[1] * z[2 * k + 1]; z[2 * k + 1] = z[2 * k]; z[2 * k] = o; y = o }
+            x[i] = (y * 0.005).toFloat()
+        }
+        return x
+    }
+    /** Centroid of the harmonics of [f0] between [lo] and [hi] Hz over samples [a, b) */
+    private fun centroid(y: FloatArray, a: Int, b: Int, lo: Double, hi: Double, f0: Double = 120.0): Double {
+        var s = 0.0; var w = 0.0; var h = kotlin.math.ceil(lo / f0) * f0
+        while (h <= hi) { val l = bandLevel(y, h, a, b, 4.0); s += l * l; w += l * l * h; h += f0 }
+        return w / s
+    }
+
+    @Test fun falsettoJumpsUpAndLeavesTheResonancesWhereTheyWere() {
+        val x = formantVowels(listOf(700.0 to 1200.0), SR, 2)
+        val fal = run(params(FxChain.P_FALSETTO to 1f, FxChain.P_FALS_ST to 9f), x); val shifted = run(params(), x, semis = 9f)
+        val f0 = 120.0 * 2.0.pow(9.0 / 12.0)
+        val c0 = centroid(x, SR, 2 * SR, 300.0, 4000.0); val cf = centroid(fal, SR, 2 * SR, 300.0, 4000.0, f0); val cs = centroid(shifted, SR, 2 * SR, 300.0, 4000.0, f0)
+        println("falsetto: f0 %.0f Hz, resonance centroid %.0f Hz (voice %.0f, plain pitch shift %.0f)".format(f0Of(fal, SR / 2, x.size), cf, c0, cs))
+        assertEquals(f0.toFloat(), f0Of(fal, SR / 2, x.size), 6f)
+        assertTrue("resonances stay", abs(cf - c0) < 0.35 * abs(cs - c0))
+        assertArrayEquals(x, run(params(FxChain.P_FALS_ST to 12f), x), 0f)
+    }
+
+    /** Silence, a vowel that starts at once, a quiet dark creak (45 Hz pulses, −20 dB), silence, the vowel, a quiet bright hiss, silence */
+    private fun edges(): Triple<FloatArray, IntArray, Int> {
+        val q = FloatArray(SR * 3 / 10); val v = vowel(150f, 0.4f); val t = SR * 2 / 10
+        var lp = 0.0
+        val creak = FloatArray(t) { i -> val ph = i % (SR / 45); val s = if (ph < SR / 400) 0.6 else 0.0; lp += (s - lp) * 0.05; (lp * 0.1).toFloat() }
+        val x = q + v + creak + q + v + hiss(4000f, 8000f, 0.03f, 0.2f) + q
+        val vowel1 = q.size; val tail1 = vowel1 + v.size; val vowel2 = tail1 + t + q.size
+        return Triple(x, intArrayOf(vowel1, tail1, vowel2, vowel2 + v.size), t)
+    }
+
+    @Test fun standardStartsAndEndsSoftenAttacksAndCutCreakButKeepAFinalHiss() {
+        val (x, at, t) = edges(); val y = run(params(FxChain.P_EDGE_STD to 1f), x)
+        fun db(a: Int, b: Int) = 20 * kotlin.math.log10(rms(y, a, b) / rms(x, a, b))
+        val attack = db(at[0], at[0] + SR / 200); val body = db(at[0] + SR / 20, at[1]); val creak = db(at[1] + SR / 25, at[1] + t); val hiss = db(at[3] + SR / 25, at[3] + t)
+        println("standard edges: first 5 ms %.1f dB, vowel %.2f dB, creaky tail %.1f dB, final hiss %.1f dB".format(attack, body, creak, hiss))
+        assertTrue("the hard start is softened", attack < -10.0)
+        assertEquals("the vowel itself stays", 0.0, body, 0.5)
+        assertTrue("the creak is gone", creak < -15.0)
+        assertEquals("an \"s\" at the end stays", 0.0, hiss, 2.0)
+    }
+
+    @Test fun startAndEndStylesShapeOnlyTheEdges() {
+        // a vowel that stops gently: 0.3 s steady, then 0.3 s fade
+        val v = vowel(150f, 0.6f).also { for (i in it.indices) if (i > SR * 3 / 10) it[i] *= 1f - (i - SR * 3 / 10f) / (SR * 3 / 10f) }
+        val q = FloatArray(SR * 3 / 10); val x = q + v + q; val on = q.size; val tail = on + SR * 47 / 100
+        fun db(y: FloatArray, a: Int, b: Int) = 20 * kotlin.math.log10(rms(y, a, b) / rms(x, a, b))
+        val hard = run(params(FxChain.P_ONSET to 1f), x); val soft = run(params(FxChain.P_ONSET to -1f), x)
+        val creaky = run(params(FxChain.P_OFFSET to 1f), x); val breathy = run(params(FxChain.P_OFFSET to -1f), x)
+        // creak: the level inside each 150 Hz period (one window) jumps around, a smooth fade doesn't
+        fun wobble(y: FloatArray): Double { val l = (tail until tail + SR / 20 step SR / 150).map { rms(y, it, it + SR / 150) }; return sd(l.map { it.toFloat() }) / l.average() }
+        println("edge styles: hard start %+.1f dB, breathy start %+.1f dB in the first 10 ms; middle %+.2f / %+.2f dB; tail wobble %.2f (dry %.2f), breathy tail noise share %.3f (dry %.3f)".format(
+            db(hard, on, on + SR / 100), db(soft, on, on + SR / 100), db(hard, on + SR / 5, on + SR * 3 / 10), db(creaky, on + SR / 5, on + SR * 3 / 10),
+            wobble(creaky), wobble(x), hiShare(breathy, tail, tail + SR / 10), hiShare(x, tail, tail + SR / 10)))
+        assertTrue("hard: louder start", db(hard, on, on + SR / 100) > 2.0)
+        assertTrue("breathy: slower start", db(soft, on, on + SR / 100) < -3.0)
+        assertTrue("breathy: a puff of breath", hiShare(soft, on, on + SR / 10) > 3 * hiShare(x, on, on + SR / 10))
+        for (y in listOf(hard, soft, creaky, breathy)) assertEquals("the middle stays", 0.0, db(y, on + SR / 5, on + SR * 3 / 10), 0.3)
+        assertTrue("creaky end", wobble(creaky) > 3 * wobble(x))
+        assertTrue("breathy end", hiShare(breathy, tail, tail + SR / 10) > 3 * hiShare(x, tail, tail + SR / 10))
+    }
+    /** Energy above 3 kHz over all, samples [a, b) (first difference ≈ +6 dB/oct, enough to tell hiss from a 1/k vowel) */
+    private fun hiShare(y: FloatArray, a: Int, b: Int): Double {
+        var hp = 0.0; var all = 0.0; var l1 = 0.0; var l2 = 0.0
+        for (i in a until b) { l1 += (y[i] - l1) * 0.33; l2 += (l1 - l2) * 0.33; val h = y[i] - l2; hp += h * h; all += y[i] * y[i] }
+        return hp / all
+    }
+
+    /** Lengths of the bursts in [y] (10 ms blocks above −30 dBFS), ms, and where each starts */
+    private fun bursts(y: FloatArray): List<Pair<Int, Int>> {
+        val l = ArrayList<Pair<Int, Int>>(); var start = -1; var i = 0
+        while (i + HOP <= y.size) { val loud = rms(y, i, i + HOP) > 0.03
+            if (loud && start < 0) start = i
+            if (!loud && start >= 0) { l += start to (i - start) * 1000 / SR; start = -1 }; i += HOP }
+        return l
+    }
+
+    @Test fun vowelAndConsonantLengthsLiveAndPausesGiveTheTimeBack() {
+        val g = FloatArray(SR * 6 / 10)
+        // consonants: a short vowel first, as in speech (a pause is only noticed after something voiced)
+        val vow = (tone(0.3f) { 150.0 } + g).let { it + it + it + it }; val cons = (tone(0.1f) { 150.0 } + hiss(3000f, 7000f, 0.15f, 0.3f) + g).let { it + it + it + it }
+        val dry = bursts(vow)
+        val longV = run(params(FxChain.P_VOWEL_LEN to 1.5f), vow); val shortV = run(params(FxChain.P_VOWEL_LEN to 0.7f), vow)
+        val longC = run(params(FxChain.P_CONS_LEN to 1.5f), cons); val sameC = run(params(FxChain.P_VOWEL_LEN to 1.5f), cons)
+        println("lengths: dry ${dry.map { it.second }} ms; vowels ×1.5 ${bursts(longV)}, ×0.7 ${bursts(shortV)}; hiss ×1.5 ${bursts(longC).map { it.second }}, with vowel length only ${bursts(sameC).map { it.second }}")
+        assertEquals(4, bursts(longV).size); assertEquals(4, bursts(shortV).size)
+        // ±30 ms around the target: lengths are counted in 10 ms blocks, with a part block at each edge
+        assertTrue("vowels 50 % longer", bursts(longV).all { it.second in 420..490 })
+        assertTrue("shorter once a pause has stored up time", bursts(shortV).drop(1).all { it.second in 180..250 })
+        assertTrue("the pauses give it back", bursts(longV).zip(dry).all { (w, d) -> (w.first - d.first) * 1000 / SR < 60 })
+        assertTrue("hiss 50 % longer", bursts(longC).all { it.second in 520..590 })
+        assertTrue("vowel length leaves hiss alone", bursts(sameC).all { it.second in 420..480 })
+        assertEquals("the pitch stays", 150f, f0Of(longV, 0, longV.size), 1f)
+        assertTrue("clicks", hfLevel(longV) < hfLevel(vow) + 2.0)
+        assertArrayEquals(vow, run(params(FxChain.P_VOWEL_LEN to 1f, FxChain.P_CONS_LEN to 1f), vow), 0f)
+    }
+
+    @Test fun eachVowelMovesOnItsOwn() {
+        // a, e, i, o, u (average adult formants), 0.3 s each, three times
+        val seg = SR * 3 / 10; val v = listOf(730.0 to 1090.0, 500.0 to 2000.0, 270.0 to 2290.0, 520.0 to 880.0, 300.0 to 870.0)
+        val x = formantVowels(v, seg, 3)
+        val y = run(params(FxChain.P_VOWEL to 5f), x)   // "a" opens by 5 semitones
+        fun f1(z: FloatArray, k: Int): Double { val s = (10 + k) * seg; return centroid(z, s + seg / 3, s + seg, 150.0, 1400.0) }
+        val moved = (0 until 5).map { 12 * kotlin.math.log2(f1(y, it) / f1(x, it)) }
+        println("single vowels, \"a\" F1 +5 st: F1 centroid moved a %.2f, e %.2f, i %.2f, o %.2f, u %.2f st".format(*moved.toTypedArray()))
+        assertTrue("a moves", moved[0] > 1.5)
+        assertTrue("i and u stay", abs(moved[2]) < 0.5 && abs(moved[4]) < 0.5)
+        assertTrue("a moves most", moved.drop(1).all { it < moved[0] * 0.6 })
+    }
 }

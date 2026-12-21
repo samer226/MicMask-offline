@@ -254,18 +254,42 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes your p, t, k and the other voiceless consonants equally strong.",
         "How hard you say them is a habit, and changes of pitch or resonance leave it alone. At 100 % their loudness moves most of the way to one standard level. Vowels stay as they are.",
         "It is one small clue among many, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
+    "统一发音的开头和结尾（隐藏起音习惯）" to Help(
+        "Gives everybody the same start and end of each sound.",
+        "Whether you start words hard or softly, and whether your sentences end in creak or breath, is a habit, and changing pitch or resonance leaves it alone. At 100 % every sound fades in over the same 20 ms, and whatever trails more than 15 dB below the sound (creak, breath, a sigh) is faded out. An \"s\" or \"f\" at the end of a word is kept.",
+        "Not measured against recognisers yet, and not part of Maximum privacy. No extra delay. A very quiet final \"m\" or \"n\" can be cut short; lower it if word endings get lost."),
     "用音频线接另一部手机" to Help(
         "Turns this phone into the microphone of another phone.",
         "You speak into this phone. The changed voice leaves through its headphone socket (or a USB-C adapter) and goes into the other phone, which makes the call. On the other phone a Y-splitter separates the plug: the cable goes into its microphone side, your headphones into its headphone side, so you hear the call there. It works with every app and with normal phone calls, because the other phone only sees a headset microphone. This phone uses its own built-in microphone. If the cable comes out of this phone or the app stops, the others hear silence, and nothing is played through the loudspeaker. Careful: if the plug comes out of the OTHER phone, that phone switches to its own microphone and the others hear your real voice.",
         "A plain cable is often not enough. A headphone socket is about a hundred times too loud for a microphone input, and many phones take it for a pressed headset button. Use an adapter called \"line to microphone\" or \"headset attenuator\" (about −40 dB). Switch off equaliser and Dolby on this phone. If you hear a hum, unplug the chargers."),
     "为通话优化" to Help(
         "Fits the sound to what a phone call can carry.",
-        "A normal call over 2G or 3G (UMTS) only carries about 100 to 3400 Hz, an HD call up to about 6400 Hz. Everything else is cut off completely before it leaves this phone, and loud peaks are held 6 dB down so they can't distort the other phone's input. Your band is never made wider: if you set 700 to 1900 Hz, it stays 700 to 1900 Hz. Pitch, resonances, melody and timing of your changed voice stay exactly as they are.",
+        "A normal call over 2G or 3G (UMTS) only carries about 100 to 3400 Hz, an HD call up to about 6400 Hz; \"Own band\" lets you set both ends yourself. Everything else is cut off completely before it leaves this phone, and loud peaks are held down (6 dB unless you change the peak limit) so they can't distort the other phone's input. Your band is never made wider: if you set 700 to 1900 Hz, it stays 700 to 1900 Hz. Pitch, resonances, melody and timing of your changed voice stay exactly as they are.",
         "Choose \"Normal call\" if you're not sure. The network compresses every call after that, and nobody can switch that off: it removes changes above the band and adds a little noise of its own. Some phones and networks also make up higher tones so that a call sounds fuller. They make them from your changed voice: what was cut off never left this phone and can't come back."),
     "音频线音量" to Help(
         "How loud your voice goes into the other phone.",
         "A microphone input needs very little. Set this phone's media volume to about half. With a \"line to microphone\" adapter start at −10 dB, because the adapter already makes the sound quieter; without one start at −30 dB. Then raise the level until the others understand you well.",
         "Crackling or a harsh sound means it's too loud: then lower this level, not only the volume of the call. An overloaded input also makes sound outside your band, so rather a little too quiet than too loud."),
+    "音频线最低频率" to Help(
+        "The lowest frequency your own call band lets through.",
+        "Only with \"Optimise for calls\" set to your own band. Everything below it is removed completely before it leaves this phone. Your output filter still applies: the band is never made wider than you set it there.",
+        "Calls carry from about 100 Hz (2G/3G) or 80 Hz (HD). Higher values make a thinner voice."),
+    "音频线最高频率" to Help(
+        "The highest frequency your own call band lets through.",
+        "Only with \"Optimise for calls\" set to your own band. Everything above it is removed completely, and it is at least 200 Hz above the lowest frequency.",
+        "3400 Hz is what an ordinary call carries, 6400 Hz an HD call, 8000 Hz a wideband internet call. Above what the call carries, the network removes it anyway."),
+    "音频线峰值上限" to Help(
+        "How far loud peaks are held down before they go into the cable, in dB.",
+        "In front of the band limit, so the limiter adds nothing outside your band. It can't be switched off: an overloaded microphone input on the other phone would make sound outside the band.",
+        "−6 dB is the default. Lower it if the other phone still crackles even with a lower cable level."),
+    "音频线缓冲" to Help(
+        "How much sound waits before it goes into the cable, in milliseconds.",
+        "It evens out the two clocks of this phone's sound and the cable. Shorter means less delay; if the sound breaks up, make it longer. Takes effect the next time you start.",
+        "40 ms works on most phones. Slow or busy phones may need 80 to 120 ms."),
+    "音频线输出口" to Help(
+        "Which socket the cable is in, if this phone has more than one output connected.",
+        "Automatic uses the headphone socket first, then a USB adapter. \"Only the headphone socket\" or \"Only USB\" never plays anywhere else; without that output it stays silent, never the loudspeaker. Takes effect the next time you start.",
+        "Choose one when you charge or use a USB headset while the cable is in the headphone socket, or the other way round."),
     "情绪 · 风格 · 身体状况" to Help(
         "Layers that make you sound as if you were in a certain mood, speaking in a certain style or physically unwell.",
         "They are added on top of your sliders while active; the sliders keep their values and switching a layer off restores the voice exactly. One emotion, one style and any number of conditions can be combined.",
@@ -308,12 +332,16 @@ internal val HELP: Map<String, Help> = mapOf(
         "How loudness behaves over time.",
         "Evens out or exaggerates the difference between quiet and loud, adds trembling, and tames or boosts \"s\" sounds.",
         "Overall loudness is set with the volume gain above."),
-    "语速与停顿（仅录音变声）" to Help(
-        "Speaking speed and the length of your pauses.",
-        "Only affects \"record first, then play\". A live voice cannot be sped up because the words are not spoken yet, and slowing it down would add ever more delay."),
+    "语速、停顿与音长" to Help(
+        "Speaking speed, the length of your pauses, and how long your vowels and consonants last.",
+        "Speaking rate and pauses only affect \"record first, then play\": a live voice cannot be sped up because the words are not spoken yet. Vowel and consonant lengths work live too, within limits: a phrase can grow by at most 0.3 seconds, and the next pause gives the time back."),
     "环境与效果" to Help(
         "The room around the voice and special effects.",
         "Noise gate and filters clean up or narrow the sound; echo, reverb, chorus and lo-fi place it somewhere or distort it."),
+    "单独调每个元音（a e i o u）" to Help(
+        "Moves the resonances of one vowel only, the way you say \"a\" differently from \"i\".",
+        "Each vowel has two controls: open (F1, how far the jaw opens) and front/back (F2, where the tongue is). They only act where the sound is close to that vowel; between two vowels both count a little, consonants are left alone. The app first learns where your vowels usually are, which takes about half a second of speech.",
+        "Small moves of 1 to 3 semitones change your accent and articulation. Larger ones can turn one vowel into another. Adds about 30 ms of delay."),
     "单独调每个共振峰（F1–F4）" to Help(
         "Formants are the resonances of your throat and mouth. F1 and F2 decide which vowel is heard, F3 and F4 carry personal character.",
         "Each one has three controls: move it up or down (semitones), make it stronger or weaker (dB), and choose where it is centred (Hz).",
@@ -392,6 +420,14 @@ internal val HELP: Map<String, Help> = mapOf(
     "颤音速度" to Help(
         "Speed of the vibrato wave.",
         "5–6 Hz sounds like singing, 2–3 Hz seasick, 8–9 Hz nervous. Only audible while vibrato depth is above 0."),
+    "自然颤音（只在拉长的音上、速度会变）" to Help(
+        "Makes the vibrato behave like a real singer's.",
+        "A real vibrato only appears on a sound you hold, starts a moment after the sound begins, fades in, and its speed and depth drift a little. At 0 % the vibrato runs all the time at one fixed speed. At 100 % short syllables get none at all. Only does something while vibrato depth is above 0.",
+        "Set the delay under Advanced. Speech has few long sounds, so at 100 % you mostly hear it at the ends of phrases and when you stretch a word."),
+    "颤音出现前的时间" to Help(
+        "How long a sound must last before natural vibrato starts.",
+        "Counted from the start of each voiced sound; the vibrato then fades in over 0.2 s. Only used when natural vibrato is above 0.",
+        "250 ms is typical for singing. Shorter values put vibrato on more syllables."),
     "音高抖动" to Help(
         "Small random errors in the pitch.",
         "Higher values make the voice unsteady: old, ill, scared or nervous.",
@@ -409,6 +445,21 @@ internal val HELP: Map<String, Help> = mapOf(
     "气泡音（嘎吱声）" to Help(
         "Vocal fry: the low creak at the bottom of the voice.",
         "Higher values add more creak, as when you are tired or have just woken up."),
+    "假声" to Help(
+        "Falsetto: the light, high register above your normal voice.",
+        "Raises the pitch by the falsetto jump (Advanced) but leaves your throat resonances where they were, because falsetto changes the vocal cords, not the throat. The sound also gets thinner, darker and more breathy. At 50 % you get half the jump and half the colour.",
+        "Adds about 30 ms of delay. The jump comes on top of the pitch slider, so lower that one if the voice gets too high."),
+    "假声音高跳跃" to Help(
+        "How far falsetto lifts the pitch at 100 %, in semitones.",
+        "Most people's falsetto sits about 7 to 12 semitones above their speaking voice. Scaled by the falsetto amount."),
+    "发音开头（气声 ↔ 硬起音）" to Help(
+        "How each sound starts after a pause.",
+        "Right is a hard start: the first 15 ms are up to twice as loud, like a sharp attack in the throat. Left is a breathy start: the voice rises more slowly and starts with a puff of breath.",
+        "Works on the finished sound, so it costs no delay. A new sound starts after at least 60 ms of near silence."),
+    "发音结尾（气声 ↔ 嘎吱声）" to Help(
+        "How each sound ends.",
+        "Right adds creak: once a sound has dropped 6 dB below its loudest part, it breaks into slow irregular pulses, as many people do at the end of a sentence. Left lets the end trail off in breath.",
+        "No extra delay. For hiding your own ending habit, use \"Standard starts and ends\" under voiceprint protection instead."),
     "发声力度（柔和 ↔ 用力）" to Help(
         "How hard the voice is pushed.",
         "Left is soft and relaxed with less treble, right is pressed and tense with more treble.",
@@ -424,6 +475,36 @@ internal val HELP: Map<String, Help> = mapOf(
         "Keeps your throat resonances in place when the pitch is shifted.",
         "0% = resonances move with the pitch (chipmunk or giant), 100% = only the pitch changes and the voice stays human.",
         "40–70% is a good range for changing gender. For anonymity keep it low: your resonances are part of your voiceprint. It compensates the pitch slider and emotions, not the pitch-habit replacement."),
+    "元音 a：张嘴（F1）" to Help(
+        "How open the \"a\" in father sounds.",
+        "Up moves its first resonance higher, which sounds like a more open mouth; down sounds more closed. Only where the sound is close to this vowel."),
+    "元音 a：舌位前后（F2）" to Help(
+        "Whether the \"a\" in father sounds further front or back in the mouth.",
+        "Up moves its second resonance higher (tongue further forward, brighter); down moves it lower (further back, darker). Only where the sound is close to this vowel."),
+    "元音 e：张嘴（F1）" to Help(
+        "How open the \"e\" in bed or say sounds.",
+        "Up moves its first resonance higher, which sounds like a more open mouth; down sounds more closed. Only where the sound is close to this vowel."),
+    "元音 e：舌位前后（F2）" to Help(
+        "Whether the \"e\" in bed or say sounds further front or back in the mouth.",
+        "Up moves its second resonance higher (tongue further forward, brighter); down moves it lower (further back, darker). Only where the sound is close to this vowel."),
+    "元音 i：张嘴（F1）" to Help(
+        "How open the \"ee\" in see sounds.",
+        "Up moves its first resonance higher, which sounds like a more open mouth; down sounds more closed. Only where the sound is close to this vowel."),
+    "元音 i：舌位前后（F2）" to Help(
+        "Whether the \"ee\" in see sounds further front or back in the mouth.",
+        "Up moves its second resonance higher (tongue further forward, brighter); down moves it lower (further back, darker). Only where the sound is close to this vowel."),
+    "元音 o：张嘴（F1）" to Help(
+        "How open the \"o\" in more sounds.",
+        "Up moves its first resonance higher, which sounds like a more open mouth; down sounds more closed. Only where the sound is close to this vowel."),
+    "元音 o：舌位前后（F2）" to Help(
+        "Whether the \"o\" in more sounds further front or back in the mouth.",
+        "Up moves its second resonance higher (tongue further forward, brighter); down moves it lower (further back, darker). Only where the sound is close to this vowel."),
+    "元音 u：张嘴（F1）" to Help(
+        "How open the \"oo\" in food sounds.",
+        "Up moves its first resonance higher, which sounds like a more open mouth; down sounds more closed. Only where the sound is close to this vowel."),
+    "元音 u：舌位前后（F2）" to Help(
+        "Whether the \"oo\" in food sounds further front or back in the mouth.",
+        "Up moves its second resonance higher (tongue further forward, brighter); down moves it lower (further back, darker). Only where the sound is close to this vowel."),
     "F1 频率（张嘴程度）" to Help(
         "First resonance, around 250–1000 Hz. It follows how far the mouth is open.",
         "Right sounds more open (towards \"ah\"), left more closed (towards \"ee\" or \"oo\")."),
@@ -513,6 +594,13 @@ internal val HELP: Map<String, Help> = mapOf(
     "穿透力频点" to Help("Centre of the projection ring.", "Around 2800 Hz suits low voices, 3200 Hz high voices."),
     "颤抖速度" to Help("Speed of the loudness wobble.", "2–3 Hz = panting, 5–6 Hz = trembling, 9+ Hz = shivering. Only audible while tremolo is above 0%."),
     "齿音频点" to Help("Where \"s\" sounds are detected.", "Lower for deep voices, higher for bright ones."),
+    "元音长度" to Help(
+        "How long your vowels last.",
+        "Above 100 % vowels get longer, below shorter, without changing the pitch. It repeats or leaves out single vibrations of the voice, at most one every 10 ms. Live, the time a phrase gains comes back in the next pause, so pauses get shorter; shorter vowels make the pauses longer instead.",
+        "Live, a phrase can grow by at most 0.3 s before it keeps its length until the next pause. Vowel length is part of your speaking rhythm, so changing it hides that rhythm too."),
+    "辅音长度" to Help(
+        "How long hissing and other consonants last.",
+        "Above 100 % sounds like s, f and sh get longer, below shorter. Short bursts like p, t and k are never doubled or left out. Live, the time comes back in pauses, like vowel length."),
     "最短停顿" to Help("Silences shorter than this are left alone.", "Keeps the tiny gaps inside words intact when pause length is changed. Recordings only."),
     "语尾升降（下降 ↔ 上扬 / 疑问）" to Help(
         "Pitch movement towards the end of each phrase.",
@@ -597,15 +685,15 @@ internal val HELP: Map<String, Help> = mapOf(
         "It makes mistakes in both directions: a drawn-out \"so…\" can vanish, and a lively \"um\" can stay."),
     "遮蔽重复的声音特征" to Help(
         "Your voice repeats the same information in several places. Mood is in melody, loudness, brightness and speed; who you are is also in sound lengths, the pulse of your vocal cords and your vowels. Changing or filtering one of them leaves the others. This switch covers the ones a new voice colour leaves alone.",
-        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds and Standard consonants 100 %, and Normalise articulation 40 %. Basic voices and the sound card get all of it, AI voices and Speech mode only the compression. Your own sliders are not changed.",
+        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds and Standard consonants 100 %, and Normalise articulation 40 %. Basic voices, the sound card and AI voices get all of it (on an AI voice it works on what the model made), Speech mode only the compression. Your own sliders are not changed.",
         "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like, so combine it with an anonymity profile. Not measured against recognition software yet."),
     "最大隐私" to Help(
         "One switch for every protection, on top of the voice you are using.",
-        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, the hum is removed and the volume is evened out. Your own sliders are not changed, and anything you already set higher stays higher.",
+        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, and all of the above works on what the model made. Your own sliders are not changed, and anything you already set higher stays higher.",
         "The voice gets breathier and harder to understand, most of all for software. It cannot hide your words, your accent, your phone number or your account. For a natural voice use an AI voice or Speech mode."),
     "打乱停顿节奏" to Help(
         "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
-        "How long you pause and how you time your phrases is personal. The Basic voice changer runs its output through a short delay that changes only while you are silent: at each pause it moves toward a new secret length between 0 and 0.25 s, stretching or shortening the silence. Your words themselves are never cut or sped up. Basic mode only.",
+        "How long you pause and how you time your phrases is personal. The Basic voice changer runs its output through a short delay that changes only while you are silent: at each pause it moves toward a new secret length between 0 and 0.25 s, stretching or shortening the silence. Your words themselves are never cut or sped up. Basic voices, the sound card and AI voices.",
         "Adds between 0 and 0.25 s of delay, different from pause to pause. Leave it off when every millisecond counts (games, music)."),
     "去除电源嗡声" to Help(
         "Removes the hum of the mains power (50 or 60 Hz and its first harmonics) from what the other side hears and from recordings.",
@@ -1044,6 +1132,22 @@ internal val HELP: Map<String, Help> = mapOf(
         "Removes everything above this frequency from the final output.",
         "Off at the right end. Phone lines cut at 3400 Hz; very steep, so nothing above gets through.",
         "Below about 2600 Hz speech gets hard to understand."),
+    "找到我的最佳面具" to Help(
+        "Tries 24 variations of your current basic voice on your last \"record then play\" take and saves the one a speaker recogniser links least to you as a new profile, \"My best mask\".",
+        "Each try moves the average pitch (within 5 semitones of your own), the resonances and the McAdams warp, always with Irreversible on. A try counts at its worse of two scores: the changed voice as it is, and after an attacker who knows the settings reversed them. Uses the first 20 seconds of the take; your emotion layers and privacy switches are included, as live.",
+        "Needs the voiceprint model and a take of at least a few sentences. Takes a few minutes, longer on slow phones. One recogniser's opinion: others may score differently. The voice you hear may get less natural; listen before you use it."),
+    "应用锁" to Help(
+        "MicMask asks for the phone's own screen lock (PIN, pattern, password or fingerprint) when it opens.",
+        "It asks again when the app was out of sight for more than 30 seconds, and always after the app was closed or restarted. While locked nothing of the app is shown, also not to screen readers. Screenshots, screen recording and the recent-apps picture are blocked too. Voice changing that is running keeps running.",
+        "Needs a screen lock set in the phone's settings. The floating window, the quick settings tile and the widget are not locked."),
+    "禁止截屏" to Help(
+        "Android blocks screenshots and screen recordings of MicMask, and the recent-apps view shows an empty picture.",
+        "Recognised text in Speech mode, recordings and voice names stay out of pictures that other apps or cloud backups could take.",
+        "Turned on by the app lock anyway."),
+    "每次换新声音" to Help(
+        "Speech mode picks a new voice at every start, so two calls can't be linked by how the synthetic voice sounds.",
+        "Drawn in secret at each start: one of your imported voices for that language, one of its speakers (Kokoro and multi-speaker Piper voices have many) and a speed between 0.9× and 1.1× of yours. It stays the same until you stop.",
+        "With a single one-speaker voice only the speed changes: import more voices for more variety. Takes effect at the next start. The speaker number above is not used while this is on."),
     "去掉口头禅" to Help(
         "Drops filler sounds before the synthetic voice speaks.",
         "Um, uh, er, hmm, äh, euh and standalone 嗯 / 呃 / 额 are removed; real words that contain them stay.",

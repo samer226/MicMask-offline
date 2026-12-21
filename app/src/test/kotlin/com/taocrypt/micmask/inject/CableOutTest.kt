@@ -33,6 +33,16 @@ class CableOutTest {
         assertEquals(-20f, set(20f, 20000f, -20f).also { CableOut.fit(it, 1) }[FxChain.P_OUT_MAX], 0f); assertEquals(-6f, set(20f, 20000f, -3f).also { CableOut.fit(it, 1) }[FxChain.P_OUT_MAX], 0f)
     }
 
+    @Test fun ownBandPeakLimitAndOutputChoice() {
+        val a = set(20f, 20000f); CableOut.fit(a, 3, 500f to 2500f, -10f)
+        assertEquals(500f, a[FxChain.P_OUT_HP], 0f); assertEquals(2500f, a[FxChain.P_OUT_LP], 0f); assertEquals(-10f, a[FxChain.P_OUT_MAX], 0f); assertEquals(1f, a[FxChain.P_OUT_CUT], 0f)
+        val b = set(700f, 1900f).also { CableOut.fit(it, 3, 500f to 2500f) }
+        assertEquals("never wider", 700f, b[FxChain.P_OUT_HP], 0f); assertEquals(1900f, b[FxChain.P_OUT_LP], 0f)
+        assertEquals("the peak limit can't be switched off", CableOut.MAX_PEAK, set(20f, 20000f).also { CableOut.fit(it, 1, peak = 0f) }[FxChain.P_OUT_MAX], 0f)
+        assertEquals("only the socket", 0, CableOut.pick(listOf(3, 11), 1)); assertEquals("only USB", 1, CableOut.pick(listOf(3, 11), 2))
+        assertEquals("the chosen one isn't there: silence", -1, CableOut.pick(listOf(11, 2), 1))
+    }
+
     /** Level of one frequency, dB */
     private fun at(y: FloatArray, f: Double): Double { val n = 24000; val from = y.size - n; var c = 0.0; var s = 0.0
         for (i in 0 until n) { val w = 0.5 - 0.5 * cos(2 * PI * i / n); c += y[from + i] * w * cos(2 * PI * f * i / 48000); s += y[from + i] * w * sin(2 * PI * f * i / 48000) }

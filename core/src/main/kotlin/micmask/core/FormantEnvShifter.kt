@@ -72,6 +72,13 @@ class FormantEnvShifter(
         private const val QUIET = 1e-3f
         /** Most a frame is raised to restore its energy: +6 dB (a consonant whose energy was moved away must not lift the rumble) */
         private const val MAKEUP = 2.0
+        private val NO_VOWEL = FloatArray(10)
+        /** a, e, i, o, u as (F1, F2) in the normalised vowel space of [vowelShift]: average adult formants (a 730/1090, e 500/2000, i 270/2290,
+         *  o 520/880, u 300/870 Hz) in log Hz minus their mean, over their spread */
+        private val VOWEL_Z = doubleArrayOf(1.41, -0.44, 0.38, 1.03, -1.28, 1.36, 0.49, -0.96, -1.0, -0.99)
+        /** How far around its point a vowel still counts (same units); neighbours a and o are 1.06 apart */
+        private const val VOWEL_SD = 0.45
+        private const val LN2_12 = 0.057762265046662105
     }
 
     private val m = nFft / 2
@@ -137,14 +144,17 @@ class FormantEnvShifter(
      */
     private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
                       val mcadams: Float = 1f, val morph: Float = 0f, val scramble: Float = 0f, val denoise: Float = 0f, val vnorm: Float = 0f,
-                      val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false, val stops: Float = 0f) {
+                      val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false, val stops: Float = 0f,
+                      val vowel: FloatArray = NO_VOWEL) {
         val uniform = st.all { it == st[0] }
+        val vowelOn = vowel.any { abs(it) >= 0.05f }
         val noGain = db.all { abs(it) < 0.05f }
         val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
-            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f && sib < 0.005f && !rebuild && stops < 0.005f
+            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f && sib < 0.005f && !rebuild && stops < 0.005f && !vowelOn
         /** The formants differ from each other (or are pulled to their averages), so it matters where they are */
-        val tracked = !uniform || !noGain || vnorm >= 0.005f
-        fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams && vnorm == o.vnorm
+        val tracked = !uniform || !noGain || vnorm >= 0.005f || vowelOn
+        fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams && vnorm == o.vnorm &&
+            vowel.contentEquals(o.vowel)
     }
     @Volatile private var cfg = uniformCfg(0f)
     /** Settings of the block being processed (frames use the same ones the warp was prepared for) */
@@ -168,7 +178,7 @@ class FormantEnvShifter(
         val v = clean(st, -MAX_SEMIS, MAX_SEMIS, 0f)
         val c = cfg
         if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f &&
-                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f && c.sib == 0f && !c.rebuild && c.stops == 0f)) cfg = uniformCfg(v)
+                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f && c.sib == 0f && !c.rebuild && c.stops == 0f && !c.vowelOn)) cfg = uniformCfg(v)
     }
 
     /**
@@ -179,11 +189,12 @@ class FormantEnvShifter(
      * [denoise]: 0..1 background-sound removal (see [denoise]); [vnorm]: 0..1 pulls F1–F3 toward their running averages (vowel space);
      * [sib]: 0..1 gives every "s" and "sh" the same shape ([sibilant]), [sibHz] = the line between the two; [rebuild]: new sound from [VoiceRebuilder], needs [source];
      * [stops]: 0..1 makes voiceless consonants equally strong ([evenStops]), needs [source].
+     * [vowel]: F1, F2 shift in semitones of each of a, e, i, o, u (10 values), applied to the frames that sound like that vowel ([vowelShift]).
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
     fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
                  mcadams: Float = 1f, morph: Float = 0f, scramble: Float = 0f, denoise: Float = 0f, vnorm: Float = 0f,
-                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f) {
+                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f, vowel: FloatArray = NO_VOWEL) {
         val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
         val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
         val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
@@ -191,7 +202,8 @@ class FormantEnvShifter(
         val c = cfg
         val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f),
             clean(scramble, 0f, 1f, 0f), clean(denoise, 0f, 1f, 0f), clean(vnorm, 0f, 1f, 0f),
-            clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild, clean(stops, 0f, 1f, 0f))
+            clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild, clean(stops, 0f, 1f, 0f),
+            if (vowel.all { it == 0f }) NO_VOWEL else FloatArray(10) { clean(vowel.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) })
         if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph && c.scramble == n.scramble &&
                 c.denoise == n.denoise && c.sib == n.sib && c.sibHz == n.sibHz && c.rebuild == n.rebuild && c.stops == n.stops)) cfg = n
     }
@@ -350,6 +362,7 @@ class FormantEnvShifter(
             warpTo[i] = warpHz[i] * exp(lnS[i])
             // vowel space: F1–F3 move toward where they usually are, so how far you open and front your vowels stops showing
             if (c.vnorm > 0f && i < 3 && fmN > 20) warpTo[i] *= exp(c.vnorm * (fmLn[i] - ln(warpHz[i])))
+            if (c.vowelOn && i < 2 && fmN > 20) warpTo[i] *= exp(vowelShift(c.vowel, i) * LN2_12)
             if (i > 0) warpTo[i] = maxOf(warpTo[i], warpTo[i - 1] * 1.1)   // a formant pushed past its neighbour pushes it along
             lnS[i] = ln(warpTo[i] / warpHz[i])
         }
@@ -359,7 +372,9 @@ class FormantEnvShifter(
         for (k in 0 until nb) {
             // in bins: fmax = α·Nyquist = α·m
             val f = k * binHz
-            var shift = if (c.uniform) lnS[0] else between(warpTo, lnS, f, false)
+            // single vowels move F1 and F2 by their own amounts even when the sliders are all equal. shortcut: the vowel-space pull alone still
+            // moves everything by F1's pull, as when it was measured (tools/anoneval); give it the per-formant path too once it is re-measured
+            var shift = if (c.uniform && !c.vowelOn) lnS[0] else between(warpTo, lnS, f, false)
             if (alpha < 1.0) {
                 val fmax = alpha * m; val lo = 0.7 * fmax
                 if (k >= fmax) shift = 0.0
@@ -422,7 +437,7 @@ class FormantEnvShifter(
         if (c.denoise >= 0.005f) denoise(c.denoise.toDouble())
         if (c.tracked) {
             tracker.setExpected(c.hz); tracker.update(sRe, sIm, 1e-5 * winPow * m)   // about −50 dBFS
-            if (c.vnorm > 0f) learnFormants()
+            if (c.vnorm > 0f || c.vowelOn) learnFormants()
         }
         prepareWarp(c)
         for (k in 0 until nb) lm[k] = ln(sqrt(sRe[k] * sRe[k] + sIm[k] * sIm[k]) + 1e-8)
@@ -532,14 +547,35 @@ class FormantEnvShifter(
         nzOk = true
     }
 
-    /** Running average of F1–F3 (log Hz, ~2 s) from frames loud enough to be speech */
-    private val fmLn = DoubleArray(3); private var fmN = 0
+    /** Running average and variance of F1–F3 (log Hz, ~2 s) from frames loud enough to be speech */
+    private val fmLn = DoubleArray(3); private val fmVar = DoubleArray(3) { 0.1 }; private var fmN = 0; private var loud = false
     private fun learnFormants() {
         var e = 0.0; for (k in 0 until nb) e += sRe[k] * sRe[k] + sIm[k] * sIm[k]
-        if (e < 1e-4 * winPow * m) return   // ~−40 dBFS: pauses and consonants would drag the averages
+        loud = e >= 1e-4 * winPow * m
+        if (!loud) return   // ~−40 dBFS: pauses and consonants would drag the averages
         val a = if (fmN < 50) 1.0 / (fmN + 1) else 0.005
-        for (i in 0 until 3) { val v = ln(tracker.hz[i]); fmLn[i] = if (fmN == 0) v else fmLn[i] + (v - fmLn[i]) * a }
+        for (i in 0 until 3) {
+            val v = ln(tracker.hz[i]); val d = v - fmLn[i]
+            if (fmN == 0) fmLn[i] = v else { fmLn[i] += d * a; fmVar[i] += (d * d - fmVar[i]) * a }
+        }
         fmN++
+    }
+
+    /**
+     * Single vowels: semitones for formant [f] (0 = F1, 1 = F2) in this frame, from the settings of the vowels it sounds like. The frame's
+     * F1 / F2 are compared in the speaker's own vowel space (log Hz minus their average, divided by their spread, as in Lobanov's
+     * normalisation), so a high or low voice finds its vowels in the same place. Between two vowels both count; far from all (a
+     * consonant, a "schwa") almost nothing moves. Quiet frames are left alone.
+     */
+    private fun vowelShift(v: FloatArray, f: Int): Double {
+        if (!loud) return 0.0
+        val z1 = (ln(warpHz[0]) - fmLn[0]) / sqrt(maxOf(fmVar[0], 0.004)); val z2 = (ln(warpHz[1]) - fmLn[1]) / sqrt(maxOf(fmVar[1], 0.004))
+        var sw = 0.0; var s = 0.0
+        for (k in 0 until 5) {
+            val d1 = z1 - VOWEL_Z[2 * k]; val d2 = z2 - VOWEL_Z[2 * k + 1]
+            val w = exp(-(d1 * d1 + d2 * d2) / (2 * VOWEL_SD * VOWEL_SD)); sw += w; s += w * v[2 * k + f]
+        }
+        return s / (sw + 0.25)
     }
 
     /** Scramble band weight: 0 below 2 kHz, raised cosine to 1 at 3 kHz (speech stays intelligible below, the speaker-specific fine structure above goes) */

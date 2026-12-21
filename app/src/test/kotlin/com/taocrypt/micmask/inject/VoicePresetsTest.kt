@@ -27,6 +27,14 @@ class VoicePresetsTest {
         assertEquals(1f, VoicePresets.ALL.first { it.name == "耳语" }.at(2)[F.P_WHISPER], 0f)   // clamped to its range
     }
 
+    @Test fun theAiVoiceGetsTheProtectionsButNotTheBasicVoice() {
+        val a = queen.fx.copyOf(); VoicePresets.protect(a, max = true, redundant = false, speech = true)
+        val n = VoicePresets.privacyOnly(a); val neutral = FxChain.neutral()
+        assertEquals(1f, n[F.P_IRREV], 0f); assertEquals(1f, n[F.P_PAUSE_SHUF], 0f); assertEquals(1f, n[F.P_NO_UM], 0f)
+        for (i in listOf(F.P_FORMANT, F.P_INTONATION, F.P_F0_MAP, F.P_F0_TGT)) assertEquals("voice setting $i stays neutral", neutral[i], n[i], 0f)
+        assertArrayEquals("nothing on: all neutral, so the AI voice passes untouched", neutral, VoicePresets.privacyOnly(FxChain.neutral().also { it[F.P_FORMANT] = 3f }), 0f)
+    }
+
     @Test fun maxPrivacyOnlyTurnsProtectionsUp() {
         for (v in VoicePresets.ALL) for ((max, map) in listOf(true to VoicePresets.MAX_PRIVACY, false to VoicePresets.REDUNDANT)) {
             val a = v.at(1); val b = a.copyOf().also { VoicePresets.protect(it, max, !max) }

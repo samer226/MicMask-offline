@@ -24,6 +24,8 @@ class FormantTracker(private val binHz: Double) {
     private var cosT = DoubleArray(0); private var sinT = DoubleArray(0)
     private var pow = DoubleArray(0); private var spec = DoubleArray(0)
     private val r = DoubleArray(ORDER + 1); private val a = DoubleArray(ORDER + 1); private val b = DoubleArray(ORDER + 1)
+    /** Frames in a row each formant found no peak: its old position counts that much less (after an "ee", the F2 of an "oh" lies too far from it to be taken otherwise) */
+    private val miss = IntArray(4)
     private val pk = DoubleArray(ORDER); private val weak = DoubleArray(ORDER); private val cost = Array(5) { DoubleArray(ORDER + 1) }; private val took = Array(5) { BooleanArray(ORDER + 1) }
 
     /** Expected positions; starts over from them when they change */
@@ -35,7 +37,7 @@ class FormantTracker(private val binHz: Double) {
         pow = DoubleArray(m); spec = DoubleArray(m)
     }
 
-    fun reset() { for (i in 0..3) hz[i] = ref[i] }
+    fun reset() { for (i in 0..3) hz[i] = ref[i]; miss.fill(0) }
 
     /** One frame's spectrum (at least up to TOP × the expected F4); [minPow] = power sum below which the frame counts as silence */
     fun update(re: DoubleArray, im: DoubleArray, minPow: Double) {
@@ -87,7 +89,7 @@ class FormantTracker(private val binHz: Double) {
                 if (cost[i][j - 1] < best) { best = cost[i][j - 1]; t = false }
                 val f = pk[j - 1]; val q = f / ref[i - 1]
                 if (q > LOW[i - 1] && q < HIGH[i - 1]) {
-                    val v = cost[i - 1][j - 1] + abs(ln(q)) + abs(ln(f / hz[i - 1])) + weak[j - 1]
+                    val v = cost[i - 1][j - 1] + abs(ln(q)) + abs(ln(f / hz[i - 1])) / (1 + miss[i - 1]) + weak[j - 1]
                     if (v < best) { best = v; t = true }
                 }
             }
@@ -95,9 +97,9 @@ class FormantTracker(private val binHz: Double) {
         }
         var i = 4; var j = n
         while (i > 0) when {
-            took[i][j] -> { hz[i - 1] *= exp(FOLLOW * ln(pk[j - 1] / hz[i - 1])); i--; j-- }
+            took[i][j] -> { hz[i - 1] *= exp(FOLLOW * ln(pk[j - 1] / hz[i - 1])); miss[i - 1] = 0; i--; j-- }
             j > 0 && cost[i][j] == cost[i][j - 1] -> j--
-            else -> i--
+            else -> { miss[i - 1]++; i-- }
         }
         // formants without a peak of their own stay put; keep the order strict
         for (k in 1..3) if (hz[k] < hz[k - 1] * 1.1) hz[k] = hz[k - 1] * 1.1

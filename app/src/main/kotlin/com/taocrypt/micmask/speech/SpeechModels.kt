@@ -29,7 +29,7 @@ data class AsrFiles(val type: AsrType, val files: List<String>)
 
 /** Speech mode settings (prefs sp_*): [asr] / [voice] = [SpeechModel.rel] ("" = first installed), [lang] = recogniser language ("" = detect) */
 data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: String = "", val sid: Int = 0, val speed: Float = 1f, val pause: Float = 0.6f,
-                       val fillers: Boolean = false, val replace: String = "")
+                       val fillers: Boolean = false, val replace: String = "", val fresh: Boolean = false)
 
 /**
  * Speech mode models (sherpa-onnx formats), imported offline as whole folders the user unpacked on a PC:
@@ -121,7 +121,7 @@ object SpeechModels {
             .put("voices", org.json.JSONArray(voices.map { org.json.JSONObject().put("rel", it.rel).put("kind", it.kind.dir).put("lang", it.lang) }))
             .put("def", voices.indexOfFirst { it.rel == p.voice }.coerceAtLeast(0)).put("sid", p.sid)
             .put("speed", p.speed.toDouble()).put("pause", p.pause.toDouble())
-            .put("fillers", p.fillers).put("replace", p.replace + leaveOut.joinToString("") { "\n$it =" })
+            .put("fillers", p.fillers).put("fresh", p.fresh).put("replace", p.replace + leaveOut.joinToString("") { "\n$it =" })
         return (listOf(asr) + voices) to json.toString()
     }
 

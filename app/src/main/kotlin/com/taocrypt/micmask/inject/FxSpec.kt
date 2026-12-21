@@ -25,6 +25,8 @@ object FxSpec {
     const val G_HIDDEN = 7
     const val G_PRIVACY = 8
     const val G_MUSIC = 9
+    /** Each vowel's F1 / F2, shown inside the resonance card like [G_FORMANTS] */
+    const val G_VOWELS = 10
 
     val SCALES = listOf(intArrayOf(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11), intArrayOf(0, 2, 4, 5, 7, 9, 11), intArrayOf(0, 2, 3, 5, 7, 8, 10),
         intArrayOf(0, 2, 4, 7, 9), intArrayOf(0, 3, 5, 6, 7, 10))
@@ -43,6 +45,9 @@ object FxSpec {
     }
     /** Echo time of each choice of [F.P_ECHO_SYNC] in beats, 0 = use the time in ms */
     val BEATS = floatArrayOf(0f, 0.25f, 0.5f, 0.75f, 1f, 2f)
+
+    /** Labels of [F.P_VOWEL]..: F1, F2 of each vowel in [F.VOWELS] order (one line: tools/i18n_check.py reads it) */
+    private val VOWEL_NAMES = listOf("元音 a：张嘴（F1）", "元音 a：舌位前后（F2）", "元音 e：张嘴（F1）", "元音 e：舌位前后（F2）", "元音 i：张嘴（F1）", "元音 i：舌位前后（F2）", "元音 o：张嘴（F1）", "元音 o：舌位前后（F2）", "元音 u：张嘴（F1）", "元音 u：舌位前后（F2）")
 
     val ALL: List<Spec> = listOf(
         // ---- original 17 (ranges = what the UI could produce; P_OUT also carries the user gain) ----
@@ -191,7 +196,14 @@ object FxSpec {
     ).plus(List(8) { Spec(F.P_FMT + 1 + it, "共振峰范围", 0f, 20000f, 0f, "Hz", G_HIDDEN) }).plus(List(2 * F.NOTCHES) { Spec(F.P_NOTCH + it, "陷波", 0f, 20000f, 0f, "Hz", G_HIDDEN) })
         .plus(micSpecs()).plus(flowSpecs())
         .plus(listOf(Spec(F.P_OUT_BITS, "实时输出位深", 8f, 16f, 16f, "onoff", G_HIDDEN), Spec(F.P_SHUT, "按住说话", 0f, 1f, 0f, "onoff", G_HIDDEN),
-            Spec(F.P_SIB_STD, "统一“s”“sh”音（隐藏齿音特征）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_STOP_STD, "统一“p”“t”“k”力度（隐藏辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_REBUILD, "重建声音（全部重新合成）", 0f, 1f, 0f, "onoff", G_PRIVACY))).sortedBy { it.idx }
+            Spec(F.P_SIB_STD, "统一“s”“sh”音（隐藏齿音特征）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_STOP_STD, "统一“p”“t”“k”力度（隐藏辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_REBUILD, "重建声音（全部重新合成）", 0f, 1f, 0f, "onoff", G_PRIVACY),
+            Spec(F.P_VIB_NAT, "自然颤音（只在拉长的音上、速度会变）", 0f, 1f, 0f, "%", G_PITCH), Spec(F.P_VIB_DELAY, "颤音出现前的时间", 0f, 800f, 250f, "ms", G_PITCH, adv = true),
+            Spec(F.P_FALSETTO, "假声", 0f, 1f, 0f, "%", G_SOURCE), Spec(F.P_FALS_ST, "假声音高跳跃", 0f, 12f, 9f, "st", G_SOURCE, adv = true),
+            Spec(F.P_ONSET, "发音开头（气声 ↔ 硬起音）", -1f, 1f, 0f, "%", G_SOURCE), Spec(F.P_OFFSET, "发音结尾（气声 ↔ 嘎吱声）", -1f, 1f, 0f, "%", G_SOURCE),
+            Spec(F.P_EDGE_STD, "统一发音的开头和结尾（隐藏起音习惯）", 0f, 1f, 0f, "%", G_PRIVACY),
+            Spec(F.P_VOWEL_LEN, "元音长度", 0.5f, 2f, 1f, "x", G_TIMING), Spec(F.P_CONS_LEN, "辅音长度", 0.5f, 2f, 1f, "x", G_TIMING)))
+        .plus(VOWEL_NAMES.mapIndexed { k, l -> Spec(F.P_VOWEL + k, l, -6f, 6f, 0f, "st", G_VOWELS) })
+        .sortedBy { it.idx }
 
     /** Same order as [FlowCfg.toArray] */
     private fun flowSpecs() = listOf(0f to 1f to 0f, 0.2f to 5f to 1.5f, 0f to 3f to 0f, -40f to -6f to -20f, 0.5f to 10f to 2f, 1f to 60f to 10f, 0f to 5000f to 600f)

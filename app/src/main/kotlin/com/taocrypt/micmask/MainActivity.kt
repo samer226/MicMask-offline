@@ -8,6 +8,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import android.os.SystemClock
 import android.view.View
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.withFrameNanos
 import androidx.core.animation.doOnEnd
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -15,6 +18,14 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 class MainActivity : ComponentActivity() {
 
     private var vmRef: MainViewModel? = null
+
+    /** App lock: what the window shows is covered until the phone's screen lock was entered (see [AppLock]) */
+    private val locked = androidx.compose.runtime.mutableStateOf(false)
+    private var asking = false
+    private val unlock = registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()) { r ->
+        asking = false
+        if (r.resultCode == RESULT_OK) { AppLock.awayAt = 0; locked.value = false } else finish()
+    }
 
     /** Keep the splash screen until the first frame is drawn, to avoid exposing a blank window */
     @Volatile private var firstFrame = false
@@ -42,10 +53,23 @@ class MainActivity : ComponentActivity() {
         L.init(applicationContext)
         I18n.init(applicationContext)
         if (savedInstanceState == null) handleIntent(intent)
+        if (AppLock.secure(this)) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        locked.value = AppLock.on(this) && AppLock.locked(AppLock.awayAt, SystemClock.elapsedRealtime())
         setContent {
             val vm: MainViewModel = viewModel()
             vmRef = vm
-            com.taocrypt.micmask.ui2.V2App(vm)
+            val st by vm.state.collectAsStateWithLifecycle()
+            LaunchedEffect(st.secureScreen || st.appLock) {
+                if (st.secureScreen || st.appLock) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+                else window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+            }
+            androidx.compose.foundation.layout.Box {
+                // locked: also hidden from screen readers, not only from the eye
+                androidx.compose.foundation.layout.Box(if (locked.value) androidx.compose.ui.Modifier.clearAndSetSemantics { } else androidx.compose.ui.Modifier) {
+                    com.taocrypt.micmask.ui2.V2App(vm)
+                }
+                if (locked.value) com.taocrypt.micmask.ui2.LockCover { askUnlock() }
+            }
             LaunchedEffect(Unit) { withFrameNanos { }; firstFrame = true; CrashGuard.onFirstFrame(applicationContext); vm.startIfAsked() }
         }
         if (CrashGuard.safeMode) android.widget.Toast.makeText(this,
@@ -71,6 +95,29 @@ class MainActivity : ComponentActivity() {
             L.i("Received share/open of ${uris.size} files type=${i?.type}${if (toSfx) " (import sound-effect pack)" else ""}")
             SharedIn.toSfx = toSfx; SharedIn.uris.value = uris; i?.action = null
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!AppLock.on(this)) { AppLock.awayAt = 0; locked.value = false; return }
+        if (AppLock.locked(AppLock.awayAt, SystemClock.elapsedRealtime())) { locked.value = true; askUnlock() }
+        else if (!locked.value) AppLock.awayAt = 0
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // the unlock screen itself, and turning the phone, don't count as leaving
+        if (!isChangingConfigurations && !asking && AppLock.awayAt == 0L) AppLock.awayAt = SystemClock.elapsedRealtime()
+    }
+
+    private fun askUnlock() {
+        if (asking) return
+        @Suppress("DEPRECATION")   // BiometricPrompt would need a new dependency; this one asks for the same screen lock, fingerprint included
+        val i = getSystemService(android.app.KeyguardManager::class.java)?.createConfirmDeviceCredentialIntent(tr("MicMask 已锁定"), tr("用手机的锁屏方式解锁"))
+        // shortcut: no screen lock any more (removed in the phone's settings) → nothing to check against, the app opens; Settings shows why
+        if (i == null) { AppLock.awayAt = 0; locked.value = false; return }
+        asking = true
+        unlock.launch(i)
     }
 
     // Refresh state when returning from the system authorization page / accessibility settings

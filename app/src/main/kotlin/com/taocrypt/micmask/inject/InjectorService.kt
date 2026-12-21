@@ -56,8 +56,10 @@ class InjectorService : Binder {
     @Volatile private var inApp = false
 
     private val fx = FxChain(SR)
-    /** Basic-mode voice characteristics (formants, intonation, breath, …); same parameter array as [fx] */
+    /** Basic-mode voice characteristics (formants, intonation, breath, …); same parameter array as [fx]. In AI mode it runs on the
+     *  AI voice with the privacy protections alone ([shaperFx]) */
     private val shaper = VoiceShaper(SR)
+    private fun shaperFx(a: FloatArray) = if (liveExternal) VoicePresets.privacyOnly(a) else a
     /** Global output band limit (phone-call quality etc.), last stage of every mode incl. the soundboard; same array as [fx] */
     private val outF = OutFilter(SR)
     /** The microphone's own settings, before any voice change */
@@ -89,7 +91,7 @@ class InjectorService : Binder {
     private fun stumble(e: Exception): Boolean {
         val now = System.nanoTime(); stumbles.addLast(now); while (now - stumbles.first() > 10_000_000_000L) stumbles.removeFirst()
         slog('E', "voice changer failed (${stumbles.size} in 10 s)", e)
-        shaper.reset(); fxLast?.let { shaper.set(it); fx.set(it) }
+        shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)); fx.set(it) }
         if (cover.after > 0 && !cover.active) cover.request()
         return stumbles.size <= 3
     }
@@ -621,7 +623,7 @@ class InjectorService : Binder {
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 256)
                     val a = FloatArray(n) { data.readFloat() }
-                    inF.set(a); fx.set(a); shaper.set(a); outF.set(a); monF.set(a); flowCfg = FlowCfg.inside(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
+                    inF.set(a); fx.set(a); shaper.set(shaperFx(a)); outF.set(a); monF.set(a); flowCfg = FlowCfg.inside(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
@@ -3413,7 +3415,7 @@ class InjectorService : Binder {
             focusFeed.reset(); if (!liveExternal) focus.reset()   // AI: the engine resets it
             renewBleeper()
             rhythm.reset(); talk.reset(); cover.reset(); stumbles.clear(); val micLvl = VoiceLevel(); var sinceSpeech = 1000
-            loop.reset(); shaper.reset(); inF.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            loop.reset(); shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)) }; inF.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -4325,6 +4327,14 @@ class InjectorService : Binder {
                     lastExt = fxBuf[hop - 1]
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
                     val aiSt = if (liveRvcHere) tuneFormant else 0f; seek(FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, aiSt / 12.0).toFloat() })
+                    // the privacy protections (Maximum privacy, Mask redundant traits, Hide from speech analytics, pause shuffle) on the AI voice;
+                    // a bypass when they are all off
+                    try {
+                        shaper.begin(fxBuf, hop, 0f)
+                        if (shaper.grainMs != shGrain) { shGrain = shaper.grainMs; shifter = PitchShifter(SR, shGrain) }
+                        if (shaper.shifts(1f)) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(1f))
+                        shaper.process(fxBuf, hop)
+                    } catch (t: Exception) { if (!stumble(t)) throw t; java.util.Arrays.fill(fxBuf, 0f); shGrain = -1 }
                     fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
                     var m2 = 0.0; for (i in 0 until hop) { val x = mic[i] / 32768.0; m2 += x * x }
                     if (micLvl.feed(kotlin.math.sqrt(m2 / hop).toFloat())) sinceSpeech = 0 else sinceSpeech++

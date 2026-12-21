@@ -28,7 +28,7 @@ import java.util.concurrent.LinkedBlockingQueue
  * are never logged: the log gets timings and lengths only.
  *
  * Config (JSON from the app, paths relative to [root]): asr, asrLang ("" = detect), voices [{rel, kind, lang}], def, sid, speed, pause,
- * fillers (drop um/uh…), replace ("old = new" lines, see [SpeechFilter]).
+ * fillers (drop um/uh…), replace ("old = new" lines, see [SpeechFilter]), fresh (a new voice every session, see [freshVoice]).
  */
 class SpeechChanger(private val root: File, cfgJson: String, private val log: (Char, String) -> Unit) {
     private class Voice(val rel: String, val kind: String, val lang: String)
@@ -47,6 +47,11 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     @Volatile private var vadDirty = false
     @Volatile private var fillers = cfg.optBoolean("fillers")
     @Volatile private var rules = SpeechFilter.rules(cfg.optString("replace"))
+    /** One changer = one session: with "fresh" the voice, speaker and speed are drawn here once, secretly, so two calls don't sound alike */
+    private val fresh = cfg.optBoolean("fresh")
+    private val rnd = java.security.SecureRandom()
+    private val freshSpeed = if (fresh) 0.9f + 0.2f * rnd.nextFloat() else 1f
+    private val freshPick = HashMap<Int, Pair<Int, Int>>()   // worker thread only: voice the language asked for → (voice, speaker) used
 
     fun update(json: String) {
         val c = JSONObject(json)
@@ -150,6 +155,13 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
 
     private fun ttsFor(i: Int): OfflineTts = tts.getOrPut(i) { Speaker.open(File(root, (voices.getOrNull(i) ?: error("no voice")).rel)) }
 
+    /** The voice and speaker for voice [vi]: the user's choice, or with "fresh" a random voice of the same language and a random speaker of it */
+    private fun freshVoice(vi: Int): Pair<Int, Int> = if (!fresh) vi to (if (vi == def) sid else 0) else freshPick.getOrPut(vi) {
+        val same = voices.indices.filter { voices[it].lang == voices[vi].lang }
+        val v = same[rnd.nextInt(same.size)]
+        v to rnd.nextInt(maxOf(1, ttsFor(v).numSpeakers()))
+    }
+
     private var marks: VowelMarks? = null; private var marksBroken = false
     /** Arabic with its vowel marks, or the text as it is if that doesn't work */
     private fun marked(text: String): String {
@@ -173,10 +185,10 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     }
 
     private fun speak(text: String, lang: String, t0: Long, heardMs: Int) {
-        val vi = SpeechModels.pickVoice(voices.map { it.lang }, lang, def)
+        val (vi, who) = freshVoice(SpeechModels.pickVoice(voices.map { it.lang }, lang, def))
         val t1 = System.nanoTime()
         state = "speaking"
-        val a = ttsFor(vi).generate(marked(text), if (vi == def) sid else 0, speed)
+        val a = ttsFor(vi).generate(marked(text), who, (speed * freshSpeed).coerceIn(0.5f, 2f))
         if (a.samples.isEmpty()) log('E', "speech voice $vi makes no sound: its files don't fit this sherpa-onnx version")
         val pcm = Resampler.convert(a.samples, a.sampleRate, SR)
         val t2 = System.nanoTime()

@@ -136,8 +136,8 @@ internal fun SpecCard(vm: MainViewModel, values: List<Float>, mode: Int, group: 
                 }
                 if (open) adv.forEach { SpecSlider(vm, values, mode, it) }
             }
-            // The individual formants sit inside the resonance card, so they are reset with it
-            val resettable = if (group == FxSpec.G_RESONANCE) specs + FxSpec.ALL.filter { it.group == FxSpec.G_FORMANTS } else specs
+            // The individual formants and vowels sit inside the resonance card, so they are reset with it
+            val resettable = if (group == FxSpec.G_RESONANCE) specs + FxSpec.ALL.filter { it.group == FxSpec.G_FORMANTS || it.group == FxSpec.G_VOWELS } else specs
             if (resettable.any { values.getOrElse(it.idx) { _ -> it.def } != it.def }) Text(tr("本组全部复位"), Modifier.fillMaxWidth()
                 .clickable { vm.setFxMany(mode, resettable.associate { it.idx to it.def }) }.padding(vertical = 8.dp), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
             if (note != null) { Spacer(Modifier.height(4.dp)); Text(note, fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
@@ -145,9 +145,10 @@ internal fun SpecCard(vm: MainViewModel, values: List<Float>, mode: Int, group: 
     }
 }
 
-/** Expandable block inside a card (used for the individual formants) */
+/** Expandable block inside a card (used for the individual formants and vowels) */
 @Composable
-internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, title: String, group: Int) {
+internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, title: String, group: Int,
+                          note: String = tr("每个共振峰可单独调整：频率偏移（半音）、强度（dB）、中心位置（Hz）。点数值可直接输入。")) {
     var open by rememberSaveable(title, mode) { mutableStateOf(false) }
     Column(Modifier.animateContentSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -158,7 +159,7 @@ internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, tit
         if (open) {
             FxSpec.ALL.filter { it.group == group && !it.adv }.forEach { SpecSlider(vm, values, mode, it) }
             FxSpec.ALL.filter { it.group == group && it.adv }.forEach { SpecSlider(vm, values, mode, it) }
-            Text(tr("每个共振峰可单独调整：频率偏移（半音）、强度（dB）、中心位置（Hz）。点数值可直接输入。"),
+            Text(note,
                 fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
         }
     }

@@ -53,7 +53,7 @@ fun bandsMain(a: Array<String>) {
         val wet = spk.indices.toList().parallelStream().map { i -> if (v == null) test[i] else run(p, s, test[i], 1000L + i * 7919) }.toList()
         for ((bn, b) in bands) { if (id >= 0 && bn !in setOf("full", "300-3400 cut", "700-1900 cut", "1000-2000 cut", "1200-1800 cut")) continue
             val r = spk.indices.toList().parallelStream().map { i -> val y = filt(wet[i], b)
-                val (q, qs) = undo(p, s, srcHz[i])
+                val (q, qs) = MaskFinder.undo(p, s, srcHz[i])
                 listOf<Any?>(emb(y), if (v == null) null else emb(fill(filt(run(q, qs, y, 5L + i), b))), wer(y, ref[i]), rms(y) - rms(wet[i]), emb(fill(y)), wer(fill(y), ref[i])) }.toList()
             @Suppress("UNCHECKED_CAST") val e = r.map { it[0] as FloatArray? }
             @Suppress("UNCHECKED_CAST") val u = r.map { it[1] as FloatArray? }

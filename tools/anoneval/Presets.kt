@@ -16,18 +16,6 @@ import com.taocrypt.micmask.inject.FxChain.Companion as F
 import java.io.File
 import kotlin.math.*
 
-/** Inverse settings an informed attacker would use; [srcHz] = the suspect's real average pitch */
-fun undo(p: FloatArray, semis: Float, srcHz: Float): Pair<FloatArray, Float> {
-    val q = FxChain.neutral()
-    q[F.P_FMT_KEEP] = p[F.P_FMT_KEEP]
-    q[F.P_FORMANT] = -p[F.P_FORMANT]
-    for (i in listOf(F.P_F1, F.P_F2, F.P_F3, F.P_F4)) q[i] = -p[i]
-    q[F.P_MCADAMS] = 1f / p[F.P_MCADAMS]
-    // pitch back: a mapped average goes back to the suspect's own; a plain shift is undone (the emotion pitch too)
-    if (p[F.P_F0_MAP] > 0f || p[F.P_VOICE_SLOTS] >= 0.5f) { q[F.P_F0_MAP] = 1f; q[F.P_F0_TGT] = srcHz; return q to 0f }
-    return q to -(semis + p[F.P_EXPR_PITCH])
-}
-
 fun presetsMain(a: Array<String>) {
     val pool = java.util.concurrent.LinkedBlockingQueue<SpeakerEmbedder>().also { q -> repeat(6) { q += SpeakerEmbedder(File(a[0]), 1) } }
     fun emb(x: FloatArray): FloatArray? { val e = pool.take(); try { return emb(e, x) } finally { pool += e } }
@@ -68,7 +56,7 @@ fun presetsMain(a: Array<String>) {
             val p = v.at(lv); val semis = v.semisAt(lv)
             val res = spk.indices.toList().parallelStream().map { i ->
                 val w = run(p, semis, test[i], 1000L + i * 7919)
-                val (q, qs) = undo(p, semis, srcHz[i])
+                val (q, qs) = MaskFinder.undo(p, semis, srcHz[i])
                 Triple(emb(w), emb(run(q, qs, w, 5L + i)), wer(w, ref[i]))
             }.toList()
             val t = top1(res.map { it.first }); val u = top1(res.map { it.second })

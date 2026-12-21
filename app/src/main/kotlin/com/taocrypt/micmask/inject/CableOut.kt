@@ -49,35 +49,48 @@ class CableFeed(private val sr: Int) {
 class CableOut(private val am: AudioManager, private val sr: Int, private val log: (Char, String) -> Unit, private val newTrack: () -> AudioTrack) {   // a float track
     companion object {
         /** Best first: a socket made for it, the headphone socket, then USB adapters. A headset with a microphone counts too: some cables look like one */
-        private val ORDER = listOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET,
-            AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        private val SOCKET = listOf(AudioDeviceInfo.TYPE_LINE_ANALOG, AudioDeviceInfo.TYPE_AUX_LINE, AudioDeviceInfo.TYPE_WIRED_HEADPHONES, AudioDeviceInfo.TYPE_WIRED_HEADSET)
+        private val USB = listOf(AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_USB_DEVICE, AudioDeviceInfo.TYPE_USB_ACCESSORY)
+        /** The outputs [port] allows: 0 = any (socket first), 1 = only the headphone socket, 2 = only USB */
+        private fun allowed(port: Int) = when (port) { 1 -> SOCKET; 2 -> USB; else -> SOCKET + USB }
         /** Which of the connected outputs is the cable, by type; -1 = none */
-        fun pick(types: List<Int>): Int = types.indices.filter { types[it] in ORDER }.minByOrNull { ORDER.indexOf(types[it]) } ?: -1
-        fun find(am: AudioManager): AudioDeviceInfo? = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).let { l -> l.getOrNull(pick(l.map { it.type })) }
+        fun pick(types: List<Int>, port: Int = 0): Int = allowed(port).let { ok -> types.indices.filter { types[it] in ok }.minByOrNull { ok.indexOf(types[it]) } ?: -1 }
+        fun find(am: AudioManager): AudioDeviceInfo? = am.getDevices(AudioManager.GET_DEVICES_OUTPUTS).let { l -> l.getOrNull(pick(l.map { it.type }, port)) }
+
+        /** Settings, set in the app (the same process in this mode): output (see [allowed]) and queue length in ms (read at each start) */
+        @Volatile var port = 0
+        @Volatile var bufMs = 40
+        const val MIN_BUF = 20; const val MAX_BUF = 200
 
         /** A microphone input wants a hundredth of what a headphone socket gives. Set in the app, which is the same process in this mode */
         @Volatile var gainDb = -20f
         const val MIN_DB = -50f
 
-        /** What a call carries, Hz: 1 = ordinary (narrowband AMR of 2G and 3G), 2 = HD voice (wideband AMR; above 6.4 kHz the receiver makes sound up) */
-        fun band(call: Int): Pair<Float, Float>? = when (call) { 1 -> 100f to 3400f; 2 -> 80f to 6400f; else -> null }
+        /** What a call carries, Hz: 1 = ordinary (narrowband AMR of 2G and 3G), 2 = HD voice (wideband AMR; above 6.4 kHz the receiver makes sound up), 3 = the user's [own] */
+        fun band(call: Int, own: Pair<Float, Float> = OWN): Pair<Float, Float>? = when (call) { 1 -> 100f to 3400f; 2 -> 80f to 6400f; 3 -> own; else -> null }
+        val OWN = 300f to 3400f
+        /** Where the own band's lowest and highest frequency may be set, Hz (at least 200 Hz apart) */
+        val OWN_LO = 50f..1000f; val OWN_HI = 1000f..8000f
+        /** Peaks are held this far down (dB), default and range; never 0, or an overload could put sound outside the band again */
+        const val PEAK = -6f; const val MIN_PEAK = -20f; const val MAX_PEAK = -1f
         /**
          * Fits the output filter's settings in [a] to a call: nothing leaves outside [band], and a narrower band of the user's stays as narrow as it is. Pitch, resonances and timing are not
-         * touched. Loud peaks are held 6 dB down, in front of the band limit, so that neither they nor an overloaded microphone input make sound outside the band.
+         * touched. Loud peaks are held [peak] dB down (6 by default), in front of the band limit, so that neither they nor an overloaded microphone input make sound outside the band.
          */
-        fun fit(a: FloatArray, call: Int) {
-            val (lo, hi) = band(call) ?: return
+        fun fit(a: FloatArray, call: Int, own: Pair<Float, Float> = OWN, peak: Float = PEAK) {
+            val (lo, hi) = band(call, own) ?: return
+            val pk = peak.coerceIn(MIN_PEAK, MAX_PEAK)
             a[FxChain.P_OUT_HP] = maxOf(a[FxChain.P_OUT_HP], lo); a[FxChain.P_OUT_LP] = minOf(a[FxChain.P_OUT_LP], hi); a[FxChain.P_OUT_CUT] = 1f
-            a[FxChain.P_OUT_MAX] = if (a[FxChain.P_OUT_MAX] == 0f) -6f else minOf(a[FxChain.P_OUT_MAX], -6f)
+            a[FxChain.P_OUT_MAX] = if (a[FxChain.P_OUT_MAX] == 0f) pk else minOf(a[FxChain.P_OUT_MAX], pk)
         }
     }
 
     /** on / unplugged / off */
     @Volatile var state = "off"; private set
     private var track: AudioTrack? = null
-    private val feed = CableFeed(sr); private val target = sr * 40 / 1000; private var queued = target.toDouble(); private var written = 0L; private var under = 0
+    private val feed = CableFeed(sr); private var target = sr * 40 / 1000; private var queued = target.toDouble(); private var written = 0L; private var under = 0
     private var checked = false; private var ticks = 0
-    private val out = FloatArray(sr / 50); private val zeros = FloatArray(sr / 10)
+    private val out = FloatArray(sr / 50); private val zeros = FloatArray(sr / 4)
     /** Keeps other apps' sound and notifications out of the call */
     private val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()).build()
@@ -94,6 +107,7 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
         val t = runCatching { newTrack() }.getOrElse { log('E', "cable: no audio track: ${it.message}"); return false }
         if (!t.setPreferredDevice(d)) { t.release(); log('W', "cable: the system refused output ${d.type}"); return false }
         runCatching { t.play() }.onFailure { t.release(); return false }
+        target = sr * bufMs.coerceIn(MIN_BUF, MAX_BUF) / 1000
         feed.reset(); queued = target.toDouble(); written = 0; under = 0; checked = false; ticks = 0; track = t; state = "on"
         log('I', "cable: playing into output ${d.type}")
         return true
@@ -114,7 +128,7 @@ class CableOut(private val am: AudioManager, private val sr: Int, private val lo
         // where the sound really goes: right after the start and then 20 times a second. Until that is known to be the cable, only silence is played
         if (!checked || ticks % 5 == 0) {
             val type = runCatching { t.routedDevice?.type }.getOrNull()
-            if (type != null && type !in ORDER) { unplug("output went to $type"); ticks = 0; return }
+            if (type != null && type !in allowed(port)) { unplug("output went to $type"); ticks = 0; return }
             if (type != null) checked = true else if (ticks > 100 && !checked) { unplug("no output after a second"); ticks = 0; return }
         }
         val head = t.playbackHeadPosition.toLong() and 0xffffffffL; val now = (written - head).coerceAtLeast(0)

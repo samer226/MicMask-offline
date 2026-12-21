@@ -31,6 +31,11 @@ object VoicePresets {
     /** Settings → Privacy → Hide from speech analytics: everything programs that judge a speaker measure besides the words: mood, melody, stress, loudness, breathing, hesitation, rhythm */
     val SPEECH = mapOf(F.P_EMO_MASK to 1f, F.P_PROSODY to 1f, F.P_COMP to 1f, F.P_TIMING to 1f, F.P_PAUSE_SHUF to 1f, F.P_BREATH_GATE to 1f, F.P_NO_UM to 1f, F.P_ROOM_TONE to 1f, F.P_VNORM to 0.4f,
         F.P_OUT_NORM to 2f, F.P_FLOW to 0.5f)
+    /** What the voice shaper runs on an AI voice: every protection the privacy switches know, nothing that changes the voice itself
+     *  (the AI model made that already, and its pitch habits ride in P_F0_*, which the AI engine handles) */
+    private val PRIVACY = (MAX_PRIVACY.keys + SPEECH.keys + F.P_NO_UM).toIntArray()
+    fun privacyOnly(a: FloatArray): FloatArray = FxChain.neutral().also { n -> for (i in PRIVACY) n[i] = a.getOrElse(i) { n[i] } }
+
     /** The privacy switches → [a]: turns protections up, never down */
     fun protect(a: FloatArray, max: Boolean, redundant: Boolean, speech: Boolean = false) =
         ((if (max) MAX_PRIVACY else if (redundant) REDUNDANT else emptyMap()).entries + (if (speech) SPEECH else emptyMap()).entries).forEach { (i, v) -> a[i] = maxOf(a[i], v) }

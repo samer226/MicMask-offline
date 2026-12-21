@@ -1437,6 +1437,26 @@ private fun AnonMeterInfo(vm: MainViewModel, st: UiState) {
         fontSize = 12.sp, color = Summary)
 }
 
+/** Find my best mask: tries variations of the basic voice on the last record-then-play take and saves the best as a profile */
+@Composable
+private fun MaskFindRow(vm: MainViewModel, st: UiState) {
+    val p = st.maskFind
+    val ready = remember(st.modelItems, st.clipFile, st.recording) { vm.maskFindReady() }
+    if (!ready && p == null) return
+    Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        HelpIcon("找到我的最佳面具", Modifier.offset(x = (-8).dp))
+        if (p == null) TextButton(tr("找到我的最佳面具"), onClick = { vm.findBestMask() }, modifier = Modifier.weight(1f), enabled = !st.clipBusy && !st.recording)
+        else {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(tr("正在试第 {0}/{1} 种面具…", ((p * com.taocrypt.micmask.inject.MaskFinder.TRIES).toInt() + 1).coerceAtMost(com.taocrypt.micmask.inject.MaskFinder.TRIES),
+                    com.taocrypt.micmask.inject.MaskFinder.TRIES), fontSize = 13.sp)
+                LinearProgressIndicator(progress = p, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+            }
+            TextButton(tr("取消"), onClick = { vm.cancelMaskFind() })
+        }
+    }
+}
+
 @Composable
 private fun ImportRow(vm: MainViewModel, st: UiState) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -1690,6 +1710,7 @@ private fun AnonProfiles(vm: MainViewModel, st: UiState) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             if (active != null) Text(PRESET_ABOUT[active.name].orEmpty(), Modifier.padding(bottom = 6.dp), fontSize = 13.sp)
             AnonMeterInfo(vm, st)
+            MaskFindRow(vm, st)
         }
     }
 }
@@ -1702,7 +1723,7 @@ private fun GuideRow(open: (String) -> Unit) = ArrowPreference(title = tr("自�
 private fun LazyListScope.specSection(vm: MainViewModel, st: UiState, title: String, group: Int, note: (() -> String)? = null, extra: (@Composable () -> Unit)? = null) =
     item(key = "spec_$group") {
         var folded by rememberFold("basic_$group", true)
-        val n = FxSpec.ALL.count { (it.group == group || group == FxSpec.G_RESONANCE && it.group == FxSpec.G_FORMANTS) && st.fx.getOrElse(it.idx) { _ -> it.def } != it.def }
+        val n = FxSpec.ALL.count { (it.group == group || group == FxSpec.G_RESONANCE && (it.group == FxSpec.G_FORMANTS || it.group == FxSpec.G_VOWELS)) && st.fx.getOrElse(it.idx) { _ -> it.def } != it.def }
         Column {
             FoldTitle("basic_$group", tr(title), if (n > 0) tr("已改 {0} 项", n) else "", folded, title) { folded = it }
             if (!folded) SpecCard(vm, st.fx, 1, group, note?.invoke(), extra)
@@ -1785,9 +1806,10 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
     specSection(vm, st, "发声方式", FxSpec.G_SOURCE)
     specSection(vm, st, "共鸣与音色", FxSpec.G_RESONANCE, { tr("共振峰与耳语会增加约 30 毫秒延迟（只在开启时）。保留原声音色 100% = 只变音高、不变成「花栗鼠」声。") }) {
         SpecExpander(vm, st.fx, 1, "单独调每个共振峰（F1–F4）", FxSpec.G_FORMANTS)
+        SpecExpander(vm, st.fx, 1, "单独调每个元音（a e i o u）", FxSpec.G_VOWELS, tr("每个元音可单独调：张嘴（F1）和舌位前后（F2），只作用在听起来像这个元音的地方。前半秒还在学你的声音，之后才生效。"))
     }
     specSection(vm, st, "音量与动态", FxSpec.G_DYNAMICS, { tr("总音量在上方「音调与音量」里调。") })
-    specSection(vm, st, "语速与停顿（仅录音变声）", FxSpec.G_TIMING, { tr("只在普通模式「先录音再播放」时生效：实时变声不可能加快语速（话还没说完），放慢会让延迟无限累积。") })
+    specSection(vm, st, "语速、停顿与音长", FxSpec.G_TIMING, { tr("语速和停顿只在普通模式「先录音再播放」时生效：实时变声不可能加快语速（话还没说完）。元音和辅音长度实时也有效：一句话最多变长 0.3 秒，下一个停顿再还回来。") })
     specSection(vm, st, "环境与效果", FxSpec.G_ENV)
     item {
         Text(tr("当前：{0}。这些设置只作用于普通变声模式，和声卡互不影响；AI 变声的「后期效果」选了「普通变声」时只套用其中的效果链部分（均衡、动态、空间等），不含音调与嗓音特征。", tr(st.fxPreset)),
@@ -2039,6 +2061,8 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                 Slider(value = c.pause, onValueChange = { vm.setSpeechCfg(c.copy(pause = snapTo(it, 0.1f))) }, valueRange = 0.3f..1.5f)
                 Text(tr("请戴耳机：不然对方的声音会被麦克风收进来，也被念出去。"), fontSize = 12.sp, color = Summary)
             }
+            SwitchPreference(checked = c.fresh, onCheckedChange = { vm.setSpeechCfg(c.copy(fresh = it)) }, title = tr("每次换新声音"), help = "每次换新声音",
+                summary = tr("每次开始时随机选语音、说话人和语速，两次通话听起来不是同一个人"))
             SwitchPreference(checked = c.fillers, onCheckedChange = { vm.setSpeechCfg(c.copy(fillers = it)) }, title = tr("去掉口头禅"), help = "去掉口头禅",
                 summary = tr("嗯、呃、um、uh、äh、euh 不念出来"))
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -2681,6 +2705,10 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 }
                 SwitchPreference(checked = st.bleepTone, onCheckedChange = { vm.setBleep(tone = it) }, title = tr("用哔声代替"), help = "用哔声代替", summary = tr("关：静音。AI 变声里总是静音"))
             }
+            SwitchPreference(checked = st.appLock, onCheckedChange = { vm.setAppLock(it) }, title = tr("应用锁"), help = "应用锁",
+                summary = if (st.appLock && !com.taocrypt.micmask.AppLock.possible(LocalContext.current)) tr("没有生效：手机没有设置锁屏") else tr("打开 MicMask 时要输入手机的锁屏密码或指纹；也会挡住截屏"))
+            if (!st.appLock) SwitchPreference(checked = st.secureScreen, onCheckedChange = { vm.setSecureScreen(it) }, title = tr("禁止截屏"), help = "禁止截屏",
+                summary = tr("截屏、录屏和最近任务里都看不到 MicMask 的画面"))
             SwitchPreference(checked = st.maxPriv, onCheckedChange = { vm.setMaxPrivacy(it) }, title = tr("最大隐私"), help = "最大隐私",
                 summary = tr("一次打开所有防识别功能：不可还原、情绪遮蔽、每次随机嗓音、隐藏麦克风、去除背景声、呼吸声和嗡声、打乱停顿、遮蔽重复的声音特征"))
             SwitchPreference(checked = st.maskRedundant, onCheckedChange = { vm.setMaskRedundant(it) }, title = tr("遮蔽重复的声音特征"), help = "遮蔽重复的声音特征",
@@ -2688,7 +2716,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             SwitchPreference(checked = st.hideSpeech, onCheckedChange = { vm.setHideSpeech(it) }, title = tr("躲开语音分析"), help = "躲开语音分析",
                 summary = tr("一次打开所有针对情绪、语调、重音、音量、呼吸、「嗯」和节奏的保护"))
             SwitchPreference(checked = st.pauseShuffle, onCheckedChange = { vm.setPauseShuffle(it) }, title = tr("打乱停顿节奏"), help = "打乱停顿节奏",
-                summary = tr("普通变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
+                summary = tr("普通、声卡和 AI 变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
             var askWipe by remember { mutableStateOf(false) }
             ArrowPreference(title = tr("清除我的声音数据"), help = "清除我的声音数据", summary = tr("录音、声纹、日志等所有带有你真实声音的文件"), onClick = { askWipe = true })
             if (askWipe) WindowDialog(show = true, title = tr("清除我的声音数据"), onDismissRequest = { askWipe = false }) {
@@ -3079,5 +3107,14 @@ private fun PermModeCard(vm: MainViewModel, st: UiState, open: (String) -> Unit)
                 "partial" -> tr("模块已部分恢复，另一项仍关闭；点此查看")
                 else -> tr("上次开机异常，模块已自动关闭系统权限与进程内供音，点此恢复")
             }, onClick = { vm.showModuleRescue() })
+    }
+}
+
+/** Drawn over the whole app while the app lock is closed: hides everything and takes every touch */
+@Composable
+internal fun LockCover(unlock: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(MiuixTheme.colorScheme.background).pointerInput(Unit) { awaitPointerEventScope { while (true) awaitPointerEvent().changes.forEach { it.consume() } } },
+        contentAlignment = Alignment.Center) {
+        TextButton(tr("解锁"), onClick = unlock, colors = ButtonDefaults.textButtonColorsPrimary())
     }
 }

@@ -32,8 +32,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** The vocal features by card of the basic page, in the page's order */
 internal val FEATURE_GROUPS = listOf("声纹保护（防识别）" to FxSpec.G_PRIVACY, "音高变化" to FxSpec.G_PITCH, "音乐效果" to FxSpec.G_MUSIC, "发声方式" to FxSpec.G_SOURCE,
-    "共鸣与音色" to FxSpec.G_RESONANCE, "单独调每个共振峰（F1–F4）" to FxSpec.G_FORMANTS, "音量与动态" to FxSpec.G_DYNAMICS,
-    "语速与停顿（仅录音变声）" to FxSpec.G_TIMING, "环境与效果" to FxSpec.G_ENV)
+    "共鸣与音色" to FxSpec.G_RESONANCE, "单独调每个共振峰（F1–F4）" to FxSpec.G_FORMANTS, "单独调每个元音（a e i o u）" to FxSpec.G_VOWELS, "音量与动态" to FxSpec.G_DYNAMICS,
+    "语速、停顿与音长" to FxSpec.G_TIMING, "环境与效果" to FxSpec.G_ENV)
 
 /** How to make a voice and stay anonymous (assets/voice-guide.md, English like [HELP]), then every vocal feature explained from [HELP] */
 @Composable

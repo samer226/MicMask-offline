@@ -305,14 +305,20 @@ data class UiState(
     val ptt: Boolean = false, val talking: Boolean = false,
     /** Button of the phone or headset for it (KeyTalk.codes), 0 = none; and whether Android lets KeyTalkService see buttons */
     val pttKey: Int = 0, val pttKeyOk: Boolean = false,
-    /** Cable to another phone: on, what kind of call it is for (CableOut.band; 0 = any), and its level in dB */
-    val cable: Boolean = false, val cableCall: Int = 1, val cableDb: Float = -20f,
+    /** Cable to another phone: on, what kind of call it is for (CableOut.band; 0 = any, 3 = own band [cableLo]..[cableHi] Hz), its level and peak limit in dB,
+     *  its queue in ms and which output it may use (CableOut.port) */
+    val cable: Boolean = false, val cableCall: Int = 1, val cableDb: Float = -20f, val cableLo: Float = 300f, val cableHi: Float = 3400f,
+    val cablePeak: Float = -6f, val cableBuf: Int = 40, val cablePort: Int = 0,
     /** Words bleeped out of the microphone: on, the words as typed, a tone instead of silence */
     val bleepOn: Boolean = false, val bleepWords: String = "", val bleepTone: Boolean = true, val bleepSounds: Boolean = false,
     /** Live output: 16 or 8 bits */
     val outBits: Int = 16,
     /** Pause shuffle (basic mode) */
     val pauseShuffle: Boolean = false,
+    /** Find my best mask: progress 0..1 while it runs, null = not running */
+    val maskFind: Float? = null,
+    /** Screenshots / screen recording / recent-apps picture blocked, and the app lock (see AppLock) */
+    val secureScreen: Boolean = false, val appLock: Boolean = false,
     /** The microphone before the voice change, the microphone others seem to hear after it, and the user's presets of both (every mode) */
     val micIn: com.taocrypt.micmask.inject.MicIn = com.taocrypt.micmask.inject.MicIn(),
     val micSim: com.taocrypt.micmask.inject.MicSim = com.taocrypt.micmask.inject.MicSim(),
@@ -499,6 +505,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             com.taocrypt.micmask.inject.MicInjector.privMode = prefs.getBoolean("priv_mode", false) && !com.taocrypt.micmask.inject.MicInjector.forceNormal
         }
         com.taocrypt.micmask.inject.MicInjector.cableMode = prefs.getBoolean("cable_on", false); com.taocrypt.micmask.inject.CableOut.gainDb = prefs.getFloat("cable_db", -20f)
+        com.taocrypt.micmask.inject.CableOut.bufMs = prefs.getInt("cable_buf", 40); com.taocrypt.micmask.inject.CableOut.port = prefs.getInt("cable_port", 0)
         com.taocrypt.micmask.inject.MicInjector.onCable = { gone -> if (gone) alarm(tr("音频线断开了，对方现在听不到声音。插回去就会继续")) else toast(tr("音频线已接好")) }
         if (com.taocrypt.micmask.inject.MicInjector.rootMode && !com.taocrypt.micmask.inject.MicInjector.forceNormal && !com.taocrypt.micmask.inject.MicInjector.privMode)
             Thread { com.taocrypt.micmask.inject.MicInjector.checkRoot(); android.os.Handler(android.os.Looper.getMainLooper()).post { refreshInjectState() } }.start()
@@ -1147,6 +1154,57 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun stopSpeaking() { speakJobs.forEach { it.cancel() }; speakJobs.clear(); _state.value = _state.value.copy(speakBusy = false); stopSound() }
 
+    // ---- Find my best mask (Basic page): see inject/MaskFinder
+    private val maskStop = java.util.concurrent.atomic.AtomicBoolean(false)
+    fun maskFindReady() = clipRaw?.let { File(it).exists() } == true && Voiceprint.modelFile(ctx) != null
+    fun cancelMaskFind() { maskStop.set(true) }
+    fun findBestMask() {
+        val raw = clipRaw?.takeIf { File(it).exists() } ?: run { toast(tr("先用「先录音再播放」录一段话")); return }
+        val mf = Voiceprint.modelFile(ctx) ?: run { toast(tr("先导入声纹模型 {0}", SpeakerEmbedder.MODEL)); return }
+        val st0 = _state.value
+        if (st0.maskFind != null) return
+        maskStop.set(false)
+        _state.value = st0.copy(maskFind = 0f)
+        viewModelScope.launch(Dispatchers.Default) {
+            val M = com.taocrypt.micmask.inject.MaskFinder
+            val r = runCatching {
+                val dry = Wav.read(File(raw)).let { SoundBoard.to48k(it.samples, it.samples.size, it.sampleRate) }
+                    .let { x -> FloatArray(minOf(x.size, M.SR * M.MAX_S)) { x[it] / 32768f } }
+                val srcHz = M.medianHz(dry)
+                val base = FxChain.pad(st0.fx)
+                val tries = M.variations(base, srcHz, java.security.SecureRandom())
+                // what a try sounds like live: its settings plus the emotion layers and privacy switches in use
+                fun live(q: FloatArray) = com.taocrypt.micmask.inject.Expression.apply(q.copyOf(), st0.expr)
+                    .also { com.taocrypt.micmask.inject.VoicePresets.protect(it, st0.maxPriv, st0.maskRedundant, st0.hideSpeech) }
+                SpeakerEmbedder(mf, 2).use { e ->
+                    fun emb(x: FloatArray) = SpeakerGate.enrollEmbeddings(e, x, -50f).takeIf { it.isNotEmpty() }?.let { SpeakerGate.meanRef(it).first }
+                    val me = emb(dry) ?: error(tr("录音里人声太少，换一段多说几句的"))
+                    val seed = java.security.SecureRandom().nextLong()
+                    M.best(tries.size, { maskStop.get() }) { k ->
+                        val q = live(tries[k])
+                        val wet = M.render(dry, q, st0.pitchSemis, seed)
+                        val (u, us) = M.undo(q, st0.pitchSemis, srcHz)
+                        val back = M.render(wet, u, us, seed)
+                        val s = listOfNotNull(emb(wet), emb(back)).takeIf { it.size == 2 }?.maxOf { SpeakerFbank.cosine(me, it) }
+                        _state.value = _state.value.copy(maskFind = (k + 1f) / tries.size)
+                        s
+                    }?.let { (k, s) -> tries[k] to s }
+                }
+            }
+            withContext(Dispatchers.Main) {
+                _state.value = _state.value.copy(maskFind = null)
+                r.onFailure { L.w("Find my best mask failed: ${it.message}"); toast(tr("没找到：{0}", it.message)) }
+                val found = r.getOrNull()
+                if (found != null) {
+                    val (q, s) = found
+                    L.i("Find my best mask: similarity %.2f".format(s))
+                    createPreset(1, tr("我的最佳面具"), UserPreset("", 1, st0.pitchSemis, q.toList(), st0.pitchGain, st0.expr.encode()))
+                    _state.value = _state.value.copy(clipAnon = s, toast = tr("已保存为预设：相似度 {0} · {1}", "%.2f".format(s), AnonMeter.verdict(s)))
+                } else if (r.isSuccess && !maskStop.get()) toast(tr("录音太短，测不出来"))
+            }
+        }
+    }
+
     private fun clipStale(mode: Int): Boolean =
         clipRaw?.let { File(it).exists() } == true && clipSig(mode) != clipSigDone
 
@@ -1217,24 +1275,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         dry = micmask.core.TimeStretch.scalePauses(dry, SoundBoard.SR, p[FxChain.P_PAUSE], p[FxChain.P_PAUSE_MIN])
                         dry = micmask.core.TimeStretch.stretch(dry, SoundBoard.SR, p[FxChain.P_RATE])
                         // same recording → same random voice when re-converting after a slider change
-                        val shaper = com.taocrypt.micmask.inject.VoiceShaper(SoundBoard.SR, raw.hashCode().toLong()).also { it.set(p) }
-                        val ratio = Math.pow(2.0, st0.pitchSemis / 12.0).toFloat()
-                        val fx = com.taocrypt.micmask.inject.FxChain(SoundBoard.SR).also { it.set(p) }
-                        val out = ShortArray(dry.size); val hop = SoundBoard.SR / 100; val buf = FloatArray(hop)
-                        var sh: com.taocrypt.micmask.inject.PitchShifter? = null
-                        var i = 0
-                        while (i < dry.size) {
-                            val n = minOf(hop, dry.size - i)
-                            for (k in 0 until hop) buf[k] = if (k < n) dry[i + k] else 0f
-                            shaper.begin(buf, hop, st0.pitchSemis); seek += shaper.formantHz
-                            if (sh == null) sh = com.taocrypt.micmask.inject.PitchShifter(SoundBoard.SR, shaper.grainMs)
-                            if (shaper.shifts(ratio)) for (k in 0 until hop) buf[k] = sh.process(buf[k], shaper.ratio(ratio))
-                            shaper.process(buf, hop)
-                            fx.process(buf, hop)
-                            for (k in 0 until n) out[i + k] = (buf[k].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
-                            i += n; if (i % (hop * 50) == 0) _state.value = _state.value.copy(clipProgress = i.toFloat() / dry.size)
-                        }
-                        out
+                        var blk = 0
+                        val out = com.taocrypt.micmask.inject.MaskFinder.render(dry, p, st0.pitchSemis, raw.hashCode().toLong()) { hz, done ->
+                            seek += hz; if (++blk % 50 == 0) _state.value = _state.value.copy(clipProgress = done) }
+                        ShortArray(out.size) { (out[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
                     }
                     val flow = FxChain.neutral().also { p -> st0.flow.put(p); com.taocrypt.micmask.inject.VoicePresets.protect(p, st0.maxPriv, st0.maskRedundant, st0.hideSpeech) }.let { com.taocrypt.micmask.inject.FlowCfg.inside(it) }
                     val unfiltered = com.taocrypt.micmask.inject.Rhythm(SoundBoard.SR, raw.hashCode().toLong()).also { it.set(flow.rhythm, flow.maxDelay) }.offline(changed)
@@ -1494,7 +1538,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         st.micIn.put(it); st.micSim.put(it); st.flow.put(it)
         it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f; it[FxChain.P_SHUT] = if (st.ptt && !held) 1f else 0f
         com.taocrypt.micmask.inject.VoicePresets.protect(it, st.maxPriv, st.maskRedundant, st.hideSpeech)
-        if (st.cable) com.taocrypt.micmask.inject.CableOut.fit(it, st.cableCall) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
+        if (st.cable) com.taocrypt.micmask.inject.CableOut.fit(it, st.cableCall, st.cableLo to st.cableHi, st.cablePeak) }   // the output filter (and the basic mode's pause shuffle) ride along in every mode
     private fun aiHabits(st: UiState = _state.value) = floatArrayOf(if (st.maxPriv || st.hideSpeech) 1f else st.aiF0Map, st.aiF0Tgt, if (st.hideSpeech) minOf(1f, st.aiF0Spread) else st.aiF0Spread)
     fun setAiHabits(map: Float = _state.value.aiF0Map, tgt: Float = _state.value.aiF0Tgt, spread: Float = _state.value.aiF0Spread) {
         val prev = _state.value
@@ -1643,6 +1687,16 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("UI pause shuffle → $on")
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    fun setSecureScreen(on: Boolean) {
+        _state.value = _state.value.copy(secureScreen = on); prefs.edit().putBoolean("secure_screen", on).apply()
+        L.i("UI block screenshots → $on")
+    }
+    fun setAppLock(on: Boolean) {
+        if (on && !AppLock.possible(ctx)) { toast(tr("请先在手机设置里设置锁屏密码、图案或指纹")); return }
+        AppLock.awayAt = 0   // just unlocked by being here
+        _state.value = _state.value.copy(appLock = on); prefs.edit().putBoolean("app_lock", on).apply()
+        L.i("UI app lock → $on")
     }
     fun setMaxPrivacy(on: Boolean) {
         _state.value = _state.value.copy(maxPriv = on); prefs.edit().putBoolean("max_priv", on).apply()
@@ -1875,9 +1929,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
             aiGain = prefs.getFloat("ai_gain", 0f), pitchGain = prefs.getFloat("pitch_gain", 0f),
             outHp = prefs.getFloat("out_hp", 20f), outLp = prefs.getFloat("out_lp", 20000f), outHum = prefs.getBoolean("out_hum", false), outCut = prefs.getBoolean("out_cut", false), outNotch = com.taocrypt.micmask.inject.OutFilter.notches(prefs.getString("out_notch", null)),
-            outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), ptt = prefs.getBoolean("ptt", false), outBits = if (prefs.getInt("out_bits", 16) == 8) 8 else 16,
+            outMax = prefs.getFloat("out_max", 0f), outNorm = prefs.getInt("out_norm", 0), outComp = prefs.getFloat("out_comp", 0f), outFmt = com.taocrypt.micmask.inject.OutFilter.Formants.of(prefs.getString("out_fmt", null)), maxPriv = prefs.getBoolean("max_priv", false), maskRedundant = prefs.getBoolean("mask_redundant", false), pauseShuffle = prefs.getBoolean("pause_shuffle", false), secureScreen = prefs.getBoolean("secure_screen", false), appLock = prefs.getBoolean("app_lock", false), ptt = prefs.getBoolean("ptt", false), outBits = if (prefs.getInt("out_bits", 16) == 8) 8 else 16,
             hideSpeech = prefs.getBoolean("hide_speech", false), pttKey = prefs.getInt("ptt_key", 0).coerceIn(0, 3),
-            cable = com.taocrypt.micmask.inject.MicInjector.cableMode, cableCall = prefs.getInt("cable_call", 1).coerceIn(0, 2), cableDb = com.taocrypt.micmask.inject.CableOut.gainDb,
+            cable = com.taocrypt.micmask.inject.MicInjector.cableMode, cableCall = prefs.getInt("cable_call", 1).coerceIn(0, 3), cableDb = com.taocrypt.micmask.inject.CableOut.gainDb,
+            cableLo = prefs.getFloat("cable_lo", 300f), cableHi = prefs.getFloat("cable_hi", 3400f), cablePeak = prefs.getFloat("cable_peak", -6f),
+            cableBuf = com.taocrypt.micmask.inject.CableOut.bufMs, cablePort = com.taocrypt.micmask.inject.CableOut.port,
             bleepOn = prefs.getBoolean("bleep_on", false), bleepWords = prefs.getString("bleep_words", "").orEmpty(), bleepTone = prefs.getBoolean("bleep_tone", true), bleepSounds = prefs.getBoolean("bleep_sounds", false), flow = com.taocrypt.micmask.inject.FlowCfg.of(prefs.getString("flow", null)),
             micIn = com.taocrypt.micmask.inject.MicIn.of(prefs.getString("mic_in", null)), micSim = com.taocrypt.micmask.inject.MicSim.of(prefs.getString("mic_sim", null)), micPresets = MicPreset.decode(prefs.getString("mic_presets", null)), appVoices = AppVoices.decode(prefs.getString("app_voices", null)), liveMonitor = prefs.getBoolean("monitor", false), recAutoDel = prefs.getBoolean("rec_autodel", false),
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
@@ -3795,6 +3851,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = _state.value
         if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
     }
+    /** Own band and peak limit go out with the voice settings, like the call type */
+    fun setCableBand(lo: Float = _state.value.cableLo, hi: Float = _state.value.cableHi, peak: Float = _state.value.cablePeak) {
+        val l = lo.coerceIn(com.taocrypt.micmask.inject.CableOut.OWN_LO); val h = hi.coerceIn(com.taocrypt.micmask.inject.CableOut.OWN_HI).coerceAtLeast(l + 200f)
+        _state.value = _state.value.copy(cableLo = l, cableHi = h, cablePeak = peak); prefs.edit().putFloat("cable_lo", l).putFloat("cable_hi", h).putFloat("cable_peak", peak).apply()
+        val st = _state.value
+        if (st.liveOn) Thread { runCatching { sendFx(st) } }.start()
+    }
+    /** Queue length and output: read when the cable starts playing */
+    fun setCableBuf(ms: Int) { com.taocrypt.micmask.inject.CableOut.bufMs = ms; _state.value = _state.value.copy(cableBuf = ms); prefs.edit().putInt("cable_buf", ms).apply() }
+    fun setCablePort(port: Int) { com.taocrypt.micmask.inject.CableOut.port = port; _state.value = _state.value.copy(cablePort = port); prefs.edit().putInt("cable_port", port).apply()
+        L.i("UI cable: output → $port") }
     fun setCableDb(db: Float) { com.taocrypt.micmask.inject.CableOut.gainDb = db; _state.value = _state.value.copy(cableDb = db); prefs.edit().putFloat("cable_db", db).apply() }
 
     /** System permission mode switch (the UI shows it only when the App has been granted MODIFY_AUDIO_ROUTING); turning it off returns to the previous Shizuku/ROOT choice */
@@ -4112,7 +4179,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Speech mode (liveMode 3): speech → text → synthetic voice, run inside the injection process (speech/SpeechChanger.kt)
     private fun speechPrefs() = com.taocrypt.micmask.speech.SpeechPrefs(prefs.getString("sp_asr", "").orEmpty(), prefs.getString("sp_voice", "").orEmpty(),
         prefs.getString("sp_lang", "").orEmpty(), prefs.getInt("sp_sid", 0), prefs.getFloat("sp_speed", 1f), prefs.getFloat("sp_pause", 0.6f),
-        prefs.getBoolean("sp_fillers", false), prefs.getString("sp_replace", "").orEmpty())
+        prefs.getBoolean("sp_fillers", false), prefs.getString("sp_replace", "").orEmpty(), prefs.getBoolean("sp_fresh", false))
     fun speechRefresh() {
         _state.value = _state.value.copy(speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs())
     }
@@ -4135,7 +4202,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setSpeechCfg(c: com.taocrypt.micmask.speech.SpeechPrefs) {
         val old = _state.value.speechCfg
         prefs.edit().putString("sp_asr", c.asr).putString("sp_voice", c.voice).putString("sp_lang", c.lang).putInt("sp_sid", c.sid)
-            .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).putBoolean("sp_fillers", c.fillers).putString("sp_replace", c.replace).apply()
+            .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).putBoolean("sp_fillers", c.fillers).putString("sp_replace", c.replace).putBoolean("sp_fresh", c.fresh).apply()
         _state.value = _state.value.copy(speechCfg = c)
         if (!(_state.value.liveOn && _state.value.liveMode == 3)) return
         val (ms, json) = com.taocrypt.micmask.speech.SpeechModels.config(_state.value.speechModels, c, bleepList()) ?: return
