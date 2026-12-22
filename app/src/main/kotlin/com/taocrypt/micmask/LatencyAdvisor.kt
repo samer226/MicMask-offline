@@ -4,7 +4,7 @@ package com.taocrypt.micmask
  * Judgement rules for the "Latency too high?" self-check (latency-help). Pure Kotlin, no Android dependency, easy to unit-test on the JVM;
  * collection is in LatencyProbe (Android), UI text is in ui2/LatencyHelp.kt (only enums are produced here, no tr()).
  *
- * Basis (user measurements): Snapdragon 8 Gen 3 and above can reach a panel-displayed latency within 1000 ms; Dimensity and other processors may be higher.
+ * Basis (user measurements with the NPU on): Snapdragon 8 Gen 3 and above and Dimensity 9400 and above (MT6991 / MT6993) can reach a panel-displayed latency within 1000 ms (about 610-690 ms measured); lower Dimensity chips and others may be higher.
  */
 object LatencyRules {
     /** Real-time factor below this while latency is high → compute is sufficient and the latency comes from block length / buffering; suggest a faster tier */
@@ -55,7 +55,9 @@ enum class ChipTier {
     SD8G3_PLUS,
     /** Snapdragon below the Snapdragon 8 Gen 3 class */
     SNAPDRAGON_LOWER,
-    /** Dimensity / MediaTek */
+    /** Dimensity 9400 and above (MT6991 / MT6993 …, with the NPU on the same class as Snapdragon 8 Gen 3; MT8799 is its tablet version) */
+    MTK_9400_PLUS,
+    /** Other Dimensity / MediaTek */
     MEDIATEK,
     /** Other vendors (Exynos, Tensor, Kirin, Unisoc…) */
     OTHER,
@@ -65,10 +67,13 @@ enum class ChipTier {
 object ChipRule {
     private val SM = Regex("sm(\\d{4})")
     private val MT = Regex("mt\\d{4}")
+    private val MT_NUM = Regex("mt(\\d{4})")
     /** board / hardware codename */
     private val HIGH_CODE = setOf("pineapple", "sun", "canoe")
     private val LOW_CODE = setOf("kalama", "taro", "lahaina", "kona", "msmnile", "sdm845", "cape", "ukee", "cliffs", "crow", "parrot",
         "volcano", "pitti", "lito", "holi", "blair", "yupik", "bengal", "trinket", "atoll", "sm6150", "sdm710", "khaje", "monaco", "niobe")
+    /** Tablet number of the Dimensity 9400 class, outside the phone numbers MT6991-6999 */
+    private val MTK_9400_TABLET = setOf(8799)
     /** 8s Gen 3 (SM8635) is one notch weaker than 8 Gen 3 */
     private val SM_EXCLUDE = setOf(8635)
 
@@ -81,15 +86,16 @@ object ChipRule {
         if (parts.any { it in HIGH_CODE }) return ChipTier.SD8G3_PLUS
         if (parts.any { it in LOW_CODE }) return ChipTier.SNAPDRAGON_LOWER
         val mfr = socManufacturer.orEmpty().lowercase()
+        MT_NUM.find(all)?.groupValues?.get(1)?.toIntOrNull()?.let { n -> if (n in 6991..6999 || n in MTK_9400_TABLET) return ChipTier.MTK_9400_PLUS }
         if (MT.containsMatchIn(all) || mfr.contains("mediatek") || mfr == "mtk" || all.contains("mediatek")) return ChipTier.MEDIATEK
         if (listOf("exynos", "s5e", "tensor", "gs101", "gs201", "zuma", "kirin", "hi36", "unisoc", "spreadtrum", "ums", "samsung", "google", "hisilicon")
                 .any { all.contains(it) || mfr.contains(it) }) return ChipTier.OTHER
         return ChipTier.UNKNOWN
     }
 
-    /** Whether the chip is the main limit behind high latency: below the 8 Gen 3 class / Dimensity etc.; unknown models follow the real-time factor */
+    /** Whether the chip is the main limit behind high latency: below the 8 Gen 3 class / below Dimensity 9400 etc.; unknown models follow the real-time factor */
     fun limited(tier: ChipTier, rtf: Float?): Boolean = when (tier) {
-        ChipTier.SD8G3_PLUS -> false
+        ChipTier.SD8G3_PLUS, ChipTier.MTK_9400_PLUS -> false
         ChipTier.UNKNOWN -> rtf != null && rtf >= LatencyRules.RTF_UNKNOWN_CHIP
         else -> true
     }
@@ -158,7 +164,7 @@ data class SlowAppInfo(val pkg: String, val dropPct: Int, val bigMhz: Int, val f
 enum class LatItem { CHIP, THERMAL, POWER, MEMORY, CPU, RUNTIME, OUTPUT, BACKGROUND }
 
 enum class LatReason {
-    CHIP_HIGH, CHIP_LOWER, CHIP_OTHER, CHIP_UNKNOWN_OK, CHIP_UNKNOWN_SLOW, CHIP_UNKNOWN,
+    CHIP_HIGH, CHIP_MTK_HIGH, CHIP_LOWER, CHIP_OTHER, CHIP_UNKNOWN_OK, CHIP_UNKNOWN_SLOW, CHIP_UNKNOWN,
     THERMAL_OK, THERMAL_HOT, THERMAL_NA,
     POWER_OK, POWER_SAVE, BATTERY_LOW, BATTERY_OPT_ON,
     MEM_OK, MEM_LOW,
@@ -241,6 +247,7 @@ object LatencyAdvisor {
         // Chip
         f += when (chip) {
             ChipTier.SD8G3_PLUS -> LatFinding(LatItem.CHIP, LatLevel.OK, listOf(LatReason.CHIP_HIGH))
+            ChipTier.MTK_9400_PLUS -> LatFinding(LatItem.CHIP, LatLevel.OK, listOf(LatReason.CHIP_MTK_HIGH))
             ChipTier.SNAPDRAGON_LOWER -> LatFinding(LatItem.CHIP, if (high) LatLevel.BAD else LatLevel.WARN, listOf(LatReason.CHIP_LOWER))
             ChipTier.MEDIATEK, ChipTier.OTHER -> LatFinding(LatItem.CHIP, if (high) LatLevel.BAD else LatLevel.WARN, listOf(LatReason.CHIP_OTHER))
             ChipTier.UNKNOWN -> when {
@@ -353,25 +360,25 @@ object LatencyAdvisor {
 
     /** One-line summary for logs / export (Chinese, not translated) */
     fun logLine(s: LatencySnapshot, r: LatencyReport): String = buildString {
-        append("芯片=").append(listOfNotNull(s.socModel, s.hardware, s.board).filter { it.isNotBlank() }.joinToString("/").ifEmpty { "?" }).append("(").append(r.chip).append(")")
-        append(" 判断=").append(r.verdict)
-        append(" 实时率=").append(s.rtf?.let { "%.2f".format(it) } ?: "-").append(" 延迟约=").append(s.latencyMs ?: "-").append("ms")
-        append(" 档位=").append(s.tierSetting).append(" 块长=").append(s.blockMs).append("ms 后端=").append(s.backend.ifEmpty { "?" })
-        append(" 最近丢块=").append(s.recentDrops)
-        append(" 温控=").append(s.thermalStatus).append(" 温控余量=").append(s.thermalHeadroom?.takeIf { !it.isNaN() }?.let { "%.2f".format(it) } ?: "-")
-            .append(" CPU温度=").append(s.cpuTempC?.let { "%.0f".format(it) } ?: "-").append(" 电池温度=").append(s.batteryTempC?.let { "%.1f".format(it) } ?: "-")
-        append(" 大核上限比=").append(s.freqCapRatio?.let { "%.2f".format(it) } ?: "-").append(" 当前比=").append(s.freqCurRatio?.let { "%.2f".format(it) } ?: "-")
-        append(" 电量=").append(s.batteryPct ?: "-").append(" 充电=").append(s.charging ?: "-").append(" 省电=").append(s.powerSave ?: "-").append(" 忽略电池优化=").append(s.ignoringBatteryOpt ?: "-")
-        append(" 内存可用=").append(s.availMemMb ?: "-").append("/").append(s.totalMemMb ?: "-").append("MB low=").append(s.lowMemory ?: "-").append(" 本进程PSS=").append(s.procPssMb ?: "-").append("MB")
-        append(" 本进程CPU=").append(s.procCpuPct?.let { "%.0f%%".format(it) } ?: "-").append(" 系统CPU=").append(s.sysCpuPct?.let { "%.0f%%".format(it) } ?: "不可读")
-        append(" 输出=").append(s.output)
-        append(" 限频应用=").append(s.slowApp?.let { "${it.pkg}/丢块${it.dropPct}%/大核${it.bigMhz}MHz(${it.freqPct}%)/${if (it.sched27) "27版" else "PR3"}" } ?: "-")
-        append(" | 前台=").append(phase(s.fg)).append(" 后台=").append(phase(s.bg)).append(" 后台明显更差=").append(r.bgWorse)
-        append(" | 各项=").append(r.findings.joinToString(",") { "${it.item}:${it.level}" })
-        append(" | 建议=").append(r.tips.joinToString(","))
+        append("chip=").append(listOfNotNull(s.socModel, s.hardware, s.board).filter { it.isNotBlank() }.joinToString("/").ifEmpty { "?" }).append("(").append(r.chip).append(")")
+        append(" verdict=").append(r.verdict)
+        append(" real-time factor=").append(s.rtf?.let { "%.2f".format(it) } ?: "-").append(" latency about=").append(s.latencyMs ?: "-").append("ms")
+        append(" tier=").append(s.tierSetting).append(" block=").append(s.blockMs).append("ms backend=").append(s.backend.ifEmpty { "?" })
+        append(" recent dropped blocks=").append(s.recentDrops)
+        append(" thermal=").append(s.thermalStatus).append(" thermal headroom=").append(s.thermalHeadroom?.takeIf { !it.isNaN() }?.let { "%.2f".format(it) } ?: "-")
+            .append(" CPU temperature=").append(s.cpuTempC?.let { "%.0f".format(it) } ?: "-").append(" battery temperature=").append(s.batteryTempC?.let { "%.1f".format(it) } ?: "-")
+        append(" big-core limit ratio=").append(s.freqCapRatio?.let { "%.2f".format(it) } ?: "-").append(" current ratio=").append(s.freqCurRatio?.let { "%.2f".format(it) } ?: "-")
+        append(" battery=").append(s.batteryPct ?: "-").append(" charging=").append(s.charging ?: "-").append(" battery saver=").append(s.powerSave ?: "-").append(" battery optimization off=").append(s.ignoringBatteryOpt ?: "-")
+        append(" memory free=").append(s.availMemMb ?: "-").append("/").append(s.totalMemMb ?: "-").append("MB low=").append(s.lowMemory ?: "-").append(" process PSS=").append(s.procPssMb ?: "-").append("MB")
+        append(" process CPU=").append(s.procCpuPct?.let { "%.0f%%".format(it) } ?: "-").append(" system CPU=").append(s.sysCpuPct?.let { "%.0f%%".format(it) } ?: "not readable")
+        append(" output=").append(s.output)
+        append(" throttled app=").append(s.slowApp?.let { "${it.pkg}/dropped ${it.dropPct}%/big cores ${it.bigMhz}MHz(${it.freqPct}%)/${if (it.sched27) "v27" else "PR3"}" } ?: "-")
+        append(" | foreground=").append(phase(s.fg)).append(" background=").append(phase(s.bg)).append(" clearly worse in the background=").append(r.bgWorse)
+        append(" | items=").append(r.findings.joinToString(",") { "${it.item}:${it.level}" })
+        append(" | advice=").append(r.tips.joinToString(","))
     }
 
-    fun phase(p: PhaseStats?): String = p?.let { "n${it.samples}/${it.latencyMs}ms/RTF${"%.2f".format(it.rtf)}/丢块${it.drops}/断流${it.under}" } ?: "-"
+    fun phase(p: PhaseStats?): String = p?.let { "n${it.samples}/${it.latencyMs}ms/RTF${"%.2f".format(it.rtf)}/dropped ${it.drops}/underruns ${it.under}" } ?: "-"
 }
 
 /**

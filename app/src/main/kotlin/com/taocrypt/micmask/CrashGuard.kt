@@ -76,7 +76,7 @@ object CrashGuard {
         write(f(c, "streak"), streak.toString())
         if (f(c, "safe_once").let { it.exists() && it.delete() }) safeMode = true
         if (streak >= 2) { safeMode = true; autoSafe = true }
-        if (safeMode) L.w("Safe mode start: ${if (autoSafe) "entered automatically after $streak consecutive startup crashes" else "chosen by the user"}; this time plugins are not auto-started, the floating window is not restored, Link does not auto-connect")
+        if (safeMode) L.w("Safe mode start: ${if (autoSafe) "entered automatically after $streak consecutive startup crashes" else "chosen by the user"}; this time plugins are not auto-started, the floating window is not restored")
         val prompt = crashed && !f(c, "prompted_${prev.hashCode()}").exists()
         if (prompt) {
             write(f(c, "prompted_${prev.hashCode()}"), "1")
@@ -133,10 +133,10 @@ object CrashGuard {
             runCatching {
                 val sw = StringWriter(); ex.printStackTrace(PrintWriter(sw))
                 val body = buildString {
-                    append("类型：Java 未捕获异常\n线程：").append(th.name).append('\n')
-                    append("组件：").append(componentOf(sw.toString())).append('\n')
-                    append("摘要：").append(ex.javaClass.name).append(": ").append(ex.message ?: "").append('\n')
-                    append("\n--- 堆栈 ---\n").append(sw.toString().take(48_000))
+                    append("Type: uncaught Java exception\nThread: ").append(th.name).append('\n')
+                    append("Component: ").append(componentOf(sw.toString())).append('\n')
+                    append("Summary: ").append(ex.javaClass.name).append(": ").append(ex.message ?: "").append('\n')
+                    append("\n--- stack ---\n").append(sw.toString().take(48_000))
                 }
                 write(f(c, "java-last.txt"), "${now()}\n$body")
                 saveReport(c, "java", body)
@@ -171,16 +171,16 @@ object CrashGuard {
             val javaLast = if (r.reason == ApplicationExitInfo.REASON_CRASH) read(f(c, "java-last.txt")) else null
             val comp = componentOf(summary + (javaLast ?: "") + (r.description ?: ""))
             val body = buildString {
-                append("类型：").append(exitName(r.reason)).append(if (r.reason == ApplicationExitInfo.REASON_EXIT_SELF) "（status=${r.status}，Go 运行时 panic 等会这样退出）" else "").append('\n')
-                append("进程：").append(r.processName).append(" pid=").append(r.pid).append('\n')
-                append("时间：").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(r.timestamp))).append('\n')
-                append("组件：").append(comp).append('\n')
-                append("系统描述：").append(r.description ?: "（无）").append('\n')
+                append("Type: ").append(exitName(r.reason)).append(if (r.reason == ApplicationExitInfo.REASON_EXIT_SELF) " (status=${r.status}; a Go runtime panic, for example, ends like this)" else "").append('\n')
+                append("Process: ").append(r.processName).append(" pid=").append(r.pid).append('\n')
+                append("Time: ").append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(r.timestamp))).append('\n')
+                append("Component: ").append(comp).append('\n')
+                append("System description: ").append(r.description ?: "(none)").append('\n')
                 append("status=").append(r.status).append(" importance=").append(r.importance).append(" pss=").append(r.pss / 1024).append("MB rss=").append(r.rss / 1024).append("MB\n")
-                signalLine(summary)?.let { append("信号：").append(it).append('\n') }
-                if (javaLast != null) append("\n--- Java 异常（同次）---\n").append(javaLast.take(24_000)).append('\n')
-                if (summary.isNotEmpty()) append("\n--- ").append(if (r.reason == ApplicationExitInfo.REASON_ANR) "ANR traces（前 120 行）" else "tombstone 摘要（可读字符串）").append(" ---\n").append(summary).append('\n')
-                else if (r.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) append("\n（系统没有提供 tombstone：Android 12 以下或厂商关闭）\n")
+                signalLine(summary)?.let { append("Signal: ").append(it).append('\n') }
+                if (javaLast != null) append("\n--- Java exception (same crash) ---\n").append(javaLast.take(24_000)).append('\n')
+                if (summary.isNotEmpty()) append("\n--- ").append(if (r.reason == ApplicationExitInfo.REASON_ANR) "ANR traces (first 120 lines)" else "tombstone summary (readable strings)").append(" ---\n").append(summary).append('\n')
+                else if (r.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) append("\n(the system gave no tombstone: before Android 12, or turned off by the phone maker)\n")
             }
             out += body
             // The Java crash already had its report written (with the full stack) in the uncaught-exception recorder, not repeated here
@@ -219,36 +219,36 @@ object CrashGuard {
 
     /** Guess the component involved from the stack / tombstone strings */
     fun componentOf(s: String): String = when {
-        s.contains("libmicmask_tailscale") || s.contains("micmask.ts.") || s.contains("LinkTailscale") || s.contains("tailscale", true) -> "Tailscale 插件"
-        s.contains("libmicmask_vocoder") || s.contains("NeonVocoder") -> "NEON 声码器"
+        s.contains("libmicmask_tailscale") || s.contains("micmask.ts.") || s.contains("LinkTailscale") || s.contains("tailscale", true) -> "Tailscale plugin"
+        s.contains("libmicmask_vocoder") || s.contains("NeonVocoder") -> "NEON vocoder"
         s.contains("libQnn") || s.contains("Qnn") -> "QNN NPU"
         s.contains("onnxruntime") -> "ONNX Runtime"
-        s.contains("alkove", true) -> "声纹聚焦（Alkove）"
-        s.contains("aec3", true) || s.contains("webrtc", true) -> "软件回声消除（AEC3）"
-        s.contains("micmask.link.") -> "传音"
-        s.contains("micmask.inject.") -> "注入"
-        s.contains("micmask.ui2.") || s.contains("androidx.compose") -> "界面"
-        else -> "未知"
+        s.contains("alkove", true) -> "voice focus (Alkove)"
+        s.contains("aec3", true) || s.contains("webrtc", true) -> "software echo cancellation (AEC3)"
+        s.contains("micmask.link.") -> "link"
+        s.contains("micmask.inject.") -> "injection"
+        s.contains("micmask.ui2.") || s.contains("androidx.compose") -> "screens"
+        else -> "unknown"
     }
 
     fun exitSnapshot(c: Context): String {
-        if (Build.VERSION.SDK_INT < 30) return "系统版本未提供退出历史"
+        if (Build.VERSION.SDK_INT < 30) return "this system version has no exit history"
         return try {
-            val am = c.getSystemService(ActivityManager::class.java) ?: return "系统退出记录不可用"
+            val am = c.getSystemService(ActivityManager::class.java) ?: return "the system's exit records are not available"
             val exits = am.getHistoricalProcessExitReasons(c.packageName, 0, 8)
             exits.joinToString("\n") { r ->
                 "timeMs=${r.timestamp} process=${r.processName} pid=${r.pid} reason=${r.reason} status=${r.status}"
-            }.ifEmpty { "系统未返回本应用的退出记录" }
-        } catch (e: RuntimeException) { "读取本应用退出历史失败 ${e.javaClass.simpleName}" }
+            }.ifEmpty { "the system returned no exit records for this app" }
+        } catch (e: RuntimeException) { "reading this app's exit history failed ${e.javaClass.simpleName}" }
     }
 
     private fun exitName(r: Int) = when (r) {
-        ApplicationExitInfo.REASON_CRASH -> "Java 崩溃"
-        ApplicationExitInfo.REASON_CRASH_NATIVE -> "原生崩溃"
-        ApplicationExitInfo.REASON_ANR -> "无响应（ANR）"
-        ApplicationExitInfo.REASON_EXIT_SELF -> "异常退出"
-        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "初始化失败"
-        else -> "原因 $r"
+        ApplicationExitInfo.REASON_CRASH -> "Java crash"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "native crash"
+        ApplicationExitInfo.REASON_ANR -> "ANR (not responding)"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "abnormal exit"
+        ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "initialization failed"
+        else -> "reason $r"
     }
 
     // ------------------------------------------------------------ writing crash reports to disk
@@ -257,14 +257,14 @@ object CrashGuard {
     fun saveReport(c: Context, kind: String, body: String): List<String> {
         val name = "crash-${tsName.format(Date())}-$kind.txt"
         val text = buildString {
-            append("MicMask 崩溃报告\n")
-            append("记录时间：").append(now("yyyy-MM-dd HH:mm:ss Z")).append('\n')
-            append("版本：").append(verName(c)).append('\n')
-            append("设备：").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(" Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
-            append("ABI：").append(Build.SUPPORTED_ABIS.joinToString(",")).append("\n\n")
+            append("MicMask crash report\n")
+            append("Recorded: ").append(now("yyyy-MM-dd HH:mm:ss Z")).append('\n')
+            append("Version: ").append(verName(c)).append('\n')
+            append("Device: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(" Android ").append(Build.VERSION.RELEASE).append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n")
+            append("ABI: ").append(Build.SUPPORTED_ABIS.joinToString(",")).append("\n\n")
             append(body).append('\n')
-            append("\n--- 最近日志（尾部）---\n").append(logTail(c, 200)).append('\n')
-            tsTail(c)?.let { append("\n--- Tailscale 插件进程 stderr / 日志（尾部）---\n").append(it).append('\n') }
+            append("\n--- latest log (end) ---\n").append(logTail(c, 200)).append('\n')
+            tsTail(c)?.let { append("\n--- Tailscale plugin process stderr / log (end) ---\n").append(it).append('\n') }
         }
         val where = ArrayList<String>()
         val d = dir(c)
@@ -298,7 +298,7 @@ object CrashGuard {
             ?.sortedByDescending { it.lastModified() } ?: emptyList()
         // The current session file may be freshly created and nearly empty: take the latest two
         lf.take(2).reversed().joinToString("\n") { f -> "## ${f.name}\n" + tail(f, lines) }
-    }.getOrDefault("（读不到日志）")
+    }.getOrDefault("(log couldn't be read)")
 
     private fun tsTail(c: Context): String? = listOf("tailscale-stderr.log", "tailscale-plugin.log").mapNotNull { n ->
         File(File(c.filesDir, "logs"), n).takeIf { it.isFile && it.length() > 0 }?.let { "## $n\n" + tail(it, 80) }

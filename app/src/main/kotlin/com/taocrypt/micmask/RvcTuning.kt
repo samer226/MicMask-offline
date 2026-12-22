@@ -73,7 +73,7 @@ internal data class RvcGraphScreen(val name: String, val ortMs: Long, val blockM
     }
 }
 
-class RvcBlockMismatch(val actualMs: Int) : IllegalArgumentException("实际输出块长为 ${actualMs}ms")
+class RvcBlockMismatch(val actualMs: Int) : IllegalArgumentException("the actual output block length is ${actualMs}ms")
 
 data class RvcReplay(
     val blocks: Int, val outputBlocks: Int, val elapsedMs: Long,
@@ -279,7 +279,7 @@ object RvcTuning {
         cancelled: () -> Boolean, log: (String) -> Unit, progress: RvcTrialProgress? = null,
         capacityBudget: Int? = null, defaultPin: RvcDefaultPin.Threads? = null,
     ): Measurements {
-        fun checkActive() { if (cancelled()) throw CancellationException("测速被新的操作终止") }
+        fun checkActive() { if (cancelled()) throw CancellationException("the speed test was ended by another action") }
         fun <T> attempt(phase: String, p: RvcProfile, action: (RvcProfile) -> T): T? {
             checkActive()
             return try {
@@ -288,7 +288,7 @@ object RvcTuning {
                 throw e
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
-                throw CancellationException("测速被中断")
+                throw CancellationException("the speed test was interrupted")
             } catch (e: Exception) {
                 log("RVC-CAL skip $phase ${p.label()} ${e.javaClass.simpleName}: ${e.message?.lineSequence()?.firstOrNull()}")
                 null
@@ -430,13 +430,16 @@ internal fun sweepAtomicLeftovers(dir: File): Int {
 
 /** Keys hash small identity fields, never the model weights. Each replacement is same-filesystem atomic. */
 object RvcProfileCache {
-    fun key(environment: List<String>, models: Map<String, File>, settings: String): String {
+    /** [rename] not empty: translate model and file names with it first (size and modification time still come from the real files in [models]), then sort and calculate the key; used to find settings saved before the renaming */
+    fun key(environment: List<String>, models: Map<String, File>, settings: String, rename: ((String) -> String)? = null): String {
         val parts = buildList {
             add("rvc-calibration-v3")
             addAll(environment)
             add(settings)
-            for ((name, file) in models.toSortedMap())
+            if (rename == null) for ((name, file) in models.toSortedMap())
                 addAll(listOf(name, file.absolutePath, file.length().toString(), file.lastModified().toString()))
+            else for ((name, file) in models.entries.map { (n, f) -> rename(n) to f }.sortedBy { it.first })
+                addAll(listOf(name, File(file.parentFile, rename(file.name)).absolutePath, file.length().toString(), file.lastModified().toString()))
         }
         val digest = MessageDigest.getInstance("SHA-256")
         for (part in parts) {

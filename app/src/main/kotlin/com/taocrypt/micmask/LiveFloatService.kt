@@ -52,6 +52,8 @@ class LiveFloatService : Service() {
         private const val RING_OFF = 0x66FFFFFF
         val LOOK_KEYS = setOf("lf_ball_dp", "lf_ball_alpha", "lf_panel_scale", "lf_panel_alpha", "lf_autohide", "lf_panel_w", "lf_panel_h")
         private const val RING_BUSY = 0xFFFF9F0A.toInt()
+        /** The microphone is off (ring, badge and buttons) */
+        private const val MUTE_RED = 0xFFE5484D.toInt()
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -61,6 +63,7 @@ class LiveFloatService : Service() {
     private var expanded = false
     private lateinit var ball: android.widget.FrameLayout
     private lateinit var ring: GradientDrawable
+    private var muteBadge: TextView? = null
     private var dockRight = false
     private var homeY = 0
     /** Appearance (adjustable on the settings page): ball diameter in dp, ball opacity, control window scale, control window opacity */
@@ -95,8 +98,13 @@ class LiveFloatService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // No intent = Android restarted the service after killing the app. The user hasn't opened it, so no bubble appears by itself; opening the app brings it back (lf_on is kept)
+        if (intent == null) {
+            L.note(applicationContext, "Floating window service restarted by Android, ignored (flags=$flags startId=$startId)")
+            stopSelf(); return START_NOT_STICKY
+        }
         I18n.init(applicationContext)
-        if (intent?.action == "hide") { Prefs.main(applicationContext).edit().putBoolean("lf_on", false).apply(); remove(); stopSelf(); return START_NOT_STICKY }
+        if (intent.action == "hide") { Prefs.main(applicationContext).edit().putBoolean("lf_on", false).apply(); remove(); stopSelf(); return START_NOT_STICKY }
         // No separate notification: while the floating window is visible the process itself counts as foreground-perceptible; during voice changing the LiveService persistent notification provides "Open floating window"
         runCatching { getSystemService(NotificationManager::class.java).deleteNotificationChannel(CH) }
         if (root == null) {
@@ -105,7 +113,7 @@ class LiveFloatService : Service() {
         }
         running = true
         LiveService.refresh(applicationContext)
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     override fun onDestroy() { Prefs.main(applicationContext).unregisterOnSharedPreferenceChangeListener(prefL); remove(); running = false; super.onDestroy() }
@@ -148,6 +156,13 @@ class LiveFloatService : Service() {
             addView(android.widget.ImageView(this@LiveFloatService).apply {
                 setImageResource(R.drawable.float_logo); scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
             }, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+            // Badge "muted", also visible while the window is folded to a bubble
+            val badge = TextView(this@LiveFloatService).apply {
+                text = tr("静音"); setTextColor(Color.WHITE); textSize = 8f; typeface = Typeface.DEFAULT_BOLD; includeFontPadding = false
+                gravity = Gravity.CENTER; background = round(MUTE_RED, 6); setPadding(dp(3), dp(1), dp(3), dp(1)); visibility = View.GONE
+            }
+            muteBadge = badge
+            addView(badge, android.widget.FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL))
         }
         stat = TextView(this).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 10f * ps; typeface = Typeface.MONOSPACE; text = tr("读取中…") }
         modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -469,7 +484,11 @@ class LiveFloatService : Service() {
         lastClip = clip
         h.postDelayed(this, if (ai) 120 else if (clip) 200 else 600)
     } }
-    private fun paintRing(on: Boolean) = ring.setStroke(dp(3), when { outVoiced -> RING_BUSY; on -> ACCENT; else -> RING_OFF })
+    private fun paintRing(on: Boolean) {
+        val muted = on && vm()?.state?.value.let { it?.micOff == true || it?.liveMuted == true }
+        ring.setStroke(dp(3), when { muted -> MUTE_RED; outVoiced -> RING_BUSY; on -> ACCENT; else -> RING_OFF })
+        muteBadge?.visibility = if (muted) View.VISIBLE else View.GONE
+    }
 
     private fun vm(): MainViewModel? = MainViewModel.current
 
@@ -557,35 +576,10 @@ class LiveFloatService : Service() {
             }
         }
         fitDefaultWidth()
-        // Sound pack
-        val sk = "${st?.sfxPlaying}|${st?.sounds?.size}|${st?.sounds?.filter { it.info?.fav == true }?.joinToString { it.id }}|${st?.sfxLoop}|${st?.packsOff}|${st?.micOff}|${st?.coverOn}|${st?.coverCount}"
-        if (force || sk != lastSfxKey) {
-            lastSfxKey = sk
-            sfxRow.removeAllViews()
-            sfxHead.forEach { it.visibility = View.VISIBLE }; sfxRow.visibility = View.VISIBLE
-            if (vm != null && st != null) {
-                val shown = st.sounds.filter { it.pack !in st.packsOff }
-                // All sound packs off: the whole bar (subtitle + spacing + content) is hidden; it is shown again when any pack is turned on or a sound is playing
-                val hide = st.sounds.isNotEmpty() && shown.isEmpty() && st.sounds.none { it.info?.fav == true } && st.sfxPlaying == null && !st.micOff && st.coverCount == 0
-                sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
-                sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
-                if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
-                if (st.sfxPlaying != null) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(chip(tr("■ 停止音效"), 0xFFE5484D.toInt()) { vm.stopSound() }) })
-                if (st.coverCount > 0) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
-                    addView(chip(if (st.coverOn) tr("■ 结束掩护") else tr("现在掩护"), if (st.coverOn) 0xFFE5484D.toInt() else 0x33FFFFFF) { vm.coverNow() }) })
-                if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) }) sfxRow.addView(LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2))
-                    addView(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) 0xFFE5484D.toInt() else 0x33FFFFFF) { vm.setMicOff(!st.micOff) }) })
-                // Shown by group: each group has a small subtitle + one horizontally scrolling row
-                (st.sounds.filter { it.info?.fav == true }.map { FAV to it } + shown.map { it.pack to it }).groupBy({ it.first }, { it.second }).forEach { (pack, list) ->
-                    val title = when (pack) { FAV -> tr("收藏"); SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
-                    sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
-                    val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-                    list.forEach { so -> row.addView(chip((if (so.id == st.sfxPlaying) "▶ " else "") + SoundBoard.label(so),
-                        if (so.id == st.sfxPlaying) ACCENT else 0x33FFFFFF, onLong = { vm.playSoundSpeaker(so.id) }) { vm.playSound(so.id) }) }
-                    sfxRow.addView(HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) })
-                }
-            }
-        }
+        // Sound pack. Play / stop only repaints the buttons; the bar is rebuilt when its contents change, so the scroll positions stay
+        val sk = "${st?.sounds?.joinToString(",") { it.id + (if (it.info?.fav == true) "*" else "") }}|${st?.packsOff}|${vm != null}|${st?.micOff}|${st?.coverOn}|${st?.coverCount}"
+        if (sk != lastSfxKey || sfxRow.childCount == 0) { lastSfxKey = sk; rebuildSfx(vm, st) }
+        paintSfx(st)
         // after-211: AI mode + Post (Basic / Sound Card): list another row of presets of the matching mode under the voice, tapping applies them to the AI output immediately
         val pf = if (mode == 0 && st?.speakerMode != true) st?.aiPostFx ?: 0 else 0
         val pm = when (pf) { com.taocrypt.micmask.AiPostFx.NORMAL -> 1; com.taocrypt.micmask.AiPostFx.CARD -> 2; else -> 0 }
@@ -634,6 +628,56 @@ class LiveFloatService : Service() {
                 }
             }
         }
+    }
+
+    /** Buttons of the sound bar: sound, button, name. A favourite is there twice. Play / stop repaints them in place */
+    private val sfxChips = ArrayList<Triple<String, TextView, String>>()
+    private var sfxStop: View? = null
+    /** Horizontal scroll position of every group, kept when the bar is rebuilt */
+    private val sfxScrollX = HashMap<String, Int>()
+    private val sfxScrolls = HashMap<String, HorizontalScrollView>()
+
+    private fun rebuildSfx(vm: MainViewModel?, st: UiState?) {
+        sfxScrolls.forEach { (k, v) -> sfxScrollX[k] = v.scrollX }
+        val y = bodyScroll?.scrollY ?: 0
+        sfxRow.removeAllViews(); sfxChips.clear(); sfxScrolls.clear(); sfxStop = null
+        if (vm == null || st == null) return
+        fun line(c: View) = LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(c) }
+        val shown = st.sounds.filter { it.pack !in st.packsOff }
+        if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
+        sfxStop = line(chip(tr("■ 停止音效"), MUTE_RED) { vm()?.stopSound() }).also { it.visibility = View.GONE; sfxRow.addView(it) }
+        if (st.coverCount > 0) sfxRow.addView(line(chip(if (st.coverOn) tr("■ 结束掩护") else tr("现在掩护"), if (st.coverOn) MUTE_RED else 0x33FFFFFF) { vm()?.coverNow() }))
+        if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) })
+            sfxRow.addView(line(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) MUTE_RED else 0x33FFFFFF) { vm()?.setMicOff(!st.micOff) }))
+        // One small title and one row that scrolls sideways per group
+        (st.sounds.filter { it.info?.fav == true }.map { FAV to it } + shown.map { it.pack to it }).groupBy({ it.first }, { it.second }).forEach { (pack, list) ->
+            val title = when (pack) { FAV -> tr("收藏"); SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
+            sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+            list.forEach { so ->
+                val name = SoundBoard.label(so)
+                val c = chip(name, 0x33FFFFFF, onLong = { vm()?.playSoundSpeaker(so.id) }) { vm()?.playSound(so.id) }
+                sfxChips += Triple(so.id, c, name); row.addView(c)
+            }
+            val hs = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false; addView(row) }
+            sfxScrolls[pack] = hs
+            sfxRow.addView(hs)
+            sfxScrollX[pack]?.let { x -> hs.post { hs.scrollTo(x, 0) } }
+        }
+        bodyScroll?.let { b -> b.post { b.scrollTo(0, y) } }
+    }
+
+    private fun paintSfx(st: UiState?) {
+        val playing = st?.sfxPlaying
+        sfxChips.forEach { (id, c, name) ->
+            val on = id == playing; val t = (if (on) "▶ " else "") + name
+            if (c.text.toString() != t) { c.text = t; c.background = round(if (on) ACCENT else 0x33FFFFFF, R2) }
+        }
+        sfxStop?.visibility = if (playing != null) View.VISIBLE else View.GONE
+        // All sound packs off: the whole bar (title, spacing, content) is hidden until a pack is turned on, a sound plays, or there is a button that must stay in reach
+        val hide = st != null && st.sounds.isNotEmpty() && st.sounds.none { it.pack !in st.packsOff || it.info?.fav == true } && playing == null && !st.micOff && st.coverCount == 0
+        sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
+        sfxRow.visibility = if (hide) View.GONE else View.VISIBLE
     }
 
     private fun paintRec(st: UiState?) {

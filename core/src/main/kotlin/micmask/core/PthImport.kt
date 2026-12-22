@@ -7,8 +7,10 @@ import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.File
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 
 /**
  * Imports an RVC .pth directly on the phone (inspired by mobile-rvc, code written independently).
@@ -35,36 +37,47 @@ object PthImport {
 
     class Pth(private val zip: MiniZip, private val prefix: String, val root: Any?) : AutoCloseable {
         @Suppress("UNCHECKED_CAST")
-        val dict get() = root as? Map<String, Any?> ?: throw IllegalArgumentException("不是 RVC 模型（根对象不是字典）")
+        val dict get() = root as? Map<String, Any?> ?: throw IllegalArgumentException("not an RVC model (the root object is not a dictionary)")
         @Suppress("UNCHECKED_CAST")
         val weight: Map<String, Tensor> get() = (dict["weight"] as? Map<String, Any?>)?.mapNotNull { (k, v) -> (v as? Tensor)?.let { k to it } }?.toMap()
-            ?: throw IllegalArgumentException("没有 weight（不是 RVC 推理模型，可能是训练存档 G_xxx.pth）")
-        private val cache = HashMap<String, ByteArray>()
-
+            ?: throw IllegalArgumentException("no weight entry (not an RVC voice model; perhaps a training checkpoint G_xxx.pth)")
+        /**
+         * Reads one tensor as fp32. The raw storage bytes aren't cached (they used to stay until the import ended, about 55 MB for an fp16 v2 model,
+         * which together with the fp32 weight table broke the 256 MB heap of low-end phones, see Issue #23): only this tensor's storage is read each time and dropped after use.
+         */
         fun floats(t: Tensor): FloatArray {
-            val raw = cache.getOrPut(t.storage.key) {
-                val e = zip.find("${prefix}data/${t.storage.key}") ?: throw IllegalArgumentException("缺少张量数据 ${t.storage.key}")
-                zip.read(e)
-            }
+            val e = zip.find("${prefix}data/${t.storage.key}") ?: throw IllegalArgumentException("tensor data ${t.storage.key} is missing")
+            val raw = zip.read(e)
             val bb = ByteBuffer.wrap(raw).order(ByteOrder.LITTLE_ENDIAN)
             val es = when (t.storage.type) { "HalfStorage", "BFloat16Storage" -> 2; "FloatStorage" -> 4; "DoubleStorage" -> 8
-                else -> throw IllegalArgumentException("不支持的张量类型 ${t.storage.type}") }
+                else -> throw IllegalArgumentException("unsupported tensor type ${t.storage.type}") }
             val n = t.numel; val out = FloatArray(n)
+            fun at(p: Int): Float = when (t.storage.type) {
+                "HalfStorage" -> halfToFloat(bb.getShort(p))
+                "BFloat16Storage" -> java.lang.Float.intBitsToFloat((bb.getShort(p).toInt() and 0xffff) shl 16)
+                "FloatStorage" -> bb.getFloat(p)
+                else -> bb.getDouble(p).toFloat()
+            }
+            if (contiguous(t)) {
+                val base = (t.offset * es).toInt()
+                if (t.storage.type == "FloatStorage") { bb.position(base); bb.asFloatBuffer().get(out, 0, n) }
+                else for (i in 0 until n) out[i] = at(base + i * es)
+                return out
+            }
             val idx = IntArray(t.shape.size)
             for (i in 0 until n) {
                 var off = t.offset
                 for (d in idx.indices) off += idx[d].toLong() * t.stride[d]
-                val p = (off * es).toInt()
-                out[i] = when (t.storage.type) {
-                    "HalfStorage" -> halfToFloat(bb.getShort(p))
-                    "BFloat16Storage" -> java.lang.Float.intBitsToFloat((bb.getShort(p).toInt() and 0xffff) shl 16)
-                    "FloatStorage" -> bb.getFloat(p)
-                    else -> bb.getDouble(p).toFloat()
-                }
+                out[i] = at((off * es).toInt())
                 var d = idx.size - 1
                 while (d >= 0) { idx[d]++; if (idx[d] < t.shape[d]) break; idx[d] = 0; d-- }
             }
             return out
+        }
+        private fun contiguous(t: Tensor): Boolean {
+            var acc = 1L
+            for (d in t.shape.indices.reversed()) { if (t.shape[d] != 1 && t.stride[d].toLong() != acc) return false; acc *= t.shape[d] }
+            return true
         }
         override fun close() = zip.close()
     }
@@ -72,9 +85,9 @@ object PthImport {
     fun openPth(f: File): Pth {
         val head = f.inputStream().use { i -> ByteArray(2).also { i.read(it) } }
         if (head[0] != 'P'.code.toByte() || head[1] != 'K'.code.toByte())
-            throw IllegalArgumentException("不是新版 PyTorch 格式（旧版 .pth 需要先在电脑上用新版 torch 重新保存）")
+            throw IllegalArgumentException("not the newer PyTorch format (an old .pth has to be saved again with a current torch on a computer first)")
         val zip = MiniZip(f)
-        val pkl = zip.entries.firstOrNull { it.name.endsWith("data.pkl") } ?: run { zip.close(); throw IllegalArgumentException("压缩包里没有 data.pkl") }
+        val pkl = zip.entries.firstOrNull { it.name.endsWith("data.pkl") } ?: run { zip.close(); throw IllegalArgumentException("no data.pkl in the archive") }
         val prefix = pkl.name.removeSuffix("data.pkl")
         val root = runCatching { unpickle(zip.read(pkl)) }.getOrElse { zip.close(); throw it }
         return Pth(zip, prefix, root)
@@ -153,26 +166,46 @@ object PthImport {
                 0x51 -> { val pid = pop() as List<Any?>   // BINPERSID: ('storage', type, key, device, element count)
                           val t = pid[1]; st.add(Storage(if (t is Global) t.name else t.toString(), pid[2].toString())) }
                 0x2e -> return pop()                                 // STOP
-                else -> throw IllegalArgumentException("pickle 指令 0x${op.toString(16)} 不支持")
+                else -> throw IllegalArgumentException("pickle instruction 0x${op.toString(16)} is not supported")
             }
         }
     }
 
     // ======================================================================= model info
 
-    class Info(val version: String, val sr: Int, val f0: Int, val upsample: List<Int>)
+    /** @param vocoder vocoder name written by Applio (HiFi-GAN / MRF HiFi-GAN / RefineGAN); for original RVC, which has no such field, guessed from the weight names, null if unknown */
+    class Info(val version: String, val sr: Int, val f0: Int, val upsample: List<Int>, val vocoder: String? = null, val speakers: Int = 0)
 
     @Suppress("UNCHECKED_CAST")
     fun info(p: Pth): Info {
         val d = p.dict
-        val cfg = d["config"] as? List<Any?> ?: throw IllegalArgumentException("没有 config")
+        val cfg = d["config"] as? List<Any?> ?: throw IllegalArgumentException("no config")
         val sr = (cfg.last() as? Number)?.toInt() ?: when (d["sr"]?.toString()) { "32k" -> 32000; "40k" -> 40000; "48k" -> 48000; else -> 0 }
         val ups = (cfg.getOrNull(12) as? List<Any?>)?.map { (it as Number).toInt() } ?: emptyList()
         val f0 = (d["f0"] as? Number)?.toInt() ?: 1
-        return Info(d["version"]?.toString() ?: "v1", sr, f0, ups)
+        val spk = (p.weight["emb_g.weight"]?.shape?.getOrNull(0)) ?: 0
+        return Info(d["version"]?.toString() ?: "v1", sr, f0, ups, vocoder(p), spk)
     }
 
-    // ======================================================================= recipe
+    /**
+     * Vocoder. Applio can train with HiFi-GAN (same structure as the NSF-HiFiGAN of original RVC, can be imported), MRF HiFi-GAN and RefineGAN (other structures, not supported by the templates).
+     * Reads the vocoder field of the .pth first; without it (original RVC / old Applio) guesses from the weight names.
+     */
+    fun vocoder(p: Pth): String? {
+        (p.dict["vocoder"] as? String)?.takeIf { it.isNotBlank() }?.let { return it }
+        val ks = runCatching { p.weight.keys }.getOrNull() ?: return null
+        return when {
+            ks.any { it.startsWith("dec.mrfs.") || it.startsWith("dec.upsamples.") } -> "MRF HiFi-GAN"
+            ks.any { it.startsWith("dec.upsample_blocks.") || it.startsWith("dec.downsample_blocks.") || it.startsWith("dec.pre_conv.") } -> "RefineGAN"
+            else -> null
+        }
+    }
+
+    /** Only null (original RVC, no vocoder written) or HiFi-GAN / NSF-HiFiGAN is supported */
+    fun vocoderSupported(v: String?): Boolean =
+        v == null || v.lowercase().replace(Regex("[^a-z]"), "") in setOf("hifigan", "hifigannsf", "nsfhifigan")
+
+    // ======================================================================= Recipes
 
     class R(val name: String, val src: String, val op: String, val dims: LongArray)
     class Plan(val recipe: List<R>, val w: List<Pair<String, Int>>, val bias: List<Triple<String, String, String>>, val acts: List<String>, val f32: List<String>)
@@ -194,34 +227,121 @@ object PthImport {
         return Plan(r, w, b, a, f)
     }
 
-    /** Compute fp32 weights from the .pth per the recipe (weight_norm folding / transpose / speaker embedding takes row 0) */
-    fun weights(p: Pth, plan: Plan): Map<String, FloatArray> {
+    /** Whether two recipes are completely the same (names, sources, algorithms, dimensions): if so the weights are calculated once and used for both tiers */
+    fun sameRecipe(a: Plan, b: Plan): Boolean = a.recipe.size == b.recipe.size && a.recipe.indices.all { i ->
+        val x = a.recipe[i]; val y = b.recipe[i]; x.name == y.name && x.src == y.src && x.op == y.op && x.dims.contentEquals(y.dims) }
+
+    /**
+     * Fills up a speaker embedding with too few rows: the templates were exported for 109 speakers (sid is fixed to 0 in the graph, only row 0 is used),
+     * and the emb_g.weight of single-speaker models from Applio and others has only 1 row. If the columns match and there are fewer rows than in the template, row 0 is copied into the rest
+     * (same as extending emb_g to 109 rows by hand); otherwise returns null and the caller reports the wrong shape.
+     */
+    fun fitSpeakerRows(src: String, x: FloatArray, shape: IntArray, dims: LongArray): FloatArray? {
+        if (!src.endsWith("emb_g.weight") || shape.size != 2 || dims.size != 2) return null
+        val rows = shape[0]; val cols = shape[1]
+        if (cols.toLong() != dims[1] || rows < 1 || rows.toLong() >= dims[0] || x.size != rows * cols) return null
+        val n = (dims[0] * dims[1]).toInt()
+        return FloatArray(n) { x[it % cols] }
+    }
+
+    /** Calculates the fp32 weights one by one according to the recipe and hands each to sink (folds weight_norm / transposes / takes row 0 of the speaker embedding or fills it up) */
+    fun forEachWeight(p: Pth, plan: Plan, sink: (R, FloatArray) -> Unit) {
         val ws = p.weight
-        fun t(k: String) = ws[k] ?: throw IllegalArgumentException("模型缺少 $k，结构和模板不一致")
-        val out = LinkedHashMap<String, FloatArray>()
+        fun t(k: String) = ws[k] ?: throw IllegalArgumentException("the model has no $k, its structure differs from the template")
         for (r in plan.recipe) {
             val n = r.dims.fold(1L) { x, y -> x * y }.toInt()
             val a: FloatArray = when (r.op) {
                 "wn" -> {
                     val g = p.floats(t(r.src + "_g")); val vt = t(r.src + "_v"); val v = p.floats(vt)
                     val per = v.size / vt.shape[0]
-                    FloatArray(v.size).also { o ->
-                        for (c in 0 until vt.shape[0]) {
-                            var s = 0.0; for (i in 0 until per) { val x = v[c * per + i].toDouble(); s += x * x }
-                            val k = g[c] / Math.sqrt(s)
-                            for (i in 0 until per) o[c * per + i] = (v[c * per + i] * k).toFloat()
-                        }
+                    for (c in 0 until vt.shape[0]) {   // folded in place, without another array of the same size
+                        var s = 0.0; for (i in 0 until per) { val x = v[c * per + i].toDouble(); s += x * x }
+                        val k = g[c] / Math.sqrt(s)
+                        for (i in 0 until per) v[c * per + i] = (v[c * per + i] * k).toFloat()
                     }
+                    v
                 }
                 "T" -> { val tt = t(r.src); val x = p.floats(tt); val rows = tt.shape[0]; val cols = tt.shape[1]
                          FloatArray(x.size).also { o -> for (i in 0 until rows) for (j in 0 until cols) o[j * rows + i] = x[i * cols + j] } }
                 "row0" -> { val tt = t(r.src); p.floats(tt).copyOf(tt.shape[1]) }
-                else -> p.floats(t(r.src))
+                else -> { val tt = t(r.src); val x = p.floats(tt)
+                          if (x.size != n) fitSpeakerRows(r.src, x, tt.shape, r.dims) ?: x else x }
             }
-            if (a.size != n) throw IllegalArgumentException("${r.src} 形状不符（${a.size} ≠ $n），结构和模板不一致")
-            out[r.name] = a
+            if (a.size != n) throw IllegalArgumentException("${r.src} has an unexpected shape (${a.size} ≠ $n), its structure differs from the template")
+            sink(r, a)
         }
-        return out
+    }
+
+    /** Calculates the fp32 weights from the .pth according to the recipe, the whole table in memory (for the PC tool / unit tests; the phone uses [weightsToFile]) */
+    fun weights(p: Pth, plan: Plan): Map<String, FloatArray> =
+        LinkedHashMap<String, FloatArray>().also { out -> forEachWeight(p, plan) { r, a -> out[r.name] = a } }
+
+    /** Source of the fp32 weights for building the QDQ model */
+    interface Weights : AutoCloseable {
+        operator fun get(name: String): FloatArray
+        /** Size of this weight as little-endian fp32, in bytes */
+        fun bytes(name: String): Long
+        /** Writes little-endian fp32 directly to o, without the whole block as an array on the heap */
+        fun writeRaw(name: String, o: OutputStream)
+        override fun close() {}
+    }
+
+    class MemWeights(private val m: Map<String, FloatArray>) : Weights {
+        override fun get(name: String) = m.getValue(name)
+        override fun bytes(name: String) = m.getValue(name).size * 4L
+        override fun writeRaw(name: String, o: OutputStream) = o.write(f32(m.getValue(name)))
+    }
+
+    /** fp32 weights on disk (about 105 MB), read back per tensor through mmap when quantizing; close() deletes the file */
+    class FileWeights internal constructor(val file: File, private val idx: Map<String, LongArray>) : Weights {
+        private val raf = RandomAccessFile(file, "r")
+        private val ch: FileChannel = raf.channel
+        private fun map(name: String): ByteBuffer { val (off, len) = idx[name] ?: throw NoSuchElementException(name)
+            return ch.map(FileChannel.MapMode.READ_ONLY, off, len).order(ByteOrder.LITTLE_ENDIAN) }
+        override fun get(name: String): FloatArray { val b = map(name); return FloatArray(b.remaining() / 4).also { b.asFloatBuffer().get(it) } }
+        override fun bytes(name: String) = (idx[name] ?: throw NoSuchElementException(name))[1]
+        override fun writeRaw(name: String, o: OutputStream) {
+            val b = map(name); val chunk = ByteArray(minOf(b.remaining(), 1 shl 16))
+            while (b.hasRemaining()) { val k = minOf(chunk.size, b.remaining()); b.get(chunk, 0, k); o.write(chunk, 0, k) }
+        }
+        val names: Set<String> get() = idx.keys
+        override fun close() { runCatching { raf.close() }; file.delete() }
+    }
+
+    /**
+     * Calculates the fp32 weights according to the recipe and writes them to [file] (for importing on the phone): only the one or two tensors being calculated are on the heap at a time,
+     * instead of the whole table of about 105 MB. [tick] is called after each tensor (to sample the memory).
+     */
+    fun weightsToFile(p: Pth, plan: Plan, file: File, tick: () -> Unit = {}): FileWeights {
+        val idx = LinkedHashMap<String, LongArray>()
+        var pos = 0L
+        try {
+            file.outputStream().buffered(1 shl 16).use { o ->
+                val chunk = ByteBuffer.allocate(1 shl 16).order(ByteOrder.LITTLE_ENDIAN)
+                forEachWeight(p, plan) { r, a ->
+                    idx[r.name] = longArrayOf(pos, a.size * 4L)
+                    var i = 0
+                    while (i < a.size) { chunk.clear(); val k = minOf(a.size - i, chunk.capacity() / 4)
+                        chunk.asFloatBuffer().put(a, i, k); o.write(chunk.array(), 0, k * 4); i += k }
+                    pos += a.size * 4L
+                    tick()
+                }
+            }
+        } catch (t: Throwable) { file.delete(); throw t }
+        return FileWeights(file, idx)
+    }
+
+    /** Java heap in use now (MB, totalMemory − freeMemory) */
+    fun heapUsedMb(): Long = Runtime.getRuntime().let { (it.totalMemory() - it.freeMemory()) shr 20 }
+    fun heapMaxMb(): Long = Runtime.getRuntime().maxMemory() shr 20
+
+    /** Samples of the heap during an import: mark records the value of a stage, sample only updates the peak (peak of the samples, not the exact one) */
+    class MemWatch {
+        var peakMb = 0L; private set
+        val marks = ArrayList<String>()
+        fun sample(): Long = heapUsedMb().also { if (it > peakMb) peakMb = it }
+        fun mark(stage: String): Long = sample().also { marks += "$stage ${it}MB" }
+        override fun toString() = "heap limit ${heapMaxMb()}MB, highest use ${peakMb}MB; " + marks.joinToString(", ")
     }
 
     // ======================================================================= protobuf append
@@ -235,16 +355,33 @@ object PthImport {
     }
     const val FLOAT = 1; const val UINT8 = 2; const val INT8 = 3; const val INT32 = 6
 
-    /** A ModelProto holding only graph.initializer[0] */
-    private fun initMsg(name: String, dt: Int, dims: LongArray, raw: ByteArray): ByteArray {
-        val t = Pb(); dims.forEach { t.int(1, it) }; t.int(2, dt.toLong()); t.bytes(8, name.toByteArray()); t.bytes(9, raw)
-        val g = Pb(); g.bytes(5, t.out())
-        val m = Pb(); m.bytes(7, g.out()); return m.out()
+    private fun varintLen(v0: Long): Int { var v = v0; var n = 1; while (v and 0x7fL.inv() != 0L) { v = v ushr 7; n++ }; return n }
+
+    /**
+     * Writes a ModelProto to o that contains only graph.initializer[0]. The data is written directly by [raw] (length [rawLen]),
+     * instead of copying the whole block once for each of tensor / graph / model as before (4 copies of the largest weight of 8 MB).
+     */
+    internal fun writeInit(o: OutputStream, name: String, dt: Int, dims: LongArray, rawLen: Long, raw: (OutputStream) -> Unit) {
+        val h = Pb(); dims.forEach { h.int(1, it) }; h.int(2, dt.toLong()); h.bytes(8, name.toByteArray())
+        val hdr = h.out()
+        val tLen = hdr.size + 1 + varintLen(rawLen) + rawLen
+        val gLen = 1 + varintLen(tLen) + tLen
+        val w = Pb(); w.tag(7, 2); w.varint(gLen); w.tag(5, 2); w.varint(tLen); w.b.write(hdr); w.tag(9, 2); w.varint(rawLen)
+        o.write(w.out())
+        val counted = object : OutputStream() { var n = 0L
+            override fun write(b: Int) { o.write(b); n++ }
+            override fun write(b: ByteArray, off: Int, len: Int) { o.write(b, off, len); n += len } }
+        raw(counted)
+        check(counted.n == rawLen) { "the data length of $name doesn't match (${counted.n} ≠ $rawLen)" }
     }
+
+    /** A ModelProto that contains only graph.initializer[0] */
+    internal fun initMsg(name: String, dt: Int, dims: LongArray, raw: ByteArray): ByteArray =
+        ByteArrayOutputStream(raw.size + 64).also { b -> writeInit(b, name, dt, dims, raw.size.toLong()) { it.write(raw) } }.toByteArray()
     private fun outputMsg(name: String): ByteArray {
         val v = Pb(); v.bytes(1, name.toByteArray()); val g = Pb(); g.bytes(12, v.out()); val m = Pb(); m.bytes(7, g.out()); return m.out()
     }
-    private fun f32(a: FloatArray) = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asFloatBuffer().put(a) }.array()
+    internal fun f32(a: FloatArray) = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asFloatBuffer().put(a) }.array()
     private fun i32(a: IntArray) = ByteBuffer.allocate(a.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asIntBuffer().put(a) }.array()
 
     // ======================================================================= calibration + quantization
@@ -269,13 +406,17 @@ object PthImport {
      * @param tplF32 / tplQdq template files; @param tmp temporary fp32 model path (for calibration, deleted afterwards)
      */
     fun build(env: OrtEnvironment, plan: Plan, w: Map<String, FloatArray>, tplF32: File, tplQdq: File, cal: Cal, emb: Int,
+              tmp: File, out: File, threads: Int = 4, progress: (String, Float) -> Unit = { _, _ -> }) =
+        build(env, plan, MemWeights(w), tplF32, tplQdq, cal, emb, tmp, out, threads, progress)
+
+    fun build(env: OrtEnvironment, plan: Plan, w: Weights, tplF32: File, tplQdq: File, cal: Cal, emb: Int,
               tmp: File, out: File, threads: Int = 4, progress: (String, Float) -> Unit = { _, _ -> }) {
         val dims = plan.recipe.associate { it.name to it.dims }
         // 1) fp32 + intermediate outputs
         progress("拼装 fp32", 0f)
         tmp.outputStream().buffered(1 shl 20).use { o ->
             o.write(tplF32.readBytes())
-            for ((n, a) in w) o.write(initMsg(n, FLOAT, dims.getValue(n), f32(a)))
+            for (r in plan.recipe) writeInit(o, r.name, FLOAT, r.dims, w.bytes(r.name)) { w.writeRaw(r.name, it) }
             for (a in plan.acts) o.write(outputMsg(a))
         }
         val mn = HashMap<String, Float>(); val mx = HashMap<String, Float>()
@@ -316,9 +457,9 @@ object PthImport {
                 o.write(initMsg(a + "_scale", FLOAT, LongArray(0), f32(floatArrayOf(sc))))
                 o.write(initMsg(a + "_zero_point", UINT8, LongArray(0), byteArrayOf(zp.toByte())))
             }
-            for (n in plan.f32) o.write(initMsg(n, FLOAT, dims.getValue(n), f32(w.getValue(n))))
+            for (n in plan.f32) writeInit(o, n, FLOAT, dims.getValue(n), w.bytes(n)) { w.writeRaw(n, it) }
             for ((n, axis) in plan.w) {
-                val a = w.getValue(n); val d = dims.getValue(n).map { it.toInt() }
+                val a = w[n]; val d = dims.getValue(n).map { it.toInt() }
                 val ch = d[axis]; val inner = d.drop(axis + 1).fold(1) { x, y -> x * y }; val outer = d.take(axis).fold(1) { x, y -> x * y }
                 val amax = FloatArray(ch)
                 for (oi in 0 until outer) for (c in 0 until ch) for (ii in 0 until inner) { val x = Math.abs(a[(oi * ch + c) * inner + ii]); if (x > amax[c]) amax[c] = x }
@@ -327,12 +468,12 @@ object PthImport {
                 for (oi in 0 until outer) for (c in 0 until ch) for (ii in 0 until inner) { val k = (oi * ch + c) * inner + ii
                     q[k] = Math.rint((a[k] / sc[c]).toDouble()).coerceIn(-127.0, 127.0).toInt().toByte() }
                 wScale[n] = sc
-                o.write(initMsg(n + "_quantized", INT8, dims.getValue(n), q))
+                writeInit(o, n + "_quantized", INT8, dims.getValue(n), q.size.toLong()) { it.write(q) }
                 o.write(initMsg(n + "_scale", FLOAT, longArrayOf(ch.toLong()), f32(sc)))
                 o.write(initMsg(n + "_zero_point", INT8, longArrayOf(ch.toLong()), ByteArray(ch)))
             }
             for ((n, act, wn) in plan.bias) {
-                val b = w.getValue(n); val ws = wScale.getValue(wn); val asc = aScale.getValue(act)
+                val b = w[n]; val ws = wScale.getValue(wn); val asc = aScale.getValue(act)
                 val bs = FloatArray(b.size) { (asc * ws[it]).let { s -> if (s == 0f) 1e-8f else s } }
                 val q = IntArray(b.size) { Math.rint((b[it] / bs[it]).toDouble()).coerceIn(Int.MIN_VALUE.toDouble(), Int.MAX_VALUE.toDouble()).toInt() }
                 val dl = longArrayOf(b.size.toLong())

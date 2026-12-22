@@ -112,7 +112,7 @@ class BackupCodecTest {
             check(u.manifest.appVersionCode == 182L && u.manifest.appVersionName == "2.1.1" && u.manifest.createdAtMs == 1764800000000)
             check(u.manifest.counts == m.counts)
             val exp = main.filterKeys { BackupCodec.keepPrefKey("micmask", it) }.filterValues { it != null }
-            check(u.prefs["micmask"] == exp) { "micmask 往返不一致：${u.prefs["micmask"]} vs $exp" }
+            check(u.prefs["micmask"] == exp) { "micmask round trip differs: ${u.prefs["micmask"]} vs $exp" }
             check(u.prefs["micmask"]!!["ai_gain"] is Float && u.prefs["micmask"]!!["big"] is Long && u.prefs["micmask"]!!["threads"] is Int)
             check(u.prefs["live"] == mapOf("voice" to "myvoice", "alias_myvoice" to "我的声音", "aec" to true))
             check(u.prefs["ui"] == ui)

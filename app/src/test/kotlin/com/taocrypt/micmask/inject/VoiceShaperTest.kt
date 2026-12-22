@@ -202,10 +202,9 @@ class VoiceShaperTest {
     }
 
     @Test fun blendMixesWeightsAndRejectsMismatch() {
-        val m = com.taocrypt.micmask.PthConvert.mix(listOf(mapOf("a" to floatArrayOf(0f, 2f)), mapOf("a" to floatArrayOf(2f, 4f))), listOf(0.75f, 0.25f))
-        assertArrayEquals(floatArrayOf(0.5f, 2.5f), m["a"], 1e-6f)
-        assertTrue(runCatching { com.taocrypt.micmask.PthConvert.mix(listOf(mapOf("a" to FloatArray(2)), mapOf("a" to FloatArray(3))), listOf(0.5f, 0.5f)) }
-            .exceptionOrNull() is IllegalArgumentException)
+        fun blend(vararg sets: FloatArray, k: List<Float>) = com.taocrypt.micmask.PthConvert.Mix(sets.map { micmask.core.PthImport.MemWeights(mapOf("a" to it)) }, k)
+        assertArrayEquals(floatArrayOf(0.5f, 2.5f), blend(floatArrayOf(0f, 2f), floatArrayOf(2f, 4f), k = listOf(0.75f, 0.25f))["a"], 1e-6f)
+        assertTrue(runCatching { blend(FloatArray(2), FloatArray(3), k = listOf(0.5f, 0.5f))["a"] }.exceptionOrNull() is IllegalArgumentException)
     }
 
     @Test fun anonMeterWithoutModelStaysQuiet() {

@@ -70,19 +70,6 @@ object ManualStore {
     /** Built-in manual in the UI language (English build of the manual: docs/manual.en.md) */
     private fun bundled(ctx: Context): String =
         if (com.taocrypt.micmask.I18n.english) asset(ctx, "manual.en.md").ifEmpty { asset(ctx, "manual.md") } else asset(ctx, "manual.md")
-
-    /**
-     * In-app jumps name a Chinese heading anchor. The English manual keeps the same headings in the same order, so the
-     * anchor is mapped by heading position. Returns [anchor] unchanged when it is already valid or can't be mapped.
-     */
-    fun mapAnchor(ctx: Context, anchor: String, shown: String): String {
-        val headings = { md: String -> Md.parse(md).filterIsInstance<Md.Block.Heading>().map { it.anchor } }
-        val target = headings(shown)
-        if (anchor.lowercase() in target) return anchor
-        val i = headings(asset(ctx, "manual.md")).indexOf(anchor.lowercase())
-        return target.getOrNull(i) ?: anchor
-    }
-
 }
 
 @Composable
@@ -100,7 +87,7 @@ fun ManualPage(jump: String? = null) {
     // alpha.32: when coming from the help dialog, jump to the matching section (only once; after the online manual swaps in, don't steal the user's scroll position)
     var jumped by remember { mutableStateOf(false) }
     LaunchedEffect(anchors, jump) {
-        if (!jumped && jump != null) anchors[ManualStore.mapAnchor(ctx, jump, text).lowercase()]?.let { jumped = true; list.scrollToItem(it) }
+        if (!jumped && jump != null) anchors[jump.lowercase()]?.let { jumped = true; list.scrollToItem(it) }
     }
     val onLink: (String) -> Unit = { url ->
         if (url.startsWith("#")) {
@@ -109,7 +96,7 @@ fun ManualPage(jump: String? = null) {
         } else openUrl(ctx, url)
     }
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
-    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
+    LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp + com.taocrypt.micmask.ui2.chrome.LocalChromeTopInset.current, bottom = 32.dp)) {
         item(key = "status") {
             Text(tr("离线版本：显示内置手册"), fontSize = 12.sp, color = summary, modifier = Modifier.padding(bottom = 8.dp))
         }

@@ -19,7 +19,7 @@ object ShellMain {
         val pkg = args.getOrNull(0) ?: "com.taocrypt.micmask"
         println("ShellMain start uid=${android.os.Process.myUid()} pid=${android.os.Process.myPid()} pkg=$pkg")
         // exitstuck: on a crash / app death, first let the service unregister injection and restore, then SIGKILL (no System.exit: atexit / static destructors may hang in the ORT thread pool, leaving the process half-dead with injection still active)
-        Thread.setDefaultUncaughtExceptionHandler { _, e -> println("ShellMain crashed: $e"); e.printStackTrace(); System.out.flush(); exitVia(svcRef, "注入进程崩溃：$e") }
+        Thread.setDefaultUncaughtExceptionHandler { _, e -> println("ShellMain crashed: $e"); e.printStackTrace(); System.out.flush(); exitVia(svcRef, "injection process crashed: $e") }
         Runtime.getRuntime().addShutdownHook(Thread { println("ShellMain exiting"); System.out.flush() })
         Looper.prepareMainLooper()
         val at = Class.forName("android.app.ActivityThread")
@@ -33,11 +33,11 @@ object ShellMain {
             .getConstructor(Context::class.java).newInstance(ctx) as IBinder
         svcRef = svc
         println("ShellMain loader=${ctx.classLoader}")
-        println("ShellMain service ok，handing over binder")
+        println("ShellMain service ok, handing over binder")
         val reply = sendBinder("$pkg.shellbinder", svc)
         val token = reply?.getBinder("token")
-        if (token == null) { println("ShellMain: app did not accept the binder, exiting"); System.out.flush(); exitVia(svc, "App 没收下 binder") }
-        token!!.linkToDeath({ println("ShellMain: app process is gone"); System.out.flush(); appGone(svc, "App 进程没了（ShellMain 令牌 binder 死亡）") }, 0)
+        if (token == null) { println("ShellMain: app did not accept the binder, exiting"); System.out.flush(); exitVia(svc, "the app did not accept the binder") }
+        token!!.linkToDeath({ println("ShellMain: app process is gone"); System.out.flush(); appGone(svc, "app process gone (ShellMain token binder died)") }, 0)
         println("ShellMain ready")
         Looper.loop()
     }
@@ -68,7 +68,7 @@ object ShellMain {
         val holder = when (get.parameterTypes.size) {
             4 -> get.invoke(am, authority, 0, token, "micmask")
             else -> get.invoke(am, authority, 0, token)
-        } ?: throw IllegalStateException("拿不到 provider $authority")
+        } ?: throw IllegalStateException("couldn't get the provider $authority")
         val provider = holder.javaClass.getField("provider").get(holder)!!
         val extras = Bundle().apply { putBinder("binder", b) }
         try {
@@ -84,7 +84,7 @@ object ShellMain {
             for (i in 0 until pt.size - 3) {
                 val t = pt[i]
                 a[i] = when {
-                    t.name == "android.content.AttributionSource" ->
+                    android.os.Build.VERSION.SDK_INT >= 31 && t.name == "android.content.AttributionSource" ->
                         android.content.AttributionSource.Builder(android.os.Process.myUid()).setPackageName("com.android.shell").build()
                     t == String::class.java -> (if (strings++ == 0 && pt.size - 3 >= 2 && pt[0] == String::class.java && pt[1] == String::class.java) "com.android.shell" else authority)
                     else -> null

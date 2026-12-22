@@ -18,15 +18,15 @@ object RvcDefaultPin {
 
     fun plan(mediaTek: Boolean, measured: Boolean, pinBig: Boolean, shell: Boolean,
              affinityJni: Boolean, bigCores: () -> List<Int>): Plan {
-        if (measured) return Plan(emptyList(), "测速配置自带核心分配")
-        if (mediaTek) return Plan(emptyList(), "天玑机型交系统调度")
-        if (!pinBig) return Plan(emptyList(), "开关已关，交系统调度")
+        if (measured) return Plan(emptyList(), "the speed test settings bring their own core placement")
+        if (mediaTek) return Plan(emptyList(), "Dimensity phone, left to the system's scheduling")
+        if (!pinBig) return Plan(emptyList(), "switch is off, left to the system's scheduling")
         // alpha.27's pinSelf only takes effect in the shell (uid 2000); the app process (including in-process injection and file voice changing) is not pinned
-        if (!shell) return Plan(emptyList(), "不在 shell 注入进程")
-        if (!affinityJni) return Plan(emptyList(), "线程亲和性接口不可用")
+        if (!shell) return Plan(emptyList(), "not in the shell injection process")
+        if (!affinityJni) return Plan(emptyList(), "thread affinity interface not available")
         val big = bigCores().distinct().sorted()
-        if (big.size < 2) return Plan(emptyList(), "无法区分大小核或全是性能核")
-        return Plan(big, "绑大核")
+        if (big.size < 2) return Plan(emptyList(), "big and small cores can't be told apart, or all are performance cores")
+        return Plan(big, "bound to the big cores")
     }
 
     /**

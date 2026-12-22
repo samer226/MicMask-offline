@@ -1,5 +1,7 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
+import com.taocrypt.micmask.ui2.chrome.FoldArrow
 import androidx.compose.ui.graphics.luminance
 import com.taocrypt.micmask.tr
 
@@ -73,19 +75,48 @@ object AboutLinks {
     const val SITE_MODULE = "${SITE}module/"
     val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"
 
-    /** Reference projects (shared by the About summary and the reference projects page; same order as the README credits): mobile-rvc comes before RVC-Android, FCPE after GPT-SoVITS, Alkove right after FCPE */
-    val REFS get() = listOf(
-        Triple("atri-vc", tr("本项目的起点，实时 RVC 安卓实现"), "https://github.com/spider996/atri-vc"),
-        Triple("mobile-rvc", tr("手机端实时变声参考（状态行、分享导入、文件变声分段等思路）；原生 NEON fp16 声码器内核移植自此项目（MIT）"), "https://github.com/nasuiyile/mobile-rvc"),
-        Triple("RVC-Android", tr("安卓端 RVC 推理方案参考（性能优化思路）"), "https://github.com/ouor/RVC-Android"),
-        Triple("RVC WebUI", tr("Retrieval-based Voice Conversion 音色转换"), "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI"),
-        Triple("GPT-SoVITS", tr("文本转语音与语气参考"), "https://github.com/RVC-Boss/GPT-SoVITS"),
-        Triple("FCPE", tr("可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需下载"), "https://github.com/CNChTu/FCPE"),
-        Triple("Alkove", tr("可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需下载"), "https://github.com/alkove-ai/alkove"),
-        Triple("ONNX Runtime", tr("端侧推理引擎"), "https://github.com/microsoft/onnxruntime"),
-        Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
-        Triple("Miuix", tr("界面组件库"), "https://github.com/compose-miuix-ui/miuix"),
+    /**
+     * Projects used, grouped by purpose (order set by the user on 12-15 16:33): real-time voice changing → voiceprint voice changing → text to speech → pitch detection and voice processing →
+     * inference runtimes → system permissions and injection → screen components; the order within the groups is the user's too. Used by the summary on the About page and by the projects page; the README has the same groups and order.
+     */
+    val REF_GROUPS get() = listOf(
+        tr("实时变声") to listOf(
+            Triple("RVC WebUI", tr("Retrieval-based Voice Conversion 音色转换"), "https://github.com/RVC-Project/Retrieval-based-Voice-Conversion-WebUI"),
+            Triple("atri-vc", tr("本项目的起点，实时 RVC 安卓实现"), "https://github.com/spider996/atri-vc"),
+            Triple("mobile-rvc", tr("手机端实时变声参考（状态行、分享导入、文件变声分段等思路）；原生 NEON fp16 声码器内核移植自此项目（MIT）"), "https://github.com/nasuiyile/mobile-rvc"),
+            Triple("RVC-Android", tr("安卓端 RVC 推理方案参考（性能优化思路）"), "https://github.com/ouor/RVC-Android"),
+        ),
+        tr("声纹变声") to listOf(
+            Triple("MeanVC2", tr("实验性的声纹变声引擎：零样本流式音色转换（ASLP-lab，代码与权重 Apache-2.0），模型按需导入"), "https://github.com/ASLP-lab/MeanVC2"),
+            Triple("MeanVC2-ONNX", tr("MeanVC2 的 ONNX 导出（kiarina，Apache-2.0）；MicMask 的 MeanVC2 流式推理与声纹提取逐行移植自其 meanvc2_onnx"), "https://github.com/kiarina/meanvc2_onnx"),
+            Triple("Vocos", tr("MeanVC2 使用的声码器（Copyright (c) 2023 Charactr Inc.，MIT）"), "https://github.com/gemelo-ai/vocos"),
+            Triple("LavaSR", tr("MeanVC2 高频补全模型（Yatharth Sharma，Apache-2.0），由 MicMask 转换为 ONNX（含 fp16 / int8 版本），按需导入"), "https://github.com/ysharma3501/LavaSR"),
+            Triple("NovaSR", tr("MeanVC2 高频补全的轻量模型（Yatharth Sharma，Apache-2.0），由 MicMask 转换为 ONNX，按需导入"), "https://github.com/ysharma3501/NovaSR"),
+            Triple("WavLM", tr("说话人编码器的语音表征模型 WavLM-Large（Copyright (c) Microsoft Corporation，MIT）"), "https://github.com/microsoft/unilm/tree/master/wavlm"),
+            Triple(tr("说话人编码器（UniSpeech）"), tr("提取音色用的 WavLM-Large + ECAPA-TDNN 说话人验证模型（Microsoft，CC BY-SA 3.0；kiarina 导出为 ONNX 并 int8 量化），按需导入，不随 APK 分发"), "https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification"),
+        ),
+        tr("文字转语音") to listOf(
+            Triple("GPT-SoVITS", tr("文本转语音与语气参考"), "https://github.com/RVC-Boss/GPT-SoVITS"),
+        ),
+        tr("音高提取与人声处理") to listOf(
+            Triple("FCPE", tr("可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需导入"), "https://github.com/CNChTu/FCPE"),
+            Triple("Alkove", tr("可选的声纹聚焦（端侧目标人声提取，Apache-2.0），原生库随 APK，模型按需导入"), "https://github.com/alkove-ai/alkove"),
+        ),
+        tr("推理运行时") to listOf(
+            Triple("LiteRT", tr("Google 端侧推理引擎（Apache-2.0），天玑 NPU 声码器（测试中）经它调用联发科 NPU"), "https://github.com/google-ai-edge/LiteRT"),
+            Triple("ONNX Runtime", tr("端侧推理引擎"), "https://github.com/microsoft/onnxruntime"),
+        ),
+        tr("系统权限与注入") to listOf(
+            Triple("Shizuku", tr("免 Root 获取 shell 权限，注入麦克风"), "https://github.com/RikkaApps/Shizuku"),
+        ),
+        // Order within the group: Haze → Miuix → NetPilot (uiround3: MiuixExample went together with the OS3 animated background)
+        tr("界面组件") to listOf(
+            Triple("Haze", tr("柔光玻璃、模糊顶栏与下拉面板的背景模糊（Apache-2.0）"), "https://github.com/chrisbanes/haze"),
+            Triple("Miuix", tr("界面组件库；连续曲率圆角用其 miuix-squircle（Apache-2.0）"), "https://github.com/compose-miuix-ui/miuix"),
+            Triple("NetPilot", tr("模糊顶栏、玻璃返回按钮、柔光玻璃底栏、宽屏侧栏、下拉弹窗、按钮弹簧动画与省电时关闭模糊的设计参考（Apache-2.0）"), "https://github.com/katiusu/NetPilot"),
+        ),
     )
+    val REFS get() = REF_GROUPS.flatMap { it.second }
 }
 
 /** Hands a link to the browser (this app itself never connects) */
@@ -107,6 +138,7 @@ fun AboutPage(openDisclaimer: () -> Unit = {}, openRefs: () -> Unit = {}, openPr
     if (boom > 0) Fireworks(boom) { boom = 0 }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding()) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- Header ----
         Column(Modifier.fillMaxWidth().padding(top = 24.dp, bottom = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             if (icon != null) Image(icon, null, Modifier.size(88.dp).clip(RoundedCornerShape(22.dp))
@@ -179,15 +211,14 @@ private fun InfoRow(k: String, v: String) {
 @Composable
 internal fun Collapsible(summary: String, content: @Composable () -> Unit) {
     var open by rememberSaveable { mutableStateOf(false) }
-    val rot by animateFloatAsState(if (open) 180f else 0f, label = "fold")
     Column {
         Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically) {
             Text(if (open) tr("收起") else summary, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.weight(1f))
-            Text("⌄", fontSize = 18.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, modifier = Modifier.padding(start = 8.dp).rotate(rot))
+            FoldArrow(open, MiuixTheme.colorScheme.onSurfaceVariantSummary, Modifier.padding(start = 8.dp))
         }
-        AnimatedVisibility(open) { Column(Modifier.padding(bottom = 8.dp)) { content() } }
+        FoldContent(open) { Column(Modifier.padding(bottom = 8.dp)) { content() } }
     }
 }
 

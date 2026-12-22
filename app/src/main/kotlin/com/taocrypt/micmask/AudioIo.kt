@@ -43,7 +43,7 @@ object AudioIo {
     }
 
     /** Decode any audio the system can decode; returns 16k mono float */
-    fun decodeTo16k(ctx: Context, uri: Uri): Decoded {
+    fun decodeTo16k(ctx: Context, uri: Uri, maxSec: Int = 0): Decoded {
         val name = displayName(ctx, uri)
         val bytes = ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() }
             ?: throw IllegalStateException(tr("无法读取所选文件"))
@@ -57,13 +57,14 @@ object AudioIo {
         val sr: Int
         if (isWav) {
             val d = Wav.read(bytes)
-            raw = d.samples
+            val lim = if (maxSec > 0) maxSec.toLong() * d.sampleRate else Long.MAX_VALUE
+            raw = if (d.samples.size > lim) d.samples.copyOf(lim.toInt()) else d.samples
             sr = d.sampleRate
         } else {
             val tmp = File(ctx.cacheDir, "in_${System.currentTimeMillis()}")
             tmp.writeBytes(bytes)
             try {
-                val d = decodeWithCodec(tmp)
+                val d = decodeWithCodec(tmp, maxSec)
                 raw = d.first
                 sr = d.second
             } finally {
@@ -106,8 +107,11 @@ object AudioIo {
         return out
     }
 
-    /** After MediaExtractor + MediaCodec decodes PCM16, convert to mono float */
-    private fun decodeWithCodec(file: File): Pair<FloatArray, Int> {
+    /**
+     * After MediaExtractor + MediaCodec decodes PCM16, convert to mono float. The PCM is kept in a growing ShortArray (boxed shorts filled a 512 MB heap within minutes of mp3).
+     * @param maxSec > 0: decode only the first maxSec seconds
+     */
+    private fun decodeWithCodec(file: File, maxSec: Int = 0): Pair<FloatArray, Int> {
         val extractor = MediaExtractor()
         extractor.setDataSource(file.absolutePath)
         var trackIndex = -1
@@ -129,7 +133,8 @@ object AudioIo {
 
         var sampleRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
         var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-        val out = ArrayList<Short>(1 shl 18)
+        var out = ShortArray(1 shl 18)
+        var n = 0
         val info = MediaCodec.BufferInfo()
         var sawInputEos = false
         var sawOutputEos = false
@@ -162,7 +167,11 @@ object AudioIo {
                     buf.limit(info.offset + info.size)
                     srcBuf = buf
                     val sb: ShortBuffer = buf.order(ByteOrder.nativeOrder()).asShortBuffer()
-                    while (sb.hasRemaining()) out.add(sb.get())
+                    val cnt = sb.remaining()
+                    if (n + cnt > out.size) out = out.copyOf(maxOf(out.size * 2, n + cnt))
+                    sb.get(out, n, cnt)
+                    n += cnt
+                    if (maxSec > 0 && n.toLong() >= maxSec.toLong() * sampleRate * max(1, channels)) sawOutputEos = true
                 }
                 codec.releaseOutputBuffer(outIdx, false)
                 if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) sawOutputEos = true
@@ -172,7 +181,7 @@ object AudioIo {
         codec.stop(); codec.release(); extractor.release()
 
         val ch = max(1, channels)
-        val frames = out.size / ch
+        val frames = n / ch
         val mono = FloatArray(frames)
         for (f in 0 until frames) {
             var acc = 0f

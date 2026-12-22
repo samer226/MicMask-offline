@@ -27,7 +27,7 @@ class GpuPlan(val sp: QnnVocoder.Spec, val t: Int, private val prec: String = "m
     init {
         fun size(b: Int, floats: Int) { sizes[b] = maxOf(sizes[b], floats * 4) }
         size(Z, sp.cin * t); size(HAR, samples); size(OUT, samples)
-        require(sp.cin % 4 == 0 && sp.c0 % 4 == 0 && sp.stages.all { it.up.dims[1] % 4 == 0L }) { "通道数不是 4 的倍数" }
+        require(sp.cin % 4 == 0 && sp.c0 % 4 == 0 && sp.stages.all { it.up.dims[1] % 4 == 0L }) { "the number of channels is not a multiple of 4" }
         var cur = A; var len = t
         conv(sp.pre, sp.cin, sp.c0, len, 1f, Z, A, -1); size(A, sp.c0 * len)
         for (st in sp.stages) {

@@ -81,6 +81,7 @@ internal fun ProcsPage() {
     val rows = list.filter { if (kind == 3) it.kind == 3 && (it.r.parent == 0 || it.r.cpu >= 0.05f) else it.r.parent == 0 && (kind == 0 || it.kind == kind) }
         .sortedWith(if (byMemory) compareByDescending { it.r.mb } else compareByDescending<Shown> { it.r.cpu }.thenByDescending { it.r.mb })
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
+        item { com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer() }
         item {
             ControlHead("全部进程", tr("{0} 个 · 处理器共 {1}%", rows.count { it.r.parent == 0 }, "%.0f".format(rows.filter { it.r.parent == 0 }.sumOf { it.r.cpu.coerceAtLeast(0f).toDouble() })))
             if (!all) {

@@ -68,7 +68,7 @@ object InjectorGuard {
             val newer = others.filter { val t = startTicks(it); t > myStart || (t == myStart && it > me) }
             if (newer.isNotEmpty()) {
                 log('W', "injector singleton: a newer injection process exists $newer, this process (pid=$me) yields and exits")
-                record("单例：已有更新的注入进程 $newer，本进程让路退出")
+                record("single instance: a newer injection process $newer is already there, this one leaves")
                 return false
             }
             if (others.isNotEmpty()) {
@@ -80,11 +80,11 @@ object InjectorGuard {
                 for (p in others) {
                     if (!alive(p)) {
                         log('I', "injector singleton: old injection process pid=$p exited by itself (${System.currentTimeMillis() - t0}ms)")
-                        record("单例：旧注入进程 pid=$p 收到停止请求后已退出")
+                        record("single instance: old injection process pid=$p left after the stop request")
                     } else {
-                        val r = runCatching { android.system.Os.kill(p, android.system.OsConstants.SIGKILL); "已发送" }.getOrElse { "失败：${it.message}" }
+                        val r = runCatching { android.system.Os.kill(p, android.system.OsConstants.SIGKILL); "sent" }.getOrElse { "失败：${it.message}" }
                         log('W', "injector singleton: old injection process pid=$p did not exit within 2 s, SIGKILL $r")
-                        record("单例：旧注入进程 pid=$p 停止请求超时，SIGKILL $r")
+                        record("single instance: old injection process pid=$p did not answer the stop request, SIGKILL $r")
                     }
                     runCatching { File(DIR, STOP_PREFIX + p).delete() }
                 }
@@ -94,7 +94,7 @@ object InjectorGuard {
             if (lock != null && scan(pkg).isEmpty()) break
             if (System.currentTimeMillis() > deadline) {
                 log('W', "injector singleton: could not get the lock within 4 s / other injection processes remain ${scan(pkg)} (identity may differ so they cannot be killed), continuing startup")
-                record("单例：4 s 内未能独占（剩余 ${scan(pkg)}），继续启动")
+                record("single instance: could not become the only one within 4 s (left: ${scan(pkg)}), starting anyway")
                 break
             }
             Thread.sleep(200)
@@ -110,10 +110,10 @@ object InjectorGuard {
         if (mine.exists()) {
             val who = runCatching { mine.readText().trim() }.getOrDefault("").ifEmpty { "App" }
             runCatching { mine.delete() }
-            return "停止请求（$who）"
+            return "stop request ($who)"
         }
         val all = File(DIR, STOP_PREFIX + "all")
-        if (all.exists() && all.lastModified() >= startWallMs) return "停止全部注入进程的请求"
+        if (all.exists() && all.lastModified() >= startWallMs) return "request to stop all injection processes"
         return null
     }
 
@@ -133,20 +133,20 @@ object InjectorGuard {
     /** Redirect fd 1/2 to [stdioFile] (untouched if already a regular file, e.g. ROOT autostart already wrote shellmain.log); returns a description (for the log) */
     fun redirectStdio(): String = runCatching {
         val cur = runCatching { android.system.Os.readlink("/proc/self/fd/2") }.getOrDefault("?")
-        if (cur.startsWith("/data/")) return "保持 $cur"
+        if (cur.startsWith("/data/")) return "kept $cur"
         val f = stdioFile(Process.myPid()); f.parentFile?.mkdirs()
         val fd = android.system.Os.open(f.path, android.system.OsConstants.O_WRONLY or android.system.OsConstants.O_CREAT or android.system.OsConstants.O_APPEND, "644".toInt(8))
         android.system.Os.dup2(fd, 1); android.system.Os.dup2(fd, 2); android.system.Os.close(fd)
         System.setOut(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.out), true))
         System.setErr(java.io.PrintStream(java.io.FileOutputStream(java.io.FileDescriptor.err), true))
-        "原 $cur → ${f.path}"
-    }.getOrElse { "失败：${it.javaClass.simpleName} ${it.message}" }
+        "was $cur → ${f.path}"
+    }.getOrElse { "failed: ${it.javaClass.simpleName} ${it.message}" }
 
     /** Uncaught Java exception: append to [crashFile] (the process is about to die, the app imports it later) */
     fun writeJavaCrash(thread: String, stack: String) {
         runCatching {
             crashFile(Process.myPid()).appendText(synchronized(fmt) { fmt.format(java.util.Date()) } +
-                " 注入进程 pid=${Process.myPid()} uid=${Process.myUid()} 未捕获异常（线程 $thread）：\n$stack\n")
+                " injection process pid=${Process.myPid()} uid=${Process.myUid()} uncaught exception (thread $thread):\n$stack\n")
         }
     }
 
@@ -168,7 +168,7 @@ object InjectorGuard {
         val out = StringBuilder()
         val r = Thread { runCatching { p.inputStream.bufferedReader().use { br -> br.forEachLine { if (out.length < 96 * 1024) out.append(it).append('\n') } } } }
         r.start(); r.join(timeoutMs)
-        if (r.isAlive) { p.destroy(); out.append("（超时 ${timeoutMs}ms，已截断）\n") }
+        if (r.isAlive) { p.destroy(); out.append("(timeout ${timeoutMs}ms, cut off)\n") }
         out.toString().trimEnd()
     }.getOrElse { "ERR ${it.javaClass.simpleName}: ${it.message}" }
 
@@ -190,16 +190,16 @@ object InjectorGuard {
             val n = lc.lines().count { it.isNotBlank() }
             runCatching {
                 crashFile(pid).appendText(buildString {
-                    append(synchronized(fmt) { fmt.format(java.util.Date()) }).append(" 上次注入进程 pid=").append(pid)
-                    append(" 启动于 ").append(synchronized(fmt) { fmt.format(java.util.Date(started)) })
-                    append(" 没有经过自清理就结束（崩溃 / 被 kill -9 / 被系统查杀；由新注入进程 pid=").append(me).append(" 发现）\n")
-                    append("--- shell 侧 logcat（pid 或关键词，").append(n).append(" 行）---\n").append(lc.ifBlank { "（无匹配，可能日志缓冲已滚动）" }).append('\n')
-                    if (so.isNotBlank()) append("--- stdout/stderr 尾部 ---\n").append(so).append('\n')
+                    append(synchronized(fmt) { fmt.format(java.util.Date()) }).append(" last injection process pid=").append(pid)
+                    append(" started at ").append(synchronized(fmt) { fmt.format(java.util.Date(started)) })
+                    append(" ended without cleaning up (crash / kill -9 / killed by the system; found by the new injection process pid=").append(me).append(")\n")
+                    append("--- shell-side logcat (pid or keywords, ").append(n).append(" lines) ---\n").append(lc.ifBlank { "(no match, the log buffer may have moved on)" }).append('\n')
+                    if (so.isNotBlank()) append("--- stdout/stderr (end) ---\n").append(so).append('\n')
                 })
             }
             runCatching { f.delete() }; runCatching { stdioFile(pid).delete() }
             log('W', "last injection process pid=$pid ended abnormally (no self-cleanup), grabbed $n lines of shell-side logcat -> ${crashFile(pid).name} (imported into the log after the app connects)")
-            record("发现上次注入进程 pid=$pid 异常结束，logcat $n 行已存 ${crashFile(pid).name}")
+            record("the last injection process pid=$pid ended abnormally, $n logcat lines saved to ${crashFile(pid).name}")
             found += pid
         }
         // Quietly delete old stdio files of normal exits (no registration)

@@ -75,7 +75,7 @@ object OrtLoad {
         }.getOrElse {
             tmp.delete()
             // round7 N14: the file itself is broken (truncated / not ONNX): don't print the misleading "save failed" and retry, report a readable "model file corrupt" directly
-            if (corrupt(it)) { L.e("ort 模型文件损坏：${f.name}（${f.length() shr 20}MB）", it); throw IllegalStateException(corruptMsg(f.name), it) }
+            if (corrupt(it)) { L.e("ort model file damaged: ${f.name} (${f.length() shr 20}MB)", it); throw IllegalStateException(corruptMsg(f.name), it) }
             // A failed save must not affect use: load once more without saving
             L.e("ort save failed, loading directly ${f.name}", it)
             return try {
@@ -94,7 +94,7 @@ object OrtLoad {
     fun corrupt(t: Throwable): Boolean = generateSequence(t) { it.cause }.any { e ->
         val m = e.message.orEmpty(); m.contains("INVALID_PROTOBUF") || m.contains("Protobuf parsing failed") }
     /** Unified corruption message (the app recognizes the file name by the "模型文件损坏：" prefix) */
-    fun corruptMsg(name: String) = "模型文件损坏：$name，请删除后从模型仓库重新下载"
+    fun corruptMsg(name: String) = "Model file damaged: $name, delete it and import it again"
 
     /** Delete this model's old caches, and caches whose original model no longer exists */
     private fun cleanup(f: File, dir: File) = runCatching {

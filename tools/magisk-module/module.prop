@@ -1,7 +1,7 @@
 id=micmask_privapp
 name=MicMask 系统权限 + 进程内供音模块
-version=2.1.4-alpha.5
-versionCode=4
+version=2.1.4-alpha.15
+versionCode=5
 author=Taocrypt
 description=(1) Mounts the installed MicMask as a priv-app and grants MODIFY_AUDIO_ROUTING / CAPTURE_AUDIO_OUTPUT (system permission mode); (2) in-process audio (Zygisk, arm64): only inside the selected apps, feeds the voice-changed audio directly into audio capture, without AudioPolicy injection.
 updateJson=https://github.com/Taocrypt/MicMask/releases/download/update-feed/module-beta.json

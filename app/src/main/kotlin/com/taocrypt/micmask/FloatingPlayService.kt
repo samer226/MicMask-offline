@@ -91,7 +91,7 @@ class FloatingPlayService : Service() {
 
         /** Whether the floating window permission has been granted (when not granted, startForegroundService is silently rejected by the system) */
         // round8: canDrawOverlays + appops fallback + an addView probe on the main thread, logged on every check (HyperOS already allows it yet still prompts for the permission)
-        fun canDraw(ctx: Context, why: String = "悬浮窗"): Boolean =
+        fun canDraw(ctx: Context, why: String = "floating window"): Boolean =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) OverlayPerm.granted(ctx, why)
             else true
     }
@@ -108,7 +108,13 @@ class FloatingPlayService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        // round5: when recreated by the system (intent == null) don't show the small window by itself, write one line and leave; no new session log
+        if (intent == null) {
+            L.note(applicationContext, "floating window service recreated by the system, ignored (flags=$flags startId=$startId)")
+            stopSelf(); return START_NOT_STICKY
+        }
+        L.init(applicationContext)
+        when (intent.action) {
             ACTION_HIDE -> {
                 removeBall()
                 stopSelf()
@@ -127,7 +133,7 @@ class FloatingPlayService : Service() {
                 }
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     // ------------------------------------------------------------ foreground notification
@@ -413,7 +419,7 @@ class FloatingPlayService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        L.init(applicationContext)
+        // round5: L.init moved to the normal path of onStartCommand (no new session log when recreated by the system)
         I18n.init(applicationContext)
         running = true
     }

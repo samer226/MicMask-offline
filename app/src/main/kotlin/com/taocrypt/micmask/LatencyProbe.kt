@@ -124,9 +124,9 @@ object LatencyProbe {
     /** Text attached when exporting logs (when no self-check was done, only foreground/background stats are given) */
     fun exportText(): String {
         val inj = com.taocrypt.micmask.inject.MicInjector
-        val stats = "前台=${LatencyAdvisor.phase(inj.latStats.phase(true))} 后台=${LatencyAdvisor.phase(inj.latStats.phase(false))}"
+        val stats = "foreground=${LatencyAdvisor.phase(inj.latStats.phase(true))} background=${LatencyAdvisor.phase(inj.latStats.phase(false))}"
         val t = if (lastAt > 0) java.text.SimpleDateFormat("MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date(lastAt)) else ""
-        return (if (lastText.isNotEmpty()) "最近一次延迟自检（$t）：$lastText\n" else "最近一次延迟自检：未做\n") + "本次 / 上次变声延迟统计：$stats"
+        return (if (lastText.isNotEmpty()) "last latency check ($t): $lastText\n" else "last latency check: none\n") + "latency statistics of this / the last voice changing: $stats"
     }
 }
 

@@ -31,7 +31,7 @@ import kotlin.math.sqrt
  * -> crossfade with the last 50 ms of the previous block -> push back to the shell injection.
  * Two pipeline stages (feature thread / synthesis thread) run in parallel; throughput is set by the slower one.
  *
- * Model: atri48_stream_d8.onnx, inputs phone[1,100,768] pitch[1,100] pitchf[1,100], output [1,1,16800]@48k.
+ * Model: micmask_stream_d8.onnx (on the phone <voice>_stream_d8.onnx), inputs phone[1,100,768] pitch[1,100] pitchf[1,100], output [1,1,16800]@48k.
  */
 class LiveRvc(private val open0: (String) -> Any?) {
     /** Phase lock (takes effect on reload): the synthesizer is replaced by the PhaseLock rewritten version */
@@ -131,10 +131,19 @@ class LiveRvc(private val open0: (String) -> Any?) {
             (maxOf(firstSpeechBenchMs, lastLagMs) + 70L).coerceAtMost(BLOCK * 10L).toInt()
         else 0
 
-    fun stats(): String = "特征 ${lastFeatMs}ms / 合成 ${lastSynMs}ms（预算 ${BLOCK * 10}ms）· 丢块 $dropped"
+    fun stats(): String = "features ${lastFeatMs}ms / synthesis ${lastSynMs}ms (budget ${BLOCK * 10}ms) · dropped blocks $dropped"
 
 
     companion object {
+        /** mtknpu8, keep-warm in silence: for this long after silence starts inference goes on (with silent output); only after that is it really skipped to save power */
+        const val KEEP_WARM_MS = 10_000
+        /** alpha.8: the CPU is used for the rest of the run only after this many NPU HuBERT / pitch errors in a row (after a single one only this block runs on the CPU) */
+        const val NPU_FAIL_MAX = 3
+        const val VOC_STALL_MS = 1000L
+        const val VOC_STALL_WINDOW_MS = 30_000L
+        const val VOC_STALL_MAX = 2
+        const val VOC_PARK_MS = 30_000L
+        const val VOC_PARK_MAX_MS = 240_000L
         private val v1Checks = java.util.concurrent.ConcurrentHashMap<String, Boolean>()
         /** Upper bound for waiting for the new voice's NPU vocoder to be ready on hot switch (rt-overload): about 1 s with an existing QNN cache, 5-9 s on first compile, 36 s seen in logs;
          *  the UI timeout waiting for the hot switch to produce sound is 60 s, leaving time for loading the synthesizer and the trial run, so 20 s. On timeout it first produces sound with ORT and switches over once ready (original logic) */
@@ -148,11 +157,13 @@ class LiveRvc(private val open0: (String) -> Any?) {
         /** Formant algorithm (formantAlgo): 0 = PSOLA (default), 1 = true-envelope warp (experimental) */
         const val FORMANT_PSOLA = 0
         const val FORMANT_ENV = 1
-        fun formantAlgoLabel(a: Int) = if (a == FORMANT_ENV) "包络（实验）" else "PSOLA"
+        fun formantAlgoLabel(a: Int) = if (a == FORMANT_ENV) "envelope (experimental)" else "PSOLA"
+        /** Log name of the MeanVC2 high-frequency restoration value that is sent (TX_LIVE_TUNE) */
+        fun bweModeLabel(m: Int) = when (m) { 0 -> "off"; 1 -> "automatic"; 2 -> "LavaSR"; 3 -> "NovaSR"; else -> "not sent (older app version)" }
         const val FUSED_NEON_FLAG = 16
         /** With 1: the sound generator runs on the GPU. With 0 (auto): the speed test also tries the GPU. Normal starts don't, a first try can take seconds */
         const val GPU_FLAG = 32
-        private const val WARM_EVERY_NS = 3_000_000_000L
+        internal const val WARM_EVERY_NS = 3_000_000_000L
         /** Pitch beside the speech analysis instead of after it, also when both use the CPU. With the analysis on the NPU it always is */
         const val BESIDE_FLAG = 64
         /** Processors the user switched off. The CPU still does what nothing else can: the first half of the voice, the pitch, and everything when the others fail */
@@ -205,6 +216,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
         override fun close() { runCatching { closeDec() }; runCatching { pre.closeOwned() } }
     }
     @Volatile private var voc: VocPath? = null
+    /** alpha.8 (ph-1645): number of target recordings (reported by InjectorService's watchdog every 200 ms; -1 = unknown) and when the mic was last opened, for the backlog handling */
+    @Volatile private var targetRec = -1
+    @Volatile private var targetOpenNs = 0L
+    fun noteTargetRec(rc: Int) { if (rc > 0 && targetRec == 0) targetOpenNs = System.nanoTime(); targetRec = rc }
+    /** alpha.8: single-block stalls of the NPU vocoder (≥ [VOC_STALL_MS]). [VOC_STALL_MAX] within [VOC_STALL_WINDOW_MS] → the NPU pauses (parkedVoc) and the ORT full graph takes over;
+     *  when the pause is over it is switched back with the next block; another stall doubles the pause (30 s → at most 240 s) */
+    @Volatile private var parkedVoc: VocPath? = null
+    private var parkUntilNs = 0L
+    private var parkBackoffMs = VOC_PARK_MS
+    private val vocStalls = ArrayDeque<Long>()
     @Volatile private var lastPreMs = 0L
     @Volatile private var lastDecMs = 0L
     private val stPre = ArrayList<Long>(); private val stDec = ArrayList<Long>()
@@ -259,7 +280,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val r = 2.0 * j / (taps - 1) - 1
                 (2 * fc * sinc * i0(8.0 * sqrt(maxOf(0.0, 1 - r * r))) / i0(8.0) * up).toFloat()
             }
-            L.i("live 兼容模式模型：${sr}Hz → 48k（${up}/${dn}），每块取 $compatFrames 帧")
+            L.i("live compatibility-mode model: ${sr}Hz → 48k (${up}/${dn}), $compatFrames frames per block")
             Compat(sr, sr / 100, up, dn, h)
         } else null
         compatInfo[s] = c
@@ -271,7 +292,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun checkHubert() {
         val h = hubert ?: return
         if (emb == 256 && "feat9" !in h.outputNames)
-            throw IllegalStateException("该音色是 RVC v1 模型，需要新版基础模型（hubert）。请在「模型」页重新下载该音色（会自动更新基础模型）")
+            throw IllegalStateException("This voice is an RVC v1 model and needs the newer base model (hubert). Import the current HuBERT file on the Models page")
     }
 
     @Volatile var semis: Float = 0f
@@ -282,6 +303,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     // ---- Advanced (adjustable under "Advanced" on the live voice changing page)
     /** 0=auto (benchmark picks) 1=standard 2=power saving 3=advanced 0.25s 4=low latency 0.2s 5=fastest 0.15s (3–5: the standard-tier model pushes more often, manual selection only) */
     @Volatile var tier = 0
+    /** mtknpu8, keep-warm switch (advanced settings, on by default) and counter of silent blocks in a row (only used in the featExec thread) */
+    @Volatile var keepWarm = true
+    /** mtknpu8: this run uses 0.25s because the automatic tier chose it for the NPU headroom ([RvcAutoCut]) */
+    @Volatile private var autoCut = false
+    private var quietRun = 0
+
     /** Silence threshold in dBFS: blocks with loudness below it skip inference */
     @Volatile var gateDb = GATE_DB
     /** Voiceprint gate (optional, default off): applied after the silence threshold, blocks that do not sound like the owner are treated as silence. The model is fetched by name in open0 (sent over by TX_LIVE_MODELS on the shell side) */
@@ -374,7 +401,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     (evidence?.let { " ${it.line()}" } ?: ""))
                 if (hold && evidence != null) L.w("live large-block trial: continuous speech insufficient (not enough evidence), but the original tier ${evidence.blockMs}ms was already over budget before the trial" +
                     " (of the latest ${evidence.samples} inference blocks ${evidence.overBudget} were over budget, critical-path median ${evidence.workP50}ms, ${evidence.troubles} underruns/dropped blocks in the last 60 s) -> keeping the large block length, not switching back to the original tier")
-                if (decision.keep || hold) { discardStandard(); rememberKept() } else changeTier("大块长未改善持续产出", restore = true)
+                if (decision.keep || hold) { discardStandard(); rememberKept() } else changeTier("the larger block did not improve the continuous output", restore = true)
             }
             if (tierTrial.testing || decision != null) return
         }
@@ -426,7 +453,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     fun configureTrial(config: RvcProfile) {
-        check(!running && netG == null && hubert == null && f0 == null) { "配置改变需要新建推理引擎" }
+        check(!running && netG == null && hubert == null && f0 == null) { "the changed settings need a new inference engine" }
         require(config.model in NETG_FILES && config.backend in setOf("ORT", "NEON"))
         require(config.blockMs in setOf(250, 300, 500) && config.featThreads >= 1 && config.synThreads >= 1)
         profile = config
@@ -436,8 +463,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     fun quickTrial(): RvcQuick {
-        check(profile != null && affinity.verified()) { "未核实实际线程亲和性：${affinity.report()}" }
-        return checkNotNull(quick) { "候选尚未加载" }
+        check(profile != null && affinity.verified()) { "actual thread affinity not verified: ${affinity.report()}" }
+        return checkNotNull(quick) { "candidate not loaded yet" }
     }
 
     /** Pure reads on the mixer thread. Pool affinity and the cached device/model identity were checked at load. */
@@ -460,9 +487,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val t = RvcDefaultPin.threads(featThreads, synThreads, FEAT_THREADS, SYN_THREADS, n)
             effF = t.feat; effS = t.syn; serial = t.serial; baseSerial = t.serial
             L.i(when {
-                t.serial -> "线程 $featThreads/$synThreads 超过大核数 $n → 串行推理，特征/合成各用 $n 线程（绑大核，避免抢核）"
-                t.feat != featThreads || t.syn != synThreads -> "线程：手动设置 $featThreads/$synThreads 超过大核数 $n（两段并行合计 ${featThreads + synThreads} 线程会抢核），降为 $effF/$effS 并行（绑大核）"
-                else -> "线程：$featThreads/$synThreads 并行（绑大核，大核 $n 个）"
+                t.serial -> "threads $featThreads/$synThreads exceed the $n big cores → serial inference, $n threads each for features and synthesis (bound to big cores so they don't compete)"
+                t.feat != featThreads || t.syn != synThreads -> "threads: the manual setting $featThreads/$synThreads exceeds the $n big cores (${featThreads + synThreads} threads in parallel would compete for cores), lowered to $effF/$effS in parallel (bound to big cores)"
+                else -> "threads: $featThreads/$synThreads in parallel (bound to big cores, $n big cores)"
             })
             return
         }
@@ -535,6 +562,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var off = 0
     private val mayGpu get() = vocoder == 4 || tryGpu && off and NO_GPU_FLAG == 0
     private fun qnnDir() = if (off and NO_NPU_FLAG != 0) null else qnnDirProvider?.invoke()
+    /** The MediaTek NPU needs no component from the user, so the "NPU off" switch is checked here */
+    private val mtkOk get() = off and NO_NPU_FLAG == 0 && MtkVocoder.supported
     @Volatile var pitchBeside = false
     /** Returns true = changed, needs to reload */
     /** HuBERT also tries the NPU (bit 3 of setVocoder, value 4) */
@@ -542,11 +571,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** The configuration chosen by the latest benchmark "vocoder;whether HuBERT uses NPU", which the performance test adopts automatically */
     @Volatile var benchCfg = ""
     /** Which processors are at work: sound generator, speech analysis on the NPU, pitch at the same time (same form as [benchCfg]) */
-    val procs get() = "${voc?.kind ?: "ORT"};${if (hubertNpu) 1 else 0}" + (if (beside) ";beside" else "") + if (vocoder == 4 && voc?.kind != "GPU" && gpuNo.isNotEmpty()) ";gpu=$gpuNo" else ""
+    val procs get() = "${voc?.kind ?: "ORT"};${if (hubOnNpu) 1 else 0}" + (if (beside) ";beside" else "") + if (vocoder == 4 && voc?.kind != "GPU" && gpuNo.isNotEmpty()) ";gpu=$gpuNo" else ""
     /** Why the GPU isn't used although it was chosen: voice (can't be split), sound (wrong result), slow, error */
     @Volatile private var gpuNo = ""
     /** Push to talk is waiting: keep the models running on noise, so the first words don't meet a cold AI ([stayAwake]) */
-    @Volatile var keepWarm = false
+    @Volatile var pttWarm = false
+        set(v) { field = v; mv2?.stayWarm = v }
     /** An error occurred in the trial run / preparation of a split vocoder path during this load (as distinct from "measured but not faster") */
     @Volatile var vocTrialFailed = false
     @Volatile private var fusedNeon = false
@@ -632,6 +662,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var lastOverWarn = 0L
     /** For the UI status line: blk block length / feat syn lag median / fp95 sp95 lp95 / over blocks over budget / n inference blocks / drop dropped blocks / gated silent blocks (key:value;) */
     @Synchronized fun perf(): String {
+        mv2?.takeIf { it.loaded }?.let { return it.perf() }
         if (wLag.isEmpty()) return "blk:${BLOCK * 10};n:0;gated:$gated;drop:$dropped"
         return "blk:${BLOCK * 10};feat:${pct(wFeat.toList(), .5)};syn:${pct(wSyn.toList(), .5)};lag:${pct(wLag.toList(), .5)};" +
             "fp95:${pct(wFeat.toList(), .95)};sp95:${pct(wSyn.toList(), .95)};lp95:${pct(wLag.toList(), .95)};work:${pct(wWork.toList(), .5)};over:$nOver;n:$nBlocks;drop:$dropped;gated:$gated" +
@@ -673,15 +704,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (stLag.size >= 20) {
             L.i("live summary (20 blocks) features p50==${pct(stFeat, .5)} p95=${pct(stFeat, .95)} max=${stFeat.max()}ms | synthesis p50==${pct(stSyn, .5)} p95=${pct(stSyn, .95)} max=${stSyn.max()}ms | " +
                 "ready-to-push p50=${pct(stLag, .5)} p95=${pct(stLag, .95)}ms | budget ${BLOCK * 10}ms | dropped blocks total $dropped silent blocks total $gated" +
-                (if (spk.active) " 声纹压低累计 ${spk.blocked}" else "") +
-                (if (stDec.isNotEmpty()) " | 声码器 ${voc?.kind ?: "?"} 前半图 p50=${pct(stPre, .5)} 声码器 p50=${pct(stDec, .5)} p95=${pct(stDec, .95)} max=${stDec.max()}ms" else " | 声码器 ORT 整图") +
+                (if (spk.active) " voiceprint attenuated ${spk.blocked} in total" else "") +
+                (if (stDec.isNotEmpty()) " | vocoder ${voc?.kind ?: "?"} first half p50=${pct(stPre, .5)} vocoder p50=${pct(stDec, .5)} p95=${pct(stDec, .95)} max=${stDec.max()}ms" else " | vocoder: ORT full graph") +
                 // rt-overload: actual backend, input queueing and cap drops, latency including input queueing, big-core frequency, ADPF target
                 " | backend ${rvcBackendLabel(voc?.kind, useResidentOrt, curName)}" +
-                (if (stQueue.isNotEmpty()) " | 输入排队 p50=${pct(stQueue, .5)} p95=${pct(stQueue, .95)} max=${stQueue.max()}ms 等名额 max=${stWait.max()}ms" else "") +
+                (if (stQueue.isNotEmpty()) " | input queue p50=${pct(stQueue, .5)} p95=${pct(stQueue, .95)} max=${stQueue.max()}ms, waiting for a slot max=${stWait.max()}ms" else "") +
                 // alpha.31: backlog handling records "silence compression" and "speech-segment drop" separately; 27-version scheduling also records in-flight-full dropped blocks
                 " backlog handling ${RvcBacklog.label(backlogMode)}: silence compression ${stSilMs}ms(total ${silenceTrimmedSamples * 1000 / SR}ms) speech-segment drops ${stCapDrops} blocks/${stCapMs}ms" +
                 " (total $capDrops blocks/${capDroppedSamples * 1000 / SR}ms, speech-drop samples $capDroppedSamples, limit ${if (backlogMode == RvcBacklog.OFF) "none" else "${RvcBacklog.limitSamples(backlogMode, BLOCK_S) * 1000 / SR}ms"})" +
-                (if (!adaptiveCpu) " 在途满丢块累计 $admitDrops" else "") +
+                (if (!adaptiveCpu) " blocks dropped because the queue was full: $admitDrops" else "") +
                 " | including input queue p50=${pct(stLagIn, .5)} p95=${pct(stLagIn, .95)}ms" +
                 " | big-core MHz (current/max) ${CpuFreq.bigLine()} | ADPF target ${RvcAdpf.targetNs(BLOCK * 10, adpfTight) / 1_000_000}ms (${RvcAdpf.label(adpfTight)})" +
                 fenvSummary())
@@ -735,11 +766,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val candidate = affinity.featurePool(effF) { OrtLoad.create(env, head.absolutePath) { sessionOptions(effF, true) } }
             session = candidate
             val phone = runHubert(input, s = candidate, dimension = 256).first
-            check(phone.size == T * 256 && phone.all(Float::isFinite)) { "HuBERT v1 试跑失败" }
+            check(phone.size == T * 256 && phone.all(Float::isFinite)) { "HuBERT v1 trial run failed" }
             if (reference != null) {
                 val match = reference.contentEquals(phone)
                 v1Checks[key] = match
-                check(match) { "同一段人声与完整 HuBERT 输出不一致" }
+                check(match) { "the output for the same speech differs from the full HuBERT" }
             }
             L.i("RVC_HUBERT head=feat9 weights=verified speech=${if (reference == null) "cached" else "matched"} threads=$effF")
             return candidate
@@ -752,16 +783,53 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
     }
 
+    // ---------------------------------------------------------------- MeanVC2（feat/meanvc2 P1）
+    /** For a voiceprint voice (shell received mv2_voice.emb) [MeanVc2Live] does the inference; null for RVC voices */
+    private var mv2: MeanVc2Live? = null
+    /** High-frequency restoration files for recording conversion (app process); null = off. Set by the caller (MainViewModel) according to the settings */
+    @Volatile var bweOffline: BweSr.OfflineFiles? = null
+    /** A voiceprint voice was sent this time */
+    val mv2Voice: Boolean get() = open0(MeanVc2Stream.SHELL_EMB) is File
+    val mv2Active: Boolean get() = mv2?.loaded == true
+
+    /**
+     * MeanVC2 high-frequency restoration switch / engine (set by InjectorService from TX_LIVE_TUNE): 0 off, 1 automatic, 2 LavaSR, 3 NovaSR, -1 = not sent by an old app.
+     * Setting it while running passes it on to [MeanVc2Live.bweMode]; the inference thread switches with the next block.
+     */
+    @Volatile var bweMode: Int = -1
+        set(v) { field = v; mv2?.bweMode = v }
+
+    private fun mv2Load(onLog: (String) -> Unit) {
+        // Close the RVC synthesizer first to save memory (HuBERT / pitch stay, so going back to an RVC voice only reloads the synthesizer)
+        if (netG != null || voc != null || parkedVoc != null) {
+            // Merged alpha.8: also close the NPU vocoder paused after stalls (parkedVoc)
+            runCatching { voc?.close() }; voc = null; runCatching { parkedVoc?.close() }; parkedVoc = null; runCatching { netG?.closeOwned() }; netG = null
+            curName = null; loadComplete = false; index = null
+            L.i("live switching to a MeanVC2 voiceprint voice: closing the RVC synthesizer")
+        }
+        val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
+        // High-frequency restoration (off by default): the app sends mv2_sr_* once they are there (whatever arrives can be used); switch / engine are in bweMode
+        m.bweFiles = (open0(BweSr.SHELL_LAVA) as? File) to (open0(BweSr.SHELL_NOVA) as? File)
+        m.bweMode = bweMode; m.stayWarm = pttWarm
+        m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
+        // Prebuffer of the injection service = callback value + 80 ms → start amount MeanVc2Live.PRIME_MS (P1 dropout fix: 200 → 300 ms)
+        onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)
+    }
+
+    private fun mv2Drop() { mv2?.let { it.release(); mv2 = null; L.i("live switching back to an RVC voice: releasing MeanVC2") } }
+
     /** force=true: ignore the cache and benchmark again (the "Performance test" button) */
     fun load(onLog: (String) -> Unit, force: Boolean = false) {
         val loadStart = System.nanoTime()
         if (!running && pump != null) awaitStoppedWork()
+        if (mv2Voice) { check(!running) { "can't reload while inference is running" }; mv2Load(onLog); return }
+        mv2Drop()
         // after-211: the per-session downshift record kept the large block length, but the record was cleared (restarted after stopping voice changing) -> reload back to the tier picked by the benchmark
         if (netG != null && loadComplete && !force && !temporaryTier && !(resumedTier && sessionTier == null)) {
             if (CpuPin.qualcomm) L.i("RVC_STARTUP path=resident-reuse loadMs=${(System.nanoTime() - loadStart) / 1_000_000}")
             return
         }
-        check(!running) { "推理运行中不能重载" }
+        check(!running) { "can't reload while inference is running" }
         if (netG != null || temporaryTier || force) {
             runCatching { voc?.close() }; voc = null
             runCatching { netG?.closeOwned() }; netG = null
@@ -770,7 +838,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         resumedTier = false
         loadComplete = false
         val fixed = profile
-        check(pinBig || fixed == null || fixed.placement == CpuPolicy.SYSTEM) { "已关闭绑核" }
+        check(pinBig || fixed == null || fixed.placement == CpuPolicy.SYSTEM) { "binding to big cores is off" }
         if (hubert == null && f0 == null) {
             // No benchmark config, not Dimensity, switch on: restore alpha.27's "pin inference to big cores" (RvcDefaultPin); with a benchmark config the config's core assignment prevails
             // Decided only once per engine (CpuPin has already started when retrying after a mid-load failure, so the policy cannot change)
@@ -782,19 +850,19 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 pinCores = pin.cores
                 L.i("pin big cores (no benchmark config): feature/synthesis threads and their helpers -> cpu ${pin.cores.joinToString(",")}")
             } else if (pin.pinned) {
-                pinPlan = pinBig to RvcDefaultPin.Plan(emptyList(), "设置亲和性不可用")
+                pinPlan = pinBig to RvcDefaultPin.Plan(emptyList(), "setting the affinity is not available")
                 L.w("pin big cores (no benchmark config): setting affinity unavailable, falling back to system scheduling: ${affinity.report()}")
-                check(affinity.configure(CpuPolicy.SYSTEM, inspectSystem = tracksHintPools())) { "调度策略不可用：${affinity.report()}" }
+                check(affinity.configure(CpuPolicy.SYSTEM, inspectSystem = tracksHintPools())) { "scheduling policy not available: ${affinity.report()}" }
             } else {
                 if (fixed == null && !schedPr3) L.i("pin big cores: skipped (${pin.reason}), system scheduling")
-                check(affinity.configure(fixed?.placement ?: CpuPolicy.SYSTEM, inspectSystem = fixed != null || tracksHintPools())) { "调度策略不可用：${affinity.report()}" }
+                check(affinity.configure(fixed?.placement ?: CpuPolicy.SYSTEM, inspectSystem = fixed != null || tracksHintPools())) { "scheduling policy not available: ${affinity.report()}" }
             }
             // Start both inference executors from this unrestricted control thread, before creating any pool.
             featExec.submit {}.get(); synExec.submit {}.get()
         }
         quick = null
         effThreads()
-        fun need(n: String): Any = open(n) ?: throw IllegalStateException("缺模型 $n，请先导入")
+        fun need(n: String): Any = open(n) ?: throw IllegalStateException("Missing model $n, import it first")
         fun load(label: String, n: String): OrtSession {
             onLog("loading $label …")
             val f = need(n); val t = System.nanoTime()
@@ -809,16 +877,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
             } catch (e: Exception) {
                 if (f !is File || !OrtLoad.corrupt(e)) throw e
                 val quarantined = f.renameTo(File(f.path + ".bad"))
-                L.w("live 模型文件损坏：${f.name}，隔离为 .bad=$quarantined")
+                L.w("live model file damaged: ${f.name}, set aside as .bad=$quarantined")
                 throw IllegalStateException(OrtLoad.corruptMsg(n), e)
             }
             val mb = when (f) { is File -> f.length(); else -> 0L } shr 20
-            L.i("live loaded $n ${mb}MB took ${(System.nanoTime() - t) / 1_000_000}ms inputs==${sess.inputInfo.map { (k, v) -> k + (v.info as? TensorInfo)?.shape?.contentToString() }}")
+            L.i("live loaded $n ${mb}MB took ${(System.nanoTime() - t) / 1_000_000}ms inputs=${sess.inputInfo.map { (k, v) -> k + (v.info as? TensorInfo)?.shape?.contentToString() }}")
             return sess
         }
         L.i("live config: T=$T LEN=$LEN BLOCK=${BLOCK * 10}ms XF=${XF * 1000 / SR}ms WIN=${WIN48 * 1000 / SR}ms featThreads=$effF synThreads=$effS gate=${gateDb}dB tier=$tier ortStopIdleSpin=$adaptiveCpu")
         if (fixed != null) {
-            netG = load("指定合成器", fixed.model)
+            netG = load("chosen synthesizer", fixed.model)
         }
         fun phFor(s: OrtSession) = java.util.Random(11).let { r -> FloatArray(T * embOf(s)) { r.nextFloat() - 0.5f } }
         val pi = LongArray(T) { 120 }; val pf = FloatArray(T) { 300f }
@@ -826,15 +894,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
         var resident: String? = fixed?.model
         val cached = if (force || fixed != null) null else cachedPick(key)?.takeIf { pick ->
             try {
-                netG = load("流式合成器", pick.name)
+                netG = load("streaming synthesizer", pick.name)
                 val samples = synExec.measure { runNetG(phFor(netG!!), pi, pf).size }
-                check(samples == (pick.blockMs / 10 + XF_FR) * UPP) { "缓存块长 ${pick.blockMs} ms，实际输出 $samples 个采样" }
+                check(samples == (pick.blockMs / 10 + XF_FR) * UPP) { "cached block length ${pick.blockMs} ms, actual output $samples samples" }
                 resident = pick.name
                 true
             } catch (e: Throwable) {
                 runCatching { netG?.closeOwned() }; netG = null
                 if (e is java.util.concurrent.CancellationException || e is InterruptedException || (e !is Exception && e !is LinkageError)) throw e
-                L.w("live 缓存合成器试跑失败，重新筛选：${pick.name} ${e.message}")
+                L.w("live the cached synthesizer failed its trial run, choosing again: ${pick.name} ${e.message}")
                 false
             }
         }
@@ -891,7 +959,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 hubMs = th / divisor; f0Ms = tr / divisor
                 if (pitchBeside) { listen(z); val s = System.nanoTime(); repeat(2) { listen(z) }; featMs = (System.nanoTime() - s) / 2_000_000 + td / 1_000_000; benchFeatMs = featMs }
                 lastFeatT = System.nanoTime()
-                L.i("live benchmark hubert==${th / divisor}ms rmvpe=${tr / divisor}ms$f0Tag extraction==${td / 1_000_000}ms feature total≈${featMs}ms repeats=$runs")
+                L.i("live benchmark hubert=${th / divisor}ms rmvpe=${tr / divisor}ms$f0Tag extraction=${td / 1_000_000}ms feature total≈${featMs}ms repeats=$runs")
             } }.onFailure { L.e("live feature warm-up failed", it); if (fixed != null) throw it }
         }
         // Streaming synthesizer: benchmark every version available and use the fastest
@@ -900,21 +968,21 @@ class LiveRvc(private val open0: (String) -> Any?) {
             synExec.measure {
                 fun infer(times: LongArray?) {
                     val y = runSplit(vp, phone, pi, pf, rec = false, ms = times)
-                    check(y.size == frames * UPP) { "${vp.kind} 输出长度与整图不一致" }
+                    check(y.size == frames * UPP) { "${vp.kind} output length differs from the full graph" }
                 }
                 infer(null)
                 screened ?: run {
                     val times = LongArray(2)
                     repeat(runs) { infer(times) }
                     val ms = ((times[0] + times[1]) / runs).coerceAtLeast(1)
-                    L.i("live 声码器测速：${vp.kind} 前半图 ${times[0] / runs}ms + 声码器 ${times[1] / runs}ms = ${ms}ms（${vp.desc}）")
+                    L.i("live vocoder benchmark: ${vp.kind} first half ${times[0] / runs}ms + vocoder ${times[1] / runs}ms = ${ms}ms (${vp.desc})")
                     ms
                 }
             }
         } catch (t: Throwable) {
             if (t is java.util.concurrent.CancellationException || t is InterruptedException || (t !is Exception && t !is LinkageError)) throw t
             if (vp.kind != "GPU") vocTrialFailed = true   // a GPU that can't do it doesn't put the comparison of the others in doubt
-            L.e("live 声码器 ${vp.kind} 试跑失败", t); null
+            L.e("live vocoder ${vp.kind} trial run failed", t); null
         }
         fun costOf(t: LongArray) = rvcTogetherCost(t[0], t[1], BLOCK * 10, t[2] == 1L)
         /** Times of listening and speaking for one block while both AI stages work, the median by [rvcTogetherCost], with pauses in between as in real use (a resting GPU lowers its clock). ORT when [vp] is null */
@@ -927,7 +995,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val s = synExec.measure { ms { if (vp == null) runOrt(netG!!, phone, pi, pf) else runSplit(vp, phone, pi, pf, rec = false) } }
                 longArrayOf(awaitNativeWork { a.get() }, s, if (inTurn) 1 else 0)
             }.drop(1).sortedBy { costOf(it) }[2]
-        }.onFailure { L.e("live 两段同时测速失败 ${vp?.kind ?: "ORT"}", it) }.getOrNull()
+        }.onFailure { L.e("live benchmark of both stages at once failed ${vp?.kind ?: "ORT"}", it) }.getOrNull()
         var chosen: RvcGraphScreen? = fixed?.let { RvcGraphScreen(it.model, -1, it.blockMs) } ?: cached
         if (chosen != null) {
             if (fixed == null) L.i("live using the first benchmark result: ${chosen!!.name} (whole graph ${chosen!!.ortMs}ms/block, block length ${chosen!!.blockMs}ms)")
@@ -940,7 +1008,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val screenedHops = mutableSetOf<Int>()
             for (n in files) {
                 netG?.closeOwned(); netG = null; resident = null
-                val s = try { load("测速 $n", n) } catch (t: Throwable) {
+                val s = try { load("benchmark $n", n) } catch (t: Throwable) {
                     if (t is java.util.concurrent.CancellationException || t is InterruptedException) throw t
                     L.e("live loading $n failed", t)
                     // The file exists but cannot be read (protobuf parse failure, wrong format): most likely a corrupt voice file or an unsupported imported file
@@ -983,7 +1051,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 else -> cands
             }.ifEmpty { if (tier != 0) L.w("live this voice has no ${if (tier == 2) "power-saving" else "standard"} tier model, switching to auto"); cands }
             chosen = RvcGraphScreen.choose(pool, featMs, serial && vocoder != 4, tier == 0, vocoder == 2 || vocoder == 4)
-                ?: throw IllegalStateException(if (badFile) "音色文件损坏或格式不对，请删除该音色后重新下载或导入" else "缺流式合成器模型，请导入实时变声模型包")
+                ?: throw IllegalStateException(if (badFile) "The voice file is damaged or has the wrong format. Delete this voice and import it again" else "Missing streaming synthesizer model, import a voice for live use")
         }
         // after-211: this voice-changing session already downshifted successfully (reload after changing parameters / reload), the auto tier uses the downshifted block length directly instead of trying again from the original tier
         val session = sessionTier
@@ -998,16 +1066,33 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val sameSession = resident == pick.name
         if (!sameSession) {
             netG?.closeOwned(); netG = null
-            netG = load("流式合成器", pick.name)
+            netG = load("streaming synthesizer", pick.name)
         }
         curName = pick.name
         prepareFeatures(embOf(netG!!))
         index = null   // round7 N2: release the old index (about 30 MB) before reading the new one, to avoid having both on the heap at once
         index = loadIndex(emb)
         index?.let { L.i("live retrieval index: ${it.ntotal} entries × ${it.d} dims, ${it.nlist} clusters, ratio $indexRate") }
-        L.i("live 特征维度 $emb（${if (emb == 256) "RVC v1" else "RVC v2"}）${if (compatOf(netG!!) != null) " 兼容模式" else ""}")
+        L.i("live feature dimension $emb (${if (emb == 256) "RVC v1" else "RVC v2"})${if (compatOf(netG!!) != null) " compatibility mode" else ""}")
         hubNpuNote = ""
+        // mtknpu5: the first time, the NPU versions of HuBERT / pitch have to be made and compiled on the phone (measured about 12.5 s on a 9400+, about 36 s on a 9500); no sound meanwhile, so the status line says so
+        if (hubWant) onLog("准备 NPU 特征模型（首次约 10–40 秒）…")
+        if (!hubWant && mtkHub != null) { runCatching { mtkHub?.close() }; mtkHub = null }
+        // mtknpu8: on Dimensity the first compilation of the pitch runs alongside that of HuBERT (each writes its own cache; with a cache precompile returns at once)
+        val rmPre = if (hubWant && !hubertNpu && f0?.kind == 0 && mtkOk && mtkRm == null)
+            (open(ModelStore.RMVPE) as? File)?.let { rf -> Thread({
+                runCatching {
+                    val mels = mtkHubSamples().map { Rmvpe.padMel(Mel.logMel(it)) }
+                    MtkRmvpe.precompile(rf, mels[0].second)
+                }.onFailure { L.w("Dimensity NPU pitch: compiling ahead failed (${it.message}), trying again later the normal way") }
+            }, "live-rmvpe-pre").also { it.start() } } else null
         if (hubWant && !hubertNpu) runCatching { featMs = tryNpuHubert(featMs) }.onFailure { L.e("live NPU HuBERT failed, staying on CPU", it) }
+        rmPre?.let { th -> runCatching { th.join(90_000) }; if (th.isAlive) L.w("Dimensity NPU pitch: compiling ahead not finished after 90 s, going on the normal way") }
+        // alpha.7: on Dimensity "HuBERT / pitch on NPU" also puts the convolution part of RMVPE on the NPU (the GRU stays on the CPU)
+        if (!hubWant && mtkRm != null) { runCatching { mtkRm?.close() }; mtkRm = null }
+        // mtknpu5: the same on Snapdragon (same switch): the convolution part goes to QNN HTP, the GRU tail stays on the CPU
+        if (hubWant && f0?.kind == 0 && (mtkOk || qnnDir() != null))
+            runCatching { featMs = tryMtkRmvpe(featMs) }.onFailure { L.e("live NPU pitch failed, staying on the CPU", it) }
         LEN = if (sameSession && fixed == null) pick.blockMs / 10 + XF_FR
               else synExec.measure { runNetG(phFor(netG!!), pi, pf).size / UPP }
         CUT = cutFor(tier, LEN)
@@ -1015,7 +1100,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (fixed != null && fixed.blockMs != BLOCK * 10) throw RvcBlockMismatch(BLOCK * 10)
         if (tier in 3..5 && CUT == 0) L.w("live the ${300 - cutFor(tier, 35) * 10} ms tier needs the standard (0.3 s) synthesizer; block length now ${(LEN - XF_FR) * 10} ms, running at that")
         // Vocoder: ORT first-half graph + native NEON fp16 / Snapdragon NPU running dec (stay on the ORT whole graph on failure or if not worthwhile)
-        onLog("验证声码器 …")
+        onLog("checking the vocoder …")
         var synMs = pick.ortMs
         var vocNote = ""
         voc?.close(); voc = null
@@ -1034,30 +1119,30 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val cands = ArrayList<Pair<VocPath, Long>>()
         vocTrialFailed = false
         gpuNo = ""
-        if (mayGpu) runCatching { buildGpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { gpuNo = "error"; L.e("live GPU 声码器准备失败", it) }.getOrNull()
+        if (mayGpu) runCatching { buildGpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { gpuNo = "error"; L.e("live GPU vocoder: preparation failed", it) }.getOrNull()
             ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: run { gpuNo = "error"; vp.close() } }
-        if (vocoder == 0 || vocoder == 2 || vocoder == 4 && cands.isEmpty()) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON 声码器准备失败", it) }.getOrNull()
+        if (vocoder == 0 || vocoder == 2 || vocoder == 4 && cands.isEmpty()) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON vocoder: preparation failed", it) }.getOrNull()
             ?.let { vp -> bench(vp, ph0, LEN, screened = pick.neonMs.takeIf { vocoder == 0 && !tryGpu || vocoder == 2 })?.let { cands += vp to it } ?: vp.close() }
-        if (vocoder == 0 || vocoder == 3) runCatching { buildNpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { vocTrialFailed = true; L.e("live NPU 声码器准备失败", it) }.getOrNull()
+        if (vocoder == 0 || vocoder == 3) runCatching { buildNpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { vocTrialFailed = true; L.e("live NPU vocoder: preparation failed", it) }.getOrNull()
             ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: vp.close() }
-        if (ortMs >= 0) L.i("live 声码器测速：ORT 整图 ${ortMs}ms")
+        if (ortMs >= 0) L.i("live vocoder benchmark: ORT full graph ${ortMs}ms")
         // rt-overload: NPU validation SNR landed in the grey zone (15-20 dB) and did not pass -> try NEON fp16 first (use it if measured fast enough), only if it cannot keep up use the ORT int8 whole graph
         val grey = if (fixed == null && (vocoder == 0 || vocoder == 3) && cands.none { it.first.kind == "NPU" })
             npuGrey.get()?.takeIf { RvcNpuGrey.grey(it) } else null
         var greyPick: VocPath? = null
         if (grey != null) {
             var neon = cands.firstOrNull { it.first.kind == "NEON" }
-            if (neon == null) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON 声码器准备失败（NPU 灰区退路）", it) }.getOrNull()
+            if (neon == null) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON vocoder: preparation failed (fallback for the NPU gray zone)", it) }.getOrNull()
                 ?.let { vp -> bench(vp, ph0, LEN)?.let { ms -> neon = vp to ms; cands += vp to ms } ?: vp.close() }
             val choice = RvcNpuGrey.choose(grey, neon?.second, featMs, BLOCK * 10, serial)
             L.w("RVC_NPU_GREY snr=${"%.1f".format(grey)} neonMs=${neon?.second ?: "-"} featMs=$featMs blockMs=${BLOCK * 10} serial=$serial choice=$choice" +
-                "（NPU 声码器校验在 ${RvcNpuGrey.LOW_DB.toInt()}–${RvcNpuGrey.HIGH_DB.toInt()} dB 灰区未通过：${if (choice == RvcNpuGrey.Choice.NEON) "改用 NEON fp16" else "NEON 跟不上，按原逻辑，音质可能下降"}）")
+                " (NPU vocoder check in the ${RvcNpuGrey.LOW_DB.toInt()}–${RvcNpuGrey.HIGH_DB.toInt()} dB gray zone, failed: ${if (choice == RvcNpuGrey.Choice.NEON) "using NEON fp16" else "NEON can't keep up, going on as before, quality may drop"})")
             if (choice == RvcNpuGrey.Choice.NEON) greyPick = neon?.first
         }
         val forced = cands.firstOrNull { it.first === greyPick } ?: cands.firstOrNull { (vocoder == 2 && it.first.kind == "NEON") || (vocoder == 3 && it.first.kind == "NPU") || (vocoder == 4 && it.first.kind == "GPU" && rvcGpuKeepsUp(it.second, BLOCK * 10)) }
         // Speed test: in use both AI stages run at the same time, and an engine beside the CPU (GPU, NPU) slows the listening stage less
         val both = if (!tryGpu || cands.isEmpty()) null else (listOf<VocPath?>(null) + cands.map { it.first }).associateWith { vp -> together(vp, ph0, pi, pf) }
-            .also { m -> L.i("live 两段同时运行：" + m.entries.joinToString { (vp, c) -> "${vp?.kind ?: "ORT"} ${c?.joinToString("+") ?: "-"}" }) }
+            .also { m -> L.i("live both stages at the same time: " + m.entries.joinToString { (vp, c) -> "${vp?.kind ?: "ORT"} ${c?.joinToString("+") ?: "-"}" }) }
         val cost = { vp: VocPath?, alone: Long -> both?.let { it[vp]?.let(::costOf) ?: (Long.MAX_VALUE / 100) } ?: alone }
         val spare = cands.filter { it.first.kind != "NEON" }.takeIf { off and NO_CPU_FLAG != 0 && it.isNotEmpty() }   // without the CPU as long as something else works
         val best = forced ?: (spare ?: cands).minByOrNull { cost(it.first, it.second) }?.takeIf { spare != null || ortMs < 0 || cost(it.first, it.second) * 100 < cost(null, ortMs) * 95 }
@@ -1070,17 +1155,17 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val after = together(best?.first, ph0, pi, pf); pitchBeside = true; val side = together(best?.first, ph0, pi, pf)
             pitchBeside = after != null && side != null && costOf(side) * 100 < costOf(after) * 95
             timed = if (pitchBeside) side else after
-            L.i("live 音高与特征：先后 ${after?.joinToString("+")}，同时 ${side?.joinToString("+")} → ${if (pitchBeside) "同时" else "先后"}")
+            L.i("live pitch and features: one after the other ${after?.joinToString("+")}, at the same time ${side?.joinToString("+")} → ${if (pitchBeside) "same time" else "one after the other"}")
         }
         if (best != null) {
-            voc = best.first; synMs = best.second; vocNote = " · ${best.first.kind} 声码器"
+            voc = best.first; synMs = best.second; vocNote = " · ${best.first.kind} vocoder"
             cpuSerial = serial
             if (best.first.kind == "GPU" && profile == null) { serial = false; baseSerial = false }   // the stages no longer fight over the CPU
             if (grey != null) vocNote += greyNote(grey, best.first.kind)
-            L.i("live 声码器：用 ${best.first.kind}${if (greyPick != null && best.first === greyPick) "（NPU 灰区退路）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}")
+            L.i("live vocoder: using ${best.first.kind}${if (greyPick != null && best.first === greyPick) " (fallback for the NPU gray zone)" else if (forced != null) " (chosen in the settings)" else " (${best.second}ms, ORT full graph ${ortMs}ms)"}")
         } else if (vocoder != 1) {
-            if (grey != null) vocNote = " · ORT 整图" + greyNote(grey, "ORT")
-            L.i("live 声码器：用 ORT 整图（${ortMs}ms）${if (cands.isNotEmpty()) "，拆分通路不更快" else ""}")
+            if (grey != null) vocNote = " · ORT full graph" + greyNote(grey, "ORT")
+            L.i("live vocoder: using the ORT full graph (${ortMs}ms)${if (cands.isNotEmpty()) ", the split paths are not faster" else ""}")
         }
         // The downshift carried over by a session is not the benchmark-selected tier, so do not write the tier-selection cache (the next start still follows the benchmark result)
         if (fixed == null && !resume && !tryGpu) runCatching {
@@ -1092,22 +1177,31 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 tmp.writeText((listOf(listOf(key, pick.name, timing, "$LEN")) + old).take(16).flatten().joinToString("\n"))
             }
         }.onFailure { L.w("live tier-selection cache not saved: ${it.message}") }
+        // mtknpu8: automatic tier + features (HuBERT / pitch) and vocoder both on the NPU with enough headroom → use Pro 0.25s right away (the standard synthesizer moves 5 frames less per step).
+        // If it can't keep up, the existing logic (UNCROP) goes back to Standard 0.3s; valid for this run, decided anew at the next start
+        autoCut = false
+        val npuFeat = hubOnNpu
+        if (tier == 0 && fixed == null && !resume && LEN == 35 && CUT == 0 && compatOf(netG!!) == null && npuFeat && voc?.kind == "NPU" &&
+            RvcAutoCut.fits(featMs, synMs, serial)) {
+            CUT = 5; autoCut = true
+            L.i("live automatic tier: features ${featMs}ms + synthesis ${synMs}ms both on the NPU with enough headroom, using Pro 0.25s (goes back to 0.3s if it can't keep up)")
+        }
         firstSpeechBenchMs = if (featMs > 0 && synMs > 0) featMs + synMs else 0L
-        val tier = if (BLOCK <= 25) "高级" else if (BLOCK <= 30) "标准" else "省电"
-        benchSummary = (if (compatOf(netG!!) != null) "兼容模式·" else "") + "${tier}档：每步 ${BLOCK * 10}ms · 特征 ${featMs}ms · 合成 ${synMs}ms · 初筛估算负载 ${"%.0f".format((if (serial) synMs + featMs else maxOf(synMs, featMs)) * 100.0 / (BLOCK * 10))}%${if (serial) " · 串行" else ""}${if (f0?.kind == 1) " · 音高 FCPE" else ""}$vocNote" +
-            (if (hubNpuNote.isEmpty()) "" else " · $hubNpuNote") + (if (resume) " · 沿用本次降档" else "")
+        val tier = if (BLOCK <= 25) "Pro" else if (BLOCK <= 30) "Standard" else "Battery saver"
+        benchSummary = (if (compatOf(netG!!) != null) "Compat · " else "") + "$tier: ${BLOCK * 10} ms steps · features ${featMs}ms · synthesis ${synMs}ms · estimated load ${"%.0f".format((if (serial) synMs + featMs else maxOf(synMs, featMs)) * 100.0 / (BLOCK * 10))}%${if (serial) " · serial" else ""}${if (f0?.kind == 1) " · pitch FCPE" else ""}$vocNote" +
+            (if (hubNpuNote.isEmpty()) "" else " · $hubNpuNote") + (if (resume) " · still in the lower tier" else "")
         L.i("live selected ${pick.name} → $benchSummary")
         // phone15: third-stage fail = a split path (NPU/NEON) exists but the trial run errored out rather than being "slower" (e.g. QNN 6031/6033, NPU in use or context not released).
         // The performance test uses this to avoid pinning "ORT whole graph" as the user setting (that is how it got pinned to ORT on 11-28 21:42, and the NPU vocoder was never used afterwards)
-        benchCfg = "${best?.first?.kind ?: "ORT"};${if (hubertNpu) 1 else 0}" + (if (best == null && vocTrialFailed) ";fail" else "") + (if (pitchBeside) ";beside" else "") +
+        benchCfg = "${best?.first?.kind ?: "ORT"};${if (hubOnNpu) 1 else 0}" + (if (best == null && vocTrialFailed) ";fail" else "") + (if (pitchBeside) ";beside" else "") +
             if (!tryGpu) "" else (timed ?: longArrayOf(featMs, synMs, if (serial) 1 else 0)).let { t ->
                 SpeedReport.tail(t[0], t[1], BLOCK * 10, t[2] == 1L, (both?.mapNotNull { (vp, x) -> x?.let { (vp?.kind ?: "ORT") to it[1] } } ?: listOf("ORT" to ortMs)).filter { it.second > 0 }) }
         if ((if (serial) synMs + featMs else maxOf(synMs, featMs)) > BLOCK * 10) L.w("live even the fastest tier on this device is over budget, audio will break up")
         if (fixed != null) {
             check(fixed.model == curName && fixed.blockMs == BLOCK * 10 && fixed.backend == (voc?.kind ?: "ORT")) {
-                "候选不可用：${fixed.model}/${fixed.blockMs}/${fixed.backend}，实际 $curName/${BLOCK * 10}/${voc?.kind ?: "ORT"}"
+                "candidate not available: ${fixed.model}/${fixed.blockMs}/${fixed.backend}, actual $curName/${BLOCK * 10}/${voc?.kind ?: "ORT"}"
             }
-            check(affinity.verified()) { "亲和性未核实：${affinity.report()}" }
+            check(affinity.verified()) { "affinity not verified: ${affinity.report()}" }
             check(featMs > 0 && synMs >= 0)
             quick = RvcQuick(featMs, synMs.coerceAtLeast(1))
         }
@@ -1170,7 +1264,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** Called when a block is dropped or the shell output underruns */
     fun noteTrouble(src: String) {
-        if (running && ("断流" in src || "丢块" in src)) tierOverload.trouble(System.nanoTime() / 1_000_000L)
+        if (running && ("underrun" in src || "dropped" in src)) tierOverload.trouble(System.nanoTime() / 1_000_000L)
         considerRecovery(src, sustained = false)
     }
 
@@ -1204,7 +1298,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             trouble.clear()
             if (profile == null) shifting = true
         }
-        val reason = if (sustained) src else "10 秒内累计至少三次丢块或输出断流（最近：$src）"
+        val reason = if (sustained) src else "at least three dropped blocks or output underruns within 10 s (last: $src)"
         when {
             profile != null -> profileFault(reason)
             next == RvcTierStep.UNCROP -> upBlock(reason)
@@ -1220,7 +1314,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 if (!running) return@execute
                 CUT = 0
                 resetRuntimeSchedule()
-                benchSummary = "标准档(高级跟不上自动退回)：每步 ${BLOCK * 10}ms"
+                benchSummary = "Standard (automatic, Pro couldn't keep up): ${BLOCK * 10} ms steps"
                 L.i("live fell back to the standard tier, step ${BLOCK * 10}ms (valid for this run)")
                 health.reset(); startT = System.nanoTime()
                 onConfig?.invoke(BLOCK * 10)
@@ -1235,7 +1329,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var largerMiss = ""
 
     private fun prepareLargerGraph(): TierGraph? {
-        largerMiss = "没有块长更大的合成器"
+        largerMiss = "no synthesizer with a longer block"
         var best: OrtSession? = null
         var prepared: VocPath? = null
         try {
@@ -1269,17 +1363,17 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 // while the log said "this voice has no usable larger block length" (7 times in a Xiaomi 14 log); b50 + NPU (load 27-31%) was never considered a candidate
                 if (voc?.kind == "NPU" && (vocoder == 0 || vocoder == 3)) {
                     prepared = runCatching { buildNpu(bestFile, newSynth, ph, pi, pf) }
-                        .onFailure { L.e("live 换档：更大块长的 NPU 声码器准备失败", it) }.getOrNull()
-                    if (prepared == null) L.w("live 换档：块长 ${(bestLen - XF_FR) * 10}ms 的 NPU 声码器不可用，改试 NEON")
-                    else L.i("live 换档：块长 ${(bestLen - XF_FR) * 10}ms 的 NPU 声码器已就绪（旧档一直出声）")
+                        .onFailure { L.e("live tier change: preparing the NPU vocoder for the longer block failed", it) }.getOrNull()
+                    if (prepared == null) L.w("live tier change: NPU vocoder for the ${(bestLen - XF_FR) * 10}ms block not available, trying NEON")
+                    else L.i("live tier change: NPU vocoder for the ${(bestLen - XF_FR) * 10}ms block ready (the old tier kept playing)")
                 }
-                if (voc?.kind == "GPU") prepared = runCatching { buildGpu(bestFile, newSynth, ph, pi, pf) }.onFailure { L.e("live 换档：更大块长的 GPU 声码器准备失败", it) }.getOrNull()
+                if (voc?.kind == "GPU") prepared = runCatching { buildGpu(bestFile, newSynth, ph, pi, pf) }.onFailure { L.e("live tier change: preparing the GPU vocoder for the longer block failed", it) }.getOrNull()
                 if (prepared == null) prepared = runCatching { buildVoc(bestFile, newSynth) }
-                    .onFailure { L.e("live 换档后声码器准备失败，用 ORT 整图", it) }.getOrNull()
+                    .onFailure { L.e("live preparing the vocoder after the tier change failed, using the ORT full graph", it) }.getOrNull()
                 prepared?.let { v ->
                     if (runCatching { check(runSplit(v, ph, pi, pf, rec = false).size == bestLen * UPP) }.isFailure) {
                         v.close(); prepared = null
-                        L.w("live 降档后声码器试跑失败，用已验证的 ORT 整图")
+                        L.w("live vocoder trial run failed after stepping down, using the ORT full graph that was already checked")
                     }
                 }
             }
@@ -1300,12 +1394,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val start = System.nanoTime()
                 repeat(2) { infer() }
                 val ms = (System.nanoTime() - start) / 2_000_000.0
-                if (currentSynMs <= 0 || ms > nextBlockMs * 0.6 || ms * currentBlockMs >= currentSynMs * nextBlockMs.toDouble()) {
-                    L.w("live 保留 ${voc?.kind} 声码器：当前 ${currentSynMs}ms/${currentBlockMs}ms，候选（${split?.kind ?: "ORT 整图"}）${"%.0f".format(ms)}ms/${nextBlockMs}ms")
-                    largerMiss = "块长 ${nextBlockMs}ms 的候选（${split?.kind ?: "ORT 整图"}）不比当前 ${voc?.kind} 划算"
+                // alpha.8: if the features can't keep up (NPU HuBERT fell back to the CPU, throttling), longer blocks run them less often, so switch as soon as the candidate's synthesis has headroom,
+                // instead of comparing only the synthesis time (12-13, Xiaomi MT6991: with features of 300–1100 ms per 300 ms block the NPU was kept because of synthesis 109 vs 228 ms, and the backlog grew to seconds)
+                val featOver = lastFeatMs >= currentBlockMs * 0.8
+                if (currentSynMs <= 0 || ms > nextBlockMs * 0.6 || (!featOver && ms * currentBlockMs >= currentSynMs * nextBlockMs.toDouble())) {
+                    L.w("live keeping the ${voc?.kind} vocoder: now ${currentSynMs}ms/${currentBlockMs}ms, candidate (${split?.kind ?: "ORT full graph"}) ${"%.0f".format(ms)}ms/${nextBlockMs}ms")
+                    largerMiss = "the candidate with ${nextBlockMs}ms blocks (${split?.kind ?: "ORT full graph"}) is no better than the current ${voc?.kind}"
                     return null
                 }
-                L.i("live tier switch candidate: block length ${nextBlockMs}ms ${split?.kind ?: "ORT whole graph"} synthesis ${"%.0f".format(ms)}ms (load ${"%.0f".format(ms * 100 / nextBlockMs)}%), current ${currentSynMs}ms/${currentBlockMs}ms")
+                L.i("live tier switch candidate: block length ${nextBlockMs}ms ${split?.kind ?: "ORT whole graph"} synthesis ${"%.0f".format(ms)}ms (load ${"%.0f".format(ms * 100 / nextBlockMs)}%), current ${currentSynMs}ms/${currentBlockMs}ms" +
+                    if (featOver) "; features ${lastFeatMs}ms can't keep up, switching to a longer block" else "")
             }
             return TierGraph(newSynth, prepared, bestName, bestLen, snapshotHintPools(newSynth, prepared)).also {
                 best = null; prepared = null
@@ -1338,8 +1436,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     temporaryTier = !restore
                     bindHintPools(next.hints)
                     resetRuntimeSchedule()
-                    benchSummary = (if (restore) "标准档(已恢复)" else "省电档(自动)") + "：每步 ${BLOCK * 10}ms" +
-                        (voc?.let { " · ${it.kind} 声码器" } ?: "")
+                    benchSummary = (if (restore) "Standard (back again)" else "Battery saver (automatic)") + ": ${BLOCK * 10} ms steps" +
+                        (voc?.let { " · ${it.kind} vocoder" } ?: "")
                     if (restore) L.i("RVC_TIER_TRIAL action=RESTORED model=$curName blockMs=${BLOCK * 10} backend=${voc?.kind ?: "ORT"} source=resident requestToCommitMs=${(System.nanoTime() - started) / 1_000_000}")
                     else L.i("live automatically downshifted to $curName, step ${BLOCK * 10}ms (valid for this run, the next start still follows the benchmark result)")
                     runCatching { onConfig?.invoke(BLOCK * 10) }.onFailure { L.e("live downshift notification failed", it) }
@@ -1377,6 +1475,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     fun start() {
         if (running) return
         if (pump != null) awaitStoppedWork()
+        mv2?.takeIf { it.loaded }?.let { m ->
+            val o = checkNotNull(io) { "no audio interface" }
+            running = true; startT = System.nanoTime()
+            m.start(o, { gateDb }, { semis })
+            return
+        }
         if (temporaryTier) load({})
         originalStandard = null; tierTrial.reset(); trialEvidence = null; tierOverload.clear()
         // A prepared graph may have waited idle before this start. Verify its workers on the control thread.
@@ -1387,28 +1491,29 @@ class LiveRvc(private val open0: (String) -> Any?) {
         awaitingSpeechAfterQuiet = true
         startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
         // Last run a short-step tier could not keep up and fell back to standard: restore it on restart
-        if (cutFor(tier, LEN) > 0 && CUT == 0 && netG != null) { CUT = cutFor(tier, LEN); L.i("live short-step tier: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
+        val cut = if (autoCut && LEN == 35) 5 else cutFor(tier, LEN)
+        if (cut > 0 && CUT == 0 && netG != null) { CUT = cut; L.i("live short-step tier: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
         history.clear(); fresh = 0; sinceSub = 0; pulledTotal = 0; dnFresh = true; tgIn.reset(); tgOut.reset(); prevTail = null; fenv.reset(); fenvLatMs = 0; synchronized(stFenv) { stFenv.clear() }; dropped = 0; gated = 0; blkSeq = 0; synchronized(this) { wWork.clear(); wFeat.clear(); wSyn.clear(); wLag.clear(); stFeat.clear(); stSyn.clear(); stLag.clear(); stPre.clear(); stDec.clear(); nBlocks = 0; nOver = 0
             stQueue.clear(); stWait.clear(); stLagIn.clear(); stCapDrops = 0; stCapMs = 0; capDrops = 0; capDroppedSamples = 0
             stSilMs = 0; silenceTrimmedSamples = 0; admitDrops = 0; wAdm.clear(); twDrop0 = 0; twGated0 = 0 }
         runStartNs = System.nanoTime()
         // alpha.31: log in one line the scheduling actually in effect this time (so a feedback log shows at a glance which path was taken)
-        L.i("RVC_SCHED scheduling==${RvcSched.pathLabel(adaptiveCpu)}${if (profile != null && !schedPr3) " (benchmark config present)" else ""} backlog==${RvcBacklog.label(backlogMode)} " +
-            "ADPF=${RvcAdpf.label(adpfTight)} pinning==${if (pinCores.isNotEmpty()) "big cores cpu${pinCores.joinToString(",")}" else if (profile != null) "benchmark config ${profile?.placement}" else "system scheduling"} " +
-            "NPU-to-NEON==${if (npuGreyNeon) "on" else "off"} block==${BLOCK * 10}ms threads==$effF/$effS${if (serial) " serial" else ""} " +
-            "platform==${if (CpuPin.mediaTek) "Dimensity" else "non-Dimensity"} in-flight limit==${if (adaptiveCpu) "3 (queue for a slot)" else "2-3 (drop the block when full, alpha.27)"}")
+        L.i("RVC_SCHED scheduling=${RvcSched.pathLabel(adaptiveCpu)}${if (profile != null && !schedPr3) " (benchmark config present)" else ""} backlog=${RvcBacklog.label(backlogMode)} " +
+            "ADPF=${RvcAdpf.label(adpfTight)} pinning=${if (pinCores.isNotEmpty()) "big cores cpu${pinCores.joinToString(",")}" else if (profile != null) "benchmark config ${profile?.placement}" else "system scheduling"} " +
+            "NPU-to-NEON=${if (npuGreyNeon) "on" else "off"} block=${BLOCK * 10}ms threads=$effF/$effS${if (serial) " serial" else ""} " +
+            "platform=${if (CpuPin.mediaTek) "Dimensity" else "non-Dimensity"} in-flight limit=${if (adaptiveCpu) "3 (queue for a slot)" else "2-3 (drop the block when full, alpha.27)"}")
         spk.reset(); focus?.reset()
         synExec.execute { outGain = 1f; hint.start(affinity.stageTids, activeHintHelpers(), RvcAdpf.targetNs(BLOCK * 10, adpfTight), RvcAdpf.label(adpfTight)) }
         // Starting again after a pause (no new load): before the first block arrives, run a warm-up pass on the feature thread, in parallel with recording the first block
         if (hubert != null && f0 != null && System.nanoTime() - lastFeatT > 10_000_000_000L) featExec.execute {
             if (running) runCatching { L.i("live warming up the feature model before start (idle ${(System.nanoTime() - lastFeatT) / 1_000_000_000}s): ${warmFeat(1)}") }
         }
-        L.i("live start, semis==$semis inputBackpressure=${if (io is BufferedIo) "source-fifo" else "caller-paced"}" +
-            if (spk.active) ", voiceprint gate pass threshold==${"%.2f".format(spk.threshold)} block threshold==${"%.2f".format(spk.blockThreshold)}" else "")
+        L.i("live start, semis=$semis inputBackpressure=${if (io is BufferedIo) "source-fifo" else "caller-paced"}" +
+            if (spk.active) ", voiceprint gate pass threshold=${"%.2f".format(spk.threshold)} block threshold=${"%.2f".format(spk.blockThreshold)}" else "")
         pump = Thread({
             try { boost(); pumpLoop() }
             catch (_: InterruptedException) { /* stop interrupts an idle reader */ }
-            catch (e: Exception) { L.e("live 音频泵", e); profileFault("音频泵失败：${e.message}"); running = false }
+            catch (e: Exception) { L.e("live audio pump", e); profileFault("audio pump failed: ${e.message}"); running = false }
             finally { synchronized(trouble) { tierBoundary?.captureReady?.complete(null) } }
         }, "live-pump").apply { start() }
     }
@@ -1444,7 +1549,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val clock = RvcReplayClock(speech, BLOCK_S, if (focus?.enabled == true) SR else 0, repetitions, mixed,
             startupHoldMs = if (adaptiveCpu && !measuredStartRejected) cfg.startupHoldMs ?: 0 else 0)
         val old = io
-        check(!cancelled()) { "测速已取消" }
+        check(!cancelled()) { "benchmark cancelled" }
         io = object : BufferedIo {
             override fun pull(max: Int) = clock.pull(max)
             override fun push(pcm: ShortArray) { clock.push(pcm); produced?.invoke(pcm) }
@@ -1457,18 +1562,18 @@ class LiveRvc(private val open0: (String) -> Any?) {
             start()
             val deadline = clock.readyNs(clock.blocks.toLong()) + 10_000_000_000L
             while (clock.writes < clock.blocks || blockOrder.pending != 0) {
-                check(!cancelled() && running) { "测速已取消" }
+                check(!cancelled() && running) { "benchmark cancelled" }
                 clock.queuedInputSamples()
-                check(clock.inputLostSamples == 0L) { "重放输入环覆写 ${clock.inputLostSamples} 个采样" }
+                check(clock.inputLostSamples == 0L) { "the replay input ring overwrote ${clock.inputLostSamples} samples" }
                 replayError?.let { error(it) }
-                check(System.nanoTime() < deadline) { "重放尾部排空超时" }
+                check(System.nanoTime() < deadline) { "timed out draining the end of the replay" }
                 Thread.sleep(10)
             }
             stop(); awaitStoppedWork()
             replayError?.let { error(it) }
-            check(affinity.verified() && cfg.backend == (voc?.kind ?: "ORT")) { "重放的实际后端或调度发生变化" }
+            check(affinity.verified() && cfg.backend == (voc?.kind ?: "ORT")) { "the backend or scheduling changed during the replay" }
             val minInferences = if (mixed != null) 1 else 4
-            check(clock.writes == clock.blocks && clock.signal && replaySamples.size >= minInferences) { "人声重放没有足够的有效推理输出" }
+            check(clock.writes == clock.blocks && clock.signal && replaySamples.size >= minInferences) { "the speech replay gave too few valid inference outputs" }
             fun p(f: (ReplaySample) -> Long, quantile: Double = .95) = RvcReplayClock.percentile(replaySamples.map(f), quantile)
             val elapsed = clock.elapsedMs().coerceAtLeast(1)
             val lost = dropped.toInt() + ((clock.clippedFrames + BLOCK_S - 1) / BLOCK_S).toInt()
@@ -1506,6 +1611,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
      * [pcm48] 48 kHz mono; returns the result at the same sample rate. [load] must be called first. Blocking call.
      */
     fun offline(pcm48: ShortArray, progress: (Float) -> Unit): ShortArray {
+        // Voiceprint voice (MeanVC2): another engine, uses the offline path of MeanVc2Live (it used to end up in the RVC branch and report "no streaming synthesizer model")
+        mv2?.takeIf { it.loaded && mv2Voice }?.let { m -> check(!running) { "can't convert a recording while inference is running" }; return m.offline(pcm48, semis, progress, bweOffline) }
         val tail = SR                                     // append 1 s of silence at the end to flush the blocks out of the pipeline
         val total = pcm48.size + tail
         val out = java.io.ByteArrayOutputStream(total * 2)
@@ -1529,7 +1636,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         try {
             start()
             while (!inputConsumed.await(100, java.util.concurrent.TimeUnit.MILLISECONDS))
-                check(running && pump?.isAlive == true) { "录播输入中断" }
+                check(running && pump?.isAlive == true) { "recording input interrupted" }
             // The pump has requested more input after submitting every complete source block.
             featExec.submit {}.get()
             synExec.submit {}.get()
@@ -1554,13 +1661,27 @@ class LiveRvc(private val open0: (String) -> Any?) {
      * Returns null = swapped in; "" = superseded by a newer switch, nothing to do; anything else = the reason a hot switch is impossible, the caller falls back to "stop and reload".
      */
     fun hotSwap(onLog: (String) -> Unit, onLive: () -> Unit, stale: () -> Boolean): String? {
-        if (!running || netG == null || hubert == null || f0 == null) return "推理没在运行"
+        // P3: voiceprint → voiceprint only changes the target voiceprint (setTarget in the inference thread, fed again to avoid a dropout); RVC ↔ voiceprint are different engines and need a cold start
+        val m = mv2
+        if (m != null || mv2Voice) {
+            if (m == null || !m.loaded) return "switching from RVC to a MeanVC2 voiceprint voice needs the other engine, stopping to reload"
+            val f = open0(MeanVc2Stream.SHELL_EMB) as? File ?: return "switching from a MeanVC2 voiceprint voice to RVC needs the other engine, stopping to reload"
+            if (!running) return "Voice changing isn't running"
+            if (stale()) return ""
+            onLog("switching the voiceprint voice …")
+            val t0 = System.nanoTime()
+            m.swap(f)
+            L.i("live hot switch: voiceprint voice switched in ${(System.nanoTime() - t0) / 1_000_000}ms")
+            onLive()
+            return null
+        }
+        if (!running || netG == null || hubert == null || f0 == null) return "Voice changing isn't running"
         val deadline = System.nanoTime() + 8_000_000_000L
         while (true) {
             if (stale() || !running) return ""
             val reserved = synchronized(trouble) { if (shifting) false else { shifting = true; true } }
             if (reserved) break
-            if (System.nanoTime() >= deadline) return "等待自动换档超时"
+            if (System.nanoTime() >= deadline) return "timed out waiting for the automatic tier change"
             Thread.sleep(50)
         }
         try { return hotSwap0(onLog, onLive, stale) } finally { shifting = false }
@@ -1576,35 +1697,55 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val fixed = profile
         val savedPick = if (fixed != null) null else cachedPick(key)
         var name = fixed?.model?.takeIf { open(it) != null } ?: savedPick?.name
-        if (fixed != null && name == null) return "测速配置的合成器 ${fixed.model} 新音色没有"
+        if (fixed != null && name == null) return "the new voice doesn't have the synthesizer ${fixed.model} of the benchmark settings"
         val cached = savedPick != null
         if (name == null) name = (previousVoiceStandard?.name ?: curName)?.takeIf { open(it) != null }
             ?: NETG_FILES.firstOrNull { !it.endsWith("_compat.onnx") && open(it) != null } ?: NETG_FILES.firstOrNull { open(it) != null }
-        val pick = name ?: return "缺流式合成器模型"
-        onLog("加载合成器 …")
-        val f = open(pick) ?: return "缺模型 $pick"
+        val pick = name ?: return "Missing streaming synthesizer model"
+        onLog("loading the synthesizer …")
+        val f = open(pick) ?: return "Missing model $pick"
         val tl = System.nanoTime()
         val ns = try { affinity.synthPool(effS) { if (f is File) OrtLoad.create(env, f, ::opts) else OrtLoad.create(env, f.toString(), ::opts) } }
-                 catch (t: Throwable) { L.e("live hot switch: loading $pick failed", t); return "加载 $pick 失败" }
+                 catch (t: Throwable) { L.e("live hot switch: loading $pick failed", t); return "loading $pick failed" }
         var owned = false   // once ns is handed to the pipeline, the pipeline is responsible for closing it
         var newHub: OrtSession? = null
+        var newMtkHub: MtkHubert.Hub? = null
         var oldHub: OrtSession? = null
         try {
             L.i("live hot switch: loaded $pick ${((f as? File)?.length() ?: 0L) shr 20}MB took ${ms(tl)}ms (${if (fixed != null) "reusing the current benchmark config ${fixed.label()}" else if (cached) "benchmark cache" else "no benchmark cache, reusing the file for the current block length"})")
             val ne = embOf(ns)
             val wanted = if (ne == 256) "feat9" else "feat"
             if (ne != emb && ne == 256 && !hubWant) newHub = openV1Head()
+            // mtknpu7: when a voice change crosses v1/v2 and the NPU HuBERT of the new dimension was already made, switch to it on the spot (loads from the cache in < 1 s); otherwise use the CPU for now
+            // and make it at the next start (a hot switch across dimensions used to stay on the CPU until voice changing was restarted; 12-13, measured on an 8 Gen3: features 45 → 120 ms)
+            var newHubNpu = false
+            if (ne != emb && hubWant) {
+                val hf = open(ModelStore.HUBERT) as? File
+                if (hf != null && mtkOk) {
+                    if (MtkHubert.ready(hf, ne)) newMtkHub = runCatching { MtkHubert.open(hf, ne, mtkHubSamples()) { error("no check during a hot switch") } }
+                        .onFailure { L.e("live hot switch: changing the Dimensity NPU HuBERT dimension failed, using the CPU", it) }.getOrNull()
+                    L.i("live hot switch: feature dimension $emb → $ne, Dimensity NPU HuBERT ${if (newMtkHub != null) "switched (${newMtkHub?.desc})" else "not compiled for this dimension yet, using the CPU for now; it is compiled the next time voice changing starts"}")
+                } else if (hf != null) {
+                    val dir = runCatching { qnnDir() }.getOrNull()
+                    if (dir != null && QnnHubStatic.ready(hf, ne) && QnnVocoder.init(dir)) {
+                        newHub = runCatching { QnnHubStatic.open(env, dir, hf, ne, mtkHubSamples()) { error("no check during a hot switch") }?.session }
+                            .onFailure { L.e("live hot switch: changing the Snapdragon NPU HuBERT dimension failed, using the CPU", it) }.getOrNull()
+                        newHubNpu = newHub != null
+                    }
+                    L.i("live hot switch: feature dimension $emb → $ne, Snapdragon NPU HuBERT ${if (newHubNpu) "switched (from the cache)" else "not generated for this dimension yet, using the CPU for now; it is generated the next time voice changing starts"}")
+                }
+            }
             if (newHub == null && ne != emb && (hubertNpu || wanted !in hubert!!.outputNames)) {
-                val source = open(ModelStore.HUBERT) ?: return "缺 HuBERT 基础模型"
+                val source = open(ModelStore.HUBERT) ?: return "Missing HuBERT base model"
                 newHub = affinity.featurePool(effF) {
                     if (source is File) OrtLoad.create(env, source) { sessionOptions(effF, true) }
                     else OrtLoad.create(env, source.toString()) { sessionOptions(effF, true) }
                 }
-                if (wanted !in newHub.outputNames) return "基础模型缺 $wanted 输出"
+                if (wanted !in newHub.outputNames) return "The base model has no $wanted output"
                 val test = runHubert(FloatArray(WIN48 / 3), s = newHub, dimension = ne).first
-                if (test.size != T * ne || !test.all(Float::isFinite)) return "备用 HuBERT 试跑失败"
+                if (test.size != T * ne || !test.all(Float::isFinite)) return "trial run of the second HuBERT failed"
             }
-            if (ne == 256 && wanted !in (newHub ?: hubert!!).outputNames) return "RVC v1 音色需要新版基础模型"
+            if (ne == 256 && wanted !in (newHub ?: hubert!!).outputNames) return "RVC v1 voices need the newer base model"
             val ph = FloatArray(T * ne) { (Math.random().toFloat() - 0.5f) }
             val pi = LongArray(T) { 120 }; val pf = FloatArray(T) { 300f }
             val cp = compatOf(ns)
@@ -1613,9 +1754,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val nl = runCatching { (if (cp != null) runCompat(ns, cp, ph, pi, pf) else runOrt(ns, ph, pi, pf)).size / UPP }
                 .onFailure { L.e("live hot switch: trial run of $pick failed", it) }.getOrDefault(-1)
             val ortMs1 = ms(tr)
-            if (nl <= XF_FR) return "试跑新合成器失败"
-            if (previousVoiceStandard != null && nl != previousVoiceStandard.frames) return "新音色需要按手动标准档重载"
-            if (fixed != null && nl != LEN) return "新音色块长与测速配置不同"
+            if (nl <= XF_FR) return "trial run of the new synthesizer failed"
+            if (previousVoiceStandard != null && nl != previousVoiceStandard.frames) return "the new voice needs a reload for the manual Standard tier"
+            if (fixed != null && nl != LEN) return "the new voice's block length differs from the benchmark settings"
             val ix = loadIndex(ne)
             if (stale()) { L.i("live hot switch: superseded by a newer switch, not switching to $pick"); return "" }
             // The live capture clock keeps advancing while shadow benchmarks compete with actual speech.
@@ -1626,9 +1767,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 if (liveBackend == null) runSplit(vp, ph, pi, pf, rec = false)
                 val m = LongArray(2)
                 repeat(runs) { runSplit(vp, ph, pi, pf, rec = false, ms = m) }
-                L.i("live 声码器试跑：${vp.kind} 前半图 ${m[0] / runs}ms + 声码器 ${m[1] / runs}ms，次数=$runs")
+                L.i("live vocoder trial run: ${vp.kind} first half ${m[0] / runs}ms + vocoder ${m[1] / runs}ms, runs=$runs")
                 (m[0] + m[1]) / runs
-            }.onFailure { L.e("live 声码器 ${vp.kind} 试跑失败", it) }.getOrNull()
+            }.onFailure { L.e("live vocoder ${vp.kind} trial run failed", it) }.getOrNull()
             // rt-overload: when set to NPU (or the Dimensity cache picked NPU), first prepare the NPU vocoder for the new voice in the background; the old voice keeps producing sound during preparation,
             // and once ready the synthesizer and the NPU vocoder are swapped in together, no longer going through the ORT int8 whole graph first (the rough 1-36 s transition before).
             // Wait at most HOT_PREBUILD_WAIT_MS (the UI switch timeout is 60 s); on timeout it first produces sound with ORT as before and swaps in once ready. The NPU grey-zone fallback to NEON is also done here
@@ -1636,27 +1777,29 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val npuFirst = wantVoc && (gpu || vocoder == 3 || (vocoder == 0 && liveBackend == "NPU"))
             val prep = if (npuFirst) java.util.concurrent.CompletableFuture<HotVoc>().also { fut ->
                 Thread({
+                    // mtknpu8: background preparation (the first QNN compilation can take 17 s) runs at background priority so that it doesn't compete with the old voice for the big cores (12-09: synthesis 511 ms and dropped blocks when switching voices)
+                    runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
                     fut.complete(runCatching { if (gpu) prepareHotGpu(f, ns, ph, pi, pf, ::bench) else prepareHotNpu(f, ns, ph, pi, pf, nl, ::bench) }
-                        .onFailure { L.e("live 热切换：后台准备 NPU 声码器出错", it) }.getOrDefault(HotVoc(null, 0, null)))
+                        .onFailure { L.e("live hot switch: preparing the NPU vocoder in the background failed", it) }.getOrDefault(HotVoc(null, 0, null)))
                 }, "live-hot-voc").start()
             } else null
             var early: HotVoc? = null
             if (prep != null) {
-                onLog(if (gpu) "准备新音色的 GPU 声码器 …" else "准备新音色的 NPU 声码器 …")
+                onLog(if (gpu) "preparing the new voice's GPU vocoder …" else "preparing the new voice's NPU vocoder …")
                 val tp = System.nanoTime()
                 val until = tp + HOT_PREBUILD_WAIT_MS * 1_000_000L
                 while (!prep.isDone && !stale() && System.nanoTime() < until) runCatching { prep.get(200, java.util.concurrent.TimeUnit.MILLISECONDS) }
                 if (stale()) {
                     prep.thenAccept { it.vp?.close() }
-                    L.i("live 热切换：准备 NPU 声码器时被新的切换/停止取代，不换 $pick"); return ""
+                    L.i("live hot switch: a newer switch or a stop came while the NPU vocoder was being prepared, not switching to $pick"); return ""
                 }
                 if (prep.isDone) {
                     val got = prep.get()
                     early = got
                     val gv = got.vp
-                    if (gv == null) L.i("live 热切换：新音色 NPU 声码器不可用（${ms(tp)}ms），按原逻辑先用 ORT 整图")
-                    else L.i("live 热切换：新音色 ${gv.kind} 声码器已在后台准备好（${ms(tp)}ms，期间旧音色一直出声）")
-                } else L.w("live 热切换：NPU 声码器 ${HOT_PREBUILD_WAIT_MS}ms 内没准备好，先用 ORT 整图出声，准备好再换上")
+                    if (gv == null) L.i("live hot switch: NPU vocoder of the new voice not available (${ms(tp)}ms), starting with the ORT full graph as before")
+                    else L.i("live hot switch: ${gv.kind} vocoder of the new voice prepared in the background (${ms(tp)}ms, the old voice kept playing)")
+                } else L.w("live hot switch: NPU vocoder not ready within ${HOT_PREBUILD_WAIT_MS}ms, starting with the ORT full graph and switching over once it is ready")
             }
             val earlyVoc = early?.vp
             // Swap in: the feature thread first switches the dimension/index (later blocks extract features at the new dimension), then queue onto the synthesis thread (after the synthesis of earlier blocks)
@@ -1665,7 +1808,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             var oldS: OrtSession? = null; var oldV: VocPath? = null
             val ortHints = snapshotHintPools(ns, earlyVoc, newHub ?: hubert)
             featExec.execute {
-                if (newHub != null) { oldHub = hubert; hubert = newHub; hubertNpu = false; benchFeatMs = 0 }
+                if (newHub != null) { oldHub = hubert; hubert = newHub; hubertNpu = newHubNpu; benchFeatMs = 0 }
+                if (newMtkHub != null) { val om = mtkHub; mtkHub = newMtkHub; hubNpuFails.set(0); runCatching { om?.close() } }
+                if (ne != emb && hubWant) hubNpuNote = if (newHubNpu || newMtkHub != null) "HuBERT NPU (${if (ne == 256) "v1" else "v2"})" else "HuBERT NPU: CPU for now with the new dimension"
                 emb = ne; index = ix
                 synExec.execute {
                     val os = netG; val ov = voc
@@ -1675,7 +1820,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     discardStandard(); originalStandard = null; tierTrial.reset()
                     resetRuntimeSchedule()
                     val blk0 = BLOCK
-                    LEN = nl; CUT = cutFor(tier, nl)
+                    LEN = nl; CUT = if (autoCut && nl == 35) 5 else cutFor(tier, nl)
                     updateTierNote()
                     bindHintPools(ortHints)
                     health.reset(); startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
@@ -1688,30 +1833,37 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
             owned = true
             if (!done.await(10, java.util.concurrent.TimeUnit.SECONDS) && st.compareAndSet(0, 2)) {
-                L.w("live 热切换：流水线 10 s 没轮到换合成器（会在轮到时换上）")
+                L.w("live hot switch: the pipeline didn't get round to the synthesizer switch in 10 s (it switches as soon as it does)")
                 return null
             }
             awaitNativeWork { done.await() }
             runCatching { oldV?.close() }; runCatching { oldS?.closeOwned() }; runCatching { oldHub?.closeOwned() }
             if (index != null) L.i("live retrieval index: ${ix?.ntotal} entries × ${ix?.d} dims, ${ix?.nlist} clusters, ratio $indexRate")
-            L.i("live 特征维度 $emb（${if (emb == 256) "RVC v1" else "RVC v2"}）${if (cp != null) " 兼容模式" else ""}")
+            L.i("live feature dimension $emb (${if (emb == 256) "RVC v1" else "RVC v2"})${if (cp != null) " compatibility mode" else ""}")
             if (adaptiveCpu) L.i("RVC_HOT_BACKEND requested=$vocoder cached=${savedPick?.preparedBackend} selected=${if (wantVoc) liveBackend else "ORT"}")
             if (earlyVoc != null) {
                 val e = checkNotNull(early)
-                val note = " · ${earlyVoc.kind} 声码器" + (e.grey?.let { greyNote(it, earlyVoc.kind) } ?: "")
+                val note = " · ${earlyVoc.kind} vocoder" + (e.grey?.let { greyNote(it, earlyVoc.kind) } ?: "")
                 benchSummary = hotSummary(e.ms, false, note)
-                benchCfg = "${earlyVoc.kind};${if (hubertNpu) 1 else 0}"
-                L.i("live 热切换：已换上 $pick + ${earlyVoc.kind} 声码器（块长 ${BLOCK * 10}ms，没有 ORT 过渡），从开始切换到出声 ${ms(t0)}ms，旧音色一直出声到换上为止")
+                benchCfg = "${earlyVoc.kind};${if (hubOnNpu) 1 else 0}"
+                L.i("live hot switch: now on $pick + ${earlyVoc.kind} vocoder (block ${BLOCK * 10}ms, no ORT in between), ${ms(t0)}ms from the start of the switch to sound; the old voice kept playing until then")
                 onLive()
                 return null
             }
-            benchSummary = hotSummary(ortMs1, cp != null, early?.grey?.let { greyNote(it, "ORT") } ?: "") + if (wantVoc && early == null) " · 声码器准备中" else ""
+            benchSummary = hotSummary(ortMs1, cp != null, early?.grey?.let { greyNote(it, "ORT") } ?: "") + if (wantVoc && early == null) " · preparing the vocoder" else ""
             benchCfg = "ORT;${if (hubertNpu) 1 else 0}"
             L.i("live hot switch: swapped in $pick (producing sound with the ORT whole graph, block length ${BLOCK * 10}ms), from the start of the switch to sound ${ms(t0)}ms, the old voice kept producing sound until the swap")
             onLive()
             if (!wantVoc) return null
-            // Already prepared in the background (npuFirst) and the result is "unavailable": the original logic is to stay on the ORT whole graph, not retry
-            if (early != null) return null
+            // Already prepared in the background (npuFirst) with the result "not available": the existing logic stays on the ORT full graph and doesn't try again.
+            // Exception: if it failed because the Java heap was too small (old and new voice at the same time), the old voice is released by now, so try once more (12-13, iQOO Neo9 Pro, noise after a hot switch)
+            val oomRetry = early?.oom == true && !stale()
+            if (early != null && !oomRetry) return null
+            if (oomRetry) {
+                System.gc()
+                L.i("live hot switch: old voice released (${NeonVocoder.heapLine()}), trying the new voice's NPU vocoder again; the ORT full graph plays meanwhile")
+                onLog("trying the NPU vocoder again …")
+            }
             // ---- Stage 2: prepare the NEON / NPU vocoder in the background (in parallel with inference; benchmarks run slow but equally slow on both sides)
             val tv = System.nanoTime()
             val ortMs = if (liveBackend == null && vocoder == 0 && !stale()) runCatching {
@@ -1720,15 +1872,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val cands = ArrayList<Pair<VocPath, Long>>()
             var grey: Double? = null
             var greyPick: VocPath? = null
-            if (prep != null) {
+            if (prep != null && !oomRetry) {
                 // Background preparation that was not awaited before the timeout: wait for it to finish, then swap in as originally (ORT whole graph produces sound meanwhile)
                 val r = awaitNativeWork { prep.get() }
                 r.vp?.let { vp -> cands += vp to r.ms; if (r.grey != null) greyPick = vp }
                 grey = r.grey
             } else {
-                if ((vocoder == 0 || vocoder == 2) && (liveBackend == null || liveBackend == "NEON") && !stale()) runCatching { buildVoc(f, ns) }.onFailure { L.e("live NEON 声码器准备失败", it) }.getOrNull()
+                if ((vocoder == 0 || vocoder == 2) && (liveBackend == null || liveBackend == "NEON") && !stale()) runCatching { buildVoc(f, ns) }.onFailure { L.e("live NEON vocoder: preparation failed", it) }.getOrNull()
                     ?.let { vp -> bench(vp)?.let { cands += vp to it } ?: vp.close() }
-                if ((vocoder == 0 || vocoder == 3) && (liveBackend == null || liveBackend == "NPU") && !stale()) runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure { L.e("live NPU 声码器准备失败", it) }.getOrNull()
+                if ((vocoder == 0 || vocoder == 3) && (liveBackend == null || liveBackend == "NPU") && !stale()) runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure { L.e("live NPU vocoder: preparation failed", it) }.getOrNull()
                     ?.let { vp -> bench(vp)?.let { cands += vp to it } ?: vp.close() }
                 // Auto: NPU grey zone failed and NEON keeps up -> use NEON (rt-overload)
                 if (vocoder == 0 && cands.none { it.first.kind == "NPU" }) npuGrey.get()?.takeIf { RvcNpuGrey.grey(it) }?.let { snr ->
@@ -1745,7 +1897,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             if (best == null || stale()) {
                 best?.first?.close()
                 benchSummary = hotSummary(ortMs, false, grey?.let { greyNote(it, "ORT") } ?: "")
-                L.i(if (stale()) "live 热切换：声码器准备被新的切换/停止取代，留在 ORT 整图" else "live 声码器：用 ORT 整图（${ortMs}ms）${if (cands.isNotEmpty()) "，拆分通路不更快" else ""}")
+                L.i(if (stale()) "live hot switch: a newer switch or a stop replaced the vocoder preparation, staying on the ORT full graph" else "live vocoder: using the ORT full graph (${ortMs}ms)${if (cands.isNotEmpty()) ", the split paths are not faster" else ""}")
                 return null
             }
             val ok = java.util.concurrent.CountDownLatch(1)
@@ -1759,20 +1911,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 ok.countDown()
             }
             runCatching { ok.await(5, java.util.concurrent.TimeUnit.SECONDS) }
-            if (put.compareAndSet(0, 2)) { best.first.close(); benchSummary = hotSummary(ortMs, false, ""); L.i("live 热切换：新声码器已作废"); return null }
-            val note = " · ${best.first.kind} 声码器" + (grey?.let { greyNote(it, best.first.kind) } ?: "")
+            if (put.compareAndSet(0, 2)) { best.first.close(); benchSummary = hotSummary(ortMs, false, ""); L.i("live hot switch: the new vocoder is no longer needed"); return null }
+            val note = " · ${best.first.kind} vocoder" + (grey?.let { greyNote(it, best.first.kind) } ?: "")
             benchSummary = hotSummary(best.second, false, note)
-            benchCfg = "${best.first.kind};${if (hubertNpu) 1 else 0}"
-            L.i("live 热切换：声码器换成 ${best.first.kind}${if (liveBackend != null && vocoder == 0) "（复用准备结果）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}，后台准备用时 ${ms(tv)}ms（期间 ORT 整图出声）")
+            benchCfg = "${best.first.kind};${if (hubOnNpu) 1 else 0}"
+            L.i("live hot switch: vocoder changed to ${best.first.kind}${if (liveBackend != null && vocoder == 0) " (reusing the prepared one)" else if (forced != null) " (chosen in the settings)" else " (${best.second}ms, ORT full graph ${ortMs}ms)"}, prepared in the background in ${ms(tv)}ms (the ORT full graph played meanwhile)")
             return null
-        } finally { if (!owned) { runCatching { newHub?.closeOwned() }; runCatching { ns.closeOwned() } } }
+        } finally { if (!owned) { runCatching { newHub?.closeOwned() }; runCatching { newMtkHub?.close() }; runCatching { ns.closeOwned() } } }
     }
 
     /** Vocoder prepared in the background for a hot switch (rt-overload): [vp] = null means unavailable; [grey] = validation SNR when the NPU grey zone falls back to NEON / ORT */
-    private class HotVoc(val vp: VocPath?, val ms: Long, val grey: Double?)
+    private class HotVoc(val vp: VocPath?, val ms: Long, val grey: Double?, val oom: Boolean = false)
 
     private fun prepareHotGpu(f: Any?, ns: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray, bench: (VocPath) -> Long?): HotVoc {
-        val vp = runCatching { buildGpu(f, ns, ph, pi, pf) }.onFailure { L.e("live GPU 声码器准备失败", it) }.getOrNull() ?: buildVoc(f, ns) ?: return HotVoc(null, 0, null)
+        val vp = runCatching { buildGpu(f, ns, ph, pi, pf) }.onFailure { L.e("live GPU vocoder: preparation failed", it) }.getOrNull() ?: buildVoc(f, ns) ?: return HotVoc(null, 0, null)
         return bench(vp)?.let { HotVoc(vp, it, null) } ?: run { vp.close(); HotVoc(null, 0, null) }
     }
 
@@ -1783,13 +1935,20 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun prepareHotNpu(f: Any?, ns: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray, frames: Int,
                               bench: (VocPath) -> Long?): HotVoc {
         val blockMs = (frames - XF_FR) * 10
-        val npu = runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure { L.e("live NPU 声码器准备失败", it) }.getOrNull()
+        NeonVocoder.lastOom = false
+        var oom = false
+        val npu = runCatching { buildNpu(f, ns, ph, pi, pf) }.onFailure {
+            if (it is OutOfMemoryError) oom = true
+            L.e("live NPU vocoder: preparation failed${if (it is OutOfMemoryError) " (out of memory: ${NeonVocoder.heapLine()}, trying again once the old voice is released)" else ""}", it)
+        }.getOrNull()
+        if (NeonVocoder.lastOom) oom = true
+        if (npu == null && oom) return HotVoc(null, 0, null, oom = true)
         if (npu != null) {
             val ms = bench(npu) ?: run { npu.close(); return HotVoc(null, 0, null) }
             return HotVoc(npu, ms, null)
         }
         val snr = npuGrey.get()?.takeIf { RvcNpuGrey.grey(it) } ?: return HotVoc(null, 0, null)
-        val neon = runCatching { buildVoc(f, ns) }.onFailure { L.e("live NEON 声码器准备失败（NPU 灰区退路）", it) }.getOrNull()
+        val neon = runCatching { buildVoc(f, ns) }.onFailure { L.e("live NEON vocoder: preparation failed (fallback for the NPU gray zone)", it) }.getOrNull()
         val neonMs = neon?.let(bench)
         val choice = RvcNpuGrey.choose(snr, neonMs, lastFeatMs.takeIf { it > 0 } ?: benchFeatMs, blockMs, serial)
         L.w("RVC_NPU_GREY snr=${"%.1f".format(snr)} neonMs=${neonMs ?: "-"} blockMs=$blockMs serial=$serial choice=$choice (hot switch, background preparation)")
@@ -1801,11 +1960,12 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** Benchmark summary in the same format as the end of [load] (for hot switching; feature time reuses the last benchmark) */
     private fun hotSummary(synMs: Long, compat: Boolean, vocNote: String): String {
         val featMs = benchFeatMs
-        val tn = if (BLOCK <= 25) "高级" else if (BLOCK <= 30) "标准" else "省电"
-        return (if (compat) "兼容模式·" else "") + "${tn}档：每步 ${BLOCK * 10}ms · 特征 ${featMs}ms · 合成 ${synMs}ms · 初筛估算负载 ${"%.0f".format((if (serial) synMs + featMs else maxOf(synMs, featMs)) * 100.0 / (BLOCK * 10))}%${if (serial) " · 串行" else ""}${if (f0?.kind == 1) " · 音高 FCPE" else ""}$vocNote"
+        val tn = if (BLOCK <= 25) "Pro" else if (BLOCK <= 30) "Standard" else "Battery saver"
+        return (if (compat) "Compat · " else "") + "$tn: ${BLOCK * 10} ms steps · features ${featMs}ms · synthesis ${synMs}ms · estimated load ${"%.0f".format((if (serial) synMs + featMs else maxOf(synMs, featMs)) * 100.0 / (BLOCK * 10))}%${if (serial) " · serial" else ""}${if (f0?.kind == 1) " · pitch FCPE" else ""}$vocNote"
     }
 
     fun stop() {
+        mv2?.let { m -> if (m.loaded) { m.stop(); running = false; return } }
         if (running) L.i("live stop: total $blkSeq blocks, dropped $dropped, silent $gated" + if (spk.blocked > 0) ", voiceprint attenuated ${spk.blocked}" else "")
         synchronized(trouble) {
             if (running) {
@@ -1835,14 +1995,15 @@ class LiveRvc(private val open0: (String) -> Any?) {
         // A first voice selection can mark a brand-new engine dirty before its affinity policy is configured.
         if (pump == null && shiftWorker == null && netG == null && voc == null) return
         awaitStoppedWork()
-        runCatching { voc?.close() }; voc = null; runCatching { netG?.closeOwned() }; netG = null
+        runCatching { voc?.close() }; voc = null; runCatching { parkedVoc?.close() }; parkedVoc = null; runCatching { netG?.closeOwned() }; netG = null
         curName = null; noB50Logged = false; temporaryTier = false; resumedTier = false; index = null
-        L.i("live 换音色：保留特征模型，只重载合成器")
+        L.i("live voice change: keeping the feature models, reloading only the synthesizer")
     }
 
     fun release() {
+        mv2Drop()
         if (featExec.isShutdown) {
-            check(affinity.verifyReleased()) { "释放后线程亲和性核验失败：${affinity.report()}" }
+            check(affinity.verifyReleased()) { "checking the thread affinity after the release failed: ${affinity.report()}" }
             return
         }
         stop()
@@ -1851,12 +2012,14 @@ class LiveRvc(private val open0: (String) -> Any?) {
         spk.close()
         runCatching { hubert?.closeOwned() }; runCatching { f0?.s?.closeOwned() }; runCatching { voc?.close() }; runCatching { netG?.closeOwned() }
         hubert = null; f0 = null; voc = null; netG = null; hubertNpu = false
+        runCatching { mtkHub?.close() }; mtkHub = null
+        runCatching { mtkRm?.close() }; mtkRm = null
         index = null
         featExec.shutdown(); synExec.shutdown(); pitchExec.shutdown()
         awaitNativeWork { featExec.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS) }
         awaitNativeWork { synExec.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS) }
         awaitNativeWork { pitchExec.awaitTermination(Long.MAX_VALUE, java.util.concurrent.TimeUnit.NANOSECONDS) }
-        check(affinity.verifyReleased()) { "释放后线程亲和性核验失败：${affinity.report()}" }
+        check(affinity.verifyReleased()) { "checking the thread affinity after the release failed: ${affinity.report()}" }
     }
 
     /** Release the optional retrieval index under heap pressure; the current block retains its own reference. */
@@ -1864,7 +2027,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val ix = index ?: return ""
         index = null
         L.w("live low on memory: releasing the retrieval index (${ix.ntotal} entries × ${ix.d} dims), skipping retrieval this time")
-        return "检索索引 ${ix.ntotal}×${ix.d}"
+        return "retrieval index ${ix.ntotal}×${ix.d}"
     }
 
     private fun pumpLoop() {
@@ -1893,7 +2056,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val got = if (fc != null && raw.isNotEmpty() && (fc.enabled || fc.pending())) fc.process(raw) else raw
             if (pullMs > 30) L.w("live slow pull: ${pullMs}ms")
             if (tp - pumpStatT > 5_000_000_000L) {
-                if (pumpStatT != 0L) L.m("live pull/5s count==$pulls samples==${pullSamples * 1000 / SR}ms max gap==${pullGapMax}ms in-flight==${blockOrder.pending}")
+                if (pumpStatT != 0L) L.m("live pull/5s count=$pulls samples=${pullSamples * 1000 / SR}ms max gap=${pullGapMax}ms in-flight=${blockOrder.pending}")
                 pumpStatT = tp; pulls = 0; pullSamples = 0; pullGapMax = 0
             }
             if (raw.isEmpty()) { try { Thread.sleep(15) } catch (_: InterruptedException) { return }; continue }
@@ -1927,7 +2090,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         // after-212a3: before, a whole block of zeros was pushed right here -- the 2-3 in-flight blocks were not yet sent out, so the silence got inserted ahead of them (out of order),
                         // with hard cuts at both ends, which the user heard as "robotic sound". Now it follows the in-flight blocks and is sent in order, going through emit(): the previous block's tail fades out and the next block's head fades in (XF)
                         runCatching { featExec.execute { runCatching { synExec.execute { try { if (running) emit(FloatArray(step + XF)) } catch (e: Exception) { L.e("failed to fill the dropped block with silence", e) } } } } }
-                        noteTrouble("丢块")
+                        noteTrouble("dropped block")
                         null
                     }
                 }
@@ -1962,7 +2125,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         }
                     }
                     val left = (queued0 - silCut).coerceAtLeast(0)
-                    val want = RvcBacklog.speechDrop(mode, left, step, SR, since)
+                    val hold = RvcBacklog.hold(targetRec, if (targetOpenNs == 0L) Long.MAX_VALUE else (System.nanoTime() - targetOpenNs) / 1_000_000)
+                    val want = RvcBacklog.speechDrop(mode, left, step, SR, since, hold)
                     if (want > 0) {
                         capDrop = buffered.dropQueuedInput(fade, want, fade)
                         if (capDrop > 0) {
@@ -1970,11 +2134,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
                             synchronized(this) { dropped += blocks; capDrops += blocks; capDroppedSamples += capDrop; stCapDrops += blocks; stCapMs += capDrop * 1000L / SR }
                             L.w("RVC_INPUT_CAP block=$id droppedMs=${capDrop * 1000 / SR} queuedMs=${queued0 * 1000 / SR} afterSilenceMs=${left * 1000 / SR} " +
                                 "limitMs=${RvcBacklog.limitSamples(mode, step) * 1000 / SR} mode=${RvcBacklog.label(mode)} fadeMs=${RvcBacklog.FADE_MS} inFlight=${blockOrder.pending} " +
-                                "totalDrops=$capDrops totalDroppedMs=${capDroppedSamples * 1000 / SR} speechDroppedSamples=$capDroppedSamples" +
+                                "totalDrops=$capDrops totalDroppedMs=${capDroppedSamples * 1000 / SR} speechDroppedSamples=$capDroppedSamples targetRec=$targetRec hold=$hold" +
                                 " (backlog still over the cap after compressing silence, dropping the oldest ${capDrop * 1000 / SR}ms speech segment)")
                             // Without a benchmark config, like alpha.26's "dropped block", it counts toward the "three within 10 s" downshift decision (considerRecovery -> switch to a larger block length).
                             // With a benchmark config (Dimensity) it is not counted: the config's disablement still follows its original health judgment, and is not disabled early by the newly added dropped blocks here
-                            if (profile == null) noteTrouble("输入积压超上限丢块")
+                            if (profile == null) noteTrouble("input backlog over the limit, blocks dropped")
                         }
                     }
                 }
@@ -1990,7 +2154,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         L.m("RVC_INPUT_PRESSURE block=$id blockMs=$blockMs admittedMs=${3 * blockMs} " +
                             "elapsedMs=${inputPace.elapsedMs} queuedMs=${queued * 1000 / SR} " +
                             "growthMs=${inputPace.growthSamples * 1000 / SR}")
-                        considerRecovery("采集积压持续增长：接收 ${3 * blockMs}ms 音频用时 ${inputPace.elapsedMs}ms",
+                        considerRecovery("the recording backlog keeps growing: receiving ${3 * blockMs}ms of audio took ${inputPace.elapsedMs}ms",
                             sustained = true, inputOverload = true)
                     }
                 }
@@ -2046,7 +2210,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (!running) return
         synchronized(this) { dropped++ }
         L.w("live block #$id dropped: $stage failed, filling with silence ${blockMs}ms")
-        noteTrouble("$stage 失败")
+        noteTrouble("$stage failed")
     }
 
     /** [vpEnd] = the end position of this block in the voiceprint gate buffer (SpeakerGate.mark) */
@@ -2068,13 +2232,19 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val decision = speechGate.inspect(win48raw, block.samples, threshold)
                 val db = speechGate.peakDb
                 val zeroTail = decision == RvcSpeechGate.Decision.TAIL && hasZeroTail(win48raw, block.samples, XF)
-                if (decision == RvcSpeechGate.Decision.QUIET || zeroTail) {
+                val quiet = decision == RvcSpeechGate.Decision.QUIET || zeroTail
+                if (quiet) quietRun++ else quietRun = 0
+                // mtknpu8, keep-warm in silence: at the start of silence (within KEEP_WARM_MS) inference goes on with silent output, so the big cores / NPU keep their speed
+                // and the first block of speech doesn't meet a cold start (measured on MT6991: first block after silence hubert 150 / rmvpe 85 / first half 130 ms, normally 45 / 20 / 25; 9 of 14 dropouts were this)
+                val warm = quiet && keepWarm && quietRun * blockMs <= KEEP_WARM_MS && !spk.active
+                if (quiet && !warm) {
                     gated++
                     if (L.enabled) L.m("live block #$id silent (${"%.0f".format(db)}dB < $threshold), skipping inference gate=QUIET blockMs=$blockMs zeroTail=$zeroTail")
                     emitSilence(block, tAvail, inEnd, t0, gateQuiet = true)
-                    if (keepWarm && System.nanoTime() - lastFeatT > WARM_EVERY_NS) stayAwake()
+                    if (pttWarm && System.nanoTime() - lastFeatT > WARM_EVERY_NS) stayAwake()
                     return@execute
                 }
+                if (warm) { gated++; if (protectFirstSpeech) awaitingSpeechAfterQuiet = true }
                 // Voiceprint gate: for blocks passed by the silence threshold, compute the voiceprint in parallel with HuBERT/RMVPE (about once every 2 blocks), take the result before synthesis
                 if (spk.active) spk.begin(vpEnd, decision != RvcSpeechGate.Decision.TAIL, threshold)
                 val beforeResample = if (trace) System.nanoTime() else 0L
@@ -2086,7 +2256,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val hub = heard.hub; val phone = hub.phone; val idxMs = hub.indexMs
                 val tR = tH + heard.hubNs   // side by side, the pitch time in the log is only what was left to wait for
                 val f0All = heard.f0
-                check(f0All.isNotEmpty() && f0All.all { it.isFinite() && it >= 0f }) { "基频输出无效" }
+                check(f0All.isNotEmpty() && f0All.all { it.isFinite() && it >= 0f }) { "invalid pitch output" }
                 val tE = System.nanoTime()
                 lastFeatT = tE
                 val f0 = FloatArray(T) { i -> f0All[minOf(i + 1, f0All.size - 1)] }
@@ -2123,55 +2293,56 @@ class LiveRvc(private val open0: (String) -> Any?) {
                         if (cleanOutput) runCatching { tgOut.process(y, output = y) }.onFailure { L.e("output noise reduction failed", it); denoiseOut = false }
                         val outputDenoiseUs = if (trace && cleanOutput) (System.nanoTime() - beforeDenoise) / 1000 else 0L
                         applyGain(y, if (vpLow) attenGain else 1f)
+                        if (warm) java.util.Arrays.fill(y, 0f)
                         val t2 = System.nanoTime()
                         lastSynMs = (t2 - t1) / 1_000_000
                         val emitted = emit(y)
                         val t3 = System.nanoTime()
-                        blockTrace?.let { cb -> runCatching { cb(inEnd, block.samples, tAvail, t0, t3, false) } }
+                        blockTrace?.let { cb -> runCatching { cb(inEnd, block.samples, tAvail, t0, t3, warm) } }
                         val lag = (t3 - tAvail) / 1_000_000
                         if (trace) {
                             val tailLevels = if (decision == RvcSpeechGate.Decision.TAIL && emitted != null)
                                 " " + tailPcmLevels(win48raw, emitted, XF) else ""
-                            val vocTag = if (usedVoc && voc != null) "(前半${lastPreMs}+${voc?.kind}声码器${lastDecMs})" else ""
+                            val vocTag = if (usedVoc && voc != null) "(first half ${lastPreMs} + ${voc?.kind} vocoder ${lastDecMs})" else ""
                             var pk = 0f; for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
-                            L.m("live block #$id in=${"%.0f".format(db)}dB wait==${waitFeat}ms resample==${(tH - t0) / 1_000_000} hubert=${(tR - tH) / 1_000_000}${if (idxMs > 0) "(retrieval $idxMs)" else ""} rmvpe=${(tE - tR) / 1_000_000}$f0Tag features=${featMs}${if (nProt >= 0) " protect=$nProt" else ""} " +
-                                "queue==${(t1 - tQ) / 1_000_000} synthesis==$lastSynMs$vocTag push==${(t3 - t2) / 1_000_000} ready-to-push==${lag}ms voiced frames==$voiced/$T peak==${"%.2f".format(pk)} in-flight==${blockOrder.pending} blockMs=$blockMs gate=$decision " +
+                            L.m("live block #$id in=${"%.0f".format(db)}dB wait=${waitFeat}ms resample=${(tH - t0) / 1_000_000} hubert=${(tR - tH) / 1_000_000}${if (idxMs > 0) "(retrieval $idxMs)" else ""} rmvpe=${(tE - tR) / 1_000_000}$f0Tag features=${featMs}${if (nProt >= 0) " protect=$nProt" else ""} " +
+                                "queue=${(t1 - tQ) / 1_000_000} synthesis=$lastSynMs$vocTag push=${(t3 - t2) / 1_000_000} ready-to-push=${lag}ms voiced frames=$voiced/$T peak=${"%.2f".format(pk)} in-flight=${blockOrder.pending} blockMs=$blockMs gate=${if (warm) "WARM" else decision} " +
                                 "inputDenoiseUs=$inputDenoiseUs decimateUs=${(tH - beforeResample) / 1000} synthModelUs=${(afterModel - t1) / 1000} synthTailUs=${(t2 - afterModel) / 1000} outputDenoiseUs=$outputDenoiseUs$tailLevels")
                         }
                         // Feature and synthesis are pipelined across threads, so throughput only depends on whether the slower stage exceeds the block length; end-to-end is just latency, only warn beyond 2x block length. At most one per 5 s
                         val slow = if (serialBlock) featMs + lastSynMs else maxOf(featMs, lastSynMs)
                         val nowW = System.currentTimeMillis()
-                        if ((slow > blockMs || lag > blockMs * 2) && nowW - lastOverWarn > 5000) {
+                        if (!warm && (slow > blockMs || lag > blockMs * 2) && nowW - lastOverWarn > 5000) {
                             lastOverWarn = nowW
                             if (slow > blockMs) L.w("live block #$id throughput over budget: ${if (serialBlock) "features+synthesis" else if (featMs >= lastSynMs) "features" else "synthesis"} ${slow}ms > block length ${blockMs}ms, a backlog/dropout will build up")
                             else L.w("live block #$id latency high: ready-to-push ${lag}ms (block length ${blockMs}ms)")
                         }
                         lastLagMs = lag
                         if (protectFirstSpeech && emitted != null && decision == RvcSpeechGate.Decision.ACTIVE) awaitingSpeechAfterQuiet = false
-                        record(featMs, lastSynMs, lag, blockMs, slow, lag + inQueueMs)
-                        if (replay != null) {
+                        if (!warm) record(featMs, lastSynMs, lag, blockMs, slow, lag + inQueueMs)
+                        if (warm) { /* Keep-warm blocks don't count in the statistics / for stepping down */ } else if (replay != null) {
                             replaySamples += ReplaySample(lag, featMs, lastSynMs, waitFeat, (t1 - tQ) / 1_000_000,
                                 (tH - t0) / 1_000_000, (tR - tH) / 1_000_000, (tE - tR) / 1_000_000,
                                 (t3 - t2) / 1_000_000, if (usedVoc) lastPreMs else 0, if (usedVoc) lastDecMs else 0)
                         } else if (blockMs == BLOCK * 10 && t3 - startT >= 5_000_000_000L && health.overBudget(slow > blockMs)) {
-                            considerRecovery("暖机后连续五块超预算", sustained = true)
+                            considerRecovery("five blocks in a row over budget after the warm-up", sustained = true)
                         }
                         // ADPF: critical path (serial = sum of the two stages, parallel = the slower stage), target defaults to block length x 60% (RvcAdpf; switch off = whole block)
                         hint.report(slow * 1_000_000L, RvcAdpf.targetNs(blockMs, adpfTight), affinity.stageTids, activeHintHelpers())
-                        if (decision == RvcSpeechGate.Decision.TAIL) expireRuntimeTrial(blockMs)
+                        if (decision == RvcSpeechGate.Decision.TAIL || warm) expireRuntimeTrial(blockMs)
                         else observeRuntimeSchedule(id, t3, blockMs, serialBlock)
                     } catch (t: Throwable) {
                         L.e("live netg", t)
-                        inferGap(id, "合成", blockMs)
-                        profileFault("合成失败：${t.message}")
+                        inferGap(id, "synthesis", blockMs)
+                        profileFault("synthesis failed: ${t.message}")
                         if (running) emit(FloatArray(block.samples + XF))
                     } finally { blockOrder.finish(); done?.countDown() }
                 }
                 done?.let { runCatching { it.await() } }
             } catch (t: Throwable) {
                 L.e("live feat", t)
-                inferGap(id, "特征", blockMs)
-                profileFault("特征失败：${t.message}")
+                inferGap(id, "features", blockMs)
+                profileFault("features failed: ${t.message}")
                 emitSilence(block, tAvail)
             }
         }
@@ -2268,7 +2439,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private val stFenv = ArrayList<Long>()
     private fun fenvSummary(): String = synchronized(stFenv) {
         if (stFenv.isEmpty()) "" else {
-            val s = " | 共振峰 包络（实验）${"%+.1f".format(formant)} 半音 每块 p50=${"%.1f".format(RvcReplayClock.percentile(stFenv, .5) / 1000.0)} max=${"%.1f".format(stFenv.max() / 1000.0)}ms 延迟 +${fenvLatMs}ms（${stFenv.size} 块）"
+            val s = " | formant envelope (experimental) ${"%+.1f".format(formant)} st per block p50=${"%.1f".format(RvcReplayClock.percentile(stFenv, .5) / 1000.0)} max=${"%.1f".format(stFenv.max() / 1000.0)}ms delay +${fenvLatMs}ms (${stFenv.size} blocks)"
             stFenv.clear(); s
         }
     }
@@ -2292,8 +2463,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 lastFeatT = c
                 if (benchFeatMs > 0 && h + r <= benchFeatMs * 3 / 2) break
             }
-        } catch (t: Throwable) { L.e("live feature warm-up failed", t); parts += "失败" }
-        return parts.joinToString("，")
+        } catch (t: Throwable) { L.e("live feature warm-up failed", t); parts += "failed" }
+        return parts.joinToString(", ")
     }
 
     /** Both AI stages once on noise, the result thrown away (feature thread). An AI left alone for a while loses its memory pages and the fast clock, and the next block takes several times as long */
@@ -2310,28 +2481,144 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** Snapdragon NPU running HuBERT: on success replaces the CPU session, returns the new feature time */
     private fun tryNpuHubert(featMs: Long): Long {
+        if (mtkOk) return tryMtkHubert(featMs)
         val dir = runCatching { qnnDir() }.getOrNull() ?: return featMs
         val f = open(ModelStore.HUBERT) as? File ?: return featMs
         if (!QnnVocoder.init(dir)) return featMs
         val cpu = hubert ?: return featMs
         val t = System.nanoTime()
-        val s = QnnHubert.open(env, dir, f, 16320, cpu, featOut()) ?: run { if (QnnHubert.knownBad(f) != null) hubNpuNote = "HuBERT NPU：本机不支持"; return featMs }
-        val z = FloatArray(16320) { (Math.random().toFloat() - 0.5f) * 0.1f }
+        // alpha.7, sixth edition: try the static graph first (QnnHubStatic, same approach as the pitch); only if it isn't available use the first edition's rewrite (judged unsupported on most phones)
+        val want = featOut()
+        if (want !in cpu.outputNames) { L.w("live Snapdragon NPU HuBERT: the current CPU HuBERT has no $want output, skipped"); return featMs }
+        val samples = mtkHubSamples()
+        var stDesc = ""
+        val st = runCatching { QnnHubStatic.open(env, dir, f, emb, samples) { x -> ortHubertFlat(cpu, x, want).first } }
+            .onFailure { L.e("Snapdragon NPU HuBERT static graph failed", it) }.getOrNull()
+        val s = st?.also { stDesc = it.desc }?.session
+            ?: QnnHubert.open(env, dir, f, 16320, cpu, want) ?: run { hubNpuNote = if (QnnHubert.knownBad(f) != null) "HuBERT NPU: not supported on this phone" else "HuBERT NPU: not available on this phone"; return featMs }
+        val z = samples.first()
         var ms = 0L
         // phone15: when the trial run errors (e.g. QNN 6033), the QNN session must be closed before rethrowing. Before, it was thrown directly and the session leaked, HTP resources were not released,
         // and the immediately following NPU vocoder trial run reported 6031 (11-28 21:42 performance test), so the performance test pinned the vocoder to the ORT whole graph
         try {
             QnnHubert.run(env, s, z, featOut())
             repeat(3) { val a = System.nanoTime(); QnnHubert.run(env, s, z, featOut()); ms += System.nanoTime() - a }
-        } catch (e: Throwable) { runCatching { s.close() }; QnnHubert.markBad(f, "试跑出错：${e.message ?: e.javaClass.simpleName}"); hubNpuNote = "HuBERT NPU：本机不支持"; throw e }
+        } catch (e: Throwable) {
+            runCatching { s.close() }
+            if (st == null) QnnHubert.markBad(f, "trial run error: ${e.message ?: e.javaClass.simpleName}")
+            hubNpuNote = "HuBERT NPU: not supported on this phone"; throw e
+        }
         ms /= 3_000_000
-        L.i("live NPU HuBERT ready: ${ms}ms (CPU ${hubMs}ms), took ${(System.nanoTime() - t) / 1_000_000}ms")
-        // On the NPU the pitch no longer waits for it, so it may even be a little slower than the CPU
-        if (hubMs > 0 && maxOf(ms, f0Ms) >= featSum(hubMs, f0Ms)) { L.w("live NPU HuBERT is no faster than the CPU, not using it"); s.close(); return featMs }
+        L.i("live ${if (st != null) "Snapdragon NPU HuBERT (static graph)" else "NPU HuBERT"} ready: ${ms}ms (CPU ${hubMs}ms), took ${(System.nanoTime() - t) / 1_000_000}ms${if (stDesc.isNotEmpty()) "; $stDesc" else ""}")
+        // The user chose the NPU on purpose: use it unless it is clearly slower (as on Dimensity; while running, HuBERT on the CPU competes with the synthesis for cores)
+        if (hubMs > 0 && ms >= hubMs * 2) { L.w("live NPU HuBERT is at least twice as slow as the CPU, not used"); s.close(); hubNpuNote = "HuBERT NPU: slower than the CPU, not used"; return featMs }
         val before = featSum(hubMs, f0Ms)
         hubert = s; hubertNpu = true; runCatching { cpu.closeOwned() }
+        hubNpuNote = "HuBERT Snapdragon NPU ${ms}ms"
         val nf = if (hubMs > 0) featMs - before + featSum(ms, f0Ms) else featMs
         benchFeatMs = nf; hubMs = ms
+        return nf
+    }
+
+    /** Dimensity NPU HuBERT (alpha.7, in testing); the CPU session hubert stays (used directly after errors and for v1/v2 switches) */
+    @Volatile private var mtkHub: MtkHubert.Hub? = null
+    /** alpha.8: NPU HuBERT / pitch inference errors in a row (reset on success; the whole run falls back to the CPU only at [NPU_FAIL_MAX]) */
+    private val hubNpuFails = java.util.concurrent.atomic.AtomicInteger()
+    private val rmNpuFails = java.util.concurrent.atomic.AtomicInteger()
+    /** Situation at an NPU error: block length, last feature / synthesis time, big-core clock (foreground app: see the "background diagnosis" line of the same time; to see whether another app took the NPU / throttling) */
+    private fun npuFailCtx(): String = runCatching {
+        "block ${BLOCK * 10}ms, last features ${lastFeatMs}ms synthesis ${lastSynMs}ms · big cores MHz ${CpuFreq.bigLine()}"
+    }.getOrElse { "couldn't read the situation: ${it.javaClass.simpleName}" }
+
+    /** For the check: 3 pieces of 1.02 s from the speed test speech, resampled to 16 kHz (as in the check of the v1 head); weak noise if it can't be read */
+    private fun mtkHubSamples(): List<FloatArray> {
+        val s = runCatching { BenchmarkSpeech.read48k() }.getOrNull()
+        val n48 = MtkHubert.N_IN * 3
+        if (s == null || s.size < n48) return listOf(java.util.Random(7).let { r -> FloatArray(MtkHubert.N_IN) { (r.nextFloat() - 0.5f) * 0.1f } })
+        return listOf(1, 2, 3).map { q ->
+            val off = (s.size - n48) * q / 4
+            FloatArray(MtkHubert.N_IN) { i -> val j = off + 3 * i; (s[j].toInt() + s[j + 1] + s[j + 2]) / (3f * 32768) }
+        }
+    }
+
+    /** HuBERT on the Dimensity NPU: on success it replaces the CPU session in runHubert; returns the new feature time */
+    private fun tryMtkHubert(featMs: Long): Long {
+        val dim = emb
+        if (mtkHub?.dim == dim) return featMs
+        runCatching { mtkHub?.close() }; mtkHub = null
+        val f = open(ModelStore.HUBERT) as? File ?: return featMs
+        val cpu = hubert ?: return featMs
+        val want = if (dim == 256) "feat9" else "feat"
+        if (want !in cpu.outputNames) { L.w("live Dimensity NPU HuBERT: the current CPU HuBERT has no $want output, skipped"); return featMs }
+        val t = System.nanoTime()
+        val samples = mtkHubSamples()
+        val h = MtkHubert.open(f, dim, samples) { x -> ortHubertFlat(cpu, x, want).first }
+            ?: run { hubNpuNote = "HuBERT NPU: not available on this phone"; return featMs }
+        var ms = 0L
+        try {
+            val x = samples.first(); h.run(x)
+            repeat(3) { val a = System.nanoTime(); h.run(x); ms += System.nanoTime() - a }
+        } catch (e: Throwable) { runCatching { h.close() }; hubNpuNote = "HuBERT NPU: trial run failed"; throw e }
+        ms /= 3_000_000
+        L.i("live Dimensity NPU HuBERT ready: ${ms}ms (CPU ${hubMs}ms), took ${(System.nanoTime() - t) / 1_000_000}ms; ${h.desc}")
+        // The user chose the NPU on purpose: use it unless it is clearly slower (while running, HuBERT on the CPU competes with the synthesis for cores and is 1.5–2.5 times slower than in a separate speed test)
+        if (hubMs > 0 && ms >= hubMs * 2) { L.w("live Dimensity NPU HuBERT is at least twice as slow as the CPU, not used"); h.close(); hubNpuNote = "HuBERT NPU: slower than the CPU, not used"; return featMs }
+        val before = featSum(hubMs, f0Ms)
+        mtkHub = h; hubNpuFails.set(0); hubNpuNote = "HuBERT Dimensity NPU ${ms}ms"
+        val nf = if (hubMs > 0) featMs - before + featSum(ms, f0Ms) else featMs
+        benchFeatMs = nf; hubMs = ms
+        return nf
+    }
+
+    /** Dimensity NPU RMVPE (alpha.7, in testing): the convolution part on the NPU, the GRU tail as a small ORT session of its own; the CPU's RMVPE session f0 stays */
+    @Volatile private var mtkRm: NpuRmvpe? = null
+    @Volatile private var mtkRmWarnT = -1
+
+    private fun noteRm(s: String) { hubNpuNote = listOf(hubNpuNote, s).filter { it.isNotEmpty() }.joinToString(" · ") }
+
+    /** Complete RMVPE in ORT: [mel][frames] after padMel → salience [t·360] */
+    private fun ortRmvpeFlat(s: OrtSession, flat: FloatArray, total: Int): FloatArray {
+        OnnxTensor.createTensor(env, RvcFeatureInput.fill(flat), longArrayOf(1, 128, total.toLong())).use { tin ->
+            s.run(mapOf(s.inputNames.first() to tin)).use { res -> return (res.get(0) as OnnxTensor).floatBuffer.takeCopiedFloats() }
+        }
+    }
+
+    /** Convolution part of RMVPE on the Dimensity NPU: on success it replaces the CPU session in runRmvpe (if the number of frames matches); returns the new feature time */
+    private fun tryMtkRmvpe(featMs: Long): Long {
+        val cpu = f0?.takeIf { it.kind == 0 }?.s ?: return featMs
+        val samples = mtkHubSamples()
+        val mels = samples.map { Rmvpe.padMel(Mel.logMel(it)) }
+        val frames = Mel.logMel(samples[0])[0].size
+        val t = mels[0].second
+        // Reuse the NPU pitch of last time (restart / change of voice): still written in the log summary
+        if (mtkRm?.t == t) { noteRm("pitch ${if (MtkVocoder.supported) "Dimensity" else "Snapdragon"} NPU (reused)"); return featMs }
+        runCatching { mtkRm?.close() }; mtkRm = null
+        val f = open(ModelStore.RMVPE) as? File ?: return featMs
+        val t0 = System.nanoTime()
+        val refF: (FloatArray) -> FloatArray = { flat -> ortRmvpeFlat(cpu, flat, t) }
+        val mkTail: (File) -> OrtSession = { tf -> affinity.featurePool(effF) { OrtLoad.create(env, tf.absolutePath) { sessionOptions(effF, true) } } }
+        val closeTail: (OrtSession) -> Unit = { s -> s.closeOwned() }
+        val who = if (MtkVocoder.supported) "Dimensity" else "Snapdragon"
+        val rm: NpuRmvpe = (if (MtkVocoder.supported) MtkRmvpe.open(f, t, env, mels.map { it.first }, frames, refF, mkTail, closeTail)
+            else {
+                val dir = runCatching { qnnDir() }.getOrNull()
+                if (dir == null || !QnnVocoder.init(dir)) { noteRm("pitch NPU: no NPU component yet"); return featMs }
+                QnnRmvpe.open(env, dir, f, t, mels.map { it.first }, frames, refF, mkTail, closeTail)
+            }) ?: run { noteRm("pitch NPU: not available on this phone"); return featMs }
+        val before = featSum(hubMs, f0Ms)
+        mtkRm = rm; rmNpuFails.set(0)
+        var ms = 0L
+        try {
+            val x = samples[0]; runF0(x)
+            repeat(3) { val a = System.nanoTime(); runF0(x); ms += System.nanoTime() - a }
+        } catch (e: Throwable) { mtkRm = null; runCatching { rm.close() }; noteRm("pitch NPU: trial run failed"); throw e }
+        if (mtkRm !== rm) { noteRm("pitch NPU: trial run failed"); return featMs }
+        ms /= 3_000_000
+        L.i("live ${who} NPU pitch (RMVPE) ready: ${ms}ms (with mel; CPU ${f0Ms}ms), took ${(System.nanoTime() - t0) / 1_000_000}ms; ${rm.desc}")
+        if (f0Ms > 0 && ms >= f0Ms * 2) { L.w("live ${who} NPU pitch is at least twice as slow as the CPU, not used"); mtkRm = null; rm.close(); noteRm("pitch NPU: slower than the CPU, not used"); return featMs }
+        noteRm("pitch ${who} NPU ${ms}ms")
+        val nf = if (f0Ms > 0) featMs - before + featSum(hubMs, ms) else featMs
+        benchFeatMs = nf; f0Ms = ms
         return nf
     }
 
@@ -2340,28 +2627,56 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     private fun runHubert(x: FloatArray, ix: micmask.core.FaissIvfIndex? = null, rate: Float = 0f,
                           s: OrtSession = hubert!!, dimension: Int = emb, keepRaw: Boolean = false): HubertOut {
+        // alpha.7: Dimensity NPU HuBERT (only if "HuBERT on NPU" is on and compilation and check both passed)
+        // alpha.8: after a single error only this block runs on the CPU and the next one tries the NPU again; only after NPU_FAIL_MAX errors in a row is it closed and the CPU used for this run
+        //(12-13, Xiaomi MT6991: one failed invoke while throttled after switching to QQ; the whole run fell back to the CPU and couldn't keep up, 1748 ms / 35 dropped blocks)
+        val mh = mtkHub
+        val npuFlat = if (mh != null && s === hubert && mh.dim == dimension && x.size == mh.n) runCatching { mh.run(x) }
+            .onSuccess { hubNpuFails.set(0) }
+            .onFailure { e ->
+                val n = hubNpuFails.incrementAndGet()
+                if (n >= NPU_FAIL_MAX) {
+                    L.e("live Dimensity NPU HuBERT failed $n times in a row, using the CPU (for this run)", e)
+                    if (mtkHub === mh) mtkHub = null
+                    runCatching { mh.close() }; hubNpuNote = "HuBERT NPU: failed repeatedly, now on the CPU"
+                } else if (n == 1) L.e("live Dimensity NPU HuBERT inference error (no. $n), CPU for this block, NPU again for the next; ${npuFailCtx()}", e)
+                else L.w("live Dimensity NPU HuBERT inference error (no. $n in a row, ${e.javaClass.simpleName}: ${e.message}), CPU for this block")
+            }.getOrNull() else null
+        val flat: FloatArray; val d: Int
+        if (npuFlat != null) { flat = npuFlat; d = dimension }
+        else {
+            val want = (if (dimension == 256) "feat9" else "feat").takeIf { it in s.outputNames } ?: s.outputNames.first()
+            val r = ortHubertFlat(s, x, want); flat = r.first; d = r.second
+        }
+        val t = flat.size / d
+        require(flat.size.toLong() == t.toLong() * d) { "unexpected HuBERT output shape" }
+        var indexMs = 0L
+        val mixed = if (ix != null && rate > 0.01f) {
+            val rows = Array(t) { i -> flat.copyOfRange(i * d, (i + 1) * d) }
+            val started = System.nanoTime()
+            ix.mix(rows, rate).also { indexMs = (System.nanoTime() - started) / 1_000_000 }
+        } else null
+        val raw = if (keepRaw && mixed != null) packHubertPhone(flat, d, T, dimension) else null
+        return HubertOut(packHubertPhone(flat, d, T, dimension, mixed), indexMs, raw)
+    }
+
+    /** HuBERT in ORT; returns the flat [T·D] output and D */
+    private fun ortHubertFlat(s: OrtSession, x: FloatArray, want: String): Pair<FloatArray, Int> {
         val name = s.inputNames.first()
         OnnxTensor.createTensor(env, RvcFeatureInput.fill(x), longArrayOf(1, x.size.toLong())).use { tin ->
-            val want = (if (dimension == 256) "feat9" else "feat").takeIf { it in s.outputNames } ?: s.outputNames.first()
             s.run(mapOf(name to tin), setOf(want)).use { res ->
                 val o = res.get(0) as OnnxTensor
                 val sh = (o.info as TensorInfo).shape
                 val t = sh[1].toInt(); val d = sh[2].toInt()
                 val flat = o.floatBuffer.takeCopiedFloats()
-                require(flat.size.toLong() == t.toLong() * d) { "HuBERT 输出形状异常" }
-                var indexMs = 0L
-                val mixed = if (ix != null && rate > 0.01f) {
-                    val rows = Array(t) { i -> flat.copyOfRange(i * d, (i + 1) * d) }
-                    val started = System.nanoTime()
-                    ix.mix(rows, rate).also { indexMs = (System.nanoTime() - started) / 1_000_000 }
-                } else null
-                val raw = if (keepRaw && mixed != null) packHubertPhone(flat, d, T, dimension) else null
-                return HubertOut(packHubertPhone(flat, d, T, dimension, mixed), indexMs, raw)
+                require(flat.size.toLong() == t.toLong() * d) { "unexpected HuBERT output shape" }
+                return flat to d
             }
         }
     }
 
-    private val beside get() = pitchBeside || hubertNpu
+    private val hubOnNpu get() = hubertNpu || mtkHub != null
+    private val beside get() = pitchBeside || hubOnNpu && mtkRm == null
     private fun featSum(hub: Long, pitch: Long) = if (beside) maxOf(hub, pitch) else hub + pitch
     private class Heard(val hub: HubertOut, val f0: FloatArray, val hubNs: Long)
 
@@ -2385,7 +2700,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun openF0(want: Int, mk: (String, String) -> OrtSession): F0 {
         if (want == 1) {
             val r = runCatching {
-                if (open(ModelStore.FCPE) == null) throw IllegalStateException("没有 ${ModelStore.FCPE}（未下载，或下载后还没重新开始变声）")
+                if (open(ModelStore.FCPE) == null) throw IllegalStateException("${ModelStore.FCPE} is missing (not imported, or voice changing wasn't restarted after the import)")
                 mk("FCPE", ModelStore.FCPE)
             }
             r.getOrNull()?.let { return F0(it, 1) }
@@ -2404,7 +2719,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val th = effF
                 // PR #3 merge: the pitch session is also created per the feature pool's CPU affinity (consistent with the feature model in load()), closed with closeOwned to release the session options
                 val nf = openF0(want) { _, n ->
-                    val f = open(n) ?: throw IllegalStateException("缺模型 $n")
+                    val f = open(n) ?: throw IllegalStateException("Missing model $n")
                     affinity.featurePool(th) {
                         when (f) { is File -> OrtLoad.create(env, f) { sessionOptions(th, true) }; else -> OrtLoad.create(env, f.toString()) { sessionOptions(th, true) } }
                     }
@@ -2453,13 +2768,30 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val nMels = mel.size
         val frames = mel[0].size
         val (flat, total) = Rmvpe.padMel(mel)
+        // alpha.7: Dimensity NPU pitch (if the number of frames matches the graph); closed on errors, then the CPU session for this and later blocks
+        val rm = mtkRm
+        if (rm != null) {
+            if (rm.t == total) {
+                // alpha.8: as with HuBERT, closed only after NPU_FAIL_MAX errors in a row
+                val r = runCatching { rm.run(flat) }.onSuccess { rmNpuFails.set(0) }.onFailure { e ->
+                    val n = rmNpuFails.incrementAndGet()
+                    if (n >= NPU_FAIL_MAX) {
+                        L.e("live NPU pitch failed $n times in a row, using the CPU (for this run)", e)
+                        if (mtkRm === rm) mtkRm = null
+                        runCatching { rm.close() }; noteRm("pitch NPU: failed repeatedly, now on the CPU")
+                    } else if (n == 1) L.e("live NPU pitch inference error (no. $n), CPU for this block, NPU again for the next; ${npuFailCtx()}", e)
+                    else L.w("live NPU pitch inference error (no. $n in a row, ${e.javaClass.simpleName}: ${e.message}), CPU for this block")
+                }.getOrNull()
+                if (r != null) return Rmvpe.decode(r, frames, 360)
+            } else if (mtkRmWarnT != total) { mtkRmWarnT = total; L.w("live Dimensity NPU pitch: ${total} frames here, the graph has ${rm.t}; CPU for this part") }
+        }
         val name = s.inputNames.first()
         OnnxTensor.createTensor(env, RvcFeatureInput.fill(flat), longArrayOf(1, nMels.toLong(), total.toLong())).use { tin ->
             s.run(mapOf(name to tin)).use { res ->
                 val o = res.get(0) as OnnxTensor
                 val d = (o.info as TensorInfo).shape[2].toInt()
                 val all = o.floatBuffer.takeCopiedFloats()
-                require(all.size.toLong() >= total.toLong() * d) { "RMVPE 输出长度不足" }
+                require(all.size.toLong() >= total.toLong() * d) { "RMVPE output too short" }
                 return Rmvpe.decode(all, frames, d)
             }
         }
@@ -2467,7 +2799,16 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     private fun runNetG(phone: FloatArray, pitch: LongArray, pitchf: FloatArray): FloatArray {
         val s = netG!!
-        compatOf(s)?.let { return runCompat(s, it, phone, pitch, pitchf).also { y -> check(RvcReplayClock.validWave(y)) { "兼容合成输出无效" } } }
+        compatOf(s)?.let { return runCompat(s, it, phone, pitch, pitchf).also { y -> check(RvcReplayClock.validWave(y)) { "invalid output from the compatibility synthesizer" } } }
+        parkedVoc?.let { pv ->
+            if (voc != null || pv.owner !== s) {
+                // The voice was changed / there is another vocoder during the pause after stalls: the paused one isn't used any more
+                parkedVoc = null; runCatching { pv.close() }
+            } else if (System.nanoTime() >= parkUntilNs) {
+                parkedVoc = null; voc = pv; bindHintPools()
+                L.i("live vocoder: pause after the stalls is over, trying ${pv.kind} again (next stall pauses it for ${parkBackoffMs / 1000}s)")
+            }
+        }
         val v = voc
         if (v != null && v.owner === s) {
             if (useResidentOrt) {
@@ -2480,6 +2821,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val layoutTrial = v.decoderPool?.takeIf { it.separateTrial }
             try {
                 val wave = runSplit(v, phone, pitch, pitchf)
+                if (v.kind == "NPU" && lastDecMs >= VOC_STALL_MS) noteVocStall(v)
                 if (layoutTrial != null && !layoutTrial.separateTrial) {
                     backendTrial = null
                     L.w("RVC_BACKEND_TRIAL action=RESTORE active=NEON fused=${layoutTrial.fusedLayout} reason=layout-error")
@@ -2487,23 +2829,38 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 return wave
             } catch (t: Throwable) {
                 // The native path errored: this run falls back to the ORT whole graph, sound output is unaffected
-                L.e("live 声码器 ${v.kind} 运行出错，退回 ORT 整图", t)
+                L.e("live vocoder ${v.kind} failed while running, back to the ORT full graph", t)
                 if (voc === v) {
                     voc = null
                     if (v.kind == "GPU") { gpuNo = "error"; if (cpuSerial) { serial = true; baseSerial = true } }   // the CPU does both again
                     bindHintPools()
                     runCatching { v.close() }
                 }
-                profileFault("${v.kind} 运行失败，回退 ORT")
+                profileFault("${v.kind} failed while running, back to ORT")
             }
         }
         return runOrt(s, phone, pitch, pitchf)
     }
 
+    /** alpha.8 (ph-1645, Xiaomi MT6991: the Dimensity NPU vocoder normally takes 47 ms, now and then a single block 2.4–2.8 s, so the backlog passed its limit and speech was dropped). Not an error, so npuretry doesn't cover it */
+    private fun noteVocStall(v: VocPath) { synchronized(vocStalls) {
+        val now = System.nanoTime()
+        while (vocStalls.isNotEmpty() && now - vocStalls.first() > VOC_STALL_WINDOW_MS * 1_000_000) vocStalls.removeFirst()
+        vocStalls.addLast(now)
+        L.w("live NPU vocoder stall: this block took ${lastDecMs}ms (no. ${vocStalls.size} within ${VOC_STALL_WINDOW_MS / 1000}s); ${npuFailCtx()}")
+        if (vocStalls.size < VOC_STALL_MAX || voc !== v) return
+        vocStalls.clear()
+        voc = null; parkedVoc = v
+        parkUntilNs = now + parkBackoffMs * 1_000_000
+        L.w("live NPU vocoder stalled $VOC_STALL_MAX times within ${VOC_STALL_WINDOW_MS / 1000}s: paused for ${parkBackoffMs / 1000}s, ORT full graph meanwhile, back on the first block after that")
+        parkBackoffMs = minOf(parkBackoffMs * 2, VOC_PARK_MAX_MS)
+        bindHintPools()
+    } }
+
     private fun runOrt(s: OrtSession, phone: FloatArray, pitch: LongArray, pitchf: FloatArray): FloatArray {
         withStreamResult(s, phone, pitch, pitchf) { res ->
             val y = (res.get(0) as OnnxTensor).floatBuffer.takeCopiedFloats()
-            check(RvcReplayClock.validWave(y)) { "ORT 合成输出长度或数值异常" }
+            check(RvcReplayClock.validWave(y)) { "unexpected length or values in the ORT synthesis output" }
             return y
         }
     }
@@ -2512,7 +2869,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     private fun preRun(v: VocPath, phone: FloatArray, pitch: LongArray, pitchf: FloatArray): PreOut {
         withStreamResult(v.pre, phone, pitch, pitchf) { res ->
-            fun get(n: String): OnnxTensor = res.get(n).orElseThrow { IllegalStateException("前半图缺输出 $n") } as OnnxTensor
+            fun get(n: String): OnnxTensor = res.get(n).orElseThrow { IllegalStateException("the first half of the graph has no output $n") } as OnnxTensor
             val zt = get(v.split.z); val zl = (zt.info as TensorInfo).shape[2].toInt()
             return PreOut(zt.floatBuffer.takeCopiedFloats(), zl, get(v.split.har).floatBuffer.takeCopiedFloats(),
                 v.split.cond?.let { get(it).floatBuffer.takeCopiedFloats() })
@@ -2540,7 +2897,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val t1 = System.nanoTime()
         val y = v.dec(p.z, p.zl, p.har, p.cond)
         val expected = if (rec && v.owner === netG && !shifting) LEN * UPP else null
-        check(RvcReplayClock.validWave(y, expected)) { "${v.kind} 合成输出长度或数值异常" }
+        check(RvcReplayClock.validWave(y, expected)) { "unexpected length or values in the ${v.kind} synthesis output" }
         val t2 = System.nanoTime()
         ms?.let { it[0] += (t1 - t0) / 1_000_000; it[1] += (t2 - t1) / 1_000_000 }
         if (!rec) return y
@@ -2553,7 +2910,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
     private fun splitFor(f: Any?, owner: OrtSession): Pair<NeonVocoder.Split, OrtSession>? {
         if (f !is File) return null
         if (compatOf(owner) != null) return null
-        if (!NeonVocoder.available()) { L.w("live 声码器：原生库不可用（${NeonVocoder.loadError}）"); return null }
+        if (!NeonVocoder.available()) { L.w("live vocoder: native library not available (${NeonVocoder.loadError})"); return null }
         val sp = NeonVocoder.prepare(env, f, effS) ?: return null
         val pre = affinity.synthPool(effS) { OrtLoad.create(env, sp.pre) {
             sessionOptions(effS).apply {
@@ -2569,23 +2926,24 @@ class LiveRvc(private val open0: (String) -> Any?) {
 
     /** Grey-zone hint in the summary. The UI recognizes it by "NPU 校验" and shows a line of explanation (V2App) */
     private fun greyNote(snr: Double, kind: String) =
-        "（NPU 校验 ${"%.1f".format(snr)} dB 未过" + (if (kind == "NEON") "，已改用 NEON fp16）" else "，音质可能下降）")
+        " (NPU check ${"%.1f".format(snr)} dB, not passed" + (if (kind == "NEON") ", using NEON fp16)" else ", quality may drop)")
 
     /** NEON fp16 vocoder path */
     private fun buildVoc(f: Any?, owner: OrtSession): VocPath? {
         if (f !is File) return null
-        if (!NeonVocoder.fp16Supported()) { L.w("live 声码器：CPU 不支持 ARMv8.2 fp16（asimdhp），不用 NEON"); return null }
+        if (!NeonVocoder.fp16Supported()) { L.w("live vocoder: this CPU has no ARMv8.2 fp16 (asimdhp), NEON not used"); return null }
         val t = System.nanoTime()
         val (sp, pre) = splitFor(f, owner) ?: return null
         val dec = try { affinity.synthPool(effS) { NeonVocoder.open(sp.blob, effS, true, fusedNeon) } } catch (e: Throwable) { pre.closeOwned(); throw e }
-        L.i("live NEON 声码器就绪 ${f.name}：${dec.desc}，请求合并计算=$fusedNeon，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
+        L.i("live NEON vocoder ready ${f.name}: ${dec.desc}, merged computation requested=$fusedNeon, took ${(System.nanoTime() - t) / 1_000_000}ms")
         return VocPath(owner, pre, sp, dec.desc, "NEON", { z, zl, h, c -> dec.run(z, zl, h, c) }, { dec.close() }, dec)
     }
 
     /** Snapdragon NPU vocoder path: the QNN libraries only exist inside the injection process (qnnDir) */
     private fun buildNpu(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
         npuGrey.set(null)
-        val dir = runCatching { qnnDir() }.onFailure { L.e("live NPU: failed to get the QNN components", it) }.getOrNull() ?: run { if (vocoder == 3) L.w("live NPU 声码器：没有 QNN 组件（在 AI 页「高级」里下载）或本机不支持"); return null }
+        if (mtkOk) return buildMtk(f, owner, ph, pi, pf)
+        val dir = runCatching { qnnDir() }.onFailure { L.e("live NPU: failed to get the QNN components", it) }.getOrNull() ?: run { if (vocoder == 3) L.w("live NPU vocoder: no QNN component (import it under Advanced on the AI page) or not supported on this phone"); return null }
         if (f !is File) return null
         if (!QnnVocoder.init(dir)) return null
         val t = System.nanoTime()
@@ -2603,14 +2961,41 @@ class LiveRvc(private val open0: (String) -> Any?) {
             } finally { runCatching { ref?.close() } }
             // alpha.31: when "NPU overload falls back to NEON" is off, the grey-zone SNR is not recorded -> downstream follows alpha.27 logic (no grey-zone judgment)
             if (dec == null) { npuGrey.set(if (npuGreyNeon) QnnVocoder.lastRejectSnr() else null); pre.closeOwned(); return null }
-            L.i("live NPU 声码器就绪 ${f.name}：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
+            L.i("live NPU vocoder ready ${f.name}: ${dec.desc}, took ${(System.nanoTime() - t) / 1_000_000}ms")
+            return VocPath(owner, pre, sp, dec.desc, "NPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
+        } catch (e: Throwable) { pre.closeOwned(); throw e }
+    }
+
+    @Volatile private var mtkAutoNoted = false
+
+    /** Dimensity NPU vocoder path (LiteRT, 2.1.4-alpha.7, in testing): only if the vocoder is set to NPU, never in automatic mode */
+    private fun buildMtk(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
+        if (vocoder != 3) {
+            if (!mtkAutoNoted) { mtkAutoNoted = true; L.i("live Dimensity NPU vocoder: in testing, only used when Vocoder is set to NPU, not in automatic mode") }
+            return null
+        }
+        if (f !is File) return null
+        val t = System.nanoTime()
+        val (sp, pre) = splitFor(f, owner) ?: return null
+        try {
+            val probe = VocPath(owner, pre, sp, "", "probe", { _, _, _, _ -> FloatArray(0) }, {})
+            val zl = preRun(probe, ph, pi, pf).zl
+            val samples = checkSounds(probe, ph.size, zl)
+            var ref: NeonVocoder.Dec? = null
+            val dec = try {
+                MtkVocoder.open(sp, zl, samples) { a, b, c, d ->
+                    (ref ?: NeonVocoder.open(sp.blob, effS, false).also { ref = it }).run(a, b, c, d)
+                }
+            } finally { runCatching { ref?.close() } }
+            if (dec == null) { npuGrey.set(if (npuGreyNeon) MtkVocoder.lastRejectSnr() else null); pre.closeOwned(); return null }
+            L.i("live Dimensity NPU vocoder ready ${f.name}: ${dec.desc}, took ${(System.nanoTime() - t) / 1_000_000}ms")
             return VocPath(owner, pre, sp, dec.desc, "NPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
         } catch (e: Throwable) { pre.closeOwned(); throw e }
     }
 
     private fun checkSounds(probe: VocPath, n: Int, zl: Int) = checkInputs(n).map { (cp, cpi, cpf) ->
         val o = preRun(probe, cp, cpi, cpf)
-        check(o.zl == zl) { "前半图 z 帧数不一致 ${o.zl} != $zl" }
+        check(o.zl == zl) { "the first half gives a different number of z frames ${o.zl} != $zl" }
         Triple(o.z, o.har, o.cond)
     }
 
@@ -2624,7 +3009,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val zl = preRun(probe, ph, pi, pf).zl
             val dec = GpuVocoder.open(sp, zl, { checkSounds(probe, ph.size, zl) }, tryGpu) { a, b, c, d -> (ref ?: NeonVocoder.open(sp.blob, effS, false).also { ref = it }).run(a, b, c, d) }
             if (dec == null) { gpuNo = "sound"; pre.closeOwned(); return null }
-            L.i("live GPU 声码器就绪：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
+            L.i("live GPU vocoder ready: ${dec.desc}, took ${(System.nanoTime() - t) / 1_000_000}ms")
             return VocPath(owner, pre, sp, dec.desc, "GPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
         } catch (e: Throwable) { pre.closeOwned(); throw e } finally { runCatching { ref?.close() } }
     }

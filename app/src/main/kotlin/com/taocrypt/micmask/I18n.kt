@@ -70,8 +70,7 @@ object I18n {
         synchronized(this) {
             if (now != shown) {
                 own = if (now == "fr" || now == "ar") load("i18n/$now.json") else emptyMap()
-                // en.dyn.json: text composed outside tr() (shell-process status, exception messages); only trDyn uses it
-                dyn = DynTr(load("i18n/en.dyn.json") + en + own)
+                dyn = DynTr(en + own)
                 shown = now
             }
         }

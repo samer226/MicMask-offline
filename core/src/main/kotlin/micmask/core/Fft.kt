@@ -28,7 +28,7 @@ object Fft {
     /** In-place FFT. re/im must have the same length, a power of 2. */
     fun fft(re: DoubleArray, im: DoubleArray) {
         val n = re.size
-        require(n == im.size && n > 0 && (n and (n - 1)) == 0) { "FFT 长度必须是 2 的幂" }
+        require(n == im.size && n > 0 && (n and (n - 1)) == 0) { "the FFT length must be a power of 2" }
         if (n == 1) return
         val tw = table(n)
         val half = n / 2

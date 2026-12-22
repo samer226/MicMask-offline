@@ -28,22 +28,32 @@ object ModelStore {
     const val NET_G = "atri_net_g_t1024_q8.onnx"
     const val HUBERT = "hubert_dyn8.onnx"
     const val RMVPE = "rmvpe_q8.onnx"
+    /** The same model under the name another source gives it (assets/model-links.md): imported as the app's own file. Compared with the official RMVPE on speech of 14 people: same pitch */
+    val ALIASES = mapOf("rmvpe-int8-qdq-bypass.onnx" to RMVPE)
     /** FCPE pitch model (optional, downloaded on demand, see FcpeStore); not put in [optional], so it is not shown in the file voice-changing model list */
     const val FCPE = "fcpe_q8.onnx"
     const val INDEX = "index_mobile.bin"
-    /** Streaming synthesizer for live voice changing (48k, optional) */
-    const val LIVE_NETG = "atri48_stream_qdq.onnx"
+    /** Streaming synthesizer for live voice changing (48k, optional). Canonical name (see [SynthNames]), [voiceFile] turns it into the name on the phone */
+    const val LIVE_NETG = "micmask_stream_qdq.onnx"
     /** Compatibility mode: a directly imported w-okada voice-changer exported ONNX (whole-segment dynamic length, fp32), stored as <voice>_stream_compat.onnx */
-    const val COMPAT_CANON = "atri48_stream_compat.onnx"
+    const val COMPAT_CANON = "micmask_stream_compat.onnx"
     /** Streaming synthesizer candidates: benchmarked one by one when the app starts live, the fastest is used */
-    val LIVE_NETG_ALL = listOf("atri48_stream_qdq.onnx", "atri48_stream_b50_qdq.onnx", "atri48_stream_fp32.onnx", "atri48_stream_d8.onnx", COMPAT_CANON)
+    val LIVE_NETG_ALL = listOf("micmask_stream_qdq.onnx", "micmask_stream_b50_qdq.onnx", "micmask_stream_fp32.onnx", "micmask_stream_d8.onnx", COMPAT_CANON)
+    /** File names of the default voice on the phone (atri48_stream_*.onnx, unchanged) */
+    val DEFAULT_VOICE_NETG get() = LIVE_NETG_ALL.map { voiceFile(DEFAULT_VOICE, it) }
 
     val required = listOf(NET_G, HUBERT, RMVPE)
-    val optional = listOf(INDEX) + LIVE_NETG_ALL
+    /** File name on disk (for the model status, import recognition and the manifest check): the default voice's synthesizer by its real file name */
+    val optional get() = listOf(INDEX) + DEFAULT_VOICE_NETG
 
     /** Models live voice changing hands to the shell: features + the synthesizers present on this device (when a quantized one exists, d8 is not passed, it is slowest on ARM) */
     fun liveNames(ctx: Context): List<String> {
         val v = currentVoice(ctx) ?: return listOf(HUBERT, RMVPE)
+        // MeanVC2 voiceprint voice (feat/meanvc2): send the MeanVC2 kit + the voiceprint file (always called mv2_voice.emb on the shell side), not the RVC synthesizer
+        if (isMv2(ctx, v)) {
+            // If the kit isn't there, locate finds nothing → not sent; when loading, shell reports "MeanVC2 model missing" in the status line
+            return listOf(HUBERT, RMVPE) + MeanVc2Stream.SHELL.values + mv2Emb(v) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx) + BweSr.liveNames(ctx)
+        }
         val netg = LIVE_NETG_ALL.map { voiceFile(v, it) }.filter { locate(ctx, it) != null }
             .let { l -> if (l.size > 1) l.filterNot { it.endsWith("_d8.onnx") } else l }
         return listOf(HUBERT, RMVPE) + netg + listOfNotNull(voiceFile(v, LIVE_INDEX).takeIf { locate(ctx, it) != null }) + voiceprintNames(ctx) + focusNames(ctx) + fcpeNames(ctx)
@@ -56,17 +66,33 @@ object ModelStore {
     private fun focusNames(ctx: Context): List<String> = if (AlkoveStore.modelsReady(ctx)) AlkoveStore.FILES else emptyList()
 
     // ---------------------------------------------------------------- multiple voices
-    /** Live voice files: <voice>_stream[_b50]_<qdq|fp32|d8>.onnx; DEFAULT_VOICE is the internal canonical name (kept for history, used only as a file name convention) */
+    /** Live voice files: <voice>_stream[_b50]_<qdq|fp32|d8>.onnx; DEFAULT_VOICE is the ID of the default voice (prefix of its files on the phone), unrelated to the canonical prefix [SynthNames.CANON] */
     val VOICE_RE = Regex("^(.+?)_stream(_b50)?_(qdq|fp32|d8|compat)\\.onnx$")
     /** Retrieval index of a voice (converted from the RVC .index to ATRIIDX1): <voice>_stream_index.bin */
     val INDEX_RE = Regex("^(.+?)_stream_index\\.bin$")
-    const val LIVE_INDEX = "atri48_stream_index.bin"
+    /** MeanVC2 voiceprint voice: <voice>_mv2.emb (256 floats as text, made when a voice is extracted) */
+    val MV2_RE = Regex("^(.+?)_mv2\\.emb$")
+    fun mv2Emb(v: String) = "${v}_mv2.emb"
+    fun isMv2(ctx: Context, v: String) = locate(ctx, mv2Emb(v)) != null
+    /**
+     * File lookup for [LiveRvc] inside the app process (recording conversion, link with a computer): the standard name is replaced by this voice's file;
+     * the shell name mv2_voice.emb by this voice's <voice>_mv2.emb (an RVC voice has no such file, so null, and the engine uses RVC).
+     */
+    fun engineLocate(ctx: Context, voice: String, canon: String): File? = when {
+        canon == MeanVc2Stream.SHELL_EMB -> locate(ctx, mv2Emb(voice))
+        SynthNames.isCanon(canon) -> locate(ctx, voiceFile(voice, canon))
+        else -> locate(ctx, canon)
+    }
+    /** Standard name of the retrieval index */
+    const val LIVE_INDEX = "micmask_stream_index.bin"
+    /** Id of the default voice (also the prefix atri48_stream_* of its files on the phone; used by the alias_ / bench_ keys and the repository manifest), not the prefix of the standard name */
     const val DEFAULT_VOICE = "atri48"
-    /** Replace the canonical name (atri48_stream_xxx) with a given voice's file name */
-    fun voiceFile(voice: String, canonical: String) = voice + canonical.removePrefix(DEFAULT_VOICE)
+    /** Replace the canonical name (micmask_stream_xxx) with a given voice's file name */
+    fun voiceFile(voice: String, canonical: String) = SynthNames.voiceFile(voice, canonical)
     /** Always use the canonical name when sending to the shell, so the shell side need not care about voices */
     fun canonicalName(file: String): String =
-        (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { DEFAULT_VOICE + file.removePrefix(it.groupValues[1]) } ?: file
+        if (MV2_RE.matches(file)) MeanVc2Stream.SHELL_EMB
+        else (VOICE_RE.matchEntire(file) ?: INDEX_RE.matchEntire(file))?.let { SynthNames.canonOf(file, it.groupValues[1]) } ?: file
     fun voiceLabel(v: String) = if (v == DEFAULT_VOICE) tr("默认音色") else v
     /** This voice has only a compatibility-mode model (w-okada export, not converted to the streaming version) */
     fun isCompatOnly(ctx: Context, v: String): Boolean {
@@ -103,7 +129,7 @@ object ModelStore {
     }
     /** All files of a voice (both directories) */
     fun voiceFiles(ctx: Context, v: String): List<File> = candidateDirs(ctx).flatMap { d ->
-        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
+        d.listFiles()?.filter { it.isFile && (VOICE_RE.matchEntire(it.name) ?: INDEX_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) == v } ?: emptyList()
     }.let { fs -> staleExternal(ctx).let { st -> if (st.isEmpty()) fs else fs.filterNot { it.parentFile == externalDir(ctx) && it.name in st } } }
     fun hasIndex(ctx: Context, v: String) = locate(ctx, voiceFile(v, LIVE_INDEX)) != null
     fun voiceSize(ctx: Context, v: String): Long = voiceFiles(ctx, v).sumOf { it.length() }
@@ -127,7 +153,7 @@ object ModelStore {
         return b
     }
     fun voices(ctx: Context): List<String> = candidateDirs(ctx)
-        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { VOICE_RE.matchEntire(it.name)?.groupValues?.get(1) } ?: emptyList() }
+        .flatMap { d -> d.listFiles()?.filter { it.isFile && it.length() > 1024 }?.mapNotNull { (VOICE_RE.matchEntire(it.name) ?: MV2_RE.matchEntire(it.name))?.groupValues?.get(1) } ?: emptyList() }
         .distinct().sortedBy { if (it == DEFAULT_VOICE) "" else it }
     fun currentVoice(ctx: Context): String? {
         val all = voices(ctx)
@@ -155,6 +181,12 @@ object ModelStore {
 
     /** Locate by file name in the candidate directories, null if not found */
     fun locate(ctx: Context, name: String): File? {
+        // The MeanVC2 kit is in MeanVc2Store's own folder; shell gets it as mv2_<file name>
+        MeanVc2Stream.SHELL.entries.firstOrNull { it.value == name }?.let { (g, _) ->
+            return File(MeanVc2Store.dir(ctx), MeanVc2Stream.FILES.getValue(g)).takeIf { it.isFile && it.length() > 1024 }
+        }
+        // High-frequency models (mv2_sr_*): mapped to sr/ in MeanVc2Store according to the current settings
+        if (name.startsWith(BweSr.SHELL_PREFIX)) return BweSr.locateShell(ctx, name)
         val dirs = candidateDirs(ctx)
         val marker = File(internalDir(ctx), ".pth-ready/voice")
         if (marker.isFile && PthInstall.suffixes.any(name::endsWith)) {
@@ -182,7 +214,7 @@ object ModelStore {
             ?: externalDir(ctx)
 
     fun modelDir(ctx: Context): File = primaryDir(ctx).let { d ->
-        if (d == externalDir(ctx)) Dirs.extOrInternal(d, internalDir(ctx), "模型目录") else d.also { it.mkdirs() }
+        if (d == externalDir(ctx)) Dirs.extOrInternal(d, internalDir(ctx), "model folder") else d.also { it.mkdirs() }
     }
 
     /** Give both directories, to ease troubleshooting */
@@ -229,7 +261,7 @@ object ModelStore {
         }
         if (names.isEmpty()) return 0
 
-        val dir = Dirs.extOrInternal(externalDir(ctx), internalDir(ctx), "导入内置模型")   // If the external one cannot be created, use internal (lookup honors both places)
+        val dir = Dirs.extOrInternal(externalDir(ctx), internalDir(ctx), "importing the built-in models")   // If the external one cannot be created, use internal (lookup honors both places)
         var done = 0
         var copied = 0
 

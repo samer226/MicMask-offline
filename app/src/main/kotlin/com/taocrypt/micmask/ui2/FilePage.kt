@@ -1,5 +1,6 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.ui2.chrome.FoldContent
 import com.taocrypt.micmask.tr
 
 import com.taocrypt.micmask.ModelStore
@@ -76,7 +77,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
             vm.pickAudio(uri)
         }
     }
-    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { vm.importModelFiles(it) }
+    val modelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) vm.importModelFiles(it) }
     val perm = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) vm.startRecording() else Toast.makeText(ctx, tr("没有麦克风权限，无法录音"), Toast.LENGTH_LONG).show()
     }
@@ -87,10 +88,11 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
     val wave by vm.srcWave.collectAsState()
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 24.dp)) {
+        com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer()
         // ---- Models ----
         SmallTitle(tr("句级模型"))
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
-            st.modelItems.filterNot { it.name in ModelStore.LIVE_NETG_ALL }.forEach { m ->
+            st.modelItems.filterNot { it.name in ModelStore.DEFAULT_VOICE_NETG }.forEach { m ->
                 Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
                         Text(m.name + if (m.required) "" else tr("（可选）"), fontSize = 14.sp)
@@ -135,6 +137,9 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                             else -> perm.launch(android.Manifest.permission.RECORD_AUDIO) }
                     }, enabled = !st.busy, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
                 }
+                // Record in a floating window (microphone or another app's sound), then come back here with the file to convert
+                Spacer(Modifier.height(8.dp))
+                QuickRecButton(vm, com.taocrypt.micmask.QuickRec.TARGET_FILE, Modifier.fillMaxWidth(), enabled = !st.busy && !st.recording, live = st.liveOn)
                 if (st.recording) {
                     Spacer(Modifier.height(10.dp))
                     Text(tr("录音中 %02d:%02d · %.1f kHz").format(st.recElapsedMs / 60000, st.recElapsedMs / 1000 % 60, st.recSampleRate / 1000f), fontSize = 13.sp)
@@ -174,7 +179,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
         Card(Modifier.fillMaxWidth().padding(Pad2)) {
             SwitchPreference(checked = advOpen, onCheckedChange = { advOpen = it }, title = tr("显示高级参数"), help = "显示高级参数",
                 summary = tr("说话人 ID / 拼接重叠 / 推理线程，不熟的话保持默认"))
-            if (advOpen) {
+            FoldContent(advOpen) {
                 LabeledSlider("说话人 ID", "${st.sid}", tr("单人模型保持 0"), st.sid.toFloat(), 0f..108f, 107) { vm.setSid(it.roundToInt()) }
                 LabeledSlider("拼接重叠", tr("{0} 帧", st.overlap), tr("长音频分块拼接的平滑程度"), st.overlap.toFloat(), 0f..256f, 15) { vm.setOverlap(it.roundToInt()) }
                 LabeledSlider("推理线程", if (st.threads == 0) tr("自动") else "${st.threads}", tr("本机 {0} 核，0 = 自动；改后需重新加载", Runtime.getRuntime().availableProcessors()),

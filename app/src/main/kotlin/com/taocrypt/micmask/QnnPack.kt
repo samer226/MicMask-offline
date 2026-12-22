@@ -78,12 +78,12 @@ object QnnPack {
 
     /** Verify the components in dir one by one (exists + SHA-256); returns null if all are fine, otherwise the first problem (for logs / exceptions) */
     fun verifyFiles(dir: File, names: List<String>, hashes: Map<String, String?> = SHA256): String? {
-        if (!dir.isDirectory) return "目录不存在：${dir.path}"
+        if (!dir.isDirectory) return "folder doesn't exist: ${dir.path}"
         for (n in names) {
             val f = File(dir, n)
-            if (!f.isFile) return "缺少 $n"
-            val h = runCatching { sha256(f) }.getOrElse { return "读取 $n 失败：$it" }
-            if (h != hashes[n]) return "$n 校验不符（$h）"
+            if (!f.isFile) return "$n is missing"
+            val h = runCatching { sha256(f) }.getOrElse { return "reading $n failed: $it" }
+            if (h != hashes[n]) return "$n failed the checksum ($h)"
         }
         return null
     }
@@ -104,13 +104,13 @@ object QnnPack {
                 val part = File(dir, "$n.part")
                 part.outputStream().use { z.copyTo(it) }
                 val h = sha256(part)
-                if (h != SHA256[n]) { part.delete(); throw SecurityException("$n 校验不符（$h）") }
+                if (h != SHA256[n]) { part.delete(); throw SecurityException("$n failed the checksum ($h)") }
                 val out = File(dir, n); out.delete()
-                if (!part.renameTo(out)) { part.delete(); throw java.io.IOException("写入 $n 失败") }
+                if (!part.renameTo(out)) { part.delete(); throw java.io.IOException("writing $n failed") }
                 out.setReadable(true, false)
             }
         }
-        verifyFiles(dir, want)?.let { throw IllegalStateException("导入后校验失败：$it（请确认是官方的 $AAR_NAME）") }
+        verifyFiles(dir, want)?.let { throw IllegalStateException("The check after the import failed: $it (please make sure it is the official $AAR_NAME)") }
         File(dir, MARK).writeText("qnn-runtime $VERSION $arch\n" + want.joinToString("\n") { "$it ${SHA256[it]}" })
         L.i("QNN import: installed from local $AAR_NAME to ${dir.path}")
         return dir
@@ -120,15 +120,15 @@ object QnnPack {
 
     /**
      * The component directory cannot be created (gone=false) or was deleted externally during download (gone=true). This is a local storage problem and switching mirrors will not help: abort the download directly.
-     * message is the original Chinese text (for logs); the UI produces its own translated text from [dir] / [gone].
+     * message is the text for the logs; the UI produces its own translated text from [dir] / [gone].
      */
     class DirUnavailable(val dir: File, val gone: Boolean, val why: String? = null) : IllegalStateException(
-        if (gone) "NPU 组件目录在下载过程中被删除：${dir.path}（可能被清理软件删除，请重新下载）"
-        else "无法创建 NPU 组件目录：${dir.path}（可能被清理软件删除或无权限，请重启 App 再试）")
+        if (gone) "The NPU component folder was deleted during the import: ${dir.path} (possibly by a cleaner app; import it again)"
+        else "Couldn't create the NPU component folder: ${dir.path} (possibly deleted by a cleaner app, or no permission; restart the app and try again)")
 
     /** Directory state (for logs) */
     fun dirState(dir: File, storageState: String) =
-        "目录 ${dir.path} 存在=${dir.isDirectory} 上级存在=${dir.parentFile?.isDirectory} 外部存储=$storageState"
+        "folder ${dir.path} exists=${dir.isDirectory} parent exists=${dir.parentFile?.isDirectory} external storage=$storageState"
 
     /**
      * Create the directory and get the real reason: uses java.nio Files.createDirectories (failure throws an exception with the cause, whereas mkdirs only returns false).
@@ -157,9 +157,9 @@ object QnnPack {
         try { ensureDir(primary, recreate, log); return primary }
         catch (e: DirUnavailable) {
             if (fallback == null) throw e
-            log("QNN 下载：外部目录不可用（${e.why}），改用 App 内部备用目录 ${fallback.path}（仅系统权限模式可用）")
+            log("QNN import: external folder not available (${e.why}), using the app's internal folder ${fallback.path} instead (only works in system permission mode)")
             val why = mkdirsWhy(fallback)
-            if (why != null) { log("QNN 下载：备用目录也建不出（$why）"); throw e }
+            if (why != null) { log("QNN import: the internal folder can't be created either ($why)"); throw e }
             return fallback
         }
     }
@@ -202,7 +202,7 @@ object QnnPack {
             for (n in files(arch)) {
                 val o = File(dst, n)
                 File(src, n).copyTo(o, overwrite = true)
-                if (sha256(o) != SHA256[n]) throw SecurityException("$n 复制后校验不符")
+                if (sha256(o) != SHA256[n]) throw SecurityException("$n failed the checksum after copying")
                 o.setReadable(true, false)
             }
             File(src, MARK).copyTo(File(dst, MARK), overwrite = true)

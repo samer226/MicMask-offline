@@ -68,13 +68,13 @@ class TierHoldVpSuggestTest {
     }
 
     @Test fun sessionTierAppliesOnlyToAutoReloadOfSameGraph() {
-        val st = RvcSessionTier("atri48_stream_qdq.onnx", "atri48_stream_b50_qdq.onnx", 500)
-        assertTrue(st.applies("atri48_stream_qdq.onnx", tier = 0, fixedProfile = false, force = false, toAvailable = true))
-        assertFalse(st.applies("atri48_stream_fp32.onnx", 0, false, false, true))   // the benchmark chose another synthesizer
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 1, false, false, true))    // manual standard tier
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, true, false, true))     // there is a benchmark configuration
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, false, true, true))     // performance test
-        assertFalse(st.applies("atri48_stream_qdq.onnx", 0, false, false, false))   // the downgraded synthesizer file is gone
+        val st = RvcSessionTier("micmask_stream_qdq.onnx", "micmask_stream_b50_qdq.onnx", 500)
+        assertTrue(st.applies("micmask_stream_qdq.onnx", tier = 0, fixedProfile = false, force = false, toAvailable = true))
+        assertFalse(st.applies("micmask_stream_fp32.onnx", 0, false, false, true))   // the benchmark chose another synthesizer
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 1, false, false, true))    // manual standard tier
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, true, false, true))     // there is a benchmark configuration
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, false, true, true))     // performance test
+        assertFalse(st.applies("micmask_stream_qdq.onnx", 0, false, false, false))   // the downgraded synthesizer file is gone
         assertFalse(st.applies(null, 0, false, false, true))
     }
 

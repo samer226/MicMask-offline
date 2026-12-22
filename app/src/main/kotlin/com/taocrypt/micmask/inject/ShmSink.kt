@@ -49,9 +49,9 @@ object ShmSink {
 
     /** Open the writer; returns null on success */
     fun open(targetMs: Int = TARGET_MS): String? {
-        if (!available()) return "原生库加载失败：${loadError ?: "?"}"
-        if (!File(PCM).exists()) return "$PCM 不存在（模块未安装或未重启）"
-        return runCatching { nOpen(targetMs) }.getOrElse { "打开共享通道出错：$it" }
+        if (!available()) return "loading the native library failed: ${loadError ?: "?"}"
+        if (!File(PCM).exists()) return "$PCM doesn't exist (module not installed or phone not rebooted)"
+        return runCatching { nOpen(targetMs) }.getOrElse { "opening the shared channel failed: $it" }
     }
 
     fun close() { if (lib == true) runCatching { nClose() } }
@@ -69,11 +69,11 @@ object ShmSink {
             if (hookMask and 4 != 0) add("AAudio.read")
             if (hookMask and 8 != 0) add("AAudio.cb")
             if (hookMask and 16 != 0) add("OpenSL")
-        }.joinToString("+").ifEmpty { "无" } + (if (hookMask and 64 != 0) "（AAudio 独占已降级为共享）" else if (hookMask and 32 != 0) "（应用请求过 AAudio 独占/低延迟）" else "")
-        fun stageText(): String = when (stage) { 1 -> "已映射"; 2 -> "安装中"; 3 -> "已挂钩"; 4 -> "失败"; else -> "未开始" }
+        }.joinToString("+").ifEmpty { "无" } + (if (hookMask and 64 != 0) " (AAudio exclusive mode reduced to shared)" else if (hookMask and 32 != 0) " (the app asked for AAudio exclusive / low latency)" else "")
+        fun stageText(): String = when (stage) { 1 -> "mapped"; 2 -> "installing"; 3 -> "hooked"; 4 -> "failed"; else -> "not started" }
         fun line(): String = "$pkg(pid $pid) ${stageText()} hook=${hooks()}" + (if (error != 0) " err=$error" else "") +
-            " 最近读取=${if (lastReadAgoMs < 0) "无" else "${lastReadAgoMs}ms前"} 替换=$reads 次 欠载=${underrunMs}ms 前跳=${skippedMs}ms 放行=$passthru 平滑拼接=$smoothed 次" +
-            (if (rate > 0) " ${rate}Hz/${channels}ch" else "") + (if (!alive) " 已退出" else "")
+            " last read=${if (lastReadAgoMs < 0) "never" else "${lastReadAgoMs}ms ago"} replaced=$reads times short by=${underrunMs}ms skipped=${skippedMs}ms passed through=$passthru smoothed=$smoothed times" +
+            (if (rate > 0) " ${rate}Hz/${channels}ch" else "") + (if (!alive) " has ended" else "")
     }
 
     fun consumers(): List<Consumer> {
@@ -96,10 +96,10 @@ object ShmSink {
     /** Write the whitelist (written directly by the app process / by the injection service); returns null on success */
     fun writeTargets(text: String): String? = runCatching {
         val f = File(TARGETS)
-        if (!f.exists()) return "$TARGETS 不存在（模块未安装或未重启）"
+        if (!f.exists()) return "$TARGETS doesn't exist (module not installed or phone not rebooted)"
         if (f.readText() != text) f.writeText(text)
         null
-    }.getOrElse { "写白名单失败：${it.message}" }
+    }.getOrElse { "writing the allowlist failed: ${it.message}" }
 
     @JvmStatic private external fun nOpen(targetMs: Int): String?
     @JvmStatic private external fun nClose()

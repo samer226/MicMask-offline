@@ -54,6 +54,35 @@ internal object LatencyHelpUi {
     fun open(after: (() -> Unit)? = null) { onClosed = after; show.value = true }
 }
 
+/**
+ * "Try MeanVC2" (user, 12-19 22:12): shown above "Still too high" if the selected voice is an RVC voice and the latency shown under "This phone › Running" ([LatencySnapshot.latencyMs],
+ * the perfEst of the injection service, only there while voice changing runs) is ≥ [MV2_HINT_MS]; tapping it opens the "Extract voice" page and [Mv2CompareDialog].
+ */
+internal const val MV2_HINT_MS = 2500L
+internal fun mv2HintShown(isRvc: Boolean, latencyMs: Long?): Boolean = isRvc && latencyMs != null && latencyMs >= MV2_HINT_MS
+
+/** Switch of the dialog comparing MeanVC2 and RVC (drawn at the root of V2App, opens after jumping to the "Extract voice" page) */
+internal object Mv2CompareUi { val show = mutableStateOf(false) }
+
+/** Comparison of MeanVC2 and RVC: advantages / disadvantages, closed with "Got it" */
+@Composable
+internal fun Mv2CompareDialog() {
+    var show by Mv2CompareUi.show
+    if (!show) return
+    val sum = MiuixTheme.colorScheme.onSurfaceVariantSummary
+    WindowDialog(show = true, title = tr("MeanVC2 与 RVC 对比"), onDismissRequest = { show = false }) {
+        Text(tr("MeanVC2 是另一种变声引擎：在本页提取一段声音的声纹，存成音色后，在变声页选它即可使用。"), fontSize = 14.sp)
+        Text(tr("优点"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 10.dp))
+        listOf(tr("延迟低"), tr("性能占用低，对机型要求低"), tr("不需要单独的音色模型，提取音色即可"))
+            .forEach { Text("· $it", fontSize = 13.sp, color = sum) }
+        Text(tr("缺点"), fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp))
+        listOf(tr("还原度不如 RVC"), tr("不能唱歌"))
+            .forEach { Text("· $it", fontSize = 13.sp, color = sum) }
+        TextButton(tr("知道了"), onClick = { show = false }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+            colors = ButtonDefaults.textButtonColorsPrimary())
+    }
+}
+
 private fun tierLabel(t: Int) = when (t) { 5 -> tr("极速 0.15s"); 4 -> tr("低延迟 0.2s"); 3 -> tr("高级 0.25s"); 1 -> tr("标准 0.3s"); 2 -> tr("省电 0.5s"); else -> tr("自动") }
 
 @Composable
@@ -78,8 +107,9 @@ private fun conclusion(f: LatFinding, s: LatencySnapshot): String {
     return when (f.item) {
         LatItem.CHIP -> when (f.reasons.first()) {
             LatReason.CHIP_HIGH -> tr("{0}：骁龙 8 Gen 3 及以上", chip)
+            LatReason.CHIP_MTK_HIGH -> tr("{0}：天玑 9400 及以上（建议开 NPU）", chip)
             LatReason.CHIP_LOWER -> tr("{0}：低于骁龙 8 Gen 3 档次", chip)
-            LatReason.CHIP_OTHER -> tr("{0}：天玑等处理器，延迟可能更高", chip)
+            LatReason.CHIP_OTHER -> tr("{0}：低于天玑 9400 档次或其他处理器，延迟可能更高", chip)
             LatReason.CHIP_UNKNOWN_OK -> tr("{0}：型号未识别，按实时率看算力够用", chip)
             LatReason.CHIP_UNKNOWN_SLOW -> tr("{0}：型号未识别，实时率偏高", chip)
             else -> tr("{0}：型号未识别，变声时再按实时率判断", chip)
@@ -98,7 +128,7 @@ private fun conclusion(f: LatFinding, s: LatencySnapshot): String {
             val r = f.reasons.map { when (it) {
                 LatReason.POWER_SAVE -> tr("省电模式开着"); LatReason.BATTERY_LOW -> tr("电量低")
                 LatReason.BATTERY_OPT_ON -> tr("受电池优化限制"); else -> tr("正常") } }
-            listOfNotNull(b, r.joinToString("，")).joinToString(" · ")
+            listOfNotNull(b, r.joinToString(", ")).joinToString(" · ")
         }
         LatItem.MEMORY -> if (s.availMemMb == null || s.totalMemMb == null) tr("读不到内存") else
             tr("可用 {0} / {1} MB", s.availMemMb, s.totalMemMb) + (s.procPssMb?.let { tr(" · 本 App {0} MB", it) } ?: "") +
@@ -141,7 +171,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
     } ?: tr("某个应用在前台录音时被系统限频，变声跟不上")
     LatTip.THROTTLED -> tr("手机发热降频：建议先降温、关掉后台不用的应用，再看延迟")
     LatTip.FASTER_TIER -> tr("换更快档位：算力有余，块长越短延迟越低")
-    LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上可在 1000 ms 以内）")
+    LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）")
     LatTip.POWER_SAVE_OFF -> tr("关闭省电模式")
     LatTip.COOL_DOWN -> tr("降温：摘手机壳、别边充边玩、远离热源")
     LatTip.CHARGE -> tr("插上充电器")
@@ -156,7 +186,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
 
 /** "Latency too high?" dialog: plain explanation → common factors → on-device check → suggestions; at the bottom "Still feels high" */
 @Composable
-internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState) {
+internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openMv2: () -> Unit = {}) {
     var show by LatencyHelpUi.show
     if (!show) return
     val ctx = LocalContext.current
@@ -164,8 +194,10 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState) {
     var gen by remember { mutableIntStateOf(0) }
     var res by remember { mutableStateOf<Pair<LatencySnapshot, LatencyReport>?>(null) }
     var confirm by remember { mutableStateOf(false) }
+    var isRvc by remember { mutableStateOf(false) }
     LaunchedEffect(gen) {
         res = null
+        isRvc = withContext(Dispatchers.IO) { runCatching { vm.liveVoiceIsRvc() }.getOrDefault(false) }
         res = withContext(Dispatchers.IO) { runCatching { vm.latencyCheck() }.onFailure { L.w("Latency self-check failed: ${it.message}") }.getOrNull() }
     }
     fun close() { show = false; confirm = false; LatencyHelpUi.onClosed?.also { LatencyHelpUi.onClosed = null }?.invoke() }
@@ -234,6 +266,11 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState) {
                 }
             }
         }
+        val latMs = res?.first?.latencyMs
+        if (mv2HintShown(isRvc, latMs)) TextButton(tr("试试 MeanVC2"), onClick = {
+            L.i("latency check: RVC latency about ${latMs}ms ≥ ${MV2_HINT_MS}ms, Try MeanVC2 tapped → Extract voice page + comparison")
+            close(); openMv2(); Mv2CompareUi.show.value = true
+        }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
         if (st.showLatNum) TextButton(tr("还是觉得高"), onClick = { confirm = true }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
         TextButton(tr("关闭"), onClick = { close() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.textButtonColorsPrimary())
     }

@@ -13,6 +13,7 @@ object ShellRouteGate {
     const val PREF = "shell_noroute"
     /** Title of the matching section in the manual FAQ (without ###); the App jumps to it via an anchor computed with Md.slug, so change both sides together when renaming */
     const val MANUAL_HEADING = "点开始提示「系统不允许 Shizuku / adb 注入麦克风」"
+    const val MANUAL_HEADING_EN = "Start says \"the system does not allow Shizuku or adb to inject the microphone\""
 
     interface Store {
         fun get(): String?

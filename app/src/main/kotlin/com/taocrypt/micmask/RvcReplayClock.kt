@@ -71,7 +71,7 @@ internal class RvcReplayClock(
     }
 
     @Synchronized fun push(pcm: ShortArray) {
-        check(pcm.size == step) { "重放中输出块长改变" }
+        check(pcm.size == step) { "the output block length changed during the replay" }
         val t = now()
         // In the interval between writes, production's 10 ms consumer sees precisely this FIFO.
         val due = (t - start) / 10_000_000L

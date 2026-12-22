@@ -29,6 +29,8 @@
         tools:ignore="ProtectedPermissions" />
     <!-- In system-permission mode LiveService starts with mediaPlayback|microphone (other modes still pass only mediaPlayback) -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <!-- Quick recording of what other apps play (Android 10+, MediaProjection) -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <!-- Input channel "Bluetooth headset" (phone15): BLUETOOTH_CONNECT (API 31+) is requested only when selected; on older systems startBluetoothSco needs BLUETOOTH / MODIFY_AUDIO_SETTINGS -->
     <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
     <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
@@ -174,6 +176,11 @@
             android:name=".LiveFloatService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Quick recorder in a floating window (shared by voice cloning, sound packs, local audio and file voice change): records the microphone, or another app through MediaProjection -->
+        <service
+            android:name=".QuickRecService"
+            android:exported="false"
+            android:foregroundServiceType="microphone|mediaProjection" />
         <service
             android:name=".LiveService"
             android:exported="false"

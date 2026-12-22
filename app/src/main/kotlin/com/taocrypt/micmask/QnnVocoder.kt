@@ -98,8 +98,8 @@ object QnnVocoder {
     fun parse(blob: File): Spec {
         val b = VocoderSplit.map(blob).order(ByteOrder.LITTLE_ENDIAN)
         val magic = ByteArray(8).also { b.get(it) }
-        require(String(magic, Charsets.ISO_8859_1) == "MMVOC16\u0000") { "不是 MMVOC16" }
-        require(b.int == VocoderSplit.FORMAT) { "MMVOC16 版本不符" }
+        require(String(magic, Charsets.ISO_8859_1) == "MMVOC16\u0000") { "not MMVOC16" }
+        require(b.int == VocoderSplit.FORMAT) { "MMVOC16 version mismatch" }
         fun i() = b.int
         fun f16(n: Int) = b.slice().order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().also { it.limit(n); b.position(b.position() + 2 * n) }
         fun f32(n: Int) = FloatArray(n) { b.float }
@@ -250,13 +250,11 @@ object QnnVocoder {
         val model = listOf(Varint(1, 8), s(2, "micmask"), Msg(8, listOf(s(1, ""), Varint(2, 17))), graph)
         val tmp = File(out.path + ".tmp")
         DataOutputStream(tmp.outputStream().buffered(1 shl 20)).use { o -> model.forEach { it.write(o) } }
-        out.delete(); require(tmp.renameTo(out)) { "写 ${out.name} 失败" }
+        out.delete(); require(tmp.renameTo(out)) { "writing ${out.name} failed" }
     }
 
-    // ------------------------------------------------------------ running
-
-    /** 48k tail (ConvTranspose(stride=up) + Slice(off::dn)), written the same way as the native vocoder */
-    internal fun tail(sp: Spec, t: Int, o: FloatArray): FloatArray {
+    /** 48k tail (ConvTranspose(stride=up) + Slice(off::dn)), written the same way as the native vocoder; shared with the GPU and the Dimensity NPU */
+    internal fun tail48(sp: Spec, t: Int, o: FloatArray): FloatArray {
         val nout = t * sp.perFrame
         if (sp.up == sp.dn) return if (o.size == nout) o else o.copyOf(nout)
         val taps = sp.h.size; val h = sp.h; val up = sp.up.toLong(); val L = o.size
@@ -273,6 +271,8 @@ object QnnVocoder {
         return out
     }
 
+    // ------------------------------------------------------------ running
+
     class Dec internal constructor(
         private val env: OrtEnvironment, private val s: OrtSession, private val sp: Spec, val t: Int, private val hasCond: Boolean,
         val desc: String,
@@ -282,7 +282,7 @@ object QnnVocoder {
 
         /** Same interface as NeonVocoder.Dec.run: z[C*T] har[T*upp] cond[c0]? → 48k waveform [T*480] */
         @Synchronized fun run(z: FloatArray, tt: Int, har: FloatArray, cond: FloatArray?): FloatArray {
-            require(tt == t) { "块长 $tt 与 NPU 图 $t 不符" }
+            require(tt == t) { "block length $tt doesn't match the NPU graph $t" }
             val ins = LinkedHashMap<String, OnnxTensor>()
             try {
                 ins["z"] = OnnxTensor.createTensor(env, FloatBuffer.wrap(z), longArrayOf(1, sp.cin.toLong(), t.toLong()))
@@ -295,10 +295,12 @@ object QnnVocoder {
                 s.run(ins).use { res ->
                     val fb = (res.get(0) as OnnxTensor).floatBuffer
                     val y = FloatArray(fb.remaining()); fb.get(y)
-                    return tail(sp, t, y)
+                    return tail(y)
                 }
             } finally { ins.values.forEach { runCatching { it.close() } } }
         }
+
+        private fun tail(o: FloatArray): FloatArray = tail48(sp, t, o)
 
         override fun close() { runCatching { s.close() } }
     }
@@ -340,34 +342,34 @@ object QnnVocoder {
         val recheck = mj != null && prevOk == false && mj.optInt("rule", 1) < RULE && prevSnr != null && prevSnr >= FAIL_SNR_DB
         val sessionNo = verdicts[base.path] == false
         if (sessionNo || (prevOk == false && !recheck)) {
-            L.w("NPU 声码器：之前判定不可用（${mj?.optString("why") ?: "本次运行已判定"}）")
+            L.w("NPU vocoder: judged unusable earlier (${mj?.optString("why") ?: "already judged in this run"})")
             rejectSnr.set(prevSnr); return null
         }
-        if (recheck) L.i("NPU 声码器：旧结论 SNR ${"%.1f".format(prevSnr)} dB 在灰区（${FAIL_SNR_DB}–${CHECK_SNR_DB}），按新规则（固定样本 + 滞回）重判一次")
-        val sp = parse(split.blob)
+        if (recheck) L.i("NPU vocoder: earlier result SNR ${"%.1f".format(prevSnr)} dB is in the gray zone (${FAIL_SNR_DB}–${CHECK_SNR_DB}), judging it once more by the new rule (fixed samples + hysteresis)")
         val hasCond = split.cond != null
         val t0 = System.nanoTime()
         var genMs = 0L
         if (!ctx.isFile || ctx.length() == 0L) {
             val g = File(base.path + ".dec.onnx")
             try {
-                writeGraph(sp, t, hasCond, g)
+                writeGraph(parse(split.blob), t, hasCond, g)
                 env.createSession(g.absolutePath, qnnOpts(dir, ctx)).close()
             } catch (e: Throwable) {
                 ctx.delete()
-                L.e("NPU 声码器：生成 QNN 上下文失败", e)
-                meta.writeText(org.json.JSONObject().put("ok", false).put("why", "生成失败：${e.message?.take(160)}").toString())
+                L.e("NPU vocoder: generating the QNN context failed", e)
+                meta.writeText(org.json.JSONObject().put("ok", false).put("why", "generation failed: ${e.message?.take(160)}").toString())
                 return null
             } finally { g.delete() }
             genMs = (System.nanoTime() - t0) / 1_000_000
-            L.i("NPU 声码器：已生成 QNN 上下文 ${ctx.name}（${ctx.length() shr 10} KB，${genMs}ms）")
+            L.i("NPU vocoder: generated the QNN context ${ctx.name} (${ctx.length() shr 10} KB, ${genMs}ms)")
         }
+        val sp = parse(split.blob)   // mapped from the file: weights that are never read take no memory
         val t1 = System.nanoTime()
         val s = try { env.createSession(ctx.absolutePath, qnnOpts(dir, null)) } catch (e: Throwable) {
-            L.e("NPU 声码器：从缓存加载失败，删缓存下次重建", e); ctx.delete(); return null
+            L.e("NPU vocoder: loading from the cache failed, deleting it to rebuild it next time", e); ctx.delete(); return null
         }
         val loadMs = (System.nanoTime() - t1) / 1_000_000
-        val dec = Dec(env, s, sp, t, hasCond, "QNN HTP fp16 $arch · T=$t · 加载 ${loadMs}ms${if (genMs > 0) " · 首次编译 ${genMs}ms" else ""}")
+        val dec = Dec(env, s, sp, t, hasCond, "QNN HTP fp16 $arch · T=$t · loaded in ${loadMs}ms${if (genMs > 0) " · first compilation ${genMs}ms" else ""}")
         if (!samples.isNullOrEmpty() && ref != null && (!meta.isFile || recheck) && verdicts[base.path] == null) {
             val each = ArrayList<String>()
             val snr = runCatching {
@@ -380,12 +382,12 @@ object QnnVocoder {
                     sig += s1; err += e1
                 }
                 10 * kotlin.math.log10(sig / maxOf(err, 1e-30))
-            }.onFailure { L.e("NPU 声码器校验出错", it) }.getOrNull()
+            }.onFailure { L.e("NPU vocoder: error during the check", it) }.getOrNull()
             if (snr == null || snr.isNaN()) { dec.close(); return null }   // on error, no conclusion is recorded
             // When re-judging an old gray-zone conclusion, do not use the old "unusable" as the hysteresis prior state (it was reached on random input); judge only by the new thresholds
             val ok = verdict(snr, if (recheck) null else prevOk)
-            val why = "与 fp32 原生声码器 SNR ${"%.1f".format(snr)} dB（${samples.size} 组固定样本 ${each.joinToString("/")}；启用 ≥$CHECK_SNR_DB，禁用 <$FAIL_SNR_DB）"
-            L.i("NPU 声码器校验：$why → ${if (ok) "通过" else "不通过"}")
+            val why = "SNR against the native fp32 vocoder ${"%.1f".format(snr)} dB (${samples.size} fixed samples ${each.joinToString("/")}; used from ≥$CHECK_SNR_DB, off below $FAIL_SNR_DB)"
+            L.i("NPU vocoder check: $why → ${if (ok) "passed" else "failed"}")
             meta.writeText(org.json.JSONObject().put("ok", ok).put("why", why).put("snr", snr).put("rule", RULE)
                 .put("arch", arch).put("qnn", QnnPack.VERSION).toString())
             verdicts[base.path] = ok

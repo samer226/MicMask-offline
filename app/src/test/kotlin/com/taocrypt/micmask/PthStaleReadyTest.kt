@@ -47,7 +47,7 @@ class PthStaleReadyTest {
         try { PthInstall.publish(internal, external, staged(internal, "塔菲", 5), "塔菲") } finally { L.sink = null }
         check(PthInstall.suffixes.all { File(internal, "塔菲$it").let { f -> f.length() == 4096L && f.readBytes()[0] == 5.toByte() } })
         check(!File(internal, ".pth-ready").exists())
-        check(logs.size == 1 && "已丢弃" in logs[0] && "voice=塔菲" in logs[0]) { "$logs" }
+        check(logs.size == 1 && "discarded" in logs[0] && "voice=塔菲" in logs[0]) { "$logs" }
     }
 
     @Test
@@ -86,6 +86,6 @@ class PthStaleReadyTest {
         val logs = ArrayList<String>()
         PthInstall.recover(internal, external, { logs += it })
         check(!ready.exists())
-        check(logs.size == 1 && "音色标记" in logs[0]) { "$logs" }
+        check(logs.size == 1 && "voice marker" in logs[0]) { "$logs" }
     }
 }

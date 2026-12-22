@@ -27,17 +27,39 @@ object PthConvert {
         return PthInstall.convertOnce("$a|$b|$w", displayName) { convert(ctx, listOf(a to 1f - w, b to w), displayName, progress) }
     }
 
-    /** Weighted sum of weight sets with identical keys and sizes */
-    internal fun mix(sets: List<Map<String, FloatArray>>, k: List<Float>): Map<String, FloatArray> {
-        val out = sets[0]
-        for ((name, a) in out) {
-            val others = sets.drop(1).map { it[name]?.takeIf { b -> b.size == a.size } ?: throw IllegalArgumentException(tr("两个音色结构不同，不能混合")) }
-            for (i in a.indices) { var v = a[i] * k[0]; others.forEachIndexed { j, b -> v += b[i] * k[j + 1] }; a[i] = v }
+    /** The first set of weights with the others added to it, [k] = the share of each. Same names and sizes everywhere; one tensor of each is in memory at a time */
+    internal class Mix(private val sets: List<PthImport.Weights>, private val k: List<Float>) : PthImport.Weights {
+        override fun get(name: String): FloatArray {
+            val a = sets[0][name]
+            for ((j, s) in sets.withIndex()) {
+                if (j == 0) { for (i in a.indices) a[i] = a[i] * k[0]; continue }
+                val b = runCatching { s[name] }.getOrNull()?.takeIf { it.size == a.size } ?: throw IllegalArgumentException(tr("两个音色结构不同，不能混合"))
+                for (i in a.indices) a[i] += b[i] * k[j]
+            }
+            return a
         }
-        return out
+        override fun bytes(name: String) = sets[0].bytes(name)
+        override fun writeRaw(name: String, o: java.io.OutputStream) {
+            val a = get(name); val b = java.nio.ByteBuffer.allocate(a.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN); b.asFloatBuffer().put(a); o.write(b.array())
+        }
+        override fun close() = sets.forEach { it.close() }
     }
 
     private fun convert(ctx: Context, srcs: List<Pair<Uri, Float>>, displayName: String, progress: (String) -> Unit): String {
+        val mem = PthImport.MemWatch()
+        try {
+            return convert(ctx, srcs, displayName, progress, mem)
+        } catch (e: OutOfMemoryError) {
+            // Low-end phones have a small Java heap (such as 256 MB). Give a message people understand; the original exception goes to the log
+            L.e("pth import $displayName: out of memory: $mem", e)
+            throw IllegalStateException(tr("内存不足，转换失败（本机给 App 的内存上限 {0} MB）。请关掉其他应用后重试；仍不行请带日志反馈", PthImport.heapMaxMb()), e)
+        } finally {
+            L.i("pth import memory $displayName: $mem")
+        }
+    }
+
+    private fun convert(ctx: Context, srcs: List<Pair<Uri, Float>>, displayName: String, progress: (String) -> Unit, mem: PthImport.MemWatch): String {
+        mem.mark("start")
         val work = java.nio.file.Files.createTempDirectory(ctx.cacheDir.toPath(), "pthimport-").toFile()
         try {
             progress(tr("读取 .pth"))
@@ -52,7 +74,9 @@ object PthConvert {
                     if (o.version != inf.version || o.sr != inf.sr || o.f0 != inf.f0 || o.upsample != inf.upsample)
                         throw IllegalArgumentException(tr("两个音色结构不同（{0} 与 {1}），不能混合", "${inf.version} ${inf.sr / 1000}k", "${o.version} ${o.sr / 1000}k"))
                 }
-                L.i("pth import $displayName：version=${inf.version} sr=${inf.sr} f0=${inf.f0} ups=${inf.upsample}")
+                L.i("pth import $displayName: version=${inf.version} sr=${inf.sr} f0=${inf.f0} ups=${inf.upsample} vocoder=${inf.vocoder ?: "-"} speakers=${inf.speakers}; heap limit ${PthImport.heapMaxMb()}MB")
+                if (!PthImport.vocoderSupported(inf.vocoder))
+                    throw IllegalArgumentException(tr("不支持该声码器（{0}）：只能导入用 HiFi-GAN 声码器训练的 RVC 模型。Applio 训练时「声码器」请选 HiFi-GAN", inf.vocoder ?: "?"))
                 if (inf.f0 != 1) throw IllegalArgumentException(tr("不支持无音高（f0=0）模型"))
                 if (inf.version != "v1" && inf.version != "v2") throw IllegalArgumentException(tr("不支持的版本 {0}", inf.version))
                 if (inf.sr !in listOf(32000, 40000, 48000)) throw IllegalArgumentException(tr("不支持的采样率 {0}", inf.sr))
@@ -70,20 +94,37 @@ object PthConvert {
                 val env = OrtEnvironment.getEnvironment()
                 val threads = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
                 val staged = java.nio.file.Files.createTempDirectory(dir.toPath(), ".pth-stage-").toFile()
+                mem.mark("template ready")
+                // If both tiers have the same recipe (true for all current templates) the weights are calculated once; fp32 weights go to a temporary file and are read back per tensor through mmap when quantizing, so the whole table never stays on the Java heap
+                var w: PthImport.Weights? = null; var wPlan: PthImport.Plan? = null
                 try {
                     for ((l, suffix) in listOf("L35", "L55").zip(PthInstall.suffixes)) {
                         val tier = if (l == "L35") tr("标准档") else tr("省电档")
                         val plan = PthImport.parsePlan(File(work, "${base}_$l.plan").readText())
-                        val w = if (pths.size == 1) PthImport.weights(p, plan) else mix(pths.map { PthImport.weights(it, plan) }, srcs.map { it.second })
+                        val prev = wPlan; val had = w
+                        val cur: PthImport.Weights
+                        if (had != null && prev != null && PthImport.sameRecipe(prev, plan)) {
+                            L.i("pth import $l: same recipe as the last tier, weights reused"); cur = had
+                        } else {
+                            had?.close(); w = null
+                            val t1 = System.currentTimeMillis()
+                            val ws = pths.mapIndexed { i, q -> PthImport.weightsToFile(q, plan, File(work, "w${i}_$l.f32")) { mem.sample() } }
+                            cur = if (ws.size == 1) ws[0] else Mix(ws, srcs.map { it.second })
+                            w = cur; wPlan = plan
+                            L.i("pth import $l: weights written to a temporary file in ${System.currentTimeMillis() - t1}ms")
+                        }
+                        mem.mark("$l weights")
                         val dst = File(staged, vid + suffix)
                         val t0 = System.currentTimeMillis()
-                        PthImport.build(env, plan, w, File(work, "${base}_${l}_f32.onnx"), File(work, "${base}_${l}_qdq.onnx"), cal, emb,
-                            File(work, "tmp_f32.onnx"), dst, threads) { s, _ -> progress("$tier · ${trStep(s)}") }
-                        L.i("pth import -> ${dst.name} ${dst.length() shr 20}MB, took ${System.currentTimeMillis() - t0}ms")
+                        PthImport.build(env, plan, cur, File(work, "${base}_${l}_f32.onnx"), File(work, "${base}_${l}_qdq.onnx"), cal, emb,
+                            File(work, "tmp_f32.onnx"), dst, threads) { s, _ -> mem.sample(); progress("$tier · ${trStep(s)}") }
+                        mem.mark("$l done")
+                        L.i("pth import → ${dst.name} ${dst.length() shr 20}MB in ${System.currentTimeMillis() - t0}ms")
                     }
+                    w?.close(); w = null
                     PthInstall.publish(dir, ModelStore.externalDir(ctx), staged, vid)
                     return vid
-                } finally { staged.deleteRecursively() }
+                } finally { w?.close(); staged.deleteRecursively() }
             } finally { pths.forEach { runCatching { it.close() } } }
         } finally { work.deleteRecursively() }
     }

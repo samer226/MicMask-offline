@@ -4,6 +4,88 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [2.1.4-alpha.15] - 2026-12-20
+
+**Offline fork, 2026-12-22.** Everything from the original's alpha.6 to alpha.15 that works without the internet, plus the changes below. Not tested on a phone yet.
+
+- Push to talk and "Hold to record preview" keep the AI loaded and awake, for trained and for cloned voices, so the first words aren't late or missing.
+- GPU: a GPU you chose stays in use while it finishes within 80% of the time available, one interrupted check no longer bans it, and the Phone tab says why it isn't used.
+- The processor switches on the Phone tab also know the NPU of Dimensity chips.
+- "Model download links" explains for every model where to get it, also from places other than the MicMask author's, and how to add it by hand.
+- All messages and logs are in English at the source. The French and Arabic screens show the engine's technical messages in English.
+- Left out because they need the internet or because this fork has its own: Link, model repositories and downloads, updates, the website, feedback, the sponsor wall, the original's quick settings tile and its mute button in the floating window.
+
+From the original:
+
+- New: "High-frequency restoration" for cloned voices (AI Voice → Advanced → Experimental, off by default). It adds the tones above 8 kHz with LavaSR or NovaSR, can be switched while the voice changer runs, and changes to a lighter way by itself if the phone can't keep up.
+- New: "Monitor volume" under "Live Monitor", 0–100%. It only changes how loud you hear yourself.
+- The volume of sound packs and local audio moves in steps of 1%, and you can type the number.
+- Snapdragon: when the output track has to be replaced while the voice changer runs, the rest of the current piece goes to the new track instead of being lost. The ear monitor keeps what didn't fit into its buffer, so fewer syllables are missing.
+- Fixed: QQ went back to the real voice after several voice messages in a row. If the target app has just recorded, MicMask now always waits at least 8 seconds before it treats the call mode as a phone call.
+- Fixed: "pure silence" was reported during pauses in speech on vivo and iQOO phones. Now only if the system reports a mute, or if an app records and gets nothing but silence for 8 seconds.
+- "Latency too high?" counts the tablet chip MT8799 as a Dimensity 9400 or newer.
+- "Reset to defaults" lists what you have changed. "Customized" only looks at settings that apply to the selected kind of voice. Deleting the FCPE model or the NPU component asks first.
+
+## [2.1.4-alpha.14] - 2026-12-20
+
+- Fixed: QQ said that audio is forbidden after three or four voice messages in a row.
+- Fixed: Douyin recordings weren't changed while a Bluetooth headset was connected. MicMask takes over again up to twice per recording, and says so if the system keeps the app on the phone's own microphone.
+- Fixed: importing `.pth` files trained with Applio. Models with a single speaker work, converting needs less than 24 MB of memory instead of about 200 MB, and models with another vocoder than HiFi-GAN get a clear message.
+- "Latency too high?" offers "Try MeanVC2" if an RVC voice is 2500 ms or more behind.
+
+## [2.1.4-alpha.13] - 2026-12-17
+
+- Fixed: record-then-play with a cloned voice reported a missing synthesizer model. It now converts the whole recording with MeanVC2.
+- The notice about missing base models names the missing file and lets you pick files right there.
+
+## [2.1.4-alpha.12] - 2026-12-16
+
+- New look, all of it adjustable under Settings → Appearance: blurred top bar, bottom bar in soft glass or liquid glass, side rail on wide screens, new drop-down panels, spring animations for buttons, smoother corners and folding. In battery saver mode the blur is switched off.
+- Fixed: "Back" returns to the page you came from, the status line stays on one line, and switching between light and dark no longer jumps to the home page.
+
+## [2.1.4-alpha.11] - 2026-12-15
+
+- Cloned voices: MicMask checks before starting that the real-time kit is complete and names what is missing. They no longer ask for the base models of RVC.
+
+## [2.1.4-alpha.10] - 2026-12-15
+
+- "Extract voice" is now the first entry under "More".
+- Fixed: handing the models to the voice process could time out while the app was in the background. The time limit grows with the size of the models, and time in which the system had paused the app doesn't count.
+- Fixed: the voice changer gave up at once if the microphone couldn't be opened. It now tries three more times.
+- Exporting a voice together with its base models includes the pitch model this voice uses.
+- Module: fixed the wrong message "Zygisk 4, the app needs 5".
+- Clear messages if Shizuku isn't installed, and a warning about Magisk Alpha below Android 13, where phones got stuck while starting.
+- Dimensity 9400 and newer are rated like Snapdragon 8 Gen 3 and newer.
+
+## [2.1.4-alpha.9] - 2026-12-15
+
+- New (experimental): clone a voice from 5–10 seconds of speech with MeanVC2 (AI Voice → More → Extract voice). Real-time, with switching between voices while running, pitch shift, export and import. Voices are labelled RVC or MeanVC2.
+- New: "Floating recorder", a small window that records the microphone or, from Android 10 on, the sound of other apps. For cloning, sound packs, local audio and file conversion.
+- Scope: apps in clones and work profiles are listed and changed separately.
+- Sound packs: move sounds to another group, rename groups.
+- Fixed: with more than 16 target apps the AI voice turned into the basic one. Now up to 64 work.
+- Fixed: crash at the start on Android 8.0 and 8.1.
+- Fixed: the floating ball appeared by itself after the system had closed the app, and the control window lost its scroll position after each sound.
+- If the folder for the models can't be created, the real reason is shown.
+
+## [2.1.4-alpha.8] - 2026-12-13
+
+- Dimensity NPU: a single failed step no longer moves the whole session to the CPU, and what was said during a stall is no longer lost.
+- Snapdragon: fixed noise after switching voices while running (out of memory).
+- Longer blocks are also chosen when the speech analysis can't keep up, not only the synthesis.
+
+## [2.1.4-alpha.7] - 2026-12-13
+
+- New (testing): Dimensity NPU for the vocoder, the speech analysis (HuBERT) and the pitch (RMVPE), from Android 12 on, without any extra files.
+- New (testing): Snapdragon NPU also for the pitch, and a new version for the speech analysis. On a Snapdragon 8 Gen 3 the pitch takes 13 instead of 54 ms and the analysis 23 instead of 105 ms.
+- The AI keeps running through the first 10 seconds of silence, so the first word after a pause breaks up less often.
+- The automatic tier may choose 0.25 s if analysis and vocoder both run on the NPU.
+- If preparing the NPU makes the voice process crash twice, MicMask remembers it and uses the CPU.
+
+## [2.1.4-alpha.6] - 2026-12-09
+
+- Only changes to Link, which this fork doesn't have.
+
 ## [2.1.4-alpha.5] - 2026-12-08
 
 Test build, not verified on a real device.

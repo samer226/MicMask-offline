@@ -147,9 +147,9 @@ class AlkoveFocus(private val dir: File) {
         loading = true
         Thread({
             try {
-                if (!Alkove.supported) throw IllegalStateException("本机 ABI 没有 Alkove 原生库（只有 arm64-v8a / x86_64）")
+                if (!Alkove.supported) throw IllegalStateException("this phone's ABI has no Alkove native library (only arm64-v8a / x86_64)")
                 val miss = AlkoveStore.FILES.filter { !File(dir, it).isFile }
-                if (miss.isNotEmpty()) throw IllegalStateException("模型未送达：${miss.joinToString()}")
+                if (miss.isNotEmpty()) throw IllegalStateException("models not received: ${miss.joinToString()}")
                 val t0 = System.nanoTime()
                 Alkove.configure(dir = dir)
                 // Offline build: never let Alkove fetch. Its default re-downloads a missing or hash-failing file, and this runs in the shell (uid 2000), which has internet regardless of our manifest
@@ -217,7 +217,7 @@ class AlkoveFocus(private val dir: File) {
                     }
                 }
             } catch (t: Throwable) {
-                fail = "处理出错：${t.message ?: t.javaClass.simpleName}"
+                fail = "processing error: ${t.message ?: t.javaClass.simpleName}"
                 L.e("Focus: processing error, this voice-changing run now bypasses to the raw sound", t)
                 synchronized(lock) { live?.let { runCatching { it.close() } }; live = null; liveLevel = -1 }
             }
@@ -248,12 +248,12 @@ class AlkoveFocus(private val dir: File) {
         if (statT == 0L) statT = now
         val m = models
         val why = when {
-            !enabled -> "已关闭"
+            !enabled -> "switched off"
             fail != null -> fail
             loadErr != null -> "模型加载失败：$loadErr"
-            m == null -> if (loading) "模型加载中" else "模型未加载"
-            level == LV_BYPASS -> "本机性能不足，暂时旁路"
-            yieldToGate -> "外放且算力不足，改用声纹门限"
+            m == null -> if (loading) "loading the model" else "model not loaded"
+            level == LV_BYPASS -> "this phone is too slow, bypassed for now"
+            yieldToGate -> "on speaker and too slow, using the voiceprint gate instead"
             else -> null
         }
         val parts = ArrayList<ShortArray>(4)
@@ -294,7 +294,7 @@ class AlkoveFocus(private val dir: File) {
         }
     }
 
-    private fun lvName(lv: Int) = when (lv) { LV_FULL -> "已注册"; LV_NEAR -> "就近人声"; else -> "旁路" }
+    private fun lvName(lv: Int) = when (lv) { LV_FULL -> "enrolled voice"; LV_NEAR -> "nearest voice"; else -> "bypass" }
 
     /** 10 s summary + load tiering (pump thread) */
     private fun report(now: Long) {
@@ -331,10 +331,10 @@ class AlkoveFocus(private val dir: File) {
         }
         val head = if (n > 0) {
             a.sort()
-            "处理耗时 p50=${"%.2f".format(a[n / 2] / 1e6)}ms 最大=${"%.2f".format(mx / 1e6)}ms（$n 次，实时占用 ${(load * 100).toInt()}%，休眠 ${sl * 100 / n}%）"
-        } else "处理耗时 —（本 10 s 未处理）"
+            "processing time p50=${"%.2f".format(a[n / 2] / 1e6)}ms max=${"%.2f".format(mx / 1e6)}ms ($n times, real-time load ${(load * 100).toInt()}%, asleep ${sl * 100 / n}%)"
+        } else "processing time — (nothing processed in these 10 s)"
         val g = gainDb
-        val bpS = if (bp > 0) "旁路 ${bp * 1000 / SR}ms 音频，原因：${fail ?: lastReason ?: "?"}" else "旁路原因：无"
+        val bpS = if (bp > 0) "bypassed ${bp * 1000 / SR}ms of audio, reason: ${fail ?: lastReason ?: "?"}" else "bypass reason: none"
         L.i("Focus: $head · input gain ${if (g.isNaN()) "?" else "%.1f".format(g)}dB · tier ${lvName(level)}${if (level != lv0) " (${lvName(lv0)} this window)" else ""} · " +
             "timeout bypass $tos times ${tSamp * 1000 / SR}ms · voiceprint=${if (printFile.isFile) "enrolled" else "not enrolled (nearest voice)"} · $bpS · used ${"%.1f".format(audioS)}s of audio")
     }

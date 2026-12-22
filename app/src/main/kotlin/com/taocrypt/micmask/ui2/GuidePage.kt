@@ -42,6 +42,7 @@ fun GuidePage() {
     val blocks = remember { Md.parse(ctx.assets.open("voice-guide.md").bufferedReader().use { it.readText() }) }
     val pad = Modifier.padding(horizontal = 16.dp)
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp)) {
+        item { com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer() }
         items(blocks) { b -> Column(pad) { MdBlock(b, { openUrl(ctx, it) }, 0) } }
         item { Features("音调与音量", listOf("音调", "音量增益").map { it to "" }) }
         FEATURE_GROUPS.forEach { (title, g) -> item { Features(title, FxSpec.ALL.filter { it.group == g }.map { it.label to "${specShow(it, it.min)} … ${specShow(it, it.max)}" }) } }
@@ -78,6 +79,7 @@ fun LinksPage() {
     val ctx = LocalContext.current
     val blocks = remember { Md.parse(ctx.assets.open("model-links.md").bufferedReader().use { it.readText() }) }
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
+        item { com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer() }
         items(blocks) { b -> Column { if (b is Md.Block.Code) b.text.lines().forEach { LinkRow(it) } else MdBlock(b, { openUrl(ctx, it) }, 0) } }
     }
 }

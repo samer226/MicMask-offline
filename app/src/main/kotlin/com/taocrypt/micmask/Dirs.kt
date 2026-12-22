@@ -12,7 +12,7 @@ object Dirs {
         if (dir.isDirectory) return null
         return try {
             java.nio.file.Files.createDirectories(dir.toPath())
-            if (dir.isDirectory) null else "createDirectories 未报错但目录仍不存在"
+            if (dir.isDirectory) null else "createDirectories reported no error, but the folder still doesn't exist"
         } catch (t: Throwable) {
             if (dir.isDirectory) null else "${t.javaClass.simpleName}: ${t.message}"
         }

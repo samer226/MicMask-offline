@@ -126,8 +126,8 @@ internal fun ArrowPreference(title: String, help: String, summary: String? = nul
 
 @Composable
 internal fun WindowDropdownPreference(items: List<String>, selectedIndex: Int, title: String, help: String, summary: String? = null, enabled: Boolean = true,
-                                      onSelectedIndexChange: (Int) -> Unit) =
-    top.yukonga.miuix.kmp.preference.WindowDropdownPreference(items = items, selectedIndex = selectedIndex, title = title, summary = summary, enabled = enabled,
+                                      itemEnabled: ((Int) -> Boolean)? = null, onSelectedIndexChange: (Int) -> Unit) =
+    com.taocrypt.micmask.ui2.chrome.GlassDropdownPreference(items = items, selectedIndex = selectedIndex, title = title, summary = summary, enabled = enabled, itemEnabled = itemEnabled,
         startAction = { HelpIcon(help, title = title) }, onSelectedIndexChange = onSelectedIndexChange)
 
 // ---- help lists: every choice with its description and the settings it changes

@@ -41,7 +41,7 @@ internal object RvcHubertV1 {
             try {
                 writeAtomic(out) { tmp ->
                     VocoderSplit.writeHubertV1(VocoderSplit.map(source), tmp)
-                    check(QnnPack.sha256(tmp) == HEAD_SHA) { "HuBERT v1 派生模型校验失败" }
+                    check(QnnPack.sha256(tmp) == HEAD_SHA) { "the check of the model derived for HuBERT v1 failed" }
                 }
             } catch (e: Throwable) {
                 if (e is InterruptedException || e is java.util.concurrent.CancellationException ||

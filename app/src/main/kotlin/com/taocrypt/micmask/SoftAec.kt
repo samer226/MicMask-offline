@@ -68,7 +68,7 @@ class SoftAec(private val log: (Char, String) -> Unit) {
     private fun ensure(): Boolean {
         if (failed != null) return false
         if (ec != null) return true
-        return guard("初始化") {
+        return guard("initialization") {
             val c = createAec3Config()
             cfg = c
             env = createAec3Environment()
@@ -96,7 +96,7 @@ class SoftAec(private val log: (Char, String) -> Unit) {
     fun render(pcm: ShortArray, n: Int): Boolean {
         if (!ensure()) return false
         val t0 = System.nanoTime()
-        val ok = guard("参考信号") {
+        val ok = guard("reference signal") {
             var e = 0.0
             for (i in 0 until FRAME) { val v = if (i < n) pcm[i].toFloat() else 0f; rf[i] = v; e += v.toDouble() * v }
             refE += e; nRef += FRAME
@@ -111,7 +111,7 @@ class SoftAec(private val log: (Char, String) -> Unit) {
     fun process(inp: ShortArray, out: ShortArray): Boolean {
         if (!ensure()) { pendingRenderNs = 0; return false }
         val t0 = System.nanoTime()
-        val ok = guard("处理麦克风") {
+        val ok = guard("microphone processing") {
             var ei = 0.0
             for (i in 0 until FRAME) { val v = inp[i].toFloat(); cf[i] = v; ei += v.toDouble() * v }
             val b = cBuf!!
@@ -119,7 +119,7 @@ class SoftAec(private val log: (Char, String) -> Unit) {
             ec!!.analyzeCapture(b)
             ec!!.processCapture(b, false)
             val y = b.readChannel(0)
-            check(y.size == AecBandBridge.N16) { "AEC3 输出 ${y.size} 样本（应为 ${AecBandBridge.N16}）" }
+            check(y.size == AecBandBridge.N16) { "AEC3 gave ${y.size} samples (expected ${AecBandBridge.N16})" }
             bridge.merge(y, of)
             for (i in 0 until FRAME) { val v = of[i]; out[i] = (if (v >= 32767f) 32767 else if (v <= -32768f) -32768 else v.toInt()).toShort() }
             if (++metricTick >= 10) {
@@ -145,13 +145,13 @@ class SoftAec(private val log: (Char, String) -> Unit) {
         val e = ec ?: return null
         if (failed != null || nCost == 0) return null
         var line: String? = null
-        guard("读取指标") {
+        guard("reading the figures") {
             val m = e.getMetrics()
             val a = costs.copyOf(nCost); a.sort()
             val p50 = a[a.size / 2]
-            line = "ERL=${"%.1f".format(m.echoReturnLoss)} ERLE=${"%.1f".format(m.echoReturnLossEnhancement)} AEC估计延迟=${m.delayMs} ms（内部 ${CORE_SR / 1000}k，高频带增益 ${"%.2f".format(bridge.hiGain)}） " +
-                "参考电平=${db(refE, nRef)}dB 麦克风 处理前=${db(inE, nCap)}dB 处理后=${db(outE, nCap)}dB " +
-                "耗时 p50/最大=${"%.2f".format(p50 / 1e6)}/${"%.2f".format(maxCost / 1e6)} ms（${nCost} 帧）"
+            line = "ERL=${"%.1f".format(m.echoReturnLoss)} ERLE=${"%.1f".format(m.echoReturnLossEnhancement)} AEC delay estimate=${m.delayMs} ms (internally ${CORE_SR / 1000}k, high-band gain ${"%.2f".format(bridge.hiGain)}) " +
+                "reference level=${db(refE, nRef)}dB microphone before=${db(inE, nCap)}dB after=${db(outE, nCap)}dB " +
+                "time p50/max=${"%.2f".format(p50 / 1e6)}/${"%.2f".format(maxCost / 1e6)} ms (${nCost} frames)"
         }
         nCost = 0; maxCost = 0; refE = 0.0; inE = 0.0; outE = 0.0; nRef = 0; nCap = 0
         return line
@@ -170,7 +170,7 @@ class SoftAec(private val log: (Char, String) -> Unit) {
     private inline fun guard(what: String, block: () -> Unit): Boolean = try {
         block(); true
     } catch (t: Throwable) {
-        failed = "$what：${t.javaClass.simpleName}: ${t.message}"
+        failed = "$what: ${t.javaClass.simpleName}: ${t.message}"
         log('E', "AEC: $what failed, software echo cancellation disabled automatically (${t.javaClass.simpleName}: ${t.message})")
         release()
         false

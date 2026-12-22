@@ -255,8 +255,8 @@ class Recorder(private val ctx: Context) {
         L.i(
             "Recording ended: %.2f s @%dHz -> %s, peak=%.5f%s%s".format(
                 total.toFloat() / rate, rate, "${file.name} ($bits-bit)", peakAbs,
-                if (clipped) "（可能削波）" else "",
-                if (tooQuiet) "（几乎没收到声音）" else "",
+                if (clipped) " (possibly clipped)" else "",
+                if (tooQuiet) " (hardly any sound received)" else "",
             )
         )
         return Result(at16k, file, total.toFloat() / rate, rate, clipped, tooQuiet)

@@ -40,6 +40,47 @@ The decoder structure of mobile-rvc was in turn ported from RVC (listed in mobil
 >
 > (The license terms are the same as the MIT text above)
 
+### MeanVC2 voice cloning (experimental; the user imports the models, they are not distributed with the APK)
+
+Live voice changing with a "voiceprint voice" and "Voice cloning" use the ONNX export of MeanVC2. The models are not included in this repository or the APK; the user imports the files, and their size and sha256 are checked.
+Upstream: Hugging Face `kiarina/MeanVC2-ONNX` (revision `2db97430c6e315a819daa30e255e14615205a3d1`).
+
+- **MeanVC2** (the conversion graphs fbank / asr / gtm / dit / vocos): MeanVC2: Robust Low-Latency Streaming Zero-Shot Voice Conversion,
+  Guobin Ma, Yuxuan Xia, Yuepeng Jiang, Dake Guo, Hanke Xie, Jingbin Hu, Yanbo Wang, Lei Xie, Pengcheng Zhu (ASLP@NPU and others).
+  Code https://github.com/ASLP-lab/MeanVC2 (commit 13acf84c1bf135ea5edad9c245b345289b06b33e, Apache-2.0 according to its README),
+  weights https://huggingface.co/ASLP-lab/MeanVC2 (revision 39cdd19522fe896c227da691314d9a0e3b995486, Apache-2.0). Full Apache-2.0 text in notices/Apache-2.0.txt.
+- **MeanVC2-ONNX / meanvc2_onnx** (kiarina, Apache-2.0): ONNX export and int8 quantization. MicMask's `MeanVc2Stream.kt` (streaming inference) and `MeanVc2Speaker.kt` (voiceprint extraction)
+  are line-by-line ports of lib/src/stream.dart, lib/src/speaker.dart and tool/onnx_stream.py from https://github.com/kiarina/meanvc2_onnx.
+- **Vocos** vocoder architecture: Copyright (c) 2023 Charactr Inc., MIT License, https://github.com/gemelo-ai/vocos, full text in notices/MIT-Vocos.txt.
+- WeNet (Fast-U2++ streaming ASR encoder architecture, Apache-2.0, https://github.com/wenet-e2e/wenet); F5-TTS (the DiT backbone MeanVC2 is based on, https://github.com/SWivid/F5-TTS);
+  the mel filter values of fbank come from torchaudio (BSD-2-Clause, https://github.com/pytorch/audio).
+- **Speaker encoder** (`speaker/speaker.int8.onnx`, only needed to make a voiceprint): **Creative Commons Attribution-ShareAlike 3.0 Unported (CC BY-SA 3.0), not Apache-2.0.**
+  The WavLM-Large + ECAPA-TDNN speaker verification model released by Microsoft in microsoft/UniSpeech (wavlm_large_finetune.pth,
+  https://github.com/microsoft/UniSpeech/tree/main/downstreams/speaker_verification, repository license CC BY-SA 3.0), the checkpoint the MeanVC2 code uses for the reference voice.
+  - **WavLM-Large**: Copyright (c) Microsoft Corporation, MIT License (notices/MIT-WavLM.txt), https://github.com/microsoft/unilm/tree/master/wavlm
+    (weights from https://huggingface.co/s3prl/converted_ckpts, revision 8cad0b370e7e35f8d56951d95d2be036ea85510c)
+  - WavLM model code from s3prl (Apache-2.0, https://github.com/s3prl/s3prl, commit ec8064b5889f81ca460fbe2c094ce576a6f120b7)
+  - ECAPA-TDNN model code from the MeanVC2 repository (preprocess/models/ecapa_tdnn.py)
+  - Changes (made by kiarina): exported as ONNX with a single waveform input (hidden layers and layer weighting as upstream); in speaker.int8.onnx the MatMul/Gemm weights are int8 quantized. The modified file is released under CC BY-SA 3.0.
+  - Full license text in notices/CC-BY-SA-3.0-UniSpeech.txt (https://creativecommons.org/licenses/by-sa/3.0/). The app shows these credits and the license the first time, and the user must tick "the person whose voice it is has agreed" before importing it.
+  - The voiceprint it makes (256 numbers) stays on the device and can be shared in an exported voice; whoever imports that voice doesn't need the encoder.
+
+The original authors do not endorse this app. Only make voiceprints of your own voice or of someone who has agreed.
+
+### LavaSR / NovaSR high-frequency completion (Apache-2.0, the user imports the models, they are not distributed with the APK)
+
+"Advanced → Experimental → High-frequency completion" on the AI voice page (shown while a voiceprint voice is selected, off by default) extends MeanVC2's 16 kHz output to full-band 48 kHz with the two models below
+(`lavasr_v2.fp16.onnx`, `lavasr_v2.int8.onnx`, `novasr.onnx`). They are not included in this repository or the APK. Full Apache-2.0 text in notices/Apache-2.0.txt.
+
+- **LavaSR** (enhancer_v2) — Copyright Yatharth Sharma, Apache License 2.0. Code https://github.com/ysharma3501/LavaSR, weights https://huggingface.co/YatharthS/LavaSR.
+  The network is based on Vocos (MIT, see above and notices/MIT-Vocos.txt).
+- **NovaSR** — Copyright 2026 Yatharth Sharma, Apache License 2.0. Code https://github.com/ysharma3501/NovaSR, weights https://huggingface.co/YatharthS/NovaSR (pytorch_model_v1.bin).
+  Upstream NOTICE: This product includes software developed by Yatharth Sharma https://github.com/ysharma3501
+- Changes (Apache-2.0 section 4(b)): converted from the PyTorch weights to ONNX (opset 17) by MicMask. Of LavaSR only the backbone and the spectral head are exported (mel, ISTFT and the 8 kHz crossover are Kotlin code in the app,
+  `BweDsp.kt`); the fp16 and int8 (MatMul / Gemm dynamic quantization) files are derived versions. In NovaSR the interpolation call was rewritten to a ratio so the length can vary; the values are unchanged.
+
+The original authors do not endorse this app.
+
 ### TorchGate / noisereduce (MIT)
 
 The input/output noise reduction (`app/src/main/kotlin/com/taocrypt/micmask/TorchGate.kt`, rewritten in Kotlin and changed to track the noise spectrum continuously) is based on
@@ -169,12 +210,29 @@ The module also uses [ShadowHook](https://github.com/bytedance/android-inline-ho
 and the `zygisk.hpp` of [zygisk-module-sample](https://github.com/topjohnwu/zygisk-module-sample) (ISC, Copyright 2022-2023 John "topjohnwu" Wu),
 both downloaded at build time with sha256 pinned in `tools/magisk-module/native/deps.lock.json`; the full license texts are distributed with the module (`licenses/`).
 
+### Haze (Apache-2.0)
+
+[chrisbanes/haze](https://github.com/chrisbanes/haze) `dev.chrisbanes.haze:haze:1.7.3` (Copyright 2024 Christopher Banes and the Haze project contributors) is a Maven dependency. It blurs the background of the soft glass bottom bar, the side bar on wide screens, the top bar and the dropdown panels (RenderEffect blur on Android 12+, a translucent colour below that). Full Apache-2.0 text in notices/Apache-2.0.txt.
+
+### Interface shell: blurred top bar, soft glass bottom bar, side bar, glass dropdowns, button springs (Apache-2.0, partly adapted)
+
+The files under `app/src/main/kotlin/com/taocrypt/micmask/ui2/chrome/` were written by MicMask after the design of the projects below; a few parameters and constructs are adapted from Apache-2.0 code, as stated in the file headers:
+
+- Design reference: [katiusu/NetPilot](https://github.com/katiusu/NetPilot) (Apache-2.0, © 2026 远方缘分的天空): the blurred top bar of sub-pages with its round glass back button, "Bottom bar style → Soft glass", "Side bar style → Left panel", the dropdowns on the settings page. The wide-screen condition (`shouldShowSplitPane`) is taken from its `ui/util/BlurUtils.kt`; "turn blur off in power saving mode" follows its `core/PowerSaveWatcher.kt` (`ACTION_POWER_SAVE_MODE_CHANGED` registered once per process; `ChromePower.kt` is MicMask's own code).
+- These effects of NetPilot come from miuix-glass / miuix-ui of [compose-miuix-ui/miuix](https://github.com/compose-miuix-ui/miuix) 0.9.5 (Apache-2.0, Copyright 2026 compose-miuix-ui contributors). MicMask still uses miuix 0.9.4 without miuix-glass; adapted from its source are: the opacity curve and mask stops of the top bar's band, the 10 dp the band extends, and its layout "measure the foreground first, then spread the band to that height" (`GlassTopAppBar.kt`); the spring conversion "damping + response time → stiffness" (`MiuixEasing.kt`) and the values of the indicator / press / dropdown springs (`GlassMotion.kt`); the press scale formula (`GlassPress.kt`); separate leading and trailing springs for the two sides of the indicator (`GlassNavigationBar.kt`); start scale, fade times and closing blur of the dropdown panel (`GlassDropdownPopup.kt` / `GlassMotion.kt`).
+- Continuous-curvature corners (`ChromeShapes.kt`) use `Path.addSquircleRect` of miuix-squircle, a dependency of miuix 0.9.4 (Apache-2.0, Copyright 2026 compose-miuix-ui contributors); the superellipses of Miuix's own components are switched by its `LocalSquircleEnabled`.
+
 Thanks to the authors above.
 
 | Component | License |
 |---|---|
 | AndroidX / Jetpack Compose | Apache-2.0 |
-| Miuix (compose-miuix-ui): UI component library; the ui2/glass liquid glass components are based on its sample project | Apache-2.0 |
+| Haze `dev.chrisbanes.haze:haze:1.7.3`: background blur | Apache-2.0 |
+| Miuix (compose-miuix-ui): UI component library; the ui2/glass liquid glass components are based on its sample project; miuix-squircle continuous-curvature corners | Apache-2.0 |
+| Miuix 0.9.5 miuix-glass / miuix-ui (compose-miuix-ui): band curve, spring values, press scale formula and more, adapted in ui2/chrome (see above) | Apache-2.0 |
+| NetPilot (katiusu): design reference for the top bar, bottom bar, side bar, dropdowns and power saving behaviour in ui2/chrome; wide-screen condition | Apache-2.0 |
+| LiteRT `com.google.ai.edge.litert:litert:2.4.2` and `litert-npu-runtime-mediatek:2.4.2`: inference runtime and MediaTek NPU dispatch library of the Dimensity NPU path (in testing; NeuronAdapter is the phone's own and not shipped) | Apache-2.0 |
+| MeanVC2, its speaker encoder, LavaSR and NovaSR (voice cloning; imported by the user) | Apache-2.0; the speaker encoder CC BY-SA 3.0 (see above) |
 | Kyant0/AndroidLiquidGlass(source of the liquid glass effect in the miuix sample) | Apache-2.0 |
 | Shizuku API / Provider | Apache-2.0 |
 | VirtuMic: installer entry and priv-app / privapp-permissions structure of the Magisk system permission module (tools/magisk-module) | MIT (see above) |

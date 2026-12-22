@@ -39,7 +39,7 @@ class QnnPackFallbackTest {
         val logs = mutableListOf<String>()
         assertEquals(fb, QnnPack.pickDir(primary, fb, recreate = {}, log = { logs += it }))
         assertTrue(fb.isDirectory)
-        assertTrue(logs.any { it.contains("备用目录") })
+        assertTrue(logs.any { it.contains("internal folder") })
         try { QnnPack.pickDir(primary, null, recreate = {}); fail("没有备用目录应直接报错") } catch (e: QnnPack.DirUnavailable) { assertEquals(primary, e.dir) }
         val ok = File(root, "ext/qnn-2.42.0-V81")
         assertEquals(ok, QnnPack.pickDir(ok, fb, recreate = {}))   // if external can be created, use external
@@ -52,10 +52,10 @@ class QnnPackFallbackTest {
         File(d, "a.so").writeText("hello")
         val good = QnnPack.sha256(File(d, "a.so"))
         assertNull(QnnPack.verifyFiles(d, listOf("a.so"), mapOf("a.so" to good)))
-        assertEquals("缺少 b.so", QnnPack.verifyFiles(d, listOf("a.so", "b.so"), mapOf("a.so" to good, "b.so" to good)))
-        assertTrue(QnnPack.verifyFiles(d, listOf("a.so"), mapOf("a.so" to "00"))!!.contains("校验不符"))
+        assertEquals("b.so is missing", QnnPack.verifyFiles(d, listOf("a.so", "b.so"), mapOf("a.so" to good, "b.so" to good)))
+        assertTrue(QnnPack.verifyFiles(d, listOf("a.so"), mapOf("a.so" to "00"))!!.contains("failed the checksum"))
         d.deleteRecursively()
-        assertTrue(QnnPack.verifyFiles(d, listOf("a.so"), mapOf("a.so" to good))!!.startsWith("目录不存在"))
+        assertTrue(QnnPack.verifyFiles(d, listOf("a.so"), mapOf("a.so" to good))!!.startsWith("folder doesn't exist"))
         root.deleteRecursively()
     }
 

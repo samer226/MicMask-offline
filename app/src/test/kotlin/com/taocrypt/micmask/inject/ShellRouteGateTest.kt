@@ -96,8 +96,7 @@ class ShellRouteGateTest {
     @Test
     fun manualHasSection() {
         // the manual must have the section title for the dialog's "View instructions" jump
-        val f = sequenceOf("docs/manual.md", "../docs/manual.md")
-            .map { java.io.File(it) }.firstOrNull { it.isFile } ?: return
-        assertTrue(f.readText().contains("### " + ShellRouteGate.MANUAL_HEADING))
+        for ((f, h) in listOf("manual.md" to ShellRouteGate.MANUAL_HEADING, "manual.en.md" to ShellRouteGate.MANUAL_HEADING_EN))
+            assertTrue(f, java.io.File("../docs/$f").readLines().contains("### $h"))
     }
 }

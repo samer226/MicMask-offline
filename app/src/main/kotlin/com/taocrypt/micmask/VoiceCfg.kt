@@ -38,8 +38,8 @@ data class VoiceTune(
         gain = fin(gain, 0f).coerceIn(-24f, 24f), f0 = if (f0 == "fcpe") "fcpe" else "rmvpe", f0Tgt = fin(f0Tgt, 165f).coerceIn(70f, 400f))
 
     /** One line for logs */
-    fun logLine(): String = "音高=${semis} 共振峰=${formant} 共振峰算法=${if (formantAlgo == 1) "包络" else "PSOLA"} 检索=$index " +
-        "保护=${if (protect >= 0.5f) "关" else protect.toString()} 响度跟随=$rms 增益=${gain}dB 音高算法=${if (f0 == "fcpe") "FCPE" else "RMVPE"} 相位锁定=$phaseLock 目标音高=${f0Tgt}Hz"
+    fun logLine(): String = "pitch=${semis} formant=${formant} formant algorithm=${if (formantAlgo == 1) "envelope" else "PSOLA"} index=$index " +
+        "protection=${if (protect >= 0.5f) "off" else protect.toString()} loudness follow=$rms gain=${gain}dB pitch algorithm=${if (f0 == "fcpe") "FCPE" else "RMVPE"} phase lock=$phaseLock target pitch=${f0Tgt}Hz"
 
     private fun fin(v: Float, d: Float) = if (v.isNaN() || v.isInfinite()) d else v
 }
@@ -125,6 +125,25 @@ object VoiceCfg {
         val b = s[to]
         if (from == to) { s[to] = cur; return Switch(s, cur, b != null) }
         return if (b != null) Switch(s, b, true) else { s[to] = cur; Switch(s, cur, false) }
+    }
+
+    /** Pitch shift per engine (feat/meanvc2 P3): last pitch shift with RVC voices */
+    const val KEY_SEMIS_RVC = "ai_semis_rvc"
+    /** Last pitch shift with voiceprint voices (MeanVC2): MeanVC2 already maps to the target's range, so 0 by default */
+    const val KEY_SEMIS_MV2 = "ai_semis_mv2"
+    fun semisKey(mv2: Boolean) = if (mv2) KEY_SEMIS_MV2 else KEY_SEMIS_RVC
+
+    /** What to save and restore when switching between engines: the current value [save] goes to [saveKey], the global one becomes [restore] */
+    data class SemisSwitch(val saveKey: String, val save: Float, val restore: Float)
+
+    /**
+     * Pitch shift rule for changing voices: same engine → null (nothing happens); the target voice has its own settings and they were loaded → null (they count);
+     * otherwise the current value is saved under the old engine's key and the new engine's last value is restored (none yet: 0 for voiceprint and RVC). [stored] reads the prefs (null if missing).
+     */
+    fun semisSwitch(fromMv2: Boolean, toMv2: Boolean, targetCfgLoaded: Boolean, cur: Float, stored: (String) -> Float?): SemisSwitch? {
+        if (fromMv2 == toMv2 || targetCfgLoaded) return null
+        val r = stored(semisKey(toMv2))?.takeIf { !it.isNaN() && !it.isInfinite() }?.coerceIn(-24f, 24f) ?: 0f
+        return SemisSwitch(semisKey(fromMv2), cur, r)
     }
 
     /** Current voice parameters after reset to defaults: formant + algorithm, retrieval, protection, loudness, phase lock and pitch algorithm go back to factory values; pitch and gain are untouched */

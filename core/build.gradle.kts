@@ -21,4 +21,6 @@ dependencies {
     compileOnly("com.microsoft.onnxruntime:onnxruntime:1.19.2")
     // Pure JVM unit test (FormantEnvShifterTest): ./gradlew :core:test
     testImplementation("junit:junit:4.13.2")
+    // PthImportTest loads PthImport (which refers to ai.onnxruntime.*), so the unit tests need the ORT classes at run time
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.19.2")
 }

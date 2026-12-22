@@ -308,15 +308,15 @@ internal object RvcAdpf {
     const val TIGHT_PERMILLE = 600
     fun targetNs(blockMs: Int, tight: Boolean): Long =
         if (blockMs <= 0) 0L else blockMs * 1_000_000L * (if (tight) TIGHT_PERMILLE else 1000) / 1000
-    fun label(tight: Boolean) = if (tight) "块长×${TIGHT_PERMILLE / 10}%" else "整块"
+    fun label(tight: Boolean) = if (tight) "block×${TIGHT_PERMILLE / 10}%" else "whole block"
 }
 
 /** "Actual vocoder backend" in the every-20-blocks summary (rt-overload): NPU / NEON fp16 / ORT int8 whole graph (qdq) / ORT whole graph (fp32, d8, compat) */
 internal fun rvcBackendLabel(vocKind: String?, residentOrt: Boolean, graph: String?): String = when {
     (vocKind == "NPU" || vocKind == "GPU") && !residentOrt -> vocKind
     vocKind == "NEON" && !residentOrt -> "NEON fp16"
-    graph != null && graph.endsWith("_qdq.onnx") -> "ORT int8 整图"
-    else -> "ORT 整图"
+    graph != null && graph.endsWith("_qdq.onnx") -> "ORT int8 full graph"
+    else -> "ORT full graph"
 }
 
 /**
@@ -331,8 +331,8 @@ object RvcSched {
     private const val MAGIC = 0x5A31
 
     fun usePr3(mode: Int, mediaTek: Boolean): Boolean = when (mode) { A27 -> false; PR3 -> true; else -> mediaTek }
-    fun label(mode: Int): String = when (mode) { A27 -> "27 版调度"; PR3 -> "PR #3 调度"; else -> "自动" }
-    fun pathLabel(pr3: Boolean): String = if (pr3) "PR #3 调度" else "27 版调度"
+    fun label(mode: Int): String = when (mode) { A27 -> "v27 scheduling"; PR3 -> "PR #3 scheduling"; else -> "automatic" }
+    fun pathLabel(pr3: Boolean): String = if (pr3) "PR #3 scheduling" else "v27 scheduling"
     /** Input backlog handling default: PR #3 path 3 blocks (silence first), 27-version path off (alpha.27 doesn't drop backlog) */
     fun defaultBacklog(pr3: Boolean): Int = if (pr3) RvcBacklog.CAP_3 else RvcBacklog.OFF
     /** ADPF tightened-target default: on for the PR #3 path (60% of block length), off for the 27-version path (whole block, alpha.27 behavior) */
@@ -370,8 +370,16 @@ object RvcBacklog {
     /** Keep 60 ms at each end of every silence segment: the compressed pause is at least about 120 ms, so two sentences don't stick together */
     const val KEEP_MS = 60
 
+    /** alpha.8 (ph-1645): while the target app isn't recording, or within [HOLD_AFTER_OPEN_MS] after it opened the mic, the limit for speech is raised to [HOLD_LIMIT_MS] (only silence is compressed, no speech dropped),
+     *  so that what was said before the push-to-talk key isn't dropped as the "oldest backlog"; beyond that it is still dropped (to keep the backlog finite) */
+    const val HOLD_LIMIT_MS = 2500   // The input ring micRing has only 3 s; any more would overwrite the oldest in the ring
+    const val HOLD_AFTER_OPEN_MS = 2000L
+    fun holdSamples(rate: Int): Int = rate * HOLD_LIMIT_MS / 1000
+    /** [rec] number of target recordings (-1 = unknown / doesn't apply); [sinceOpenMs] ms since the mic was last opened (0→≥1), Long.MAX_VALUE if never */
+    fun hold(rec: Int, sinceOpenMs: Long): Boolean = rec == 0 || (rec > 0 && sinceOpenMs < HOLD_AFTER_OPEN_MS)
+
     fun valid(mode: Int) = mode in OFF..CAP_3
-    fun label(mode: Int): String = when (mode) { CAP_1_5 -> "1.5 块"; CAP_3 -> "3 块（仅静音优先）"; else -> "关" }
+    fun label(mode: Int): String = when (mode) { CAP_1_5 -> "1.5 blocks"; CAP_3 -> "3 blocks (silence first only)"; else -> "off" }
     fun limitSamples(mode: Int, block: Int): Int = when (mode) { CAP_1_5 -> block * 3 / 2; CAP_3 -> block * 3; else -> Int.MAX_VALUE }
 
     /**
@@ -387,9 +395,9 @@ object RvcBacklog {
     }
 
     /** The backlog is still [queued] after silence compression: number of speech samples to drop (a multiple of whole blocks); returns 0 if within the cap or there's no room left for fade-in/out */
-    fun speechDrop(mode: Int, queued: Int, block: Int, rate: Int, sinceStartMs: Long): Int {
+    fun speechDrop(mode: Int, queued: Int, block: Int, rate: Int, sinceStartMs: Long, hold: Boolean = false): Int {
         if (mode == OFF || block <= 0 || rate <= 0 || sinceStartMs < GRACE_MS) return 0
-        val limit = limitSamples(mode, block)
+        val limit = if (hold) maxOf(limitSamples(mode, block), holdSamples(rate)) else limitSamples(mode, block)
         if (queued <= limit) return 0
         val fade = rate * FADE_MS / 1000
         var k = ((queued - limit + block - 1) / block).coerceAtLeast(1)
@@ -549,4 +557,16 @@ internal data class RvcSessionTier(val from: String, val to: String, val toBlock
     /** Whether to use [to] instead when this load originally selected [chosen] (auto tier, no benchmark config, not a performance test) */
     fun applies(chosen: String?, tier: Int, fixedProfile: Boolean, force: Boolean, toAvailable: Boolean): Boolean =
         chosen == from && to != from && tier == 0 && !fixedProfile && !force && toAvailable
+}
+
+/**
+ * mtknpu8: when the automatic tier uses Pro 0.25s right away. The speed test measures alone and warmed up (while running, other threads take their share), so half is kept as headroom:
+ * in parallel (features / synthesis in separate threads) the slower stage must be ≤ 50% of the 250 ms block; serially the sum of both ≤ 70%. No change if a value is missing (≤ 0).
+ */
+internal object RvcAutoCut {
+    const val BLOCK_MS = 250
+    fun fits(featMs: Long, synMs: Long, serial: Boolean): Boolean {
+        if (featMs <= 0 || synMs <= 0) return false
+        return if (serial) featMs + synMs <= BLOCK_MS * 7 / 10 else maxOf(featMs, synMs) <= BLOCK_MS / 2
+    }
 }

@@ -31,12 +31,12 @@ object TtsAssetStore {
 
     /** Model manifest: [file name] -> description. Used for UI display and integrity checks */
     val MODELS = linkedMapOf(
-        "bert.onnx" to "文本理解（字级 RoBERTa，int8）",
-        "t2s_encoder.onnx" to "序列编码器",
-        "t2s_prefill.onnx" to "AR 首帧",
-        "t2s_decode.onnx" to "AR 逐帧",
-        "t2s_step_embed.onnx" to "token 位置嵌入",
-        "vits.onnx" to "SoVITS 声码器",
+        "bert.onnx" to "text understanding (character-level RoBERTa, int8)",
+        "t2s_encoder.onnx" to "sequence encoder",
+        "t2s_prefill.onnx" to "AR first frame",
+        "t2s_decode.onnx" to "AR frame by frame",
+        "t2s_step_embed.onnx" to "token position embedding",
+        "vits.onnx" to "SoVITS vocoder",
     )
 
     /** external data; both prefill and decode read it, listed separately to remind users not to miss it */
@@ -210,7 +210,7 @@ object TtsAssetStore {
             }
             onProgress?.invoke(done, jobs.size, out.name)
         }
-        if (absent > 0 && copied == 0) L.d("TTS：安装包未自带 $absent 个文件，需从模型仓库下载")
+        if (absent > 0 && copied == 0) L.d("TTS: $absent files are not in the installed app, they have to be imported")
         return copied
     }
 

@@ -36,7 +36,7 @@ T* map_file(const char* path, bool rw, std::string& err) {
   struct stat st {};
   if (fstat(fd, &st) != 0 || size_t(st.st_size) != sizeof(T)) {
     char b[160];
-    snprintf(b, sizeof(b), "%s 大小 %lld，应为 %zu（模块版本不符？）", path, (long long)st.st_size, sizeof(T));
+    snprintf(b, sizeof(b), "%s has size %lld, expected %zu (module version mismatch?)", path, (long long)st.st_size, sizeof(T));
     err = b; close(fd); return nullptr;
   }
   void* p = mmap(nullptr, sizeof(T), rw ? PROT_READ | PROT_WRITE : PROT_READ, MAP_SHARED, fd, 0);
@@ -72,7 +72,7 @@ JNIEXPORT jstring JNICALL Java_com_taocrypt_micmask_inject_ShmSink_nOpen(JNIEnv*
     p->magic.store(mm::MM_PCM_MAGIC, std::memory_order_release);
   } else if (p->version != mm::MM_PCM_VERSION || p->capacity != mm::MM_CAPACITY) {
     munmap(p, sizeof(mm::MmPcm));
-    return env->NewStringUTF("共享通道版本不符（模块与 App 版本不一致，请更新模块）");
+    return env->NewStringUTF("Shared channel version mismatch (the module and the app have different versions, please update the module)");
   }
   p->targetMs.store(uint32_t(targetMs > 0 ? targetMs : int(mm::MM_DEFAULT_TARGET_MS)), std::memory_order_relaxed);
   p->writerPid.store(int32_t(getpid()), std::memory_order_relaxed);

@@ -1,7 +1,7 @@
 # MicMask User Manual
-<!-- manual-rev: 2026120154 -->
+<!-- manual-rev: 2026120186 -->
 
-> This manual is written for MicMask 2.1.3 (stable).
+> This manual is written for MicMask 2.1.4-alpha.15.
 >
 > **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
 
@@ -39,7 +39,7 @@
 If this is your first time, just follow these three steps; read the details later.
 
 1. **Install**: install the MicMask APK. Also install [Shizuku](https://shizuku.rikka.app/) and start it as it instructs (a rooted phone can skip Shizuku, see [Run modes](#run-modes)). Open MicMask, go to **Settings → Run mode**, choose "Shizuku Mode" (or "ROOT mode") and tap Allow in the authorization prompt.
-2. **Get a voice (model)**: MicMask comes without voices. Put a model file on the phone, then in **Voice → AI Voice** tap **Import model** and pick it, or share the file to "Import to MicMask". After importing, tap the voice once to select it. *(The online build can also download voices from a model repository; the offline build cannot.)*
+2. **Get a voice (model)**: MicMask comes without voices. Put a model file on the phone, then in **Voice → AI Voice** tap **Import model** and pick it, or share the file to "Import to MicMask". After importing, tap the voice once to select it. **Settings → Model download links** says where to get each model and how to add it. You can also make a voice from a few seconds of speech, see [Clone a voice from a recording](#4-clone-a-voice-from-a-recording). *(The online build can also download voices from a model repository; the offline build cannot.)*
 3. **Tap Start**: in **Voice → AI Voice**, tap "Start" on the top card, then switch to WeChat, QQ or a game and talk normally; the other side hears the changed voice. To hear it first: hold "Hold to record preview", say a sentence and release to play it back.
 
 > On first use, run the "Benchmark" once (above the local voice list) so the app tunes its settings for your phone. Latency reference: about 300 ms measured on a Snapdragon 8 Gen 3 at the Standard tier.
@@ -88,10 +88,10 @@ Besides AI real-time voice changing, MicMask offers a basic voice changer (pitch
 | Android version | Android 8.0 or later to install; **Shizuku injection mode needs Android 10 or later** |
 | CPU architecture | **arm64-v8a** (64-bit ARM) only; 32-bit phones and x86 emulators are not supported |
 | Chip | AI real-time voice changing is demanding on the CPU; the author's test device is a Snapdragon 8 Gen 3 (about 300 ms at the Standard tier). On other chips run the "Benchmark" first; if it can't keep up, use the Power saving 0.5 s tier, or (online build) use "Link" to let another phone change the voice for you |
-| Storage | The APK is a few tens of MB; each voice needs tens of MB more; the file conversion sentence model is about 75 MB; the text-to-speech models are added separately |
+| Storage | The APK is a few tens of MB; each voice needs tens of MB more; the file conversion sentence model is about 75 MB; voice cloning needs 74 MB, plus 369 MB while you make a voice; the text-to-speech models are added separately |
 | Other | Real-time injection needs one of Shizuku, root or the system permission module; headphones recommended |
 
-> Since the 2.1 test builds, Snapdragon phones can hand the vocoder and HuBERT to the NPU for acceleration (see [Advanced parameters](#advanced-parameters)); the other chips can use the GPU for the vocoder (this build), else everything runs on the CPU.
+> Snapdragon phones, and Dimensity phones with Android 12 or later, can hand the vocoder, the speech analysis (HuBERT) and the pitch to the NPU (see [Advanced parameters](#advanced-parameters)). With all of it on the NPU, the MicMask author measured a status line latency of about 670–690 ms on a Dimensity 9400 and a 9500, and 610–650 ms on a Snapdragon 8 Gen 3. Every chip can also use the GPU for the vocoder (this build); otherwise everything runs on the CPU.
 
 ---
 
@@ -234,7 +234,7 @@ For "AI voice + reverb / EQ effects" you don't need to run two at once: on the A
 ### AI voice changer
 
 - **Good for**: sounding like a different person (male to female, female to male, a specific voice); works for WeChat / QQ calls, open mic in games and live streaming.
-- **Needs**: a voice model (imported from a file); the better the phone, the smoother it runs. Latency reference: about 300 ms on a Snapdragon 8 Gen 3 at the Standard tier.
+- **Needs**: a voice model (imported from a file) or a voice [cloned from a recording](#4-clone-a-voice-from-a-recording); the better the phone, the smoother it runs. Latency reference: about 300 ms on a Snapdragon 8 Gen 3 at the Standard tier.
 - **How**: select a voice → set the "Pitch offset" (a male voice using a female voice model usually +12, same gender 0) → tap "Start".
 - **Common problems**: choppy → run the "Benchmark" first; if that's not enough, pick the Power saving 0.5s tier under "Advanced"; the first word is swallowed → lower the "Silence gate". See [AI real-time voice changing](#ai-real-time-voice-changing).
 
@@ -316,6 +316,7 @@ Location: bottom bar **Voice** → switch to **AI Voice** at the top.
 
 - Tap a voice to select it; **you can switch voices directly while voice changing is running**: the status line shows "Switching to X…" and the switch takes effect when it's done. With the vocoder set to NPU, the NPU vocoder for the new voice is prepared in the background first (the old voice keeps playing meanwhile and the status line shows "Preparing vocoder…"); once ready, the voice and its vocoder are swapped in together, without a transition on the coarser-sounding CPU full graph. It waits at most 20 seconds; on timeout it plays with the CPU full graph first and swaps in when ready.
 - Hold ⋮⋮ on the left and drag to reorder; on the right are "Pin / Unpin" and three icons: edit (change the display name), share (export the voice) and delete.
+- The small label at a voice says which engine it uses: **RVC** for trained models, **MeanVC2** for voices [cloned from a recording](#4-clone-a-voice-from-a-recording).
 - Voices marked "Compatibility mode" are w-okada-format ONNX files imported directly, and are slower (see [Importing voices](#importing-voices)).
 - With "Per-voice settings" on, voices whose grey subtitle under the name contains "Configured" already have their own set of settings, see [Per-voice settings](#per-voice-settings) below. Long names wrap (up to 3 lines).
 - With more than 8 voices the list collapses automatically: only the first 6 are shown (the selected voice is always shown); tap "Show all" below to see all and "Collapse" to fold it again. Pinned voices come first and are visible even when collapsed.
@@ -375,7 +376,7 @@ There are no extra parameters: once selected, the name of the preset being appli
 
 ### Advanced parameters
 
-Tap "Advanced ▾". Changed items show "Customized"; "Reset to defaults" restores everything with one tap (including the collapsed experimental features; it asks for confirmation first, and pitch and gain don't change; with "Per-voice settings" on, the voice-related items are only reset for the current voice, see [Per-voice settings](#per-voice-settings)).
+Tap "Advanced ▾". Changed items show "Customized"; "Reset to defaults" restores everything with one tap (including the collapsed experimental features; it asks for confirmation first and lists what you have changed; pitch and gain don't change; with "Per-voice settings" on, the voice-related items are only reset for the current voice, see [Per-voice settings](#per-voice-settings)).
 
 When expanded it's split into four groups by function, most-used first, and ordered by how often they're used within each group:
 
@@ -383,8 +384,10 @@ When expanded it's split into four groups by function, most-used first, and orde
 | --- | --- |
 | Performance & latency | Speed profile, tier, feature threads / synthesis threads |
 | Sound quality & timbre | Silence gate, index ratio (index), unvoiced protection, input noise reduction, output noise reduction, index entry limit (on import) |
-| Inference backend | Vocoder, pitch algorithm, HuBERT on NPU and NPU component (these two only on Snapdragon) |
-| Experimental (collapsed by default) | Scheduling diagnostics (scheduling mode, input backlog handling, pin inference to big cores, performance hint target tightening (ADPF), fall back to NEON when NPU validation falls short), loudness follow, formant, phase lock, first-phrase buffer guard (experimental, only shown on Snapdragon), NEON fused compute (experimental), experimental: CPU/NEON joint benchmark (only shown on non-Dimensity phones using PR #3 scheduling). When collapsed, the title shows "Customized" if anything inside was changed |
+| Inference backend | Vocoder (with "NPU" on Snapdragon and Dimensity), pitch algorithm, "HuBERT / pitch on NPU" (Snapdragon and Dimensity) and NPU component (only on Snapdragon) |
+| Experimental (collapsed by default) | Scheduling diagnostics (scheduling mode, input backlog handling, pin inference to big cores, performance hint target tightening (ADPF), fall back to NEON when NPU validation falls short), loudness follow, formant, phase lock, high-frequency restoration (only shown while a cloned voice is selected), first-phrase buffer guard (only shown on Snapdragon), NEON fused compute, experimental: CPU/NEON joint benchmark (only shown on non-Dimensity phones using PR #3 scheduling). When collapsed, the title shows "Customized" if anything inside was changed |
+
+While a cloned voice (MeanVC2) is selected, everything that only works with RVC voices is hidden: tier, threads, index, vocoder, pitch algorithm, NPU, formant, phase lock and scheduling.
 
 Each item is explained below.
 
@@ -429,9 +432,17 @@ On Dimensity phones, "AI → Benchmark" compares CPU and NEON using the same bui
 
 A benchmark profile only depends on tier, feature / synthesis threads, "Allow benchmark to compare core assignment", vocoder (including HuBERT NPU and NEON fused compute), index on or off, and model version: changing these invalidates the profile and reloads. Silence gate, index ratio, loudness follow, formant, phase lock, noise reduction, voiceprint gate / voice focus, echo cancellation, recording source and pitch algorithm can all be adjusted during voice changing without invalidating the profile. With a benchmark profile, switching voices during voice changing is also a seamless hot switch: if the new voice hasn't been benchmarked the current profile is reused; if it has and the result differs, it pauses briefly and reloads with the new profile. Upgrading the app doesn't invalidate benchmark results; only a system update or an ONNX Runtime version change needs a re-run (exception: this version changed the benchmark rules, so after upgrading the old profile is invalidated once; the app tells you, and you can re-run it when needed).
 
-"NEON fused compute (experimental)" under "AI → Advanced → Experimental" (used with "Inference backend → Vocoder") is off by default and usually not needed. It merges several synthesis steps into one, which may reduce stutter a little and lower latency slightly. It applies when "Auto" or "NEON" is selected, the device supports FP16 and the sound validation passes. It falls back when the device doesn't support it or validation fails. Block length, inference time and pending-mix time in the interface are independent of each other; the latency from speaking to the target app picking up the sound can only be measured with recordings on both ends.
+"NEON fused compute" under "AI → Advanced → Experimental" (used with "Inference backend → Vocoder") is off by default and usually not needed. It merges several synthesis steps into one, which may reduce stutter a little and lower latency slightly. It applies when "Auto" or "NEON" is selected, the device supports FP16 and the sound validation passes. It falls back when the device doesn't support it or validation fails. Block length, inference time and pending-mix time in the interface are independent of each other; the latency from speaking to the target app picking up the sound can only be measured with recordings on both ends.
 
-"First-phrase buffer guard (experimental)" under "AI → Advanced → Experimental" is only shown on Snapdragon phones, off by default, and shared by all voices (not remembered per voice). Try it if the first phrase after a period of silence gets swallowed: during silence the output buffer keeps a little more (about the "feature + synthesis" time plus 70 ms, at most one block length), so a late first inference doesn't cause a dropout. The cost is slightly higher latency when you start talking after silence, at most about one block length. Takes effect immediately; "Reset to defaults" turns it off. The end of the "voice parameters" log line shows "first-phrase buffer guard = on / off".
+"First-phrase buffer guard" under "AI → Advanced → Experimental" is only shown on Snapdragon phones, off by default, and shared by all voices (not remembered per voice). Try it if the first phrase after a period of silence gets swallowed: during silence the output buffer keeps a little more (about the "feature + synthesis" time plus 70 ms, at most one block length), so a late first inference doesn't cause a dropout. The cost is slightly higher latency when you start talking after silence, at most about one block length. Takes effect immediately; "Reset to defaults" turns it off. The end of the "voice parameters" log line shows "first-phrase buffer guard=on" or "=off".
+
+**High-frequency restoration** (experimental, off by default; only shown while a cloned voice is selected): cloned voices come out at 16 kHz and sound a little dull. This adds the missing tones above 8 kHz.
+
+- It needs its own small models: import them with "Import model", see **Settings → Model download links**. If they are missing, the switch tells you which ones.
+- **Engine**: Auto starts with LavaSR and changes to NovaSR, then to plain resampling, if the phone can't keep up. LavaSR sounds better; NovaSR is very small and light.
+- **LavaSR precision**: Auto uses int8 for live use and fp16 for recordings and previews. A change takes effect the next time you start; the switch and the engine take effect right away.
+- Extra latency in live use: about 0.1 s with LavaSR int8, 0.2 s with fp16, 0.02 s with NovaSR.
+- "Reset to defaults" switches it off but keeps the models. "Delete high-frequency restoration models" frees the space.
 
 **Scheduling diagnostics** (since 2.1.1-alpha.31, under "Advanced → Experimental"): for investigating stutter, growing latency or worse articulation; usually leave it alone. **Snapdragon and Dimensity have different defaults**:
 
@@ -441,7 +452,7 @@ A benchmark profile only depends on tier, feature / synthesis threads, "Allow be
 | Input backlog handling | Off | 3 blocks |
 | Pin inference to big cores | On (applies under build-27 scheduling) | On (not used normally under PR #3 scheduling, left to the system) |
 | Performance hint target tightening (ADPF) | Off (target is a whole block) | On (60% of block length) |
-| Fall back to NEON when NPU validation falls short | Off | On (Dimensity has no NPU vocoder, so it has no effect in practice) |
+| Fall back to NEON when NPU validation falls short | Off | On (on Dimensity it only matters while the vocoder is set to NPU) |
 
 - **Scheduling mode**: Auto / build-27 scheduling / PR #3 scheduling. "Build-27 scheduling" is the same as 2.1.1-alpha.27: pins to big cores and assigns threads by the alpha.27 rules; when processing can't keep up it drops that block and fills in silence (latency doesn't keep building up); doesn't use benchmark profiles; the injection side doesn't do PR #3's recording silence trimming and start-up buffering. "PR #3 scheduling" is the Dimensity optimization: left to system scheduling, uses the joint benchmark profile, handles recording backlog and start-up buffering, and has overload protection. In alpha.28–30 Snapdragon also used some PR #3 changes, and users reported higher latency and worse articulation on Snapdragon, so since alpha.31 Snapdragon defaults back to build-27 scheduling. Changing the scheduling mode reloads the model; after switching to build-27 scheduling, the Dimensity "Benchmark" also goes back to the old benchmark and the benchmark profile is no longer used (it isn't deleted, and is used again when you switch back to PR #3 scheduling).
 - **Input backlog handling**: what to do when inference can't keep up and recording piles up. Off = do nothing (build-27 behaviour; under PR #3 scheduling latency may keep growing). 1.5 blocks / 3 blocks = when the backlog exceeds 1.5 / 3 blocks, first compress the pauses between sentences in the backlog (only pauses below the silence gate and longer than 0.2 s are removed, keeping 60 ms at each end), and only if it's still over the limit drop the oldest speech segment (with a very short fade-out / fade-in at the seam). If the silence gate stays at -60 dB and there's background noise, pauses are often above the gate and can't be compressed, so only speech segments can be dropped; setting the silence gate to -45 to -40 dB lets pause compression work.
@@ -456,7 +467,7 @@ A benchmark profile only depends on tier, feature / synthesis threads, "Allow be
 | Auto (default) | Measures the CPU options (and the NPU, if its component is installed) and picks the fastest |
 | ORT | Runs the whole graph with ONNX Runtime on the CPU; best compatibility |
 | NEON | Native fp16 kernels; needs a CPU with ARMv8.2 half-precision instructions |
-| NPU | Hands it to the Snapdragon NPU; each voice has to be compiled on first use, and it falls back to the CPU automatically on error. Only shown on Snapdragon |
+| NPU | Hands it to the Snapdragon NPU; each voice has to be compiled on first use, and it falls back to the CPU automatically on error. On Dimensity phones it is the Dimensity NPU, see below. Only shown on these two |
 | GPU (this build) | Hands it to the graphics chip through OpenGL ES 3.1, which nearly every phone since about 2016 has. No extra download, any chip family. Falls back to the CPU automatically on error |
 
 **CPU, GPU and NPU together** (this build): the AI voice has three jobs: understanding your speech, measuring its pitch, and making the new voice. The first two and the third always run at the same time. Giving them to different processors means they no longer slow each other down: for example the NPU understands the speech while the CPU measures the pitch, and the GPU makes the voice.
@@ -465,13 +476,16 @@ A benchmark profile only depends on tier, feature / synthesis threads, "Allow be
 - **Use CPU, GPU and NPU together**: sets the split above right away, with whatever your phone has.
 - **Measure pitch at the same time**: the pitch no longer waits for the speech analysis. Faster on phones with many fast cores, slower on phones with few. With the analysis on the NPU this always happens.
 
+On Dimensity phones the NPU takes the speech analysis and the pitch. The benchmark only tries it there once it is switched on, because the first start takes up to 40 seconds and 1.2 GB of storage.
+
 Using all of them isn't always the fastest: a small graphics chip can be slower than the CPU, and more processors warm the phone. So let **Benchmark** decide. It tries ORT, NEON, GPU and NPU one by one, finds the best way to split the work for your graphics chip, runs both halves of the AI at the same time as in real use, checks whether the pitch should wait, and then tries different numbers of CPU threads. The fastest combination whose sound is right is saved. It measures instead of going by brand, so it works for every chip family: Snapdragon, Exynos, Dimensity, Helio, Kirin and Unisoc. On Dimensity and Helio phones the CPU/NEON test described above follows when the GPU doesn't win. "Auto" without a benchmark never tries the GPU.
 
 | Chips from 2022 on | CPU | GPU | NPU |
 | --- | --- | --- | --- |
 | Snapdragon 8 Gen 1 and newer, 7 Gen 1 and newer, 7s Gen 2, 6 Gen 1 | yes | yes | yes, with Qualcomm's component (only tested on 8 Gen 3) |
 | Other Snapdragon | yes | yes | no |
-| Dimensity, Helio | yes | yes | no: tested through Android's own interface, it was seven times slower than the CPU and the result was wrong |
+| Most Dimensity 7000, 8000 and 9000 | yes | yes | yes, nothing to import (measured on 9400 and 9500; on the 8300 the chip maker's software crashed, and the app then stays on the CPU) |
+| Helio | yes | yes | no |
 | Exynos, Kirin, Unisoc | yes | yes | no: they need their makers' own tools |
 
 The GPU part has been checked against the exact calculation on a PC, but not yet on phones.
@@ -491,7 +505,17 @@ The first time each voice uses the NPU, its sound is compared with the original 
 
 FCPE needs its model (about 15 MB, MIT licence, from [CNChTu/FCPE](https://github.com/CNChTu/FCPE), converted to ONNX and quantized by MicMask). In the offline build, import `fcpe_q8.onnx` with "Import model"; until then RMVPE is used. *(The online build downloads it from the repositories in **Settings → Model repository**, like the HuBERT / RMVPE base models: the official repository provides it; with several repositories the higher one is tried first, then the next; after download its integrity is checked and it's stored only on the phone.)* If you no longer want it, tap "Delete FCPE model" (switches back to RMVPE). Switching during voice changing takes effect immediately, without pausing or reloading the voice; if the model was added during voice changing, the app first hands it to the injection process and then switches. If the FCPE model is missing or fails to load, RMVPE is used automatically and the log says so. It only affects real-time voice changing (including record-then-play and Link's convert-for-peer); file conversion still uses RMVPE.
 
-**HuBERT on NPU** (off by default): hands content feature extraction to the Snapdragon NPU. First use rewrites and compiles the model; if it's not faster than the CPU or validation fails it stays on the CPU automatically.
+**NPU vocoder on Dimensity** (in testing; Android 12 and later): choose "NPU" as the vocoder. Nothing has to be imported. The first time a voice is used, the app builds and compiles its model on the phone (about 5 seconds) and compares the sound with the original, by the same rules as on Snapdragon. Later it loads in less than a second. If anything fails it uses NEON or ORT, and the status line shows which one. "Auto" never picks the Dimensity NPU.
+
+**HuBERT / pitch on NPU** (off by default, in testing): gives the speech analysis (HuBERT) and, with RMVPE as the pitch algorithm, most of the pitch measurement to the NPU. The first start prepares the models on the phone:
+
+| | Snapdragon | Dimensity |
+| --- | --- | --- |
+| Needs | the NPU component, see below | nothing |
+| First start | about 10–40 s | about 10–40 s (13 s on a 9400+, 36 s on a 9500) |
+| Storage | about 400 MB | about 1.2 GB |
+
+There is no sound during that time and the status line says that the NPU model is being prepared. Afterwards it loads in about a second. If the result differs too much from the CPU's, or the NPU is clearly slower, the work stays on the CPU. You can stop or leave the app meanwhile: it continues next time. Only if preparing the model makes the voice process crash twice in a row does the app remember that this phone can't do it.
 
 **NPU component**: NPU acceleration needs Qualcomm's QNN runtime. It's released under Qualcomm's own licence, isn't part of MicMask's open source and isn't shipped with the APK. In the offline build, download `qnn-runtime-2.42.0.aar` from Maven Central yourself on another device, copy it to the phone and add it with "Import model": the app unpacks the files for your phone's architecture and checks each one against its pinned checksum. *(The online build shows Qualcomm's licence on first use and, after you agree, downloads the official package from Maven Central or a domestic mirror with resumable downloads.)* The component is stored in `Android/data/com.taocrypt.micmask/files/qnn-<version>-<arch>`; if a cleaner app deletes that folder and it can't be recreated, it reports "Can't create the NPU component directory" with the system's reason; restart the phone and try again (in system permission mode it's stored in the app's internal folder instead). If the component is deleted, it shows "Not installed" again when you return to the app.
 
@@ -511,7 +535,7 @@ FCPE needs its model (about 15 MB, MIT licence, from [CNChTu/FCPE](https://githu
 Location: **Settings → Voice settings → Scope** (can't be changed during voice changing).
 
 - **Auto-detect** (default for new installs): any app that starts recording (voice calls, voice messages, game voice chat, speech recognition and so on) gets the changed voice; no need to choose apps. MicMask's own recording is excluded.
-- **Manual**: only the selected "Target Apps" get the changed voice. Tap "Target Apps" to tick them in a list; you can search, sort by name / install time and show system apps. With no app selected it only does local preview.
+- **Manual**: only the selected "Target Apps" get the changed voice. Tap "Target Apps" to tick them in a list; you can search, sort by name / install time and show system apps. Apps in a clone or work profile are listed separately, for example "WeChat (clone 999)", so you can tick only the one you want (up to 64). With no app selected it only does local preview.
 
 ### Other switches in voice-changer settings
 
@@ -523,6 +547,7 @@ Location: **Settings → Voice settings**.
   - If Bluetooth headset is selected but it isn't connected / no Bluetooth mic is found, it falls back for this session and tears down the call link opened for Bluetooth (so the headset doesn't stay stuck in call mode).
 - **Noise Reduction mode**: on = echo cancellation + noise suppression (call recording); off = raw microphone, quality first. Switching during voice changing restarts voice changing.
 - **Live Monitor**: sends the changed voice to the headphones. **Through the speaker it howls; wear headphones**; turning it on without headphones asks for confirmation first.
+  - **Monitor volume** (shown while the monitor is on): 0–100% in steps of 1%. It only changes how loud you hear yourself, not what the others hear, and "Reset to defaults" leaves it alone.
 - **Compatibility recording**: on some phones MicMask's recording fails, and compatibility recording is then enabled automatically; turning this switch on always uses the compatible method. Try it if you see "no microphone data after starting voice changing".
 - **Floating window switch**: see [Floating window](#floating-window).
 
@@ -548,7 +573,7 @@ Location: **Settings → Voiceprint recognition**. Voice focus works in every li
 
 ## Importing voices
 
-MicMask **ships without any voice models**. There are three ways to get them:
+MicMask **ships without any voice models**. There are four ways to get them:
 
 ### 1. Download from a model repository (recommended)
 
@@ -568,21 +593,50 @@ Supported and limitations:
 
 - RVC v1 / v2, 32k / 40k / 48k sample rates are supported; **the model must have pitch (f0)**.
 - Models without pitch and unusual structures (such as custom upsampling rates) are reported as unsupported.
+- Models trained with Applio can be imported directly, also those with a single speaker. Only the **HiFi-GAN** vocoder works; models trained with MRF HiFi-GAN or RefineGAN are reported as not supported and would have to be trained again with HiFi-GAN.
+- If the `.pth` came inside a `.zip`, unpack it first.
+- Phones with little memory can import too, because the app keeps the intermediate results in temporary files. If it still says that memory ran out, close other apps and try again.
 - Old (non-zip format) `.pth` files must first be re-saved on a PC with a recent PyTorch.
 - It works without a `.index`, but "Index ratio" can't be adjusted. When importing a `.index` on its own, its file name must contain the voice name so the app knows which voice it belongs to.
 
-**Add-on files** are imported the same way, with "Import model": the HuBERT / RMVPE base models, the FCPE pitch model (`fcpe_q8.onnx`), the voiceprint model, the Alkove voice-focus files (`.alk`) and the NPU runtime (`qnn-runtime-2.42.0.aar`). **Settings → Model download links** lists the web address of each one to copy into a browser. Big files that come in pieces (`….onnx.p00`, `.p01` …) are joined by the app: select all pieces of a file together.
+**Add-on files** are imported the same way, with "Import model": the HuBERT / RMVPE base models, the FCPE pitch model (`fcpe_q8.onnx`), the voiceprint model, the Alkove voice-focus files (`.alk`), the voice cloning files, the high-frequency restoration files and the NPU runtime (`qnn-runtime-2.42.0.aar`). **Settings → Model download links** lists the web address of each one to copy into a browser, with the steps to add it. Big files that come in pieces (`….onnx.p000`, `.p001` …) are joined by the app: select all pieces of a file together.
 
 ### 3. Import a model zip or ONNX
 
 - **Model zip / streaming .onnx**: streaming models converted on a PC with the project's `tools/convert_rvc.py` (file names like `<voice>_stream_qdq.onnx`, `<voice>_stream_b50_qdq.onnx`), packed into a zip or selected directly. This is the fastest and most recommended format.
 - **Compatible ONNX**: RVC ONNX exported by the w-okada voice-changer can also be imported directly; the voice gets a "Compatibility mode" label. It's the original whole-segment model and **much slower than the streaming version**: usable for record-then-play, but for real time only recommended on high-performance phones. Converting it to the streaming version with `convert_rvc.py` is recommended.
 
+### 4. Clone a voice from a recording
+
+Location: **Voice → AI Voice → More → Extract voice**. It makes a voice out of 5 to 10 seconds of speech, without any training. The engine is called MeanVC2 and is experimental.
+
+**Once: add the files.** You need six files, the real-time kit (5 files, 74 MB) and the speaker encoder (`speaker.int8.onnx`, 369 MB). The addresses are in **Settings → Model download links**. On the page "Extract voice" read the notice, tick the box, tap "Agree and choose file" and select all six together. Each file is checked against its official checksum.
+
+**For each voice:**
+
+1. Tap "Record" and speak for 5 to 10 seconds, or tap "Choose audio" for a recording (wav, m4a, mp3 …; only its first minute is used). At least 3 seconds of speech are needed. "Floating recorder" opens a small window over other apps that records the microphone or, from Android 10 on, the sound another app is playing; some apps block this and give silence.
+2. "Preview" plays a built-in sample in the new voice.
+3. Give it a name and tap "Save as voice". It appears under "Local voices" with the label "MeanVC2". Select it and tap "Start".
+
+| | Cloned voice (MeanVC2) | Trained voice (RVC) |
+| --- | --- | --- |
+| You need | 5–10 s of speech | a trained model |
+| Sounds like the person | less | more |
+| Singing | no | yes |
+| Latency and load | lower | higher |
+
+- The pitch is matched to the new voice by itself, so leave "Pitch offset" at 0.
+- It works live, with push to talk and for record-then-play. File voice conversion still needs an RVC voice.
+- For a brighter sound switch on "High-frequency restoration", see [Advanced parameters](#advanced-parameters).
+- The speaker encoder is only needed to make voices: "Delete speaker encoder" frees 369 MB, and your saved voices keep working. A cloned voice is only a few KB; share it like any other voice.
+- Clone only your own voice, or the voice of someone who agreed to it.
+
 | Method | Speed | Index | Recommendation |
 | --- | --- | --- | --- |
 | Repository download (online build) | Fastest | Depends on the repository | ★★★ |
 | Import .pth (+ .index) on the phone | Fast (quantized on the phone) | Supported | ★★★ |
 | Streaming zip / .onnx converted on a PC | Fastest | Depends on whether it was included in the conversion | ★★ |
+| Clone from a recording (MeanVC2) | Fast | Not used | ★★ |
 | Compatible ONNX (w-okada) | Slow | Not supported | ★ |
 
 > Only import your own voice or models you're authorized to use; see [Disclaimer and model licensing](#disclaimer-and-model-licensing).
@@ -708,7 +762,7 @@ Turn on: **Settings → Voice settings → Floating window switch** (the first t
 Location: "More → File Voice Changing" at the bottom of **Voice → AI Voice**. Converts a whole audio clip at once, based on RVC synthesis, with better quality than real-time voice changing.
 
 1. **Sentence model**: on first use, "Import model from phone" (zip or .onnx / .bin) and then tap "Load model". *(The online build can also "Download sentence model online", about 75 MB, synthesizer + retrieval index.)* Once loaded it stays in memory; tap again to free the memory.
-2. **Input**: "Choose audio" (wav / mp3 / m4a / flac / ogg) or "Record" directly; you can also share audio from QQ / WeChat / a file manager to "Import to MicMask" and choose "File Voice Changing". Recorded and imported audio is kept in "Recording history". QQ / WeChat SILK voice files are detected and you're asked to transcode them first.
+2. **Input**: "Choose audio" (wav / mp3 / m4a / flac / ogg) or "Record" directly; "Floating recorder" records over other apps, from the microphone or from what another app is playing. You can also share audio from QQ / WeChat / a file manager to "Import to MicMask" and choose "File Voice Changing". Recorded and imported audio is kept in "Recording history". QQ / WeChat SILK voice files are detected and you're asked to transcode them first.
 3. **Parameters**: pitch shift (male to female usually +8 to +12), voice retrieval (closer to the target voice, a bit slower), retrieval mix ratio, unvoiced protection (default 0.33). "Advanced parameters" has speaker ID, splice overlap and inference threads; leave them at their defaults if you're unsure.
 4. Tap "Start conversion". Long audio is split automatically at the quietest points; the notification shows progress, and you can "Cancel conversion" at any time.
 5. **Result**: preview, export (saved to "Music/MicMask", as WAV or M4A), add to a sound pack, set as pending to send, send to mic. Recent results are kept in "Past results".
@@ -728,13 +782,13 @@ Location: "More → Text to Speech". Type text to synthesize speech, based on GP
 
 Location: bottom bar **Sounds**.
 
-- **Sound Pack**: 21 built-in preset sound effects (CC0 licensed). "Add sounds" accepts common audio such as mp3, m4a, wav, ogg and flac, into a group of your choice; "Import sound pack" imports a `.mim3` someone shared (you can also share a `.mim3` straight to "Import to MicMask"); "Create Sound Pack" packs audio on the phone into a `.mim3` (saved to `Download/MicMask/<group name>.mim3`); "Export sound pack" on the right of each group title packs it for sharing.
+- **Sound Pack**: 21 built-in preset sound effects (CC0 licensed). "Add sounds" accepts common audio such as mp3, m4a, wav, ogg and flac, into a group of your choice; "Import sound pack" imports a `.mim3` someone shared (you can also share a `.mim3` straight to "Import to MicMask"); "Create Sound Pack" packs audio on the phone into a `.mim3` (saved to `Download/MicMask/<group name>.mim3`); "Export" on the right of each group title packs it for sharing, and "Rename" changes its name.
 - **Phrases** (this build): 68 ready-made English sentences and short paragraphs, sorted by situation (Greetings, Yes and no, Call quality, Questions, Privacy, Help, Goodbye, Longer texts) and read by a synthetic woman's or man's voice. Choose the voice once; after that each phrase is one tap here or in the floating window, where every group has its own row (hide the ones you don't need with the switch beside the group). Nothing of your voice is in them. Add your own recordings to a group with "Add sounds".
 - **Only phrases and sounds (microphone off)** (this build): the others hear what you tap and nothing else. It is on by itself when a phrase opens the microphone channel, can be switched in the floating window during a call, and ends when you stop.
 - **Local Audio**: import music or recordings from the phone; you can also "Share" audio from WeChat / QQ / a file manager to "Import to MicMask" and choose "Import local audio" (it's copied into the app's private folder first, named after the original file).
 - **Repository sounds**: sound effects listed in model repository manifests, downloadable directly. *(Not in the offline build.)*
-- Tap a card to preview (speaker); tap "Send to mic" to play it to the other side. Sending to mic is mixed after the voice changing; when voice changing isn't running, the mic channel is opened automatically in sound card mode. You can adjust volume and "Loop when sending to mic"; "Stop all" stops everything at once.
-- Long-press a clip to multi-select, then delete or rename.
+- Tap a card to preview (speaker); tap "Send to mic" to play it to the other side. Sending to mic is mixed after the voice changing; when voice changing isn't running, the mic channel is opened automatically in sound card mode. You can adjust the volume (0–150% in steps of 1%, shared by sound packs and local audio; tap the percentage to type a number) and "Loop when sending to mic"; "Stop all" stops everything at once.
+- Long-press a clip to multi-select, then delete, rename or move to another group.
 - "Play aloud while sending to mic" (one switch each for sound packs and local audio): while sending to the other side, also plays a copy locally at media volume (speaker or current headphones). **The live monitor only has your voice, not sound effects**; turn this on to hear the effects you send on the phone; it plays aloud even with the monitor on. Playing aloud may be picked up by the mic; headphones recommended.
 
 > In Normal Mode there's no microphone injection; sound effects play through the speaker.
@@ -924,8 +978,10 @@ Tap "Latency too high?" on the right of the status line to list common factors a
 - **Real-time factor near or above 1, or recently dropped blocks**: the phone is at its limit and a faster tier won't help; cool it down, turn off power saving, charge it, clear background apps, use a lighter voice, or use Link.
 - **Throttled while a certain app records**: each time a target app stops recording, MicMask records that stretch's dropped blocks and big-core frequency. If an app (for example Kuaishou's hold-to-talk in private messages) drops ≥ 20% of blocks while recording and the big-core frequency is below half of its peak, the status line says "X is throttled while recording" and the self-check's first suggestion says so too: the system has limited the CPU frequency for that app (common with per-app power policies such as HyperOS), and when voice changing can't keep up it swallows every other word. Suggested: set the scheduling mode under AI → Advanced → Experimental → Scheduling diagnostics to "Auto" and input backlog handling to "3 blocks" (one tap in the self-check), turn on performance mode in system settings, and hold for 1–2 seconds more after you finish speaking before releasing. Once that app records a normal stretch, the hint disappears automatically.
 - **Phone overheating and throttling**: when the system thermal state is "moderate" or higher, the thermal headroom is near its limit, or the CPU is very hot during voice changing (about 95 °C or more), the first suggestion says "Phone is hot and throttling": cool it down first (take off the case, don't play while charging), close unused background apps, then check latency again.
-- **Chip**: measured on Snapdragon 8 Gen 3 and above, the status line latency can stay under 1000 ms; lower-tier Snapdragon, Dimensity and other chips may be higher, and the most effective fix is a more powerful phone.
+- **Chip**: measured on Snapdragon 8 Gen 3 and above, and on Dimensity 9400 and above with the NPU on, the status line latency can stay under 1000 ms (about 610–690 ms). Lower-tier Snapdragon, Dimensity and other chips may be higher. On a Dimensity phone, try the NPU under "Advanced → Inference backend" first; the most effective fix is a more powerful phone.
 - **Slower after switching to a game or other app**: the system lowers MicMask's priority, and games compete for CPU / GPU too. Lock MicMask in recent apps, turn off battery optimization, keep the floating window on, and lower the game's graphics quality and frame rate.
+
+If you use an RVC voice and the self-check shows 2500 ms or more, a button "Try MeanVC2" appears. It opens "Extract voice" and compares the two engines, see [Clone a voice from a recording](#4-clone-a-voice-from-a-recording).
 
 "Still feels high" at the bottom of the dialog: latency only affects the timing of conversation, not the sound quality the other side hears, so for gaming with friends and voice chat it usually doesn't matter. After confirming, the status line shows "Smooth / Slow" instead (smooth = real-time factor < 0.85 and no dropped blocks in the last 30 seconds); long-press to see the numbers temporarily; restore them under AI "Advanced → Performance & latency → Show latency numbers". The log keeps recording the numbers, and exported logs include the latest self-check result.
 
@@ -937,7 +993,7 @@ Tap "Latency too high?" on the right of the status line to list common factors a
 
 Tap **Settings → Other → Audio restore** ("Tap here to restore when an app has no sound"). It stops injection, restores the real microphone, and sets the `PLAY_AUDIO` permission back to allowed if it was set to denied.
 
-> When the log says "`PLAY_AUDIO` was set to denied", an app's playback permission was disabled by the system or another tool (**not by MicMask**); "Audio restore" fixes it in one tap.
+> When the log says "`PLAY_AUDIO` is denied for these apps", an app's playback permission was disabled by the system or another tool (**not by MicMask**); "Audio restore" fixes it in one tap.
 
 ### After starting, the other side hears nothing or my real voice
 
@@ -1016,14 +1072,15 @@ Normal Mode can only play the changed voice through the speaker, and the target 
 ### The first word gets cut off
 
 - Lower the "Silence gate" in the advanced parameters (default -60; you can go down to -65 to -70).
-- When a third-party app (WeChat, QQ etc.) opens the mic, MicMask's recording may be muted by the system (concurrent recording limit). Since 2.1.4-alpha.2 it takes over again immediately when this happens instead of waiting 2 seconds, and when the mic opens it trims more of the silence piled up before you pressed, so the first phrase gets in sooner. If the start is still swallowed, export the logs for feedback (search the log for "target opened mic").
-- If on a Snapdragon phone the first phrase after a period of silence is swallowed, try "Advanced → Experimental → First-phrase buffer guard (experimental)"; latency when you start talking increases slightly (at most about one block length), see [Advanced parameters](#advanced-parameters).
+- When a third-party app (WeChat, QQ etc.) opens the mic, MicMask's recording may be muted by the system (concurrent recording limit). Since 2.1.4-alpha.2 it takes over again immediately when this happens instead of waiting 2 seconds, and when the mic opens it trims more of the silence piled up before you pressed, so the first phrase gets in sooner. If the start is still swallowed, export the logs for feedback (search the log for "target mic open").
+- If on a Snapdragon phone the first phrase after a period of silence is swallowed, try "Advanced → Experimental → First-phrase buffer guard"; latency when you start talking increases slightly (at most about one block length), see [Advanced parameters](#advanced-parameters).
 - With a Bluetooth headset as the input channel and "Use only when needed" on, the first 0.5–1.5 s or so is the built-in mic's sound, see [Other switches in voice-changer settings](#other-switches-in-voice-changer-settings).
 
 ### Importing a .pth fails
 
 - Make sure it's an RVC v1 / v2 model with pitch (f0), at a 32k / 40k / 48k sample rate.
 - Old `.pth` files must be re-saved on a PC with a recent PyTorch.
+- "Vocoder not supported" means that the model was trained with MRF HiFi-GAN or RefineGAN (Applio); only HiFi-GAN works.
 - The error message is shown in the import result and also written to the log.
 
 ### Slow or interrupted downloads
@@ -1062,10 +1119,10 @@ When something goes wrong, logs help pin it down quickly. In this build, logs ar
 
 1. After reproducing the problem, open **Settings → Other → Logs**.
 2. You can filter by level (error / warning / info / debug / metrics), search and pause.
-3. Tap "Export" and fill in a **title** (used as the file name; if you chose a problem type, "【type】" is added in front) and **the specific problem** (describe the situation or the steps to reproduce it in as much detail as you can: what you did, what happened, when it started; at least 20 characters, not counting punctuation and spaces, and repeated characters or sentences don't count). Filling in the optional **QQ number** (5–12 digits) for contact is recommended, otherwise feedback may be ignored; if filled in it's written to report.txt in the export. Then save it to `Download/MicMask` and share it directly, or tap "Share" to send the log text currently shown. With Shizuku / ROOT, logcat.txt in the export includes filtered system logs (crashes, module, audio, Bluetooth), without recordings.
+3. Tap "Export" and fill in a **title** (used as the file name; if you chose a problem type, "[type]" is added in front) and **the specific problem** (describe the situation or the steps to reproduce it in as much detail as you can: what you did, what happened, when it started; at least 20 characters, not counting punctuation and spaces, and repeated characters or sentences don't count). Filling in the optional **QQ number** (5–12 digits) for contact is recommended, otherwise feedback may be ignored; if filled in it's written to report.txt in the export. Then save it to `Download/MicMask` and share it directly, or tap "Share" to send the log text currently shown. With Shizuku / ROOT, logcat.txt in the export includes filtered system logs (crashes, module, audio, Bluetooth), without recordings.
    At the top of the export dialog you can pick a **problem type** (high latency / slow or interrupted download / dropouts and stutter / other side can't hear / other), which is written to the log and report.txt. Choosing "high latency" lets you run a [latency self-check](#latency-too-high-one-tap-self-check) first, with the result attached to the log automatically; choosing "slow or interrupted download" first shows the [network notes](#slow-or-interrupted-downloads), and you can still continue exporting afterwards.
 4. Without Shizuku, or if you suspect a system compatibility problem, tap "Self-check", copy the adb self-check command, run it on a PC and send the output to the developer together with the logs.
-5. For stutter problems you can send the logs together with the [stutter analysis prompt](https://github.com/Taocrypt/MicMask/blob/main/docs/lag-prompt.md) to an AI assistant to check yourself first.
+5. For stutter problems you can send the logs together with the [stutter analysis prompt](https://github.com/samer226/MicMask-offline/blob/main/docs/lag-prompt.md) to an AI assistant to check yourself first.
 
 Feedback channels (**Settings → Other → About MicMask → Community & feedback**); the offline build has no in-app feedback, so use the channels below from another device:
 
@@ -1094,7 +1151,7 @@ MicMask is completely free and open source. If it helps you, you're welcome to s
 
 - This project is for learning and entertainment only. **Using it to impersonate others, defraud, harass, or for any illegal purpose is prohibited**; users bear full responsibility.
 - MicMask ships without any voice models. Model repositories and third-party models are maintained by the community and are not part of this project.
-- **Before using a model of someone else's voice, you must have the voice owner's authorization**. Training or using models of real people's voices (including streamers, celebrities and people around you) may involve portrait rights, voice rights, personality rights and similar issues; using the voices of anime or game characters may involve the rights of voice actors and copyright holders.
+- **Before using a model of someone else's voice, or cloning it from a recording, you must have the voice owner's authorization**. Training or using models of real people's voices (including streamers, celebrities and people around you) may involve portrait rights, voice rights, personality rights and similar issues; using the voices of anime or game characters may involve the rights of voice actors and copyright holders.
 - Don't use voice changing to impersonate someone else in communication, transactions or authentication.
 - AI-synthesized content that legally requires labelling (for example publicly published audio and video) must be labelled as required.
 - All inference is done locally on the phone and recordings are never uploaded. This offline build has no network access and collects no statistics. For the online build, the data notes on anonymous statistics, announcements and feedback are in the app under "About → Other → Privacy notes".

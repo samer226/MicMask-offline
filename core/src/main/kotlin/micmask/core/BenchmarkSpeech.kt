@@ -4,10 +4,10 @@ package micmask.core
 object BenchmarkSpeech {
     fun read48k(): ShortArray {
         val stream = checkNotNull(BenchmarkSpeech::class.java.getResourceAsStream("/micmask/bench-speech.wav")) {
-            "缺少打包的测速人声 bench-speech.wav"
+            "the packaged test speech bench-speech.wav is missing"
         }
         val wav = stream.use { Wav.read(it.readBytes()) }
-        check(wav.sampleRate == 48_000 && wav.samples.size == 6 * 48_000) { "测速人声长度或采样率异常" }
+        check(wav.sampleRate == 48_000 && wav.samples.size == 6 * 48_000) { "the test speech has an unexpected length or sample rate" }
         return ShortArray(wav.samples.size) { (wav.samples[it] * 32768f).toInt().toShort() }
     }
 }

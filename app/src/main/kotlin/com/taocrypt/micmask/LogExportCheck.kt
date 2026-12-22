@@ -101,10 +101,10 @@ object LogExportCheck {
         return t.take(60).trim().ifEmpty { null }
     }
 
-    /** Export zip base name: when a problem type is chosen it is prefixed as "【type】" so logs can be classified at a glance on receipt; if the title is empty use micmask-logs-time */
+    /** Export zip base name: when a problem type is chosen it is prefixed as "[type]" so logs can be classified at a glance on receipt; if the title is empty use micmask-logs-time */
     fun exportBaseName(title: String, kind: String, ts: String): String {
         val base = safeExportName(title) ?: "micmask-logs-$ts"
         val k = safeExportName(kind) ?: return base
-        return "【$k】$base"
+        return "[$k] $base"
     }
 }

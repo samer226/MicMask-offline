@@ -178,6 +178,8 @@ data class UiState(
     val benchTuning: Boolean = false,
     /** Missing-base-model (HuBERT/RMVPE) prompt dialog: shown when only own voices were imported and no voice was ever downloaded from the repository (alpha.7) */
     val baseMissDialog: Boolean = false,
+    /** alpha.11: a MeanVC2 voiceprint voice is selected but the real-time kit lacks files → dialog before starting (names of the missing files, empty = no dialog) */
+    val mv2MissDialog: List<String> = emptyList(),
     /** Speaker echo prompt dialog (at most once per voice changing session, can be "don't show again") */
     val echoAsk: Boolean = false,
     /** Confirmation dialog for enabling the ear monitor while playing out loud */
@@ -435,11 +437,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         } }.onFailure { L.w("External data directory check failed: ${it.javaClass.simpleName}: ${it.message}") } }, "ext-dir-check").start()
         watchClips()
         Thread({ com.taocrypt.micmask.backup.BackupFolder.auto(ctx)?.let { e -> android.os.Handler(android.os.Looper.getMainLooper()).post { toast(tr("备份文件夹出错：{0}", e.message ?: e.javaClass.simpleName)) } } }, "auto-backup").start()
+        // Quick recorder: recordings made with the floating button go back to where it was opened
+        viewModelScope.launch { QuickRec.result.collect { r -> if (r != null) { QuickRec.result.value = null; onQuickRec(r) } } }
         // When live voice changing starts the engine benchmarks/reads the cache and records the result on the current voice (temporary results of an automatic tier downgrade are not recorded)
         com.taocrypt.micmask.inject.MicInjector.onBench = { r ->
             val v = _state.value.liveVoice
             // "Vocoder preparing" is the temporary summary after hot-switching the voice (the ORT full graph speaks first); the final summary after NEON/NPU takes over is recorded later
-            if (v.isNotEmpty() && !r.contains("自动") && !r.contains("准备中") && _state.value.voicePending.isEmpty()) {
+            if (v.isNotEmpty() && !r.contains("automatic") && !r.contains("preparing") && _state.value.voicePending.isEmpty()) {
                 ctx.getSharedPreferences("live", 0).edit().putString("bench_$v", r).apply()
                 _state.value = _state.value.copy(liveBench = r)
             }
@@ -452,7 +456,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 L.w("UI inference loading stuck: restarting the injection process${if (again) " (second time within 2 minutes, not restarting voice changing automatically again)" else " and restarting voice changing"}")
                 _state.value = _state.value.copy(liveOn = false, liveMsg = tr("推理卡住，正在重启注入服务…"))
                 Thread {
-                    com.taocrypt.micmask.inject.MicInjector.recycleStuck(ctx, "推理加载卡住，App 自动重启注入进程")
+                    com.taocrypt.micmask.inject.MicInjector.recycleStuck(ctx, "loading the inference is stuck, the app restarts the injection process")
                     android.os.Handler(android.os.Looper.getMainLooper()).post {
                         LiveService.stop(ctx)
                         if (!again && !_state.value.liveOn) toggleLive()
@@ -488,7 +492,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.onModelCorrupt = { name ->
             val f = ModelStore.locate(ctx, name)
             val ok = f?.let { runCatching { it.renameTo(File(it.path + ".bad")) }.getOrDefault(false) } ?: false
-            L.w("UI 模型文件损坏：$name ${if (f == null) "（本机找不到这个文件）" else if (ok) "已改名 ${f.name}.bad" else "改名失败"}")
+            L.w("UI model file damaged: $name ${if (f == null) "(not found on this phone)" else if (ok) "renamed to ${f.name}.bad" else "renaming failed"}")
             val base = name == ModelStore.HUBERT || name == ModelStore.RMVPE
             _state.value = _state.value.copy(toast = tr("模型文件损坏：{0}，请从模型仓库重新下载", name), baseMissDialog = base || _state.value.baseMissDialog)
             runCatching { refreshModels() }
@@ -721,12 +725,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var idxOk = 0
     /** Number of entries actually kept per .index in this import, put into the import-done notice */
     private val idxNotes = mutableListOf<String>()
+    private var mv2b = Mv2Batch()
     fun importModelFiles(uris: List<Uri>) {
         if (uris.isEmpty() || _state.value.importing) return
         // Offline build: add-ons that used to be download-only (voiceprint, Alkove denoise) are imported like models
         val known0 = (ModelStore.required + ModelStore.optional + ModelStore.FCPE + SpeakerEmbedder.MODEL + AlkoveStore.FILES).toSet()
         // phone15: the voice's retrieval index (<voice>_stream_index.bin) is also recognized, and the export package carries it (previously it could only be obtained via .index conversion)
-        val known = object : AbstractSet<String>() { override val size get() = known0.size; override fun iterator() = known0.iterator(); override fun contains(element: String) = element in known0 || ModelStore.VOICE_RE.matches(element) || ModelStore.INDEX_RE.matches(element) }
+        val known = object : AbstractSet<String>() { override val size get() = known0.size; override fun iterator() = known0.iterator(); override fun contains(element: String) = element in known0 || ModelStore.VOICE_RE.matches(element) || ModelStore.INDEX_RE.matches(element) || ModelStore.MV2_RE.matches(element) }
         // Repeated downloads from a browser/cloud drive rename files to "hubert_dyn8 (1).onnx", "rmvpe_q8-1.onnx" etc.; recognize them by the base file name
         val dupSuffix = Regex("""(?:\s*[（(]\d{1,3}[)）]|[-_ ]\d{1,3}|\s+copy)$""", RegexOption.IGNORE_CASE)
         fun canon(name: String): String {
@@ -734,7 +739,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val ext = name.substringAfterLast('.', "")
             val stem = name.substringBeforeLast('.')
             val cand = (stem.replace(dupSuffix, "") + if (ext.isEmpty()) "" else ".$ext").trim()
-            return known0.firstOrNull { it.equals(cand, ignoreCase = true) || it.equals(name, ignoreCase = true) }
+            return (ModelStore.ALIASES[cand.lowercase()] ?: known0.firstOrNull { it.equals(cand, ignoreCase = true) || it.equals(name, ignoreCase = true) })
                 ?.also { if (it != name) L.i("Import: $name recognized as $it") } ?: name
         }
         viewModelScope.launch {
@@ -746,6 +751,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     var n = 0
                     compat = 0; compatErr = null; pthOk = 0; idxOk = 0; idxNotes.clear(); importAliases.clear(); importCfgs.clear()
                     val pthVids = ArrayList<String>(); val indexUris = ArrayList<Pair<Uri, String>>(); var pthTried = 0
+                    mv2b = Mv2Batch()   // round5: MeanVC2 files (real-time kit / speaker encoder) are recognized too
+                    val mv2Tick = { nm: String, nb: Long -> _state.value = _state.value.copy(importName = "$nm · ${nb shr 20} MB") }
                     fun save(name: String, input: java.io.InputStream) {
                         _state.value = _state.value.copy(importName = name)
                         val dst = File(dir, name)
@@ -755,14 +762,19 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                 L.w("Import: $name verification failed ($why, ${tmp.length()} bytes)")
                                 throw java.io.IOException(tr("{0} 文件不完整或已损坏，请从模型仓库重新下载", name))
                             }
+                            // MeanVC2 voiceprint voice (the <voice>_mv2.emb of an exported package): must have 256 numbers, otherwise not accepted
+                            if (ModelStore.MV2_RE.matches(name)) runCatching { MeanVc2Live.readEmb(tmp) }.onFailure { why ->
+                                L.w("import: $name is not a valid voiceprint file (${why.message})")
+                                throw java.io.IOException(tr("{0} 不是有效的声纹文件", name))
+                            }
                         }
-                        ModelStore.dropExternal(ctx, name, "导入")
+                        ModelStore.dropExternal(ctx, name, "import")
                         n++
                         _state.value = _state.value.copy(importDone = n)
                     }
-                    for ((name, l) in pieces(uris) { it in known }) {
-                        if (l == null) compatErr = listOfNotNull(compatErr, tr("{0}：分片不全。请把它的所有分片下载完整，并一起选中再导入", name)).joinToString("；")
-                        else joined(l).use { save(name, it) }
+                    for ((name, l) in pieces(uris) { it in known || Mv2Import.identify(it) != null }) {
+                        if (l == null) compatErr = listOfNotNull(compatErr, tr("{0}：分片不全。请把它的所有分片下载完整，并一起选中再导入", name)).joinToString("; ")
+                        else joined(l).use { if (name in known) save(name, it) else { mv2ImportEntry(name, it, mv2b, mv2Tick); n++ } }
                     }
                     for (u in uris) {
                         val disp = queryName(u) ?: u.lastPathSegment.orEmpty()
@@ -770,12 +782,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (base.equals(QnnPack.AAR_NAME, ignoreCase = true)) {
                             // NPU runtime: the official Qualcomm package from Maven Central, unpacked and hash-checked
                             val arch = npuArch()
-                            if (arch == null) { compatErr = listOfNotNull(compatErr, tr("{0}：这台手机不支持 NPU 加速", base)).joinToString("；"); continue }
+                            if (arch == null) { compatErr = listOfNotNull(compatErr, tr("{0}：这台手机不支持 NPU 加速", base)).joinToString("; "); continue }
                             _state.value = _state.value.copy(importName = base)
                             val fallback = if (com.taocrypt.micmask.inject.MicInjector.local) QnnPack.fallbackDir(ctx.filesDir, arch) else null
                             runCatching { ctx.contentResolver.openInputStream(u)!!.use { QnnPack.installFromAar(it, QnnPack.appDir(ctx, arch), arch, fallback) { ctx.getExternalFilesDir(null) } } }
                                 .onSuccess { n++; syncTune(); _state.value = _state.value.copy(importDone = n) }
-                                .onFailure { L.e("NPU component import failed", it); compatErr = listOfNotNull(compatErr, "$base：${it.message}").joinToString("；") }
+                                .onFailure { L.e("NPU component import failed", it); compatErr = listOfNotNull(compatErr, "$base: ${it.message}").joinToString("; ") }
                         } else if (base.lowercase().endsWith(".zip")) {
                             ctx.contentResolver.openInputStream(u)!!.use { raw ->
                                 java.util.zip.ZipInputStream(raw.buffered(1 shl 20)).use { z ->
@@ -792,23 +804,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                                                 if (vid.isNotBlank()) j.optJSONObject("config")?.let { c -> VoiceCfg.decode(c.toString())?.let { importCfgs[vid] = it } }
                                             }
                                         } else if (!e.isDirectory && en in known) save(en, z)
+                                        else if (!e.isDirectory && mv2ImportEntry(e.name, z, mv2b, mv2Tick)) { n++; _state.value = _state.value.copy(importDone = n) }
                                     }
                                 }
                             }
                         } else if (base in known) {
                             ctx.contentResolver.openInputStream(u)!!.use { save(base, it) }
+                        } else if (Mv2Import.identify(disp) != null) {
+                            ctx.contentResolver.openInputStream(u)!!.use { mv2ImportEntry(disp, it, mv2b, mv2Tick) }
+                            n++; _state.value = _state.value.copy(importDone = n)
                         } else if (base.lowercase().endsWith(".onnx")) {
                             // Compatibility mode: RVC ONNX exported by w-okada voice-changer, written to disk and checked first, then renamed to <voice>_stream_compat.onnx
                             val tmp = File(dir, "compat_import.part")
                             _state.value = _state.value.copy(importName = base)
                             ctx.contentResolver.openInputStream(u)!!.use { i -> tmp.outputStream().use { i.copyTo(it, 1 shl 20) } }
                             val why = ModelStore.checkCompatOnnx(tmp)
-                            if (why != null) { tmp.delete(); L.w("Compat import of $base failed: $why"); compatErr = "$base：$why"; continue }
+                            if (why != null) { tmp.delete(); L.w("Compat import of $base failed: $why"); compatErr = "$base: $why"; continue }
                             val vid = base.substringBeforeLast('.').replace(Regex("[^\\p{L}\\p{N}-]+"), "_").replace("_stream", "").trim('_').ifEmpty { "compat" }
                             val dst = File(dir, "${vid}_stream_compat.onnx")
                             dst.delete()
                             if (!tmp.renameTo(dst)) throw java.io.IOException(tr("改名失败：{0}", dst.name))
-                            L.i("兼容模式导入 $base → ${dst.name}")
+                            L.i("compatibility-mode import $base → ${dst.name}")
                             n++; compat++
                             _state.value = _state.value.copy(importDone = n)
                         } else if (base.lowercase().endsWith(".pth")) {
@@ -816,7 +832,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             pthTried++
                             val why = runCatching { PthConvert.run(ctx, u, base) { s -> _state.value = _state.value.copy(importName = "$base · $s") } }
                                 .fold({ n += 2; pthOk++; pthVids += it; _state.value = _state.value.copy(importDone = n); null }, { L.e("pth import of $base failed", it); it.message ?: it.toString() })
-                            if (why != null) compatErr = "$base：$why"
+                            if (why != null) compatErr = "$base: $why"
                         } else if (base.lowercase().endsWith(".index")) {
                             indexUris += u to base   // wait until all .pth are converted, then pair the voices
                         } else if (!Pieces.RE.matches(base)) {
@@ -826,37 +842,38 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     for ((u, base) in indexUris) {
                         if (pthTried > 0 && pthVids.isEmpty()) continue   // a .pth in the same batch failed; do not attach the index to another voice; the error has already been reported by the .pth
                         val v = IndexConvert.pickVoice(ctx, base, pthVids)
-                        if (v == null) { compatErr = listOfNotNull(compatErr, tr("{0}：不知道属于哪个音色，请和 .pth 一起导入，或把文件名改成含音色名", base)).joinToString("；"); continue }
+                        if (v == null) { compatErr = listOfNotNull(compatErr, tr("{0}：不知道属于哪个音色，请和 .pth 一起导入，或把文件名改成含音色名", base)).joinToString("; "); continue }
                         _state.value = _state.value.copy(importName = tr("{0} · 转换检索索引", base))
                         runCatching { IndexConvert.run(ctx, u, v) }
                             .onSuccess { inf -> n++; idxOk++; _state.value = _state.value.copy(importDone = n)
                                 idxNotes += if (inf.memCapped) tr("{0} 保留 {1} / {2} 条（本机内存只够这么多）", base, inf.kept, inf.ntotal)
                                     else tr("{0} 保留 {1} / {2} 条", base, inf.kept, inf.ntotal) }
-                            .onFailure { L.e("index import of $base failed", it); compatErr = listOfNotNull(compatErr, "$base：${it.message}").joinToString("；") }
+                            .onFailure { L.e("index import of $base failed", it); compatErr = listOfNotNull(compatErr, "$base: ${it.message}").joinToString("; ") }
                     }
                     n
                 }
             }
             _state.value = _state.value.copy(importing = false, importName = "")
+            val mv2Note = kotlinx.coroutines.withContext(Dispatchers.IO) { mv2BatchMsg(mv2b) }
             for ((vid, nm) in importAliases) if (vid in ModelStore.voices(ctx) && ctx.getSharedPreferences("live", 0).getString("alias_$vid", null).isNullOrBlank()) {
                 ModelStore.setVoiceAlias(ctx, vid, nm); L.i("Import: voice $vid display name → $nm (from the export package)")
             }
             vcfgImportDone()
 
             refreshModels()
-            if (result.isSuccess && baseMissing()) { L.w("Base models (HuBERT/RMVPE) still missing after import, prompting to add the official repository"); _state.value = _state.value.copy(baseMissDialog = true) }
+            if (result.isSuccess && baseWanted()) { L.w("Base models (HuBERT/RMVPE) still missing after import, prompting to add the official repository"); _state.value = _state.value.copy(baseMissDialog = true) }
             _state.value = _state.value.copy(
                 toast = result.fold(
                     { when {
-                        idxOk > 0 && pthOk == 0 -> tr("已导入 {0} 个检索索引，在 AI 页「高级」可调检索比例", idxOk) + idxNotes.joinToString("") { "；$it" } + (compatErr?.let { "；" + tr("无法导入：{0}", it) } ?: "")
-                        pthOk > 0 -> (if (idxOk > 0) tr("已从 .pth 生成 {0} 个音色（含检索索引）", pthOk) + idxNotes.joinToString("") { "；$it" } else tr("已从 .pth 生成 {0} 个音色（标准档+省电档）；没带 .index，检索功能不可用", pthOk)) + (compatErr?.let { "；" + tr("无法导入：{0}", it) } ?: "")
+                        idxOk > 0 && pthOk == 0 -> tr("已导入 {0} 个检索索引，在 AI 页「高级」可调检索比例", idxOk) + idxNotes.joinToString("") { "; $it" } + (compatErr?.let { "; " + tr("无法导入：{0}", it) } ?: "")
+                        pthOk > 0 -> (if (idxOk > 0) tr("已从 .pth 生成 {0} 个音色（含检索索引）", pthOk) + idxNotes.joinToString("") { "; $it" } else tr("已从 .pth 生成 {0} 个音色（标准档+省电档）；没带 .index，检索功能不可用", pthOk)) + (compatErr?.let { "; " + tr("无法导入：{0}", it) } ?: "")
                         compat > 0 -> tr("已按兼容模式导入 {0} 个音色：录音变声可用，实时较慢只建议高性能机；用 convert_rvc.py 转成流式版会快很多", compat)
-                        it > 0 -> tr("已导入 {0} 个模型文件", it) + (compatErr?.let { "；" + tr("无法导入：{0}", it) } ?: "")
+                        it > 0 -> tr("已导入 {0} 个模型文件", it) + (compatErr?.let { "; " + tr("无法导入：{0}", it) } ?: "")
                         compatErr != null -> tr("无法导入：{0}", compatErr)
                         else -> tr("没找到模型文件（要选模型 zip 或那几个 .onnx/.bin）")
                     } },
                     { L.e("Model import failed", it); tr("模型导入失败：{0}", it.message) },
-                )
+                ).let { t -> if (mv2Note == null) t else if (result.getOrNull() == mv2b.ok.size + mv2b.errs.size + (if (mv2b.spkNoConsent) 1 else 0)) mv2Note else "$t; $mv2Note" }
             )
         }
     }
@@ -920,7 +937,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         runCatching { refreshVoices() }
         val st = ModelStore.status(ctx)
         L.i("models dir=${dir.absolutePath} ready=${st.ready} " +
-            st.items.joinToString(", ") { "${it.name}=${if (it.present) "${it.sizeBytes / 1048576}MB" else "缺"}" })
+            st.items.joinToString(", ") { "${it.name}=${if (it.present) "${it.sizeBytes / 1048576}MB" else "missing"}" })
         _state.value = _state.value.copy(
             modelDir = dir.absolutePath,
             modelItems = st.items,
@@ -1024,8 +1041,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             !inj.shizukuPermitted() -> tr("Shizuku 已运行，未授权本 App")
             else -> tr("Shizuku 已授权") + (if (inj.binder != null) tr("，注入服务：") + inj.ping() else "")
         }
-        val uids = _state.value.qqInjectTarget.split(',', ' ', ';').filter { it.isNotBlank() }
-            .joinToString { p -> val u = inj.uidOf(ctx, p.trim()); if (u < 0) tr("{0} 未安装", p.trim()) else "uid=$u" }
+        // round5: a target may have a user (package@userId)
+        val uids = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget)
+            .joinToString { t -> val tg = inj.resolveTargets(ctx, t); if (tg.uids.isEmpty()) tr("{0} 未安装", t) else "uid=" + tg.uids.joinToString("/") }
         _state.value = _state.value.copy(
             speakerMode = !inj.shizukuGranted(),
             qqShizuku = txt + tr("\n目标：{0}", uids) + "\nAndroid ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}) ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}",
@@ -1062,7 +1080,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun clipAi(voice: String, progress: (String) -> Unit): LiveRvc = synchronized(clipEngineLock) {
         val tu = _state.value; val key = listOf(voice, tu.aiTier, tu.aiFeatTh, tu.aiSynTh, aiTuneVoc() and LiveRvc.FCPE_FLAG.inv(), aiPhaseLock())
         if (clipEngineKey != key) { clipEngine?.release(); clipEngine = null }   // a released engine can't be used again
-        val e = clipEngine ?: LiveRvc { canon -> ModelStore.locate(ctx, if (canon.startsWith(ModelStore.DEFAULT_VOICE + "_stream")) ModelStore.voiceFile(voice, canon) else canon) }
+        val e = clipEngine ?: LiveRvc { canon -> ModelStore.engineLocate(ctx, voice, canon) }
             .also { it.pickCache = File(ctx.filesDir, "pick_clip_$voice.txt"); it.phaseLock = aiPhaseLock(); clipEngine = it; clipEngineKey = key }
         e.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); e.setVocoder(aiTuneVoc())
         e.load(progress); e
@@ -1265,6 +1283,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         val voice = ModelStore.currentVoice(ctx) ?: throw IllegalStateException(tr("还没有音色，先在变声页下载"))
                         _state.value = _state.value.copy(clipStage = tr("加载模型"))
                         val e = clipAi(voice) { m -> _state.value = _state.value.copy(clipStage = m) }
+                        // Voice cloning gives 16 kHz; the high tones are added to the whole recording if that is switched on
+                        e.bweOffline = if (ModelStore.isMv2(ctx, voice)) BweSr.offlineFiles(ctx) else null
                         e.indexRate = aiIndex(); e.protect = aiProtect()
                         e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo()
                         e.semis = prefs.getFloat("ai_semis", 0f); e.habits = aiHabits()
@@ -1405,15 +1425,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         inj.startBleep = { liveBleep() }
         if (_state.value.liveAi) {
             if (!LiveRvc.modelPresent(ctx)) {
-                L.w("开始 AI 变声：缺流式合成器模型（没有可用音色），不启动")   // round7 N14: refusing to start is also written to the log
+                L.w("starting AI voice changing: streaming synthesizer model missing (no usable voice), not started")   // round7 N14: refusing to start is also written to the log
                 _state.value = _state.value.copy(liveOn = false, liveMsg = tr("缺流式合成器模型，请先在模型页下载或导入实时模型包"))
                 return
             }
-            if (baseMissing()) {
-                L.w("Start AI voice changing: base models (HuBERT/RMVPE) missing")
-                _state.value = _state.value.copy(liveOn = false, liveMsg = if (Offline.BUILD) tr("缺基础模型：请在 AI 变声页「导入模型」导入 HuBERT 和 RMVPE") else tr("缺基础模型：请先添加官方模型仓库并下载任意一个音色"), baseMissDialog = true)
-                return
-            }
+            // alpha.11: each engine checks its own files. A voiceprint voice only needs the MeanVC2 real-time kit (all 5 files, no HuBERT/RMVPE); an RVC voice only the RVC base models
+            if (!engineModelsOk(liveVoiceMv2(), "start AI voice changing")) return
             LiveService.onStop = { stopAll() }
             L.i("Start AI voice changing: post effects=${aiPostFxDesc()}")
             LiveService.start(ctx, liveTarget(), _state.value.liveSemis, src, cb)
@@ -1594,10 +1611,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** For logging: post=… preset=… noise gate=… */
     fun aiPostFxDesc(st: UiState = _state.value): String {
         val src = st.aiPostFx
-        if (src == AiPostFx.NONE) return "无"
+        if (src == AiPostFx.NONE) return "none"
         val preset = if (src == AiPostFx.CARD) st.fxCardPreset else st.fxPreset
         val g = AiPostFx.gateDb(src, st.fx.toFloatArray(), st.fxCard.toFloatArray())
-        return "${AiPostFx.logLabel(src)} 预设=$preset 噪声门=${if (g == null) "关" else "${g}dB"}"
+        return "${AiPostFx.logLabel(src)} preset=$preset noise gate=${if (g == null) "off" else "${g}dB"}"
     }
     /** mode 0 = AI, 1 = Basic; dB */
     fun setGain(mode: Int, db: Float) {
@@ -1946,6 +1963,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             aiTier = prefs.getInt("ai_tier", 0), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))
         syncTune()
+        com.taocrypt.micmask.inject.MicInjector.monVol = monVolume()
     }
     /** alpha.6: default threshold -50 → -60, upper limit -40. The old default -50 changes along; values above -40 are clamped to -40 (migrated only once) */
     private fun migrateGate(): Float {
@@ -1972,6 +1990,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         inj.tuneMic = aiMic()
         inj.tuneBtLazy = btLazy()
         inj.tuneFirstSpeechGuard = aiFirstSpeechGuard()
+        inj.tuneBwe = BweSr.liveMode(ctx)
         inj.tuneAec = aecMode()
         inj.tuneCallRecycle = callRecycle()
         syncVp()
@@ -2021,7 +2040,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Whether the three voiceprint focus models have been imported; if not, says how to import them */
     private suspend fun focusEnsureModels(): Boolean {
         if (AlkoveStore.modelsReady(ctx)) return true
-        withContext(Dispatchers.Main) { toast(tr("离线版本不能下载声纹聚焦模型：把 {0} 拷到手机，在 AI 变声页「导入模型」导入后再开。", AlkoveStore.FILES.joinToString("、"))) }
+        withContext(Dispatchers.Main) { toast(tr("离线版本不能下载声纹聚焦模型：把 {0} 拷到手机，在 AI 变声页「导入模型」导入后再开。", AlkoveStore.FILES.joinToString(", "))) }
         return false
     }
     /**
@@ -2216,7 +2235,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setAiFirstSpeechGuard(on: Boolean) {
         prefs.edit().putBoolean("ai_first_speech_guard", on).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneFirstSpeechGuard = on
-        L.i("UI first-sentence buffer guard (experimental) → ${if (on) "on" else "off"}")
+        L.i("UI first-phrase buffer guard (experimental) → ${if (on) "on" else "off"}")
         commitAiTune()
     }
     /** Input/output noise reduction (spectral gate): takes effect immediately, no reload */
@@ -2250,7 +2269,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Processors the AI may use: cpu / gpu / npu, all on by default. The CPU can't be left out where it is the only one
     fun procOn(p: String) = prefs.getBoolean("ai_use_$p", true)
     /** [aiVocoder] after the switches */
-    fun aiWay() = if (procOn("cpu")) aiVocoder() else rvcWay(aiVocoder(), false, procOn("gpu") && gpuUsable(), procOn("npu") && npuInstalled())
+    fun aiWay() = if (procOn("cpu")) aiVocoder() else rvcWay(aiVocoder(), false, procOn("gpu") && gpuUsable(), procOn("npu") && npuUsable())
     private fun procOff() = (if (procOn("cpu")) 0 else LiveRvc.NO_CPU_FLAG) or (if (procOn("gpu")) 0 else LiveRvc.NO_GPU_FLAG) or (if (procOn("npu")) 0 else LiveRvc.NO_NPU_FLAG)
     private fun useProc(p: String) { if (!procOn(p)) { prefs.edit().putBoolean("ai_use_$p", true).apply(); com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc(); aiResetGen.intValue++ } }
     fun setProc(p: String, on: Boolean) {
@@ -2271,7 +2290,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     internal fun speedReport() = prefs.getString(SPEED_KEY, null)?.let(SpeedReport::parse)?.to(prefs.getString("$SPEED_KEY.voice", "").orEmpty())
     fun aiModelReady() = LiveRvc.modelPresent(ctx)
     internal fun phoneSpecs() = PhoneInfo.specs(ctx, when {
-        npuArch() == null -> tr("没有 MicMask 能用的")
+        npuArch() == null -> if (npuUsable()) "MediaTek · " + tr("可以用") else tr("没有 MicMask 能用的")
         npuInstalled() -> "Hexagon ${npuArch()} · " + tr("可以用")
         else -> "Hexagon ${npuArch()} · " + tr("还没导入 NPU 组件")
     })
@@ -2283,7 +2302,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** GPU makes the voice, NPU analyses the speech, CPU does the pitch and the rest. What the phone doesn't have is left out; the engine also falls back by itself */
     fun useAllProcessors() {
         listOf("cpu", "gpu", "npu").forEach { useProc(it) }
-        setAiVocoder(if (gpuUsable()) 4 else 0); setAiHubNpu(npuInstalled()); commitAiTune(); aiResetGen.intValue++
+        setAiVocoder(if (gpuUsable()) 4 else 0); setAiHubNpu(npuUsable()); commitAiTune(); aiResetGen.intValue++
     }
     fun aiFusedNeon() = prefs.getBoolean("ai_fused_neon", false)
     fun setAiFusedNeon(on: Boolean) {
@@ -2293,6 +2312,372 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Pitch algorithm (2.1.1-alpha.27): pref ai_f0 = "rmvpe" (default) / "fcpe"
     fun aiF0Fcpe(): Boolean = prefs.getString("ai_f0", "rmvpe") == "fcpe"
     fun fcpeReady(): Boolean = FcpeStore.ready(ctx)
+    // ---- MeanVC2 P2, extracting a voice (feat/meanvc2): voice page "More → Extract voice". Runs entirely in the app process and doesn't touch the injection process
+    /** Extracted voiceprint that isn't saved yet */
+    class Mv2Extracted(val emb: FloatArray, val voicedMs: Int, val usedMs: Int, val src: String)
+    /** What is going on (recording / decoding / downloading / extracting), null = idle */
+    val mvxStage = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    /** While recording: milliseconds recorded so far (-1 = not recording) and level */
+    val mvxRecMs = kotlinx.coroutines.flow.MutableStateFlow(-1)
+    val mvxRecDb = kotlinx.coroutines.flow.MutableStateFlow(-120f)
+    val mvxResult = kotlinx.coroutines.flow.MutableStateFlow<Mv2Extracted?>(null)
+    /** Message for the user (reason of a failure / too short, record again / saved) */
+    val mvxMsg = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+    @Volatile private var mvxJob: kotlinx.coroutines.Job? = null
+    @Volatile private var mvxStopRec = false
+    @Volatile private var mvxCancel = false
+    fun mvxBusy() = mvxJob?.isActive == true
+    fun mvxEncoderReady() = MeanVc2Store.speakerReady(ctx)
+    fun mvxEncoderMb() = MeanVc2Store.speakerSizeMb(ctx)
+    /** First-use dialog: the user ticked "the person agreed to the use of their voice" and confirmed the licence note */
+    fun mvxConsented() = prefs.getBoolean("mv2_spk_consent", false)
+    private fun mvxLive() = com.taocrypt.micmask.inject.MicInjector.liveOn || _state.value.liveOn
+    fun mvxDeleteEncoder() {
+        if (mvxBusy()) { toast(tr("正在提取音色，完成后再删")); return }
+        val mb = MeanVc2Store.speakerSizeMb(ctx)
+        MeanVc2Store.deleteSpeaker(ctx)
+        L.i("voiceprint extraction: speaker encoder deleted (${mb}MB)")
+        toast(tr("已删除说话人编码器（{0} MB）", mb))
+    }
+    // ---- Getting and deleting the MeanVC2 real-time kit (fbank/asr/gtm/dit/vocos): was in "Settings → Experiment: MeanVC2 speed test", moved to the bottom of the "Extract voice" page when the test was removed
+    fun mv2ModelReady() = MeanVc2Store.ready(ctx)
+    /** Files of the real-time kit missing on this phone (same criterion as ModelStore.locate: exists and > 1 KB) */
+    fun mv2MissingFiles(): List<String> = MeanVc2Stream.FILES.values.filter { f -> java.io.File(MeanVc2Store.dir(ctx), f).let { !(it.isFile && it.length() > 1024) } }
+    /** Whether the base models of the current engine are complete; if not, shows the matching dialog (MeanVC2 kit / RVC base models), logs it, resets liveOn and returns false */
+    private fun engineModelsOk(mv2: Boolean, why: String, start: Boolean = true): Boolean {
+        if (mv2) {
+            val miss = mv2MissingFiles()
+            if (miss.isEmpty()) return true
+            L.w("$why: voiceprint voice, MeanVC2 real-time kit is missing ${miss.joinToString()}")
+            _state.value = if (start) _state.value.copy(liveOn = false, liveMsg = tr("缺 MeanVC2 实时套装：{0}", miss.joinToString(", ")), mv2MissDialog = miss)
+                else _state.value.copy(mv2MissDialog = miss)
+        } else {
+            if (!baseMissing()) return true
+            L.w("$why: RVC voice, missing base models ${baseMissingFiles().joinToString()}")
+            _state.value = if (start) _state.value.copy(liveOn = false, liveMsg = tr("缺基础模型：请在 AI 变声页「导入模型」导入 HuBERT 和 RMVPE"), baseMissDialog = true)
+                else _state.value.copy(baseMissDialog = true)
+        }
+        return false
+    }
+    fun dismissMv2Miss() { _state.value = _state.value.copy(mv2MissDialog = emptyList()) }
+    fun mv2ModelBytes() = MeanVc2Store.sizeBytes(ctx)
+    // ---------------------------------------------------------------- High-frequency restoration (voice page, AI "Advanced → Experimental features", only shown with MeanVC2 voices, off by default)
+    /**
+     * Switch / engine changed: updates the value to send, and while running pushes it to shell at once over TX_LIVE_TUNE (MeanVc2Live switches with the next block). The precision isn't pushed: shell only has the LavaSR copy it received, so it applies from the next start
+     */
+    private fun bwePush() {
+        val m = BweSr.liveMode(ctx)
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (m == inj.tuneBwe) return
+        inj.tuneBwe = m
+        if (_state.value.liveOn) { L.i("UI high-frequency restoration: sent ${com.taocrypt.micmask.LiveRvc.bweModeLabel(m)} while changing the voice"); Thread { inj.pushTune() }.start() }
+    }
+    fun bweOn() = BweSr.on(ctx)
+    fun bweEngine() = BweSr.engine(ctx).ordinal
+    fun bwePrec() = BweSr.prec(ctx).ordinal
+    /** Files of the high-frequency models still to import (empty = nothing to ask); shown as a dialog that leads to the import */
+    val bweAsk = MutableStateFlow<List<Mv2Import.Spec>>(emptyList())
+    /** Switch it on as soon as the files asked for are imported */
+    @Volatile private var bweWant = false
+    val bweGen = androidx.compose.runtime.mutableIntStateOf(0)
+    private fun bwePrepareAsk(turnOn: Boolean) { bweWant = turnOn; bweAsk.value = BweSr.missingSets(ctx).map { Mv2Import.sr(it) } }
+
+    fun setBweOn(v: Boolean) {
+        if (!v) { BweSr.setOn(ctx, false); bweGen.intValue++; bwePush(); return }
+        if (BweSr.missingSets(ctx).isEmpty()) { BweSr.setOn(ctx, true); bweGen.intValue++; bwePush(); return }
+        bwePrepareAsk(true)
+    }
+    fun setBweEngine(i: Int) {
+        BweSr.setEngine(ctx, BweSr.Engine.entries[i.coerceIn(0, 2)]); bweGen.intValue++; bwePush()
+        if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
+    }
+    fun setBwePrec(i: Int) {
+        BweSr.setPrec(ctx, BweSr.Prec.entries[i.coerceIn(0, 2)]); bweGen.intValue++
+        if (_state.value.liveOn) L.i("UI high-frequency precision: changed while the voice is being changed, applies the next time voice changing starts (the shell only has the LavaSR copied for this run)")
+        if (BweSr.on(ctx) && BweSr.missingSets(ctx).isNotEmpty()) bwePrepareAsk(false)
+    }
+    fun bweAskDismiss() { bweWant = false; bweAsk.value = emptyList() }
+    /** After an import: the switch the user wanted goes on once every file is there */
+    private fun bweImported() {
+        if (bweWant && BweSr.missingSets(ctx).isEmpty()) { bweWant = false; BweSr.setOn(ctx, true) }
+        if (bweAsk.value.isNotEmpty()) bweAsk.value = BweSr.missingSets(ctx).map { Mv2Import.sr(it) }
+        bweGen.intValue++; bwePush()
+    }
+    fun bweModelBytes() = MeanVc2Store.srBytes(ctx)
+    fun bweDelete() { MeanVc2Store.deleteSr(ctx); BweSr.setOn(ctx, false); bweGen.intValue++; bwePush() }
+
+    // ---- round5: importing MeanVC2 by hand (real-time kit fbank/asr/dit/vocos/gtm, speaker encoder speaker.int8.onnx; may be in one zip)
+    /** Collected during this import: names of the files that passed, errors, encoder skipped because the licence wasn't accepted */
+    private class Mv2Batch { val ok = LinkedHashSet<String>(); val errs = ArrayList<String>(); var spkNoConsent = false }
+
+    /** Imports it and returns true if it is a MeanVC2 file (the encoder only after its licence was accepted, otherwise noted as skipped); returns false if not */
+    private fun mv2ImportEntry(name: String, input: java.io.InputStream, b: Mv2Batch, tick: (String, Long) -> Unit = { _, _ -> }): Boolean {
+        val spec = Mv2Import.identify(name) ?: return false
+        if (spec.name != name.substringAfterLast('/')) L.i("MeanVC2 import by hand: $name recognized as ${spec.name}")
+        if (spec.speaker && !mvxConsented()) { b.spkNoConsent = true; L.w("MeanVC2 import by hand: speaker encoder licence not accepted yet, skipping $name"); return true }
+        val r = runCatching { MeanVc2Store.importOne(ctx, spec, input) { n -> tick(spec.name, n) } }
+            .getOrElse { MeanVc2Store.Imported(spec, tr("{0} 导入失败：{1}", spec.name, it.message ?: it.javaClass.simpleName)) }
+        if (r.err == null) b.ok += spec.name else b.errs += r.err
+        return true
+    }
+
+    /** Message at the end of the import: how many passed, what the real-time kit still lacks, which one is wrong */
+    private fun mv2BatchMsg(b: Mv2Batch): String? {
+        if (b.ok.isEmpty() && b.errs.isEmpty() && !b.spkNoConsent) return null
+        val miss = runCatching { MeanVc2Store.finishImport(ctx, b.ok) }.getOrElse { L.e("MeanVC2 import by hand: sorting the files failed", it); emptyList() }
+        val parts = ArrayList<String>()
+        val streamOk = Mv2Import.STREAM.count { it.name in b.ok }; val srOk = Mv2Import.SR.count { it.name in b.ok }
+        if (streamOk > 0) parts += if (miss.isEmpty()) tr("MeanVC2 模型已导入，可以用了") else tr("MeanVC2 模型已导入 {0} 个，还缺 {1}", streamOk, miss.joinToString(", "))
+        if (Mv2Import.SPEAKER.name in b.ok) parts += tr("说话人编码器已导入，可以提取音色了")
+        if (srOk > 0) { parts += tr("高频补全模型已导入 {0} 个", srOk); android.os.Handler(android.os.Looper.getMainLooper()).post { bweImported() } }
+        if (b.spkNoConsent) parts += tr("说话人编码器没有导入：请先在「提取音色」页同意许可说明后再导入")
+        if (b.errs.isNotEmpty()) parts += tr("未导入：{0}", b.errs.joinToString("; "))
+        L.i("MeanVC2 import by hand: passed ${b.ok.joinToString().ifEmpty { "none" }}; ${b.errs.size} failed; still missing from the real-time kit: ${miss.joinToString().ifEmpty { "nothing" }}")
+        return parts.joinToString("; ")
+    }
+
+    /** "Import by hand" on the "Extract voice" page / after a failed download: choose files or a zip (several at once) */
+    fun mv2ImportFiles(uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再导入")); return }
+        if (mvxBusy() || mvxPreview.value == 1) { toast(tr("正在处理，请稍候")); return }
+        mvxMsg.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            val b = Mv2Batch(); var other = 0
+            try {
+                for ((name, l) in pieces(uris) { Mv2Import.identify(it) != null }) {
+                    mvxStage.value = tr("正在导入 {0}…", name)
+                    if (l == null) b.errs += tr("{0}：分片不全。请把它的所有分片下载完整，并一起选中再导入", name)
+                    else joined(l).use { mv2ImportEntry(name, it, b) }
+                }
+                for (u in uris) {
+                    val disp = queryName(u) ?: u.lastPathSegment.orEmpty()
+                    mvxStage.value = tr("正在导入 {0}…", disp)
+                    val tick = { nm: String, n: Long -> mvxStage.value = tr("正在导入并校验 {0}（{1} MB）…", nm, n shr 20) }
+                    if (disp.lowercase().endsWith(".zip")) {
+                        ctx.contentResolver.openInputStream(u)!!.use { raw ->
+                            java.util.zip.ZipInputStream(raw.buffered(1 shl 20)).use { z ->
+                                while (true) { val e = z.nextEntry ?: break; if (!e.isDirectory && !mv2ImportEntry(e.name, z, b, tick)) other++ }
+                            }
+                        }
+                    } else if (Mv2Import.identify(disp) != null) ctx.contentResolver.openInputStream(u)!!.use { mv2ImportEntry(disp, it, b, tick) }
+                    else if (!Pieces.RE.matches(disp)) other++
+                }
+                val msg = mv2BatchMsg(b) ?: tr("没找到 MeanVC2 模型文件（fbank.onnx、asr.int8.onnx、dit.int8.onnx、vocos.int8.onnx、gtm.onnx、speaker.int8.onnx、高频补全的三个文件，或装着它们的 zip）")
+                mvxMsg.value = msg; toast(msg)   // also started from dialogs on other pages
+            } catch (t: Throwable) {
+                L.e("MeanVC2 import by hand failed", t); mvxMsg.value = tr("导入失败：{0}", t.message ?: t.javaClass.simpleName)
+            } finally { mvxStage.value = null }
+        }
+    }
+    /** Remembers that the user accepted the encoder's licence (same dialog before importing by hand) */
+    fun mvxConsent() {
+        prefs.edit().putBoolean("mv2_spk_consent", true).apply()
+        L.i("voiceprint extraction: the user accepted the encoder licence (CC BY-SA 3.0) and ticked that the owner of the voice agrees (import by hand)")
+    }
+
+    /** Deletes the real-time kit; not while voice changing runs / while extracting or making a preview (the engine is reading these files) */
+    fun mv2ModelDelete() {
+        if (mvxLive()) { toast(tr("正在实时变声，请先停止变声再删除")); return }
+        if (mvxBusy() || mvxPreview.value == 1) { toast(tr("正在处理，请稍候")); return }
+        val sz = SizeFmt.of(MeanVc2Store.sizeBytes(ctx))
+        MeanVc2Store.delete(ctx)
+        File(ctx.cacheDir, "meanvc2-bench.wav").delete()  // Also removes the conversion results left by the deleted "MeanVC2 speed test"
+        L.i("MeanVC2 models: real-time kit deleted ($sz)")
+        toast(tr("已删除 MeanVC2 模型（{0}）", sz))
+    }
+    fun mvxCancelJob() { mvxCancel = true; mvxStopRec = true }
+    /** Whether extracting may start; if not, returns the reason (shown to the user) */
+    private fun mvxBlocked(): String? = when {
+        mvxLive() -> tr("正在实时变声，请先停止变声再提取音色")
+        mvxBusy() -> tr("正在处理，请稍候")
+        !mvxEncoderReady() -> tr("还没导入说话人编码器")
+        else -> null
+    }
+    /** Extracts after recording 5–10 seconds with the phone's microphone (AudioRecord in the app process, without injection) */
+    fun mvxRecord() {
+        mvxBlocked()?.let { mvxMsg.value = it; return }
+        mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                mvxStage.value = tr("录音中…"); mvxRecMs.value = 0
+                L.i("voiceprint extraction: recording started (${MeanVc2Speaker.REC_MIN_S}–${MeanVc2Speaker.REC_MAX_S} s, 16 kHz)")
+                val x = MeanVc2Speaker.record({ mvxStopRec }) { ms, db -> mvxRecMs.value = ms; mvxRecDb.value = db }
+                mvxRecMs.value = -1
+                if (mvxCancel) throw java.util.concurrent.CancellationException()
+                L.i("voiceprint extraction: recording ended ${x.size * 1000 / MeanVc2Speaker.SR}ms")
+                mvxProcess(x, tr("录音"))
+            } catch (t: Throwable) { mvxFail(t) } finally { mvxRecMs.value = -1; mvxStage.value = null }
+        }
+    }
+    /** The user may stop after at least [MeanVc2Speaker.REC_MIN_S] seconds */
+    fun mvxStopRecord() { if (mvxRecMs.value >= MeanVc2Speaker.REC_MIN_S * 1000) mvxStopRec = true }
+    /** Choose an audio file (SAF): wav is decoded here, m4a / mp3 and others by MediaExtractor + MediaCodec, converted to 16 kHz mono, then extracted */
+    fun mvxPickFile(uri: Uri, srcName: String? = null) {
+        mvxBlocked()?.let { mvxMsg.value = it; return }
+        mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                mvxStage.value = tr("正在读取并解码…")
+                // A voiceprint uses at most 20 s of speech, so only the first 60 s of long files are decoded, to avoid having a whole song in memory
+                val d = AudioIo.decodeTo16k(ctx, uri, maxSec = 60)
+                L.i("voiceprint extraction: decoded ${d.sourceName}, original rate ${d.originRate} → 16k ${d.samples.size * 1000L / MeanVc2Speaker.SR}ms")
+                if (mvxCancel) throw java.util.concurrent.CancellationException()
+                mvxProcess(d.samples, srcName ?: d.sourceName)
+            } catch (t: Throwable) { mvxFail(t) } finally { mvxStage.value = null }
+        }
+    }
+    private fun mvxFail(t: Throwable) {
+        if (t is java.util.concurrent.CancellationException) { L.i("voiceprint extraction: cancelled"); mvxMsg.value = tr("已取消"); return }
+        L.e("voiceprint extraction failed", t)
+        mvxMsg.value = tr("失败：{0}", t.message ?: t.javaClass.simpleName)
+    }
+    /** 16 kHz mono → cut the silence at both ends → at least 3 s of speech → load the encoder and run it once → release it at once */
+    private fun mvxProcess(x16: FloatArray, src: String) {
+        val tr0 = MeanVc2Speaker.trim(x16)
+        L.i("voiceprint extraction: silence trimmed, start ${tr0.headMs}ms end ${tr0.tailMs}ms, ${tr0.wav.size * 1000L / MeanVc2Speaker.SR}ms left, ${tr0.voicedMs}ms of speech")
+        if (tr0.voicedMs < MeanVc2Speaker.MIN_VOICED_MS) {
+            mvxMsg.value = tr("有效语音只有 {0} 秒，至少要 3 秒：请离麦克风近一些，用平常的音量连续说话后重录", "%.1f".format(tr0.voicedMs / 1000f))
+            return
+        }
+        val wav = if (tr0.wav.size > MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) tr0.wav.copyOf(MeanVc2Speaker.SR * MeanVc2Speaker.MAX_INPUT_S) else tr0.wav
+        if (mvxLive()) throw IllegalStateException(tr("正在实时变声，请先停止变声再提取音色"))
+        val f = MeanVc2Store.speakerFile(ctx) ?: throw IllegalStateException(tr("还没导入说话人编码器"))
+        mvxStage.value = tr("加载说话人编码器…")
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(1, 4)
+        val emb = MeanVc2Speaker.load(f, threads).use { enc ->
+            L.i("voiceprint extraction: encoder loaded in ${enc.loadMs}ms ($threads threads)")
+            if (mvxCancel) throw java.util.concurrent.CancellationException()
+            mvxStage.value = tr("正在提取音色…")
+            val t0 = System.nanoTime()
+            enc.embed(wav).also { L.i("voiceprint extraction: encoding ${wav.size * 1000L / MeanVc2Speaker.SR}ms of audio took ${(System.nanoTime() - t0) / 1_000_000}ms, norm ${"%.3f".format(kotlin.math.sqrt(it.sumOf { v -> v.toDouble() * v }))}") }
+        }
+        L.i("voiceprint extraction: encoder released")
+        mvxResult.value = Mv2Extracted(emb, tr0.voicedMs, wav.size * 1000 / MeanVc2Speaker.SR, src)
+    }
+    /** Handed back by the quick recorder (floating window): extract a voice / add to the "Quick recordings" group of the sound packs / import as local audio / file to convert (round5) */
+    private fun onQuickRec(r: QuickRec.Result) {
+        val u = Uri.fromFile(r.file)
+        L.i("quick recorder: handling ${r.target} ${r.file.name} ${r.ms}ms from ${if (r.src == 1) "the sound of other apps" else "the microphone"}")
+        when (r.target) {
+            QuickRec.TARGET_MV2 -> mvxPickFile(u, tr("悬浮窗录音"))
+            QuickRec.TARGET_SFX -> importToGroup(listOf(u), tr("快捷录音"))
+            QuickRec.TARGET_LOCAL -> importSounds(listOf(u), fx = false)
+            QuickRec.TARGET_FILE -> {
+                if (_state.value.busy || _state.value.recording) { _state.value = _state.value.copy(toast = tr("正在处理其他任务，悬浮窗录音没有载入，稍后再试")); return }
+                pickAudio(u)
+            }
+            else -> L.w("quick recorder: unknown caller ${r.target}")
+        }
+    }
+    fun mvxDiscard() { mvxPreviewStop(); mvxResult.value = null; mvxMsg.value = null; mvxPrevHasBwe.value = false }
+    // ---- P3 preview: about the first 6 s of the built-in male voice + 0.5 s of silence are converted in the app process (not in real time) with the voiceprint just extracted, then played
+    /** Preview state: 0 idle, 1 being made (including getting the MeanVC2 models), 2 playing */
+    val mvxPreview = kotlinx.coroutines.flow.MutableStateFlow(0)
+    @Volatile private var mvxPrevFor: Mv2Extracted? = null
+    private fun mvxPrevFile() = File(ctx.cacheDir, "meanvc2-preview.wav")
+    /** Preview with high-frequency restoration (48 kHz); not made if restoration is off or its model is missing */
+    private fun mvxPrevBweFile() = File(ctx.cacheDir, "meanvc2-preview-bwe48.wav")
+    /** Comparing previews: true = play the one with high-frequency restoration, false = the original (16 kHz); only matters if the first exists */
+    val mvxPrevBwe = kotlinx.coroutines.flow.MutableStateFlow(true)
+    /** This preview has a version with high-frequency restoration (can be compared) */
+    val mvxPrevHasBwe = kotlinx.coroutines.flow.MutableStateFlow(false)
+    /** Comparison switch: changing it while playing plays the other version from the start */
+    fun mvxPreviewAb(bweOn: Boolean) {
+        if (mvxPrevBwe.value == bweOn) return
+        mvxPrevBwe.value = bweOn
+        L.i("voiceprint extraction: comparing the preview → ${if (bweOn) "with high-frequency restoration" else "original"}")
+        if (mvxPreview.value == 2) { VoicePreviewPlayer.stop(); mvxPreview.value = 0; mvxPreviewToggle() }
+    }
+    fun mvxPreviewStop() {
+        VoicePreviewPlayer.stop()
+        if (mvxPreview.value == 2) mvxPreview.value = 0
+    }
+    fun mvxPreviewToggle() {
+        when (mvxPreview.value) {
+            1 -> return
+            2 -> { mvxPreviewStop(); return }
+        }
+        val r = mvxResult.value ?: return
+        if (mvxLive()) { mvxMsg.value = tr("正在实时变声，试听会抢 CPU，请先停止变声"); return }
+        if (!MeanVc2Store.ready(ctx)) { mvxMsg.value = tr("试听需要 MeanVC2 模型，请先在本页导入"); return }
+        if (mvxBusy()) { mvxMsg.value = tr("正在处理，请稍候"); return }
+        mvxPreview.value = 1; mvxMsg.value = null
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val f = mvxPrevFile()
+                val fb = mvxPrevBweFile()
+                val bweFiles = BweSr.offlineFiles(ctx)
+                if (mvxPrevFor !== r || !f.isFile || (bweFiles != null) != fb.isFile) {
+                    mvxStage.value = tr("正在生成试听…")
+                    val sr = MeanVc2Stream.SR
+                    val src0 = MeanVc2Clip.source(ctx)
+                    val src = src0.copyOf(minOf(src0.size, sr * 6)) + FloatArray(sr / 2)
+                    val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+                    val t0 = System.nanoTime()
+                    val out = java.io.ByteArrayOutputStream(src.size * 2)
+                    val y16 = ArrayList<FloatArray>()
+                    MeanVc2Stream.load(MeanVc2Store.dir(ctx), threads).use { s ->
+                        s.setTarget(r.emb)
+                        var i = 0
+                        while (i < src.size) {
+                            if (mvxLive()) throw IllegalStateException(tr("正在实时变声，试听会抢 CPU，请先停止变声"))
+                            val n = minOf(MeanVc2Stream.CHUNK, src.size - i)
+                            val y = s.process(src.copyOfRange(i, i + n)); y16 += y
+                            for (v in y) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); out.write(x and 0xff); out.write((x shr 8) and 0xff) }
+                            i += n
+                        }
+                    }
+                    MeanVc2Clip.writeWav(f, out.toByteArray())
+                    L.i("voiceprint extraction: preview made ${out.size() / 2 * 1000L / sr}ms in ${(System.nanoTime() - t0) / 1_000_000}ms ($threads threads)")
+                    // High-frequency restoration on: the same piece is also restored to 48 kHz as a whole and saved separately for comparing
+                    fb.delete()
+                    if (bweFiles != null) {
+                        mvxStage.value = tr("正在生成高频补全版…")
+                        val t1 = System.nanoTime()
+                        val all = FloatArray(y16.sumOf { it.size }).also { a -> var w = 0; for (c in y16) { System.arraycopy(c, 0, a, w, c.size); w += c.size } }
+                        val y48 = BweSr.open(bweFiles.lava, bweFiles.nova).use { m -> BweSr.process(all, m) }
+                        val b = java.io.ByteArrayOutputStream(y48.size * 2)
+                        for (v in y48) { val x = (v.coerceIn(-1f, 1f) * 32767).toInt(); b.write(x and 0xff); b.write((x shr 8) and 0xff) }
+                        MeanVc2Clip.writeWav(fb, b.toByteArray(), 48000)
+                        L.i("voiceprint extraction: preview with high-frequency restoration made ($bweFiles) 48 kHz ${y48.size * 1000L / 48000}ms in ${(System.nanoTime() - t1) / 1_000_000}ms")
+                    }
+                    mvxPrevFor = r
+                }
+                mvxPrevHasBwe.value = fb.isFile
+                val play = if (fb.isFile && mvxPrevBwe.value) fb else f
+                kotlinx.coroutines.withContext(Dispatchers.Main) {
+                    if (mvxResult.value !== r) { mvxPreview.value = 0; return@withContext }
+                    VoicePreviewPlayer.play(play, onEnd = { mvxPreview.value = 0 }, onError = { e -> mvxPreview.value = 0; mvxMsg.value = tr("试听播放失败：{0}", e) })
+                    mvxPreview.value = 2
+                }
+            } catch (t: Throwable) {
+                L.e("voiceprint extraction: preview failed", t)
+                mvxPreview.value = 0; mvxMsg.value = tr("试听失败：{0}", t.message ?: t.javaClass.simpleName)
+            } finally { mvxStage.value = null; if (mvxPreview.value == 1) mvxPreview.value = 0 }
+        }
+    }
+    /** Saves it as a voiceprint voice <voice>_mv2.emb (same format as the test voiceprint), shown name = [name]; returns whether it worked */
+    fun mvxSave(name: String): Boolean {
+        val r = mvxResult.value ?: return false
+        val nm = name.trim().take(40)
+        if (nm.isEmpty()) { mvxMsg.value = tr("请输入名称"); return false }
+        val d = ModelStore.internalDir(ctx).apply { mkdirs() }
+        val stamp = java.text.SimpleDateFormat("yyyyMMddHHmmss", java.util.Locale.ROOT).format(java.util.Date())
+        var v = "vp$stamp"; var i = 2
+        while (ModelStore.isMv2(ctx, v) || ModelStore.voices(ctx).contains(v)) v = "vp${stamp}_${i++}"
+        val ok = runCatching {
+            writeAtomic(File(d, ModelStore.mv2Emb(v))) { tmp -> tmp.writeText(MeanVc2Speaker.embText(r.emb)) }
+            MeanVc2Live.readEmb(File(d, ModelStore.mv2Emb(v)))
+        }.onFailure { L.e("voiceprint extraction: saving failed", it); mvxMsg.value = tr("保存失败：{0}", it.message) }.isSuccess
+        if (!ok) return false
+        ModelStore.setVoiceAlias(ctx, v, nm)
+        L.i("voiceprint extraction: voiceprint voice $v saved (shown as $nm, ${r.voicedMs}ms of speech, source ${r.src})")
+        refreshVoices()
+        mvxPreviewStop(); mvxResult.value = null
+        mvxMsg.value = tr("已保存为音色「{0}」，在变声页的音色列表里选它即可用 MeanVC2 实时变声", nm)
+        return true
+    }
     /** Switch the pitch algorithm: while voice changing only the pitch session is swapped (the stream does not stop); a just-downloaded model is first handed to the injection process */
     fun setAiF0(fcpe: Boolean) {
         val k = if (fcpe) "fcpe" else "rmvpe"
@@ -2329,22 +2714,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (k == prefs.getString("ai_vocoder", "auto")) return
         prefs.edit().putString("ai_vocoder", k).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneVoc = aiTuneVoc()
-        L.i("AI 声码器 → $k")
+        L.i("AI vocoder → $k")
     }
     // ---- Snapdragon NPU component (QNN, imported by the user from the official AAR)
     /** null = this device is not a known Snapdragon; otherwise the HTP architecture */
     fun npuArch(): String? = QnnPack.deviceArch()
+    /** Dimensity NPU vocoder (LiteRT, in testing): no component to download, shown on Dimensity with Android 12 or newer */
+    fun mtkNpu(): Boolean = runCatching { com.taocrypt.micmask.MtkVocoder.supported }.getOrDefault(false)
     /** In system permission mode the injection service is in the App process, so the App-internal fallback directory is recognized (the shell process of Shizuku / ROOT cannot read it) */
     private fun npuDirs(arch: String) = QnnPack.appDirs(ctx, arch, allowInternal = com.taocrypt.micmask.inject.MicInjector.local)
     /** Queried fresh every time (after the external / fallback directory is deleted by a cleaner app, the UI returns to "not downloaded") */
     fun npuInstalled(): Boolean = npuArch()?.let { QnnPack.installedDir(npuDirs(it), it) != null } ?: false
+    /** For the processor switches: Snapdragon with its component, or a Dimensity chip, which needs no import */
+    fun npuUsable() = npuInstalled() || mtkNpu() && com.taocrypt.micmask.MtkVocoder.listed(android.os.Build.SOC_MODEL)
     /** Delete the NPU component */
     fun npuDelete() {
         val arch = npuArch() ?: return
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val dirs = QnnPack.appDirs(ctx, arch, allowInternal = true)   // delete both (the fallback directory may have been installed earlier in system permission mode)
             val ok = QnnPack.deleteAll(dirs); syncTune()
-            L.i("NPU 组件：已删除 ${dirs.joinToString { it.path }}（成功=$ok）")
+            L.i("NPU component: deleted ${dirs.joinToString { it.path }} (success=$ok)")
         }
     }
 
@@ -2365,6 +2754,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("Retrieval entry limit → ${if (n == Int.MAX_VALUE) "all (this device at most about ${IndexConvert.maxKeepV2()} v2 entries)" else "$n"}; takes effect after re-importing .index")
     }
     fun indexCapMaxV2(): Int = IndexConvert.maxKeepV2()
+    /** The current voice is a MeanVC2 voiceprint voice (P3: the screen hides what only works with RVC) */
+    fun liveVoiceMv2(): Boolean = ModelStore.currentVoice(ctx)?.let { ModelStore.isMv2(ctx, it) } == true
+    /** The selected voice is an RVC voice (there is a current voice and it isn't a MeanVC2 voiceprint voice); for "Try MeanVC2" in "Latency too high?" */
+    fun liveVoiceIsRvc(): Boolean = ModelStore.currentVoice(ctx)?.let { !ModelStore.isMv2(ctx, it) } == true
     fun voiceHasIndex(): Boolean = ModelStore.currentVoice(ctx)?.let { ModelStore.hasIndex(ctx, it) } == true
     /** AI live advanced parameters; pushed to the injection process while running (a changed tier/threads reloads the model, about 1~3 s pause) */
     fun setAiTune(tier: Int = _state.value.aiTier, gate: Float = _state.value.aiGate, feat: Int = _state.value.aiFeatTh, syn: Int = _state.value.aiSynTh) {
@@ -2438,7 +2831,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun btInputNames(): String = runCatching {
         val am = ctx.getSystemService(android.media.AudioManager::class.java)
         am.getDevices(android.media.AudioManager.GET_DEVICES_INPUTS).filter { it.type == android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO || it.type == 26 }
-            .joinToString("、") { it.productName.toString().ifBlank { if (it.type == 26) "LE Audio" else "SCO" } }
+            .joinToString(", ") { it.productName.toString().ifBlank { if (it.type == 26) "LE Audio" else "SCO" } }
     }.getOrDefault("")
     fun btConnectGranted(): Boolean = android.os.Build.VERSION.SDK_INT < 31 ||
         ctx.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -2518,6 +2911,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         setAiPin(true); setAiMic(0); setIndexCap(IndexConvert.CAP_DEFAULT)
         prefs.edit().putBoolean("ai_dn_in", false).putBoolean("ai_dn_out", false).apply()
         com.taocrypt.micmask.inject.MicInjector.tuneDnIn = false; com.taocrypt.micmask.inject.MicInjector.tuneDnOut = false
+        // High-frequency restoration (experimental features, MeanVC2): off, engine and precision back to "automatic"; models on the phone stay. Switch / engine are sent at once by bwePush, the precision applies from the next start
+        BweSr.setOn(ctx, false); BweSr.setEngine(ctx, BweSr.Engine.AUTO); BweSr.setPrec(ctx, BweSr.Prec.AUTO); bweGen.intValue++; bwePush()
         // The current voice's voice parameters (pure logic see VoiceCfg.resetStore)
         val voice = ModelStore.currentVoice(ctx)
         // Master switch off: only restore the global set of voice parameters, per-voice configs are neither read nor written (not cleared, not saved back)
@@ -2646,7 +3041,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val r = VoiceCfg.switch(vcfgAll(), active?.takeIf { it in ModelStore.voices(ctx) }, vcfgCurrent(), to)
         vcfgSaveAll(r.store); vcfgApply(r.apply)
         prefs.edit().putString(VoiceCfg.KEY_ACTIVE, to).apply()
-        L.i("Voice config: $active → $to ${if (r.loaded) "loaded that voice's config" else "no individual config, inheriting the previous voice"}${if (hot) "（变声中，新合成器就绪后推给引擎）" else ""}: ${r.apply.logLine()}")
+        L.i("Voice config: $active → $to ${if (r.loaded) "loaded that voice's config" else "no individual config, inheriting the previous voice"}${if (hot) " (voice changing is on, sent to the engine once the new synthesizer is ready)" else ""}: ${r.apply.logLine()}")
         return r.loaded
     }
     private fun vcfgToast(loaded: Boolean) = if (loaded) tr("已自动加载该音色的配置") else tr("该音色暂无单独配置，已沿用上一个音色的设置")
@@ -2783,7 +3178,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val r = kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching {
                 val path = SoundBoard.buildMim3(ctx, group, author, desc, items)
                 var n = 0
-                if (alsoImport) {
+                if (alsoImport && android.os.Build.VERSION.SDK_INT >= 29) {
                     val tmp = java.io.File(ctx.cacheDir, "self.mim3")
                     // read the generated file again and import it, to guarantee it matches what others get
                     val uri = ctx.contentResolver.query(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, arrayOf(android.provider.MediaStore.Downloads._ID),
@@ -2901,6 +3296,40 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (pack != SoundBoard.PACK_FX) File(SoundBoard.dir(ctx), pack).takeIf { it.isDirectory }?.deleteRecursively()
         _state.value = _state.value.copy(sfxSel = null, toast = tr("已删除分组（{0} 个）", del.size))
         L.i("Delete group $pack: ${del.size} item(s)")
+        refreshSounds()
+    }
+    /** round5: renames a sound group (folder, .pack.json and the "not shown in the floating window" switch move along) */
+    fun renameGroup(from: String, to: String): Boolean {
+        val playing = _state.value.sfxPlaying; val prev = _state.value.sfxPreview
+        if (playing?.startsWith("$from/") == true) stopSound()
+        if (prev?.startsWith("$from/") == true) stopPreview()
+        val (name, err) = SoundBoard.renameGroup(ctx, from, to)
+        if (err != null || name == null) { _state.value = _state.value.copy(toast = err ?: tr("改名失败")); return false }
+        if (name != from) {
+            val off = SfxGroups.renameOff(_state.value.packsOff, from, name)
+            prefs.edit().putString("packsOff", off.joinToString("\n")).apply()
+            _state.value = _state.value.copy(packsOff = off, toast = tr("分组已改名为「{0}」", name))
+        }
+        refreshSounds()
+        return true
+    }
+    /** round5: moves the selected sounds to the group [group] (existing or new name); preset sounds stay, a number is added if the name exists there */
+    fun moveSelectedTo(group: String) {
+        val ids = _state.value.sfxSel ?: return
+        val existing = SoundBoard.fxGroups(ctx)
+        val g = if (SfxGroups.dirOf(group) in existing) SfxGroups.dirOf(group) else when (val c = SfxGroups.checkNew(group, existing)) {
+            is SfxGroups.Check.Ok -> c.name
+            is SfxGroups.Check.Exists -> c.name
+            is SfxGroups.Check.Empty -> { _state.value = _state.value.copy(toast = tr("分组名不能为空")); return }
+            else -> { _state.value = _state.value.copy(toast = tr("「{0}」是保留名，换一个", group.trim())); return }
+        }
+        val mv = _state.value.sounds.filter { it.id in ids && !SoundBoard.isPreset(it) && SoundBoard.isFx(it) && it.pack != g }
+        if (mv.any { it.id == _state.value.sfxPlaying }) stopSound()
+        if (mv.any { it.id == _state.value.sfxPreview }) stopPreview()
+        var ok = 0
+        mv.forEach { s -> runCatching { SoundBoard.moveTo(ctx, s, g) }.onSuccess { if (it != null) ok++ }.onFailure { L.e("moving the sound failed ${s.id}", it) } }
+        L.i("moved $ok/${mv.size} selected sounds → $g")
+        _state.value = _state.value.copy(sfxSel = null, toast = tr("已移动 {0} 个到「{1}」", ok, if (g == SoundBoard.PACK_FX) tr("预设音效") else g))
         refreshSounds()
     }
     fun deleteSound(s: SoundBoard.Sound) { if (_state.value.sfxPlaying == s.id) stopSound(); SoundBoard.delete(s); refreshSounds() }
@@ -3033,8 +3462,27 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setLiveMonitor(on: Boolean) {
         _state.value = _state.value.copy(liveMonitor = on)
         prefs.edit().putBoolean("monitor", on).apply()
+        com.taocrypt.micmask.inject.MicInjector.monVol = monVolume()
         com.taocrypt.micmask.inject.MicInjector.setMonitor(on)
-        L.i("UI ear monitor → $on")
+        L.i("UI ear monitor → $on" + if (on) " volume=${Math.round(monVolume() * 100)}%" else "")
+    }
+
+    /** Monitor volume 0..1 (default 1 = 100%): kept in monitor_vol; not part of any "Restore defaults" */
+    fun monVolume(): Float = prefs.getFloat("monitor_vol", 1f).coerceIn(0f, 1f)
+    private var monVolSentMs = 0L
+    /** While dragging: save and send at most about every 100 ms; [commitMonVolume] sends the final value on release */
+    fun setMonVolume(v: Float) {
+        val x = v.coerceIn(0f, 1f)
+        prefs.edit().putFloat("monitor_vol", x).apply()
+        com.taocrypt.micmask.inject.MicInjector.monVol = x
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - monVolSentMs >= 100L) { monVolSentMs = now; com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x) }
+    }
+    fun commitMonVolume() {
+        val x = monVolume()
+        monVolSentMs = android.os.SystemClock.elapsedRealtime()
+        com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x)
+        L.i("UI ear monitor volume=${Math.round(x * 100)}%")
     }
 
     /** Recording preview: records [sec] seconds of the voice-changed result and plays it back locally when done (live voice changing must be running) */
@@ -3088,8 +3536,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Benchmark: actually test the synthesizer of each tier on this device, pick the lowest-latency tier that runs stably, and remember the result */
     fun dismissBenchDialog() { _state.value = _state.value.copy(benchDialog = null) }
+    /** After an import: only RVC voices use the base models, so importing files for voice cloning, voice focus or the voiceprint gate must not ask for them */
+    private fun baseWanted() = baseMissing() && (baseMissingFiles().size == 1 || ModelStore.voices(ctx).any { !ModelStore.isMv2(ctx, it) })
     fun baseMissing(): Boolean = ModelStore.locate(ctx, ModelStore.HUBERT) == null || ModelStore.locate(ctx, ModelStore.RMVPE) == null
+    /** User, 12-16 23:59: the "base models missing" dialog names what is missing; returns the missing files, such as "HuBERT (hubert_dyn8.onnx)" */
+    fun baseMissingFiles(): List<String> = buildList {
+        if (ModelStore.locate(ctx, ModelStore.HUBERT) == null) add("HuBERT (${ModelStore.HUBERT})")
+        if (ModelStore.locate(ctx, ModelStore.RMVPE) == null) add("RMVPE (${ModelStore.RMVPE})")
+    }
     fun dismissBaseDialog() { _state.value = _state.value.copy(baseMissDialog = false) }
+    /** alpha.10: below Android 13 + Magisk Alpha (many phones get stuck while starting after flashing the module), a clear warning in the message about downloading the module */
+    val magiskAlphaRisk = androidx.compose.runtime.mutableStateOf(false)
+    fun refreshMagiskAlphaRisk() { Thread { val r = runCatching { com.taocrypt.micmask.inject.MicInjector.magiskAlphaRisk(ctx) }.getOrDefault(false); android.os.Handler(android.os.Looper.getMainLooper()).post { magiskAlphaRisk.value = r } }.start() }
     fun dismissShellNoRoute() { _state.value = _state.value.copy(shellNoRouteAsk = false) }
     /** 2.1.4: module self-rescue dialog: opened manually from settings (when there is no rescue record, shown per the current state) */
     fun showModuleRescue() {
@@ -3154,7 +3612,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun calEpochCleanup() = runCatching {
         if (prefs.getString("cal_epoch", "") == CAL_EPOCH) return@runCatching
         val lp = ctx.getSharedPreferences("live", 0)
-        val stale = lp.all.filter { (k, v) -> k.startsWith("bench_") && (v as? String)?.startsWith("本音色测速结果") == true }.keys
+        val stale = lp.all.filter { (k, v) -> k.startsWith("bench_") && (v as? String)?.let { it.startsWith("本音色测速结果") || it.startsWith("This voice's speed test") } == true }.keys
         if (stale.isNotEmpty()) lp.edit().apply { stale.forEach { remove(it) } }.apply()
         prefs.edit().putString("cal_epoch", CAL_EPOCH).apply()
         if (stale.isNotEmpty()) {
@@ -3207,7 +3665,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // Test in "fully automatic" mode: tier auto, every vocoder method is tested, and with the NPU component installed even HuBERT is tried on the NPU; after testing, the fastest config is saved
             // Tier / vocoder are specified temporarily for this benchmark only (liveBench parameter), global tune parameters are not changed
             val inj = com.taocrypt.micmask.inject.MicInjector
-            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = LiveRvc.GPU_FLAG or (if (npuInstalled() && procOn("npu")) 4 else 0) or procOff()) }.getOrElse { "失败：${it.message}" }
+            // On Dimensity only once it was switched on: the first use builds 1.2 GB of models
+            val npu = procOn("npu") && (npuInstalled() || npuUsable() && aiHubNpu())
+            val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = LiveRvc.GPU_FLAG or (if (npu) 4 else 0) or procOff()) }.getOrElse { "失败：${it.message}" }
             val r = raw.substringBefore('§')
             L.i("UI benchmark result: $raw")
             // For the Phone page. shortcut: the thread search that follows can make it a little faster than this, measure again after it if that matters
@@ -3229,7 +3689,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             // phone15: when NPU/NEON only fell back to ORT because the "trial run errored", do not pin ORT as the setting, leave it "auto" (re-benchmarked each time voice changing starts to pick the fastest; the failed run does not affect the next)
             val trialFailed = "fail" in parts && kind == "ORT"
             val v = when (kind) { "NEON" -> 2; "NPU" -> 3; "GPU" -> 4; else -> if (trialFailed) 0 else 1 }
-            if (trialFailed) L.w("UI 性能测试：拆分声码器试跑出错，声码器保持「自动」而不是钉成 ORT 整图")
+            if (trialFailed) L.w("UI speed test: the trial run of the split vocoder failed, the vocoder stays on automatic instead of being fixed to the ORT full graph")
             prefs.edit().putString("ai_vocoder", when (v) { 2 -> "neon16"; 3 -> "npu"; 4 -> "gpu"; 0 -> "auto"; else -> "ort" }).putBoolean("ai_hubert_npu", hub == "1").putBoolean("ai_pitch_beside", "beside" in parts).apply()
             if (v == 1 || v == 2) useProc("cpu")   // switched off, but nothing else worked
             setAiTune(tier = 0)
@@ -3268,8 +3728,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 // Baseline = how the current setting runs normally (binds big cores when ai_pin is on; default 3/4 is serialized per the alpha.27 rule when big cores are few, and the summary carries "· serial").
                 // Time per block: in parallel take the slower of the two stages, in serial take the sum of both (RvcDefaultPin.benchCost); before, everything was counted as parallel, which made the serial baseline look too fast
-                val curSerial = r.contains("· 串行")
-                best = Triple(curF, curS, if (curOk) (ms(r, "特征") ?: 9999) to (ms(r, "合成") ?: 9999) else 99999 to 99999)
+                val curSerial = r.contains("· serial")
+                best = Triple(curF, curS, if (curOk) (ms(r, "features") ?: 9999) to (ms(r, "synthesis") ?: 9999) else 99999 to 99999)
                 var bestCost = if (curOk) RvcDefaultPin.benchCost(best.third.first, best.third.second, curSerial) else 99999
                 L.i("UI benchmark: baseline $curF/$curS${if (curSerial) " serial" else " parallel"}${if (nBig >= 2) " big cores bound" else ""} per block ${bestCost}ms")
                 val tier = _state.value.aiTier; val voc = inj.tuneVoc
@@ -3279,9 +3739,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     _state.value = _state.value.copy(liveMsg = tr("性能测试：试线程 {0}/{1}…", f, s))
                     // Threads only apply to this benchmark: starting voice changing / changing settings midway through the search never runs with the trial threads
                     val x = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = tier, voc = voc, feat = f, syn = s) }.getOrDefault("失败").substringBefore('§')
-                    val a = ms(x, "特征") ?: continue; val b = ms(x, "合成") ?: continue
-                    val cost = RvcDefaultPin.benchCost(a, b, x.contains("· 串行"))
-                    L.i("UI threads $f/$s: feature ${a}ms synthesis ${b}ms per block ${cost}ms${if (x.contains("· 串行")) " (serial)" else ""}")
+                    val a = ms(x, "features") ?: continue; val b = ms(x, "synthesis") ?: continue
+                    val cost = RvcDefaultPin.benchCost(a, b, x.contains("· serial"))
+                    L.i("UI threads $f/$s: feature ${a}ms synthesis ${b}ms per block ${cost}ms${if (x.contains("· serial")) " (serial)" else ""}")
                     val (pa, pb) = best.third
                     if (RvcDefaultPin.benchBetter(cost, a + b, bestCost, pa + pb)) { best = Triple(f, s, a to b); bestCost = cost }
                 }
@@ -3423,6 +3883,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Only compat-mode models (original w-okada ONNX, whole-segment inference, much slower than the streaming version) */
     fun isCompatVoice(v: String): Boolean = ModelStore.isCompatOnly(ctx, v)
     fun voiceSizeMb(v: String): Float = ModelStore.voiceSize(ctx, v) / 1048576f
+    fun voiceSizeBytes(v: String): Long = ModelStore.voiceSize(ctx, v)
+    fun voiceIsMv2(v: String): Boolean = ModelStore.isMv2(ctx, v)
 
     fun renameVoice(v: String, alias: String) {
         ModelStore.setVoiceAlias(ctx, v, alias)
@@ -3433,7 +3895,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /**
      * Export package = a zip that "Import models" can consume directly: the voice's streaming synthesizer (<voice>_stream[_b50]_<qdq|fp32|d8|compat>.onnx),
      * retrieval index (<voice>_stream_index.bin), and the description file micmask-voice.json (display name, file list, export version).
-     * Optionally includes the base models (HuBERT / RMVPE, only needed when the importing side does not have them).
+     * Optionally includes the base models (HuBERT / RMVPE, and FCPE when this voice uses it, see [VoiceExportBase]; only needed when the importing side does not have them).
      * Caches generated on this device (QNN context *.ctx.onnx, NEON split first-half graph *.pre.onnx, ORT optimization cache *.ort, benchmark results) and the QNN runtime libraries are never packaged:
      * file names are matched exactly only by VOICE_RE / INDEX_RE, and additionally excluded by keyword as a fallback.
      */
@@ -3441,8 +3903,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val bad = Regex("(?i)(qnn|htp|\\.ctx\\.|\\.pre\\.onnx$|\\.ort$|\\.so$|\\.part$|libQnn|cdsp)")
         val fs = ModelStore.voiceFiles(ctx, v).filter { it.length() > 1024 && !bad.containsMatchIn(it.name) }
             .distinctBy { it.name }.sortedBy { it.name }
-        val base = if (withBase) listOf(ModelStore.HUBERT, ModelStore.RMVPE).mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
+        val base = if (withBase) voiceExportBase(v).names.mapNotNull { ModelStore.locate(ctx, it) } else emptyList()
         return fs + base
+    }
+    /**
+     * round7: pitch algorithm of this voice when it is exported: its own setting if the master switch is on, it has settings of its own and it isn't the voice in use; otherwise the global one (the settings of the current voice are the global values;
+     * voices without settings of their own use the global ones when switched to)
+     */
+    fun voiceF0Fcpe(v: String): Boolean {
+        val own = if (vcfgEnabled() && vcfgHas(v) && v != prefs.getString(VoiceCfg.KEY_ACTIVE, null)) vcfgGet(v) else null
+        return own?.let { it.f0 == "fcpe" } ?: aiF0Fcpe()
+    }
+    /** round7: file names of the base models to pack when a voice is exported (those on this phone); HuBERT + FCPE + RMVPE if FCPE is selected */
+    fun voiceExportBase(v: String): VoiceExportBase.Pick =
+        VoiceExportBase.pick(voiceF0Fcpe(v), { ModelStore.locate(ctx, it) != null }, ModelStore.HUBERT, ModelStore.RMVPE, ModelStore.FCPE)
+    /** Export log: which base models were packed */
+    private fun voiceExportBaseLog(v: String, withBase: Boolean): String {
+        if (!withBase) return "base models=no"
+        val p = voiceExportBase(v)
+        return "base models=[${p.names.joinToString()}] (pitch algorithm ${if (voiceF0Fcpe(v)) "FCPE" else "RMVPE"}" +
+            (if (p.fcpeMissing) ", no ${ModelStore.FCPE} on this phone, only HuBERT / RMVPE included" else "") + ")"
     }
     fun voiceExportBytes(v: String, withBase: Boolean): Long = voiceExportFiles(v, withBase).sumOf { it.length() }
     fun voiceExportName(v: String): String {
@@ -3451,14 +3931,17 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     private fun writeVoiceZip(os: java.io.OutputStream, v: String, withBase: Boolean, withCfg: Boolean): Int {
         val files = voiceExportFiles(v, withBase)
-        if (files.none { ModelStore.VOICE_RE.matches(it.name) }) throw IllegalStateException(tr("这个音色没有可导出的模型文件"))
+        // A MeanVC2 voiceprint voice is only <voice>_mv2.emb (256 numbers) and can be exported too; the importing side recognizes it by the file name and doesn't need the encoder
+        if (files.none { ModelStore.VOICE_RE.matches(it.name) || ModelStore.MV2_RE.matches(it.name) }) throw IllegalStateException(tr("这个音色没有可导出的模型文件"))
+        val mv2 = files.any { ModelStore.MV2_RE.matches(it.name) }
         java.util.zip.ZipOutputStream(os.buffered(1 shl 20)).use { z ->
             z.setLevel(java.util.zip.Deflater.BEST_SPEED)
             val man = org.json.JSONObject()
                 .put("format", 1).put("voice", v).put("name", voiceLabel(v))
+                .apply { if (mv2) put("engine", "meanvc2") }
                 .put("app", BuildConfig.VERSION_NAME).put("exportedAt", System.currentTimeMillis())
                 .put("files", org.json.JSONArray(files.map { org.json.JSONObject().put("name", it.name).put("size", it.length()) }))
-                .put("note", "MicMask 音色导出包：在 MicMask「AI 变声 › 导入模型」选择本 zip 即可导入。请勿传播未经授权的角色/真人音色。")
+                .put("note", "MicMask voice package: choose this zip in MicMask under AI voice › Import models. Don't pass on voices of characters or real people without permission.")
             // Per-voice config: config field (format unchanged, ignored by older versions on import)
             val cfg = if (withCfg) vcfgForExport(v) else null
             if (cfg != null) man.put("config", org.json.JSONObject(VoiceCfg.encode(cfg)))
@@ -3476,7 +3959,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(toast = tr("正在导出 {0}…", voiceLabel(v)))
         viewModelScope.launch(Dispatchers.IO) {
             val r = runCatching { ctx.contentResolver.openOutputStream(uri, "w")!!.use { writeVoiceZip(it, v, withBase, withCfg) } }
-            r.onSuccess { L.i("UI export voice $v → $uri ($it files, base models=${withBase} voice config=${withCfg && vcfgHas(v)})") }.onFailure { L.e("Exporting voice $v failed", it) }
+            r.onSuccess { L.i("UI export voice $v → $uri ($it files, ${voiceExportBaseLog(v, withBase)} voice config=${withCfg && vcfgHas(v)})") }.onFailure { L.e("Exporting voice $v failed", it) }
             _state.value = _state.value.copy(toast = r.fold({ tr("已导出 {0}（{1} 个文件）", voiceLabel(v), it) }, { tr("导出失败：{0}", it.message) }))
         }
     }
@@ -3488,7 +3971,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 val dir = File(ctx.cacheDir, "voiceshare").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                 val f = File(dir, voiceExportName(v))
                 f.outputStream().use { writeVoiceZip(it, v, withBase, withCfg) }
-                L.i("UI export voice $v for sharing: ${f.name} ${f.length() shr 20}MB (base models=${withBase} voice config=${withCfg && vcfgHas(v)})")
+                L.i("UI export voice $v for sharing: ${f.name} ${f.length() shr 20}MB (${voiceExportBaseLog(v, withBase)} voice config=${withCfg && vcfgHas(v)})")
                 f
             }.onFailure { L.e("Exporting voice $v failed", it) }
             r.exceptionOrNull()?.let { e -> _state.value = _state.value.copy(toast = tr("导出失败：{0}", e.message)) }
@@ -3534,17 +4017,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     fun deleteVoice(v: String) {
         if (com.taocrypt.micmask.inject.MicInjector.liveOn) { _state.value = _state.value.copy(toast = tr("先停止实时变声再删除")); return }
+        val label = ModelStore.voiceLabel(ctx, v)  // Deleting removes the alias, so get the shown name first
         val n = ModelStore.deleteVoice(ctx, v)
         if (vcfgHas(v)) prefs.edit().remove(VoiceCfg.key(v)).apply()
         L.i("UI delete voice $v ($n files, individual config cleared)")
         refreshModels()
         vcfgEnsure()
-        _state.value = _state.value.copy(toast = tr("已删除 {0}", ModelStore.voiceLabel(v)))
+        _state.value = _state.value.copy(toast = tr("已删除 {0}", label))
     }
 
-    /** Allowlist: the set of chosen package names (stored comma-separated, reusing the injection target field) */
-    fun whitelist(): Set<String> = _state.value.qqInjectTarget.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
-    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(pkgs.sorted().joinToString(","))
+    /** Allowlist: set of selected entries (saved comma-separated in the field of the injection targets); since round5 an entry is "package@userId", a bare package name of the old settings = main space + all clones (see TargetSpec) */
+    fun whitelist(): Set<String> = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget).toCollection(LinkedHashSet())
+    fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(com.taocrypt.micmask.inject.TargetSpec.format(pkgs))
+    /** round5: for the clones in "Chosen apps": installed apps of each user except the main one (blocking, call on a background thread) */
+    fun userApps(): List<com.taocrypt.micmask.inject.MicInjector.UserApps> = com.taocrypt.micmask.inject.MicInjector.userApps(ctx)
 
     /** In-process audio supply switch (settings "Run mode"); cannot be changed while voice changing */
     fun setZygMode(on: Boolean) {
@@ -3568,7 +4054,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         (pkgs - m.keys).forEach { m[it] = now }; m.keys.retainAll(pkgs); saveZygAddedAt(m)
         inj.zygTargets = pkgs.toSet()
         prefs.edit().putStringSet("zyg_targets", pkgs.toSet()).apply()
-        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in pkgs })
+        _state.value = _state.value.copy(zygTargets = pkgs.toSet(), zygRestart = _state.value.zygRestart.filter { it in com.taocrypt.micmask.inject.TargetSpec.pkgs(pkgs) })
         Thread {
             val err = inj.pushZygTargets()
             if (err != null) L.w("In-process audio supply: failed to write the allowlist: $err") else L.i("In-process audio supply allowlist: ${pkgs.sorted().joinToString().ifEmpty { "(empty)" }}")
@@ -3586,7 +4072,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun checkZygRestart0() {
         val inj = com.taocrypt.micmask.inject.MicInjector
         val m = zygAddedAt(); m.keys.retainAll(inj.zygTargets)
-        val list = runCatching { inj.zygStaleRunning(m) }.getOrDefault(emptyList())
+        // round5: entries may have a user (package@userId); processes are looked up by package, the latest time of joining counts for the same package
+        val byPkg = LinkedHashMap<String, Long>()
+        m.forEach { (k, v) -> val p = com.taocrypt.micmask.inject.TargetSpec.pkgOf(k); byPkg[p] = maxOf(byPkg[p] ?: Long.MIN_VALUE, v) }
+        val list = runCatching { inj.zygStaleRunning(byPkg) }.getOrDefault(emptyList())
         _state.value = _state.value.copy(zygRestart = list)
     }
 
@@ -3608,7 +4097,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val v = ModelStore.currentVoice(ctx) ?: ""
         _state.value = _state.value.copy(liveVoices = orderVoices(ModelStore.voices(ctx)), voicePins = voicePins(), packsOff = packsOff(), liveVoice = v,
             voiceCfgs = if (vcfgEnabled()) prefs.all.keys.mapNotNull { VoiceCfg.voiceOfKey(it) }.toSet() else emptySet(), voiceCfgOn = vcfgEnabled(),
-            liveBench = ctx.getSharedPreferences("live", 0).getString("bench_$v", "") ?: "")
+            // summaries saved by older versions are in Chinese: left out until the voice runs again
+            liveBench = ctx.getSharedPreferences("live", 0).getString("bench_$v", "")?.takeUnless(DynTr.HAN::containsMatchIn) ?: "")
+        // Protocol revision 2 (E8): when the voice changes, push it to connected devices that may switch it remotely (not repeated if the current voice didn't change)
     }
 
     @Volatile private var voiceSwitching = false
@@ -3622,10 +4113,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val lp = ctx.getSharedPreferences("live", 0)
         lp.edit().putString("voice", v).apply()
         L.i("UI switch voice → $v${if (hot) " (hot switch while voice changing)" else ""}")
+        // alpha.11: choosing a voice checks the base models of its engine at once (HuBERT/RMVPE for RVC, the MeanVC2 real-time kit for voiceprints) and shows a dialog if something is missing; it doesn't prevent switching, and starting checks again
+        engineModelsOk(ModelStore.isMv2(ctx, v), "switch voice → $v", start = false)
         // Per-voice config: the current values of the old voice are saved back to the old voice; if the new voice has a config load it, otherwise inherit (on hot switch, wait until the new synthesizer is ready before pushing to the engine)
         val oldCfg = vcfgCurrent()
         val oldActive = prefs.getString(VoiceCfg.KEY_ACTIVE, null)
         val cfgLoaded = vcfgSwitch(old, v, hot)
+        // P3, pitch shift per engine: when switching RVC ↔ voiceprint and the target voice has no settings of its own, save the current value and restore the engine's last one (0 for voiceprint by default)
+        VoiceCfg.semisSwitch(ModelStore.isMv2(ctx, old), ModelStore.isMv2(ctx, v), cfgLoaded == true, prefs.getFloat("ai_semis", 0f)) { k ->
+            if (prefs.contains(k)) prefs.getFloat(k, 0f) else null
+        }?.let { sw ->
+            prefs.edit().putFloat(sw.saveKey, sw.save).apply()
+            L.i("pitch offset kept per engine: ${sw.saveKey} saves ${sw.save}, the ${if (ModelStore.isMv2(ctx, v)) "voiceprint" else "RVC"} voice gets ${sw.restore}")
+            setAiSemis(sw.restore)
+        }
         if (!hot) {
             refreshVoices()
             if (cfgLoaded != null) { vcfgPushLive(); commitAiTune(); _state.value = _state.value.copy(toast = vcfgToast(cfgLoaded)) }
@@ -3635,7 +4136,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // Since 2.1.1-alpha.10 the shell hot switches: the old voice keeps sounding until the new synthesizer is ready, then it is swapped in with a crossfade (no stream interruption); the NPU/NEON vocoder is swapped in later in the background.
         // The status row switches to the new voice and its benchmark only after the engine really runs with the new voice (engine generation gen increases)
         voiceSwitching = true
-        val label = ModelStore.voiceLabel(v)
+        val label = ModelStore.voiceLabel(ctx, v)
         _state.value = _state.value.copy(voicePending = v, toast = tr("切换到 {0}…", label))
         viewModelScope.launch(Dispatchers.IO) {
             var msg: String? = null
@@ -3657,12 +4158,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         if (inj.engGenNow() > gen0) break
                         val es = inj.engState
                         val stage = when {
-                            es.contains("测速") -> tr("首次使用，测速中…")
-                            es.contains("声码器") -> tr("准备声码器…")
-                            es.contains("合成器") -> tr("加载合成器…")
+                            es.contains("NPU 特征") -> tr("准备 NPU 特征模型（首次约 10–40 秒）…")
+                            es.contains("benchmark") -> tr("首次使用，测速中…")
+                            es.contains("vocoder") -> tr("准备声码器…")
+                            es.contains("synthesizer") -> tr("加载合成器…")
                             es.contains("HuBERT") || es.contains("RMVPE") -> tr("加载特征模型…")
                             es.contains("加载模型") -> tr("加载模型…")
-                            es.contains("就绪") -> tr("启动中…")
+                            es.contains("ready") -> tr("启动中…")
                             else -> null
                         }
                         if (stage != null && stage != _state.value.voiceStage) _state.value = _state.value.copy(voiceStage = stage)
@@ -3678,12 +4180,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 L.i("UI hot switch voice $v result=${msg ?: "ok"}")
                 if (msg == null) {
                     val b = inj.benchNow
-                    if (b.isNotEmpty() && !b.contains("自动") && !b.contains("准备中")) lp.edit().putString("bench_$v", b).apply()
+                    if (b.isNotEmpty() && !b.contains("automatic") && !b.contains("preparing")) lp.edit().putString("bench_$v", b).apply()
                     _state.value = _state.value.copy(voicePending = "", voiceStage = "")
                     refreshVoices()
                     if (b.isNotEmpty()) _state.value = _state.value.copy(liveBench = b)
                     if (cfgLoaded != null) vcfgPushLive()
-                    _state.value = _state.value.copy(toast = tr("已切换到 {0}", label) + (if (cfgLoaded != null) "；" + vcfgToast(cfgLoaded) else ""))
+                    _state.value = _state.value.copy(toast = tr("已切换到 {0}", label) + (if (cfgLoaded != null) "; " + vcfgToast(cfgLoaded) else ""))
                 } else {
                     // Switch failed: the voice settings go back to the old ones; if the reload has not started yet, send the old model back, to keep the shell consistent with the UI
                     lp.edit().putString("voice", old).apply(); if (cfgLoaded != null) vcfgRevert(old, oldActive, oldCfg)
@@ -3734,7 +4236,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Pitch offset in AI mode (male to female voice is generally +10~+12) */
     fun setAiSemis(v: Float) {
-        prefs.edit().putFloat("ai_semis", v).apply(); vcfgTouch()
+        val mv2 = ModelStore.currentVoice(ctx)?.let { ModelStore.isMv2(ctx, it) } == true
+        prefs.edit().putFloat("ai_semis", v).putFloat(VoiceCfg.semisKey(mv2), v).apply(); vcfgTouch()
         if (_state.value.liveMode == 0) setLiveSemis(v) else _state.value = _state.value.copy()
         _state.value = _state.value.copy(aiSemis = v)
     }
@@ -3764,7 +4267,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** latency-help: the "Latency too high?" self-check (blocks for about 0.6 s, call on an IO thread) */
     fun latencyCheck(): Pair<LatencySnapshot, LatencyReport> {
         val bench = _state.value.liveBench
-        val backend = Regex("NPU|NEON|ORT|兼容模式").findAll(bench).map { it.value }.distinct().joinToString("+")
+        val backend = Regex("NPU|NEON|ORT|Compat").findAll(bench).map { it.value }.distinct().joinToString("+")
         return LatencyProbe.run(ctx, _state.value.aiTier, backend)
     }
 
@@ -3885,6 +4388,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (!on && !inj.forceNormal && !inj.shizukuPermitted()) requestShizuku() else refreshInjectState()
     }
 
+    /** alpha.10: "Shizuku isn't installed" dialog */
+    val shizukuMissing = androidx.compose.runtime.mutableStateOf(false)
+    /** Whether the official Shizuku package is installed (declared in <queries> of the manifest); only used to tell "not installed" from "not started" when it isn't running; with a third-party version / Sui running this isn't reached */
+    private fun shizukuInstalled(): Boolean = runCatching {
+        ctx.packageManager.getPackageInfo(com.taocrypt.micmask.inject.ShizukuCompatGate.OFFICIAL_PKG, 0); true
+    }.getOrDefault(false)
+
     fun requestShizuku() {
         if (com.taocrypt.micmask.inject.MicInjector.rootMode) {
             com.taocrypt.micmask.inject.MicInjector.requestShizuku { ok ->
@@ -3893,7 +4403,12 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             return
         }
-        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) { toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务")); refreshInjectState(); return }
+        if (!com.taocrypt.micmask.inject.MicInjector.shizukuRunning()) {
+            // alpha.10 (user, 12-15 16:57): if Shizuku isn't installed show a dialog with a button to the resources page; if it is installed but not started, ask to start the service as before
+            if (!shizukuInstalled()) { L.i("Shizuku permission: no Shizuku found on this phone, the dialog leads to the Links page"); shizukuMissing.value = true }
+            else toast(tr("Shizuku 没有运行，请先打开 Shizuku 并启动服务"))
+            refreshInjectState(); return
+        }
         com.taocrypt.micmask.inject.MicInjector.requestShizuku(ctx) { ok ->
             L.i("Shizuku authorization result: $ok")
             if (!ok) toast(tr("Shizuku 授权被拒绝"))
@@ -4163,7 +4678,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             L.i("Import history recordings $ok/${uris.size}")
             _state.value = _state.value.copy(busy = false, srcLoading = null, recCount = listRecordings().size,
-                toast = tr("已导入 {0} 条到历史录音", ok) + if (fail.isNotEmpty()) tr("，{0} 条失败：{1}", fail.size, fail.joinToString("、")) else "")
+                toast = tr("已导入 {0} 条到历史录音", ok) + if (fail.isNotEmpty()) tr("，{0} 条失败：{1}", fail.size, fail.joinToString(", ")) else "")
         }
     }
 
@@ -4404,7 +4919,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         if (s.ttsMissing.isNotEmpty()) {
             _state.value = s.copy(
-                error = tr("合成模型未就位，缺少：") + s.ttsMissing.joinToString("、") +
+                error = tr("合成模型未就位，缺少：") + s.ttsMissing.joinToString(", ") +
                     tr("\n放到 {0}", s.ttsDir)
             )
             return
@@ -4647,7 +5162,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val unknown = uris - mim3.toSet() - models.toSet() - audio.toSet()
         L.i("Share import: effect packs ${mim3.size}, models ${models.size}, audio ${audio.size}, unrecognized ${unknown.size} (${names.values.joinToString().take(200)})")
         if (unknown.isNotEmpty()) toast(tr("无法识别：{0}。支持 .mim3 音效包、模型文件（zip / pth / onnx / index）和常见音频（mp3 / wav / m4a / ogg / flac 等）",
-            unknown.joinToString("、") { names[it]!!.ifEmpty { it.lastPathSegment ?: "?" } }.take(120)))
+            unknown.joinToString(", ") { names[it]!!.ifEmpty { it.lastPathSegment ?: "?" } }.take(120)))
         var route: String? = null
         if (mim3.isNotEmpty()) { setSfxTab(0); importSounds(mim3, fx = true); route = "@sfx" }
         if (models.isNotEmpty()) importModelFiles(models)
@@ -4938,7 +5453,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     ?.maxByOrNull { it.lastModified() }
 
                 if (wav == null) {
-                    out.writeText("LOOPTEST 失败：找不到可播放的 wav（qq_pending.txt 第 2 行 / output 目录）")
+                    out.writeText("LOOPTEST failed: no playable wav found (line 2 of qq_pending.txt / output folder)")
                     L.w("=== LOOPTEST no audio to play ===")
                     return@launch
                 }
@@ -4946,41 +5461,41 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                 val r = HeadsetLoopTest.run(ctx, wav)
                 val txt = buildString {
-                    appendLine("=== 耳机回环自测结果 ===")
-                    appendLine("播放文件     : ${wav.name}")
+                    appendLine("=== headset loop test ===")
+                    appendLine("played file       : ${wav.name}")
                     appendLine()
-                    appendLine("【第 1 组：A2DP 默认通路】")
-                    appendLine("  静音基线   : ${"%.1f".format(r.silentDb)} dBFS")
-                    appendLine("  回环时能量 : ${"%.1f".format(r.loopDb)} dBFS")
-                    appendLine("  回环增益   : ${"%.1f".format(r.gainDb)} dB")
+                    appendLine("[Group 1: default A2DP path]")
+                    appendLine("  silence         : ${"%.1f".format(r.silentDb)} dBFS")
+                    appendLine("  level in loop   : ${"%.1f".format(r.loopDb)} dBFS")
+                    appendLine("  loop gain       : ${"%.1f".format(r.gainDb)} dB")
                     appendLine()
-                    appendLine("【第 2 组：主动建立 SCO】")
-                    appendLine("  startBluetoothSco 成功 : ${r.scoStarted}")
-                    appendLine("  SCO 组增益             : ${r.scoGainDb?.let { "%.1f".format(it) } ?: "未测" } dB")
-                    appendLine("  SCO 组输出设备         : ${r.scoOutputDevice.ifEmpty { "未测" }}")
+                    appendLine("[Group 2: SCO opened on purpose]")
+                    appendLine("  startBluetoothSco worked : ${r.scoStarted}")
+                    appendLine("  SCO gain                 : ${r.scoGainDb?.let { "%.1f".format(it) } ?: "not measured"} dB")
+                    appendLine("  SCO output device        : ${r.scoOutputDevice.ifEmpty { "not measured" }}")
                     appendLine()
-                    appendLine("【第 3 组：外放 → 手机自带麦】（耳机路线证伪后的主力路线）")
-                    appendLine("  静音基线   : ${"%.1f".format(r.speakerSilentDb)} dBFS")
-                    appendLine("  播放时能量 : ${"%.1f".format(r.speakerLoopDb)} dBFS")
-                    appendLine("  外放增益   : ${"%.1f".format(r.speakerGainDb)} dB")
-                    appendLine("  外放输出设备: ${r.speakerOutputDevice.ifEmpty { "未测" }}")
-                    appendLine("  外放结论   : ${r.speakerVerdict}")
+                    appendLine("[Group 3: speaker → phone microphone] (the main way since the headset way was ruled out)")
+                    appendLine("  silence         : ${"%.1f".format(r.speakerSilentDb)} dBFS")
+                    appendLine("  level playing   : ${"%.1f".format(r.speakerLoopDb)} dBFS")
+                    appendLine("  speaker gain    : ${"%.1f".format(r.speakerGainDb)} dB")
+                    appendLine("  output device   : ${r.speakerOutputDevice.ifEmpty { "not measured" }}")
+                    appendLine("  speaker verdict : ${r.speakerVerdict}")
                     appendLine()
-                    appendLine("实际输出设备 : ${r.outputDevice}")
-                    appendLine("实际输入设备 : ${r.inputDevice}")
-                    appendLine("录音source   : ${r.audioSource}（3=VOICE_COMMUNICATION）")
-                    appendLine("录音采样率   : ${r.sampleRate}")
+                    appendLine("actual output     : ${r.outputDevice}")
+                    appendLine("actual input      : ${r.inputDevice}")
+                    appendLine("recording source  : ${r.audioSource} (3=VOICE_COMMUNICATION)")
+                    appendLine("recording rate    : ${r.sampleRate}")
                     appendLine()
-                    appendLine("结论         : ${r.verdict}")
-                    appendLine("可用         : ${if (r.ok) "是" else "否"}")
-                    appendLine("（第 1/2 组是「蓝牙耳机回环」，已证伪，保留作对照）")
+                    appendLine("verdict           : ${r.verdict}")
+                    appendLine("usable            : ${if (r.ok) "yes" else "no"}")
+                    appendLine("(groups 1 and 2 are the Bluetooth headset loop, ruled out, kept for comparison)")
                 }
                 out.writeText(txt)
                 L.i("=== LOOPTEST DONE ===")
                 L.i("LOOPTEST verdict: ${r.verdict}")
                 L.i("LOOPTEST output=${r.outputDevice} input=${r.inputDevice} gain=${"%.1f".format(r.gainDb)}dB")
             } catch (t: Throwable) {
-                out.writeText("LOOPTEST 异常：${t.message}\n${t.stackTraceToString()}")
+                out.writeText("LOOPTEST error: ${t.message}\n${t.stackTraceToString()}")
                 L.e("=== LOOPTEST FAILED ===", t)
             }
         }
@@ -5027,7 +5542,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     e.setBlockParallelism(n)
                     L.i("autorun> net_g chunk parallelism overridden by parallel.txt to $n")
                 }
-                _state.value = _state.value.copy(engineLoaded = true, engineLog = "模型加载完成（autorun）\n")
+                _state.value = _state.value.copy(engineLoaded = true, engineLog = "models loaded (autorun)\n")
 
                 // Input, pick one of two:
                 //  A) if input16k.f32 exists → use it directly (raw f32 @16k), to isolate the "front-end resampling" stage,
@@ -5039,14 +5554,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (inF32.exists() && inF32.length() > 4096) {
                     val n = (inF32.length() / 4).toInt()
                     samples = Wav.readF32(inF32, n)
-                    srcLabel = "input16k.f32(裸,${n}点)"
+                    srcLabel = "input16k.f32 (raw, ${n} samples)"
                     L.i("autorun> using raw 16k input, ${n} samples")
                 } else {
                     val f = scanImportableAudio().firstOrNull()
-                        ?: throw IllegalStateException("App 目录里没有音频文件")
+                        ?: throw IllegalStateException("no audio file in the app folder")
                     val d = AudioIo.decodeTo16k(ctx, Uri.fromFile(f))
                     samples = d.samples
-                    srcLabel = "${f.name}(原始${d.originRate}Hz)"
+                    srcLabel = "${f.name} (original ${d.originRate}Hz)"
                     L.i("autorun> audio ${f.name} original ${d.originRate}Hz -> ${d.samples.size} samples")
                 }
 
@@ -5101,7 +5616,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 }
             } catch (t: Throwable) {
                 L.e("=== AUTORUN FAILED ===", t)
-                _state.value = _state.value.copy(error = "autorun 失败：${t.message}")
+                _state.value = _state.value.copy(error = "autorun failed: ${t.message}")
             }
         }
     }
@@ -5172,7 +5687,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
                 // 2) reference features
                 val loaded = RefFeatureStore.load(ctx, emo)
-                    ?: throw IllegalStateException("缺少 ref_$emo.refbin")
+                    ?: throw IllegalStateException("ref_$emo.refbin is missing")
                 val ref = loaded.feat
                 L.i("tts-autorun> ref $emo sslLen=${ref.sslLen} prompt=${ref.prompt.size} refer=${ref.refer.size}")
 
@@ -5226,7 +5741,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 )
             } catch (t: Throwable) {
                 L.e("=== TTSAUTORUN FAILED ===", t)
-                _state.value = _state.value.copy(error = "tts autorun 失败：${t.message}")
+                _state.value = _state.value.copy(error = "tts autorun failed: ${t.message}")
             }
         }
     }

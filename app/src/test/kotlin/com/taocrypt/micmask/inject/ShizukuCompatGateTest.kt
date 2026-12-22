@@ -156,8 +156,7 @@ Caused by: java.lang.ClassNotFoundException: moe.shizuku.api.BinderContainer
 
     @Test
     fun manualHasSection() {
-        val f = sequenceOf("docs/manual.md", "../docs/manual.md")
-            .map { java.io.File(it) }.firstOrNull { it.isFile } ?: return
-        assertTrue(f.readText().contains("### " + ShizukuCompatGate.MANUAL_HEADING))
+        for ((f, h) in listOf("manual.md" to ShizukuCompatGate.MANUAL_HEADING, "manual.en.md" to ShizukuCompatGate.MANUAL_HEADING_EN))
+            assertTrue(f, java.io.File("../docs/$f").readLines().contains("### $h"))
     }
 }

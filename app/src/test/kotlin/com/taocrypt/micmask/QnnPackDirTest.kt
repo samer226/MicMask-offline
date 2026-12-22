@@ -41,7 +41,7 @@ class QnnPackDirTest {
         } catch (e: QnnPack.DirUnavailable) {
             assertEquals(false, e.gone)
             assertEquals(dir, e.dir)
-            assertEquals("无法创建 NPU 组件目录：${dir.path}（可能被清理软件删除或无权限，请重启 App 再试）", e.message)
+            assertEquals("Couldn't create the NPU component folder: ${dir.path} (possibly deleted by a cleaner app, or no permission; restart the app and try again)", e.message)
         }
         assertTrue(logs.isNotEmpty())
         root.deleteRecursively()
@@ -49,6 +49,6 @@ class QnnPackDirTest {
 
     @Test fun dirStateForLog() {
         val s = QnnPack.dirState(File("/nonexistent/qnn"), "mounted")
-        assertTrue(s, s.contains("存在=false") && s.contains("外部存储=mounted"))
+        assertTrue(s, s.contains(" exists=false") && s.contains("external storage=mounted"))
     }
 }

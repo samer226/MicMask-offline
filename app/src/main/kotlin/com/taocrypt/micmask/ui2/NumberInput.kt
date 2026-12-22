@@ -87,3 +87,32 @@ internal fun NotchDialog(old: Pair<Float, Float>?, onDismiss: () -> Unit, onDele
         }
     }
 }
+
+/** Whole number input: digits only (at most [maxLen]); null for an empty string; limited to [min]..[max] */
+internal fun intInputFilter(s: String, maxLen: Int = 4): String = s.filter { it in '0'..'9' }.take(maxLen)
+internal fun parseIntClamped(s: String, min: Int, max: Int): Int? = intInputFilter(s, 9).toIntOrNull()?.coerceIn(min, max)
+
+/**
+ * Typing a whole number (volume of sound packs / local audio): whole numbers only, limited to [min]..[max] (no error message); an empty input doesn't close it.
+ * Same look and text keys as [NumberInputDialog].
+ */
+@Composable
+internal fun IntInputDialog(title: String, unit: String, value: Int, min: Int, max: Int, onDismiss: () -> Unit, onOk: (Int) -> Unit) {
+    var text by remember { mutableStateOf(value.toString()) }
+    var err by remember { mutableStateOf(false) }
+    WindowDialog(show = true, title = title, onDismissRequest = onDismiss) {
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            TextField(value = text, onValueChange = { text = intInputFilter(it); err = false }, label = tr("数值（{0}）", unit), singleLine = true, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword))
+            Text(tr("范围 {0} ~ {1}，步长 {2}", min.toString(), max.toString(), "1"), fontSize = 13.sp,
+                color = if (err) MiuixTheme.colorScheme.error else MiuixTheme.colorScheme.onSurfaceVariantSummary)
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(tr("取消"), onClick = onDismiss, modifier = Modifier.weight(1f))
+                TextButton(tr("确定"), onClick = {
+                    val v = parseIntClamped(text, min, max)
+                    if (v == null) err = true else { onOk(v); onDismiss() }
+                }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+}

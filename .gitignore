@@ -37,7 +37,7 @@ captures/
 *.log
 .DS_Store
 Thumbs.db
-qnntest/src/main/assets/tier/
+testapps/perftest/src/main/assets/tier/
 
 # Link protocol unit-test cache (kotlinc output, Concentus jar)
 tools/linktest/.cache/

@@ -87,7 +87,7 @@ object MicInjector {
             L.i("Audio restore: $pkg → ${r.ifEmpty { "ok" }} now=${now.replace('\n', ';')}")
             if (now.contains("ignore") || now.contains("deny")) failed += pkg else fixed += pkg
         }
-        val names = { l: List<String> -> l.joinToString("、") { p -> runCatching { app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } }
+        val names = { l: List<String> -> l.joinToString(", ") { p -> runCatching { app.packageManager.getApplicationLabel(app.packageManager.getApplicationInfo(p, 0)).toString() }.getOrDefault(p) } }
         return when {
             m.isEmpty() -> tr("已停止变声并还原麦克风；没有应用被禁止播放声音")
             failed.isEmpty() -> tr("已恢复 {0} 的声音，请把它们彻底关掉再打开", names(fixed))
@@ -108,6 +108,20 @@ object MicInjector {
     @Volatile var rootOk = false
         private set
     /** Blocking: runs su -c id once (the first time it pops up the Magisk/KernelSU grant dialog); do not call on the main thread */
+    /**
+     * alpha.10 (user, 12-15 17:01): nearly all recent reports of phones stuck while starting (in fastboot) after flashing the module are "below Android 13 + Magisk Alpha".
+     * Returns true below Android 13 if Magisk Alpha is found: the Alpha manager is installed (io.github.vvb2060.magisk; not found if it is hidden under another name),
+     * or `magisk -v` contains alpha when root is already granted (doesn't open the su dialog itself). Blocking, don't call on the main thread.
+     */
+    fun magiskAlphaRisk(ctx: Context): Boolean {
+        if (android.os.Build.VERSION.SDK_INT >= 33) return false
+        val pkg = runCatching { ctx.packageManager.getPackageInfo("io.github.vvb2060.magisk", 0); true }.getOrDefault(false)
+        val v = if (!pkg && rootOk) suExec("magisk -v 2>/dev/null; echo; magisk -V 2>/dev/null").trim() else ""
+        val alpha = pkg || v.contains("alpha", ignoreCase = true)
+        if (alpha) L.w("module risk notice: Android ${android.os.Build.VERSION.RELEASE} (SDK ${android.os.Build.VERSION.SDK_INT}) + Magisk Alpha (${if (pkg) "manager package name" else "magisk -v: ${v.replace("\n", " ")}"})")
+        return alpha
+    }
+
     fun checkRoot(): Boolean {
         val out = runCatching {
             val p = ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start()
@@ -133,7 +147,7 @@ object MicInjector {
         val now = System.currentTimeMillis()
         // Hooked target processes: ask the injection service first (it can read /dev/micmask/stat), otherwise read directly in the app process
         val hooked = HashSet<Int>()
-        Regex("\\(pid (\\d+)\\) 已挂钩").findAll(runCatching { zygConsumers() }.getOrDefault("")).forEach { m -> m.groupValues[1].toIntOrNull()?.let { hooked += it } }
+        Regex("\\(pid (\\d+)\\) hooked").findAll(runCatching { zygConsumers() }.getOrDefault("")).forEach { m -> m.groupValues[1].toIntOrNull()?.let { hooked += it } }
         if (hooked.isEmpty()) runCatching { if (ShmSink.available()) ShmSink.consumers().filter { it.stage == 3 && it.alive }.forEach { hooked += it.pid } }
         val res = LinkedHashSet<String>()
         for (l in out.lineSequence().filter { it.startsWith("P|") }) {
@@ -230,6 +244,26 @@ object MicInjector {
                 }.start()
                 return
             }
+            // 2.1.4-alpha.9: if the build id of the injection process differs from this app's (an old one is still alive after an update and was connected again; Shizuku doesn't restart it for a test build
+            // with the same versionCode) → don't use it: let it clean up and leave, remove what is left and start it again in the current mode. At most one restart per app process, to avoid a loop
+            if (service != null && service !is InjectorService && !buildRestarted) {
+                val theirs = runCatching { buildIdOf(service) }.getOrNull()
+                if (theirs != InjectorService.BUILD_ID) {
+                    buildRestarted = true
+                    binder = null
+                    L.w("MicInjector injection process has another version (process: ${theirs ?: "old, didn't say"}, app: ${InjectorService.BUILD_ID}): asking the old one to leave and starting again")
+                    val app = appCtx
+                    Thread {
+                        exitInjector(service, "the injection process has another version than the app")
+                        if (app != null) {
+                            if (!rootMode) runCatching { Shizuku.unbindUserService(args(app), conn, true) }
+                            sweepInjectors(app, "injection process version mismatch")
+                            main.post { selfLaunched = false; setPhase(Phase.CONNECTING, tr("正在启动注入服务…")); if (rootMode) startRoot(app) else startConnect(app) }
+                        }
+                    }.start()
+                    return
+                }
+            }
             val prev = binder
             binder = service
             // alpha.32: whether this connection went through the Shizuku user service (the compat build's launcher is only on this path)
@@ -248,7 +282,7 @@ object MicInjector {
                 if (prev != null && prev !== service && runCatching { prev.pingBinder() }.getOrDefault(false)) {
                     // Both connection paths handed back a binder (e.g. after the fast self-start timed out and fell back to Shizuku, the self-started process hands one back late): keep only the new one, let the old one clean itself up and exit
                     L.w("MicInjector another injection service is still alive, letting the old one unregister injection and exit")
-                    Thread { exitInjector(prev, "被新的注入服务取代") }.start()
+                    Thread { exitInjector(prev, "replaced by a new injection service") }.start()
                 }
             }
             L.i("MicInjector injection service connected: $pg${if (injPid > 0) " pid=$injPid" else ""}")
@@ -354,7 +388,7 @@ object MicInjector {
         val b = binder
         binder = null; staleCleared = false; selfLaunched = false; rootAsShell = true; bindAttempt++
         synchronized(pendingAfterBind) { pendingAfterBind.clear() }
-        if (b != null) { expectExit("切换运行模式"); L.i("MicInjector switching run mode: disconnecting the current injection service") }
+        if (b != null) { expectExit("changing the run mode"); L.i("MicInjector switching run mode: disconnecting the current injection service") }
         // The system-privilege mode service is in this process: there is no process to kill, first unregister the policy and restore the real mic (in shell mode b is a BinderProxy and never gets here)
         if (b is InjectorService) runCatching { val d = Parcel.obtain(); val r = Parcel.obtain(); try { b.transact(InjectorService.TX_DISARM, d, r, 0) } finally { d.recycle(); r.recycle() } }
         appCtx?.let { app -> Thread { killStaleInjector(app) }.start() }
@@ -424,7 +458,7 @@ object MicInjector {
         else "rm -rf /data/local/tmp/andrvc-models; mkdir -p $dir; " +
             "setsid nohup sh -c \"$run\" >$logF 2>&1 </dev/null &"
         // exitstuck: keep only one injection process at a time. A new process also cleans up on startup (InjectorGuard); here the app side cleans first and logs it
-        sweepInjectors(app, "启动新注入进程前")
+        sweepInjectors(app, "before starting a new injection process")
         L.i("MicInjector self-starting the injection process (bypassing the Shizuku user service)${if (root) ", root → su 2000 dropped to shell" else ""}")
         L.i("MicInjector self-start result: ${shell(cmd).ifEmpty { "sent" }}")
     }
@@ -456,9 +490,9 @@ object MicInjector {
     fun zygiskVersion(): String? = runCatching { android.system.Os.getenv("MICMASK_ZYGISK") }.getOrNull()?.takeIf { it.isNotBlank() }
     /**
      * round11: the module build number matching this app version (= module.prop versionCode = MICMASK_ZYGISK set by the loader).
-     * From 2.1.4 it is 4 (anti-boot-loop rescue + boot diagnostics + hard rejection of critical processes); MM_MODULE_BUILD in micmask_shm.h is the build number in the shared-memory stats header, whose layout did not change and is still 3, used only for logs.
+     * From 2.1.4 it is 4 (anti-boot-loop rescue + boot diagnostics + hard rejection of critical processes), from 2.1.4-alpha.9 5 (in-process feeding filters app clones by "package@user", targets_fmt=2); MM_MODULE_BUILD in micmask_shm.h is the build number in the shared-memory stats header, whose layout did not change and is still 3, used only for logs.
      */
-    const val MODULE_BUILD = 4
+    const val MODULE_BUILD = 5
     /**
      * round11: the module on the phone does not match the app version (mostly the module was not re-flashed after upgrading the app) → returns a hint for the user; matching / module not installed → null.
      * Basis: MICMASK_ZYGISK set by the loader (the Zygisk part actually loaded), and module_code written by post-fs-data (old modules lack this line). It does not change after boot, computed once and cached.
@@ -499,7 +533,7 @@ object MicInjector {
     /** Write the whitelist: the app writes /dev/micmask/targets.txt directly, and if that fails goes through the injection service; returns null = success */
     fun pushZygTargets(): String? {
         // 2.1.4: critical system processes (SystemUI, launcher, GMS…) are not written into the whitelist (the module loader also rejects them hard)
-        val text = ShmSink.normalize(ZygDeny.allowed(zygTargets))
+        val text = TargetSpec.zygText(ZygDeny.allowed(zygTargets))
         val direct = ShmSink.writeTargets(text) ?: return null
         if (binder == null) return direct
         return runCatching {
@@ -523,7 +557,7 @@ object MicInjector {
             else -> null
         }
         val wantShm = want && why == null
-        val text = if (wantShm) ShmSink.normalize(ZygDeny.allowed(zygTargets)) else null
+        val text = if (wantShm) TargetSpec.zygText(ZygDeny.allowed(zygTargets)) else null
         if (wantShm) ShmSink.writeTargets(text!!)?.let { L.w("In-process audio feed: the app failed to write the whitelist directly ($it), handing it to the injection service") }
         val res = runCatching {
             call(InjectorService.TX_SINK, { it.writeInt(1); it.writeInt(if (wantShm) 1 else 0); it.writeString(text) }) { r ->
@@ -535,6 +569,9 @@ object MicInjector {
             res.first == 1 -> {
                 L.i("Feed method: in-process audio feed (module Zygisk ${zygiskVersion()}), targets: ${zygTargets.sorted().joinToString()}")
                 zygModuleMismatch?.let { L.w("In-process audio feed: $it") }
+                // round5: only the loader of the new module understands the allowlist with users (package@userId); an old module only knows bare package names = loaded for all users of the package
+                if (zygTargets.any { it.contains('@') } && !ShmSink.status().lineSequence().any { it.trim() == "targets_fmt=2" })
+                    L.w("in-process feed: the module on the phone can't tell users apart (no targets_fmt=2 in its status), so ticked apps load it in every clone; flash the module of this version again to change that")
                 "shm"
             }
             else -> { if (want) L.w("In-process audio feed unavailable, falling back to AudioPolicy injection: ${why ?: res.second ?: "?"}"); "policy" }
@@ -575,7 +612,7 @@ object MicInjector {
             val rt = vm.getMethod("getRuntime").invoke(null)
             vm.getMethod("setHiddenApiExemptions", Array<String>::class.java).invoke(rt, arrayOf("L"))
         }
-        if (direct.isSuccess) return "已放开"
+        if (direct.isSuccess) return "opened up"
         val meta = runCatching {
             val forName = Class::class.java.getDeclaredMethod("forName", String::class.java)
             val getDm = Class::class.java.getDeclaredMethod("getDeclaredMethod", String::class.java, arrayOf<Class<*>>()::class.java)
@@ -584,7 +621,7 @@ object MicInjector {
             val setEx = getDm.invoke(vm, "setHiddenApiExemptions", arrayOf(Array<String>::class.java)) as java.lang.reflect.Method
             setEx.invoke(getRt.invoke(null), arrayOf("L") as Any)
         }
-        return if (meta.isSuccess) "已放开（元反射）" else "未放开（${direct.exceptionOrNull()?.javaClass?.simpleName}；依赖模块的白名单）"
+        return if (meta.isSuccess) "opened up (meta-reflection)" else "not opened up (${direct.exceptionOrNull()?.javaClass?.simpleName}; relies on the module's allowlist)"
     }
 
     /** System-privilege mode: run a command as the app itself (no shell/root permission, only for diagnostics) */
@@ -610,7 +647,7 @@ object MicInjector {
      * After an app restart, the ":injector" shell process left by the previous process is sometimes still alive and Shizuku's remove cannot clear it,
      * so the new binding waits forever for the callback (1.15 log: failed to connect 3 times, fine only after re-authorizing). Clean it up directly by process name.
      */
-    private fun killStaleInjector(app: Context) { sweepInjectors(app, "冷启动 / 切换模式") }
+    private fun killStaleInjector(app: Context) { sweepInjectors(app, "cold start / mode change") }
 
     /** pid of the current injection process (reported by the injection process when it registers with TX_GUARD; -1 = unknown or old version) */
     @Volatile var injPid = -1
@@ -636,7 +673,7 @@ object MicInjector {
             importGuardLog(app)
             return tr("没有残留的注入进程")
         }
-        expectExit("清理注入进程[$why]")
+        expectExit("cleaning up the injection process [$why]")
         L.w("cleaning up injection processes [$why]: found ${rows.filter { it.first != keep }.joinToString { "pid=${it.first}(${it.second})" }}${if (keep > 0) ", keeping current pid=$keep" else ""}; sending stop requests first")
         shell("mkdir -p $dir; for p in ${pids.joinToString(" ")}; do echo app-sweep > $dir/stop.\$p; done")
         val t0 = android.os.SystemClock.elapsedRealtime()
@@ -647,7 +684,7 @@ object MicInjector {
             left = left.filter { it in alive }
         }
         val graceful = pids - left.toSet()
-        if (graceful.isNotEmpty()) L.i("cleaning up injection processes [$why]: $graceful unregistered injection and exited by themselves after receiving the stop request (${android.os.SystemClock.elapsedRealtime() - t0}ms）")
+        if (graceful.isNotEmpty()) L.i("cleaning up injection processes [$why]: $graceful unregistered injection and exited by themselves after receiving the stop request (${android.os.SystemClock.elapsedRealtime() - t0}ms)")
         if (left.isNotEmpty()) {
             val r = shell("kill -9 ${left.joinToString(" ")} 2>&1")
             Thread.sleep(200)
@@ -695,7 +732,7 @@ object MicInjector {
                 .associate { it.isAccessible = true; it.getInt(null) to it.name }
         }.getOrDefault(emptyMap())
     }
-    private fun txName(code: Int) = if (code == 0) "（无）" else txNames[code] ?: "TX#$code"
+    private fun txName(code: Int) = if (code == 0) "(none)" else txNames[code] ?: "TX#$code"
 
     /** transact in call() threw DeadObjectException: record which transaction it was (logged in detail only once per connection) */
     private fun noteDead(code: Int, e: Throwable) {
@@ -712,7 +749,7 @@ object MicInjector {
         val expected = now < expectExitUntil
         val since = if (connElapsed > 0) now - connElapsed else -1
         L.w("MicInjector injection service disconnect details: pid=$pid ${since}ms after connecting, last call=${txName(lastTx)}(${if (lastTxAt > 0) "${now - lastTxAt}ms ago" else "-"})" +
-            (if (expected) " 预期内（$expectWhy）" else " 非 App 主动结束"))
+            (if (expected) " expected ($expectWhy)" else " not ended by the app"))
         if (expected || local || connWallMs == 0L) return
         val since0 = connWallMs - 5000
         connWallMs = 0L
@@ -725,18 +762,34 @@ object MicInjector {
         runCatching {
             Thread.sleep(1200)   // time for crash_dump / tombstoned to finish writing and lmkd to log
             val dir = InjectorGuard.DIR
-            val proc = if (pid > 0) shell("if [ -d /proc/$pid ]; then echo 仍在; grep -E '^(Name|State|PPid|Uid)' /proc/$pid/status; else echo 已不在; fi").replace('\n', ' ') else "pid 未知（死在 TX_GUARD 之前）"
+            val proc = if (pid > 0) shell("if [ -d /proc/$pid ]; then echo still there; grep -E '^(Name|State|PPid|Uid)' /proc/$pid/status; else echo gone; fi").replace('\n', ' ') else "pid unknown (died before TX_GUARD)"
             val lc = shell(InjectorGuard.crashLogCmd(pid, sinceWallMs))
             val so = if (pid > 0) shell("tail -n 60 $dir/stdio.$pid.log 2>/dev/null") else ""
             val n = lc.lines().count { it.isNotBlank() && !it.startsWith("ERR") }
-            L.w("MicInjector injection process death diagnosis: pid=$pid /proc: $proc\n--- shell-side logcat ($n lines) ---\n" + lc.ifBlank { "（无匹配：没有 tombstone / lmkd / avc 记录，可能是被 kill -9 或日志缓冲已滚动）" } +
-                (if (so.isNotBlank() && !so.startsWith("ERR")) "\n--- 注入进程 stdout/stderr 尾部 ---\n$so" else ""))
+            L.w("MicInjector injection process death diagnosis: pid=$pid /proc: $proc\n--- shell-side logcat ($n lines) ---\n" + lc.ifBlank { "(no match: no tombstone / lmkd / avc record; perhaps kill -9, or the log buffer has moved on)" } +
+                (if (so.isNotBlank() && !so.startsWith("ERR")) "\n--- injection process stdout/stderr (end) ---\n$so" else ""))
             // alpha.32: an injection process started via the Shizuku user service died with the signature of a third-party compat build → remember it, use self-start next time (show the explanation if self-start does not work either)
             if (viaShizuku && app != null && ShizukuCompatGate.isCompatDeath(lc + "\n" + so)) onCompatDeath(app)
             // the app has already captured it: delete its start registration and stdio, so the next injection process does not capture again
             if (pid > 0) shell("rm -f $dir/inj.$pid.start $dir/stdio.$pid.log")
             importGuardLog(app)
         }.onFailure { L.w("MicInjector injection process death diagnosis failed: ${it.message}") }
+    }
+
+    /** Whether this app process has already restarted the injection process because of a different build id (only once) */
+    @Volatile private var buildRestarted = false
+
+    /** Build id reported by the injection process (TX_GUARD op 5); an old one doesn't know op 5 → null */
+    private fun buildIdOf(b: IBinder): String? {
+        val d = Parcel.obtain(); val r = Parcel.obtain()
+        try {
+            d.writeInt(5)
+            if (!b.transact(InjectorService.TX_GUARD, d, r, 0)) return null
+            r.readException()
+            if (r.dataAvail() < 8 || r.readInt() != InjectorService.GUARD_MAGIC) return null
+            r.readInt()
+            return if (r.dataAvail() > 0) r.readString() else null
+        } finally { d.recycle(); r.recycle() }
     }
 
     /** Make an injection process clean itself up and exit (TX_GUARD EXIT); an old version that does not recognize it gets TX_DISARM */
@@ -770,7 +823,7 @@ object MicInjector {
                 go.countDown()
             }
             go.await(2, java.util.concurrent.TimeUnit.SECONDS)
-            if (run) sweepInjectors(app, "App 启动时检查残留") else L.i("startup check of injection processes: already connecting to the injection service, leaving cleanup to the connection flow")
+            if (run) sweepInjectors(app, "checking for leftovers when the app starts") else L.i("startup check of injection processes: already connecting to the injection service, leaving cleanup to the connection flow")
         }.start()
     }
 
@@ -808,9 +861,9 @@ object MicInjector {
     fun forceKillAll(app: Context): String {
         liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
-        if (b != null && b !is InjectorService) exitInjector(b, "用户强制停止")
+        if (b != null && b !is InjectorService) exitInjector(b, "forced stop by the user")
         else if (b is InjectorService) runCatching { call(InjectorService.TX_DISARM) { } }
-        val r = sweepInjectors(app, "用户强制停止")
+        val r = sweepInjectors(app, "forced stop by the user")
         setPhase(Phase.IDLE, tr("已停止注入，真麦克风已还原"))
         return r
     }
@@ -866,14 +919,105 @@ object MicInjector {
         ctx.packageManager.getApplicationInfo(pkg, 0).uid
     }.getOrDefault(-1)
 
+    /** round5: appId of a package (also found if it is only installed in a clone and not in the main space: MATCH_UNINSTALLED_PACKAGES); -1 if not found */
+    fun appIdOf(ctx: Context, pkg: String): Int {
+        val u = uidOf(ctx, pkg).takeIf { it >= 0 }
+            ?: runCatching { ctx.packageManager.getApplicationInfo(pkg, PackageManager.MATCH_UNINSTALLED_PACKAGES).uid }.getOrDefault(-1)
+        return if (u < 0) -1 else CloneUids.appId(u)
+    }
+    /** The user the app itself runs in ("main space") */
+    fun myUserId(): Int = CloneUids.userId(android.os.Process.myUid())
+
+    /** round5: parsed target setting: uids to send to the injection side, user filter (appId → allowed users, null = no limit), entries that weren't found */
+    class Targets(val uids: IntArray, val filter: Map<Int, Set<Int>?>, val missing: List<String>)
+
+    /** Target setting (comma-separated: package / package@userId, see [TargetSpec]) → uid list + user filter */
+    fun resolveTargets(ctx: Context, spec: String): Targets {
+        val me = myUserId()
+        val uids = LinkedHashSet<Int>(); val filter = LinkedHashMap<Int, Set<Int>?>(); val missing = ArrayList<String>()
+        for ((pkg, users) in TargetSpec.userFilter(TargetSpec.tokens(spec))) {
+            val aid = appIdOf(ctx, pkg)
+            if (aid < 0) { missing += pkg; continue }
+            if (users == null) {
+                // Old setting (bare package name): the uid of the main space; the injection side adds all clones by package (as before round5)
+                uids += uidOf(ctx, pkg).takeIf { it >= 0 } ?: CloneUids.uidOf(me, aid)
+                filter[aid] = null
+            } else {
+                users.sorted().forEach { uids += CloneUids.uidOf(it, aid) }
+                filter[aid] = if (filter.containsKey(aid) && filter[aid] == null) null else (filter[aid].orEmpty() + users)
+            }
+        }
+        return Targets(uids.toIntArray(), filter, missing)
+    }
+
+    /** Sends the user filter (for the next arm); an old injection service that doesn't know it ignores it */
+    private fun sendTargetUsers(filter: Map<Int, Set<Int>?>) {
+        runCatching { call(InjectorService.TX_TARGET_USERS, { p ->
+            p.writeInt(filter.size)
+            filter.forEach { (aid, us) -> p.writeInt(aid); if (us == null) p.writeInt(-1) else { p.writeInt(us.size); us.forEach { p.writeInt(it) } } }
+        }) { } }.onFailure { L.w("MicInjector sending the target user filter failed: ${it.message}") }
+    }
+
+    /** The app cuts the target uids to the limit of the injection side ([TargetWire.MAX]): logs it and shows a toast */
+    private fun clampUids(app: Context, uids: IntArray): IntArray {
+        val (keep, cut) = TargetWire.clamp(uids)
+        if (cut > 0) {
+            L.w("MicInjector ${uids.size} target uids, over the limit of ${TargetWire.MAX}, only taking over the first ${keep.size} ($cut dropped)")
+            main.post { android.widget.Toast.makeText(app, tr("目标应用太多（{0} 个），只接管前 {1} 个；建议改用「自动识别」", uids.size, keep.size), android.widget.Toast.LENGTH_LONG).show() }
+        }
+        return keep
+    }
+
+    /** round5: installed apps of each user except the main one, for the clones in "Chosen apps". [UserApps.kind]: see [CloneUids.userKind] */
+    class UserApps(val id: Int, val kind: Int, val pkgs: List<String>)
+
+    /**
+     * Asks the injection service first (shell / root can look across users, MIUI dual apps 999 included), then adds the users of the same profile group with LauncherApps (work profile, AOSP clone profile).
+     * Only the latter if the injection service isn't connected. Blocking, not on the main thread.
+     */
+    fun userApps(ctx: Context): List<UserApps> {
+        val me = myUserId()
+        val m = LinkedHashMap<Int, Pair<Int, LinkedHashSet<String>>>()
+        // Permission granted but the injection service isn't connected yet: connect (at most 4 s); users outside the profile group, such as MIUI dual apps 999, can only be found by the injection service
+        if (binder == null && shizukuGranted()) runCatching {
+            val l = java.util.concurrent.CountDownLatch(1)
+            ensureBound(ctx.applicationContext) { l.countDown() }
+            l.await(4, java.util.concurrent.TimeUnit.SECONDS)
+        }
+        if (binder != null) runCatching {
+            call(InjectorService.TX_USER_APPS, { it.writeInt(me) }) { r ->
+                if (r.dataAvail() >= 8 && r.readInt() == InjectorService.USER_APPS_MAGIC) {
+                    repeat(r.readInt()) {
+                        val id = r.readInt(); val flags = r.readInt(); val type = r.readString(); val name = r.readString()
+                        val n = r.readInt(); val pk = LinkedHashSet<String>(); repeat(n) { r.readString()?.let { pk += it } }
+                        m[id] = CloneUids.userKind(id, me, flags, type, name) to pk
+                    }
+                }
+            }
+        }.onFailure { L.w("MicInjector asking the injection service for cloned apps failed: ${it.message}") }
+        runCatching {
+            val la = ctx.getSystemService(Context.LAUNCHER_APPS_SERVICE) as android.content.pm.LauncherApps
+            val um = ctx.getSystemService(Context.USER_SERVICE) as android.os.UserManager
+            for (h in um.userProfiles) {
+                val id = h.hashCode(); if (id == me) continue
+                val type = if (android.os.Build.VERSION.SDK_INT >= 35) runCatching { la.getLauncherUserInfo(h)?.userType }.getOrNull() else null
+                val pk = la.getActivityList(null, h).map { it.applicationInfo.packageName }
+                val cur = m[id]
+                if (cur == null) m[id] = CloneUids.userKind(id, me, 0, type, null) to LinkedHashSet(pk)
+                else cur.second += pk
+            }
+        }.onFailure { L.w("MicInjector asking LauncherApps for profile apps failed: ${it.message}") }
+        return m.map { (id, v) -> UserApps(id, v.first, v.second.toList()) }
+    }
+
     /**
      * Load [wav] and take over the target app's microphone. It plays automatically when the target starts recording, and the real mic is restored automatically when the recording ends.
      * Returns immediately; the result goes through [onPhase].
      */
     fun inject(ctx: Context, wav: File, targetPkg: String, timeoutMs: Long = 60_000L) {
         val app = ctx.applicationContext
-        val pkgs = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
-        val uids = if (scopeAuto) IntArray(0) else pkgs.map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray()
+        val tg = resolveTargets(app, targetPkg)
+        val uids = if (scopeAuto) IntArray(0) else clampUids(app, tg.uids)
         if (uids.isEmpty() && !scopeAuto) { setPhase(Phase.ERROR, tr("没找到目标 App：{0}", targetPkg)); return }
         ensureBound(app) {
             Thread {
@@ -882,6 +1026,7 @@ object MicInjector {
                     val loaded = loadPcm(app, raw)
                     raw.delete()
                     if (loaded <= 0) { setPhase(Phase.ERROR, tr("语音装载失败")); return@Thread }
+                    if (!scopeAuto) sendTargetUsers(tg.filter)
                     val err = arm(uids, timeoutMs, auto = true)
                     if (err != null) { setPhase(Phase.ERROR, err); return@Thread }
                     setPhase(Phase.WAITING, tr("已接管麦克风（{0} 个 App），现在去按住说话", uids.size))
@@ -902,11 +1047,13 @@ object MicInjector {
     /** Start live voice changing: real mic → pitch change → continuous injection into [targetPkg] (comma-separated for several). [status] is the callback for running-state text. */
     fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, speech: Boolean = false, status: (String) -> Unit) {
         val app = ctx.applicationContext
-        val uids0 = targetPkg.split(',', ' ', ';').map { it.trim() }.filter { it.isNotEmpty() }
-            .map { uidOf(app, it) }.filter { it >= 0 }.distinct().toIntArray().let { if (scopeAuto) IntArray(0) else it }
+        // round5: a target may have a user (package@userId, clones ticked per user); a bare package name of the old settings = main space + all clones
+        val tg = resolveTargets(app, targetPkg)
+        if (tg.missing.isNotEmpty() && !scopeAuto) L.i("MicInjector these target apps are not installed on this phone: ${tg.missing.joinToString()}")
+        val uids0 = if (scopeAuto) IntArray(0) else tg.uids
         // round7 N12: system apps (system phone com.android.phone / incallui etc., uid < 10000) cannot be taken over by injection; filter them on the app side first and give a plain-language hint
-        val sys = uids0.filter { it < 10000 }
-        val uids = uids0.filter { it >= 10000 }.toIntArray()
+        val sys = uids0.filter { CloneUids.appId(it) < 10000 }
+        val uids = clampUids(app, uids0.filter { CloneUids.appId(it) >= 10000 }.toIntArray())
         if (sys.isNotEmpty()) L.w("MicInjector the targets contain system apps uid=${sys.joinToString()} (such as the system phone), which cannot be voice-changed, skipped")
         if (uids.isEmpty() && !scopeAuto && !cableMode) {
             val msg = if (sys.isNotEmpty()) tr("系统电话（运营商通话）等系统应用不能变声，只支持微信、QQ、游戏等网络语音") else tr("没找到目标 App：{0}", targetPkg)
@@ -932,13 +1079,14 @@ object MicInjector {
         ensureBound(app) {
             Thread {
                 selectSink()
+                if (!scopeAuto) sendTargetUsers(tg.filter)
                 val err = runCatching {
                     sendMuted()   // before the start: a muted restart must not let a moment of voice through
                     startFx?.let { putFx(it(), -1) }   // fails → no start
                     startBleep?.let { b -> putBleep(b())?.let { return@runCatching it } }
                     call(InjectorService.TX_LIVE_START, {
-                        it.writeInt(uids.size); uids.forEach { u -> it.writeInt(u) }
-                        it.writeFloat(semis); it.writeInt(source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0)); it.writeInt(if (external) 1 else 0); it.writeInt(primeMs); it.writeInt(if (rvcInShell) 1 else 0)
+                        // round5: the head (uid list + semis / recording source / AI flag) is always encoded by TargetWire; the injection side reads all n
+                        TargetWire.writeLiveHead(ParcelWire(it), TargetWire.LiveHead(uids, semis, source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0), external, primeMs, rvcInShell))
                         writeTune(it)
                     }) { r -> r.readString() }
                 }.getOrElse { it.message ?: tr("调用失败") }
@@ -996,12 +1144,13 @@ object MicInjector {
                     kv["bench"]?.takeIf { it.isNotEmpty() && it != lastBench }?.let { b -> lastBench = b; onBench?.invoke(b) }
                     perfOf(kv)
                     main.post { status((modeLabel ?: if (external) tr("AI 变声") else tr("普通变声")) + (if (kv["sink"] == "shm") tr(" · 进程内供音") else "") + tr(" · 麦电平 {0} · 目标在录={1} · 缓冲 {2} ms · 断流 {3}", kv["live"], kv["recs"], (kv["outBuf"]?.toIntOrNull() ?: 0) / 48, kv["under"]) + (kv["eng"]?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: statusExtra?.invoke()?.let { " · $it" } ?: "") +
-                        // Original shell-side micHint text (for i18n_check): tr("没有收到麦克风数据，正在重建录音") tr("采集到的是纯静音（麦克风可能被系统静音或被占用）") tr("麦克风被系统静音（其他应用可能占用了录音）") tr("通话占用了降噪录音，已自动改用原始麦克风") tr("麦克风只录到静音，正在换录音方式") tr("麦克风只录到静音：请检查系统的麦克风权限/隐私开关，或在设置里换录音方式")
+                        // Original shell-side micHint text (for i18n_check): tr("没有收到麦克风数据，正在重建录音") tr("麦克风被系统静音，采集到的是纯静音") tr("目标应用在录音，但采集到的一直是纯静音") tr("麦克风被系统静音") tr("通话占用了降噪录音，已自动改用原始麦克风") tr("麦克风只录到静音，正在换录音方式") tr("麦克风只录到静音：请检查系统的麦克风权限/隐私开关，或在设置里换录音方式")
                         // alpha.18 source-switch hints: tr("目标被系统静音，已切换方案：原始麦克风 + 无障碍登记") tr("目标被系统静音，已切换方案：无障碍录音") tr("目标被系统静音，已切换方案：未处理录音 + 无障碍登记") tr("目标被系统静音，已切换方案：原始麦克风") tr("目标仍被系统静音：已试过的录音方式都无法解除") tr("本机录音被路由进注入通道，已改用原始麦克风")
                         // round11(alpha.23): tr("蓝牙耳机麦没有声音，正在重建") tr("蓝牙耳机麦没有声音（系统没建立通话链路），已改用手机麦")
                         // round9(alpha.21): tr("此机系统录音机在本机开麦时会被系统静音，请用传音（电脑发送变声、手机只接收注入）") tr("此应用在本机开麦时会被系统静音（换录音方式无效），请用传音（电脑发送变声、手机只接收注入）")
                         (if (sinkNow == "shm") zygModuleMismatch?.let { "\n⚠ $it" } ?: "" else "") +
-                        (kv["mic"]?.takeIf { it.isNotEmpty() }?.let { "\n⚠ " + if (it.startsWith(InjectorService.ZYG_HINT_PREFIX)) tr("{0} 在录音但没有接入进程内供音：需重启这些应用（设置›进程内供音目标应用 可一键重启）", it.removePrefix(InjectorService.ZYG_HINT_PREFIX)) else tr(it) + (if (it.contains("请用传音")) tr("（若是误判，如换了耳机 / 升级了系统：设置›其他›重置换源）") else "") } ?: "") +
+                        (kv["mic"]?.takeIf { it.isNotEmpty() }?.let { (if (MicZeroHint.noWarn(it)) "\n" else "\n⚠ ") + if (it.startsWith(InjectorService.ZYG_HINT_PREFIX)) tr("{0} 在录音但没有接入进程内供音：需重启这些应用（设置›进程内供音目标应用 可一键重启）", it.removePrefix(InjectorService.ZYG_HINT_PREFIX)) else tr(it) + (if (it.contains("请用传音")) tr("（若是误判，如换了耳机 / 升级了系统：设置›其他›重置换源）") else "") } ?: "") +
+                        // More micHint texts of the shell: tr("目标应用被系统固定到机身麦，变声接管不了：可先断开蓝牙耳机，或改用进程内供音") tr("蓝牙耳机已断开，输入已回退自动") tr("本机录音被路由进注入通道，已换录音方式") tr("运营商电话不支持变声") tr("无障碍录音输入偏低，已开自动增益") tr("麦克风被系统静音，正在重新接管")
                         // Original shell-side note text (2.1.1-alpha.6, for i18n_check): tr("注入通道不再取声音（可能被游戏或系统接管），正在重建") tr("声纹聚焦：本机性能不足，已降级") tr("声纹聚焦没有工作：旁人的声音没有被去除") tr("此音色缺标准档（0.3 s）模型，已按 0.5 s 块长运行，延迟偏高；可重新下载该音色") tr("此音色缺省电档（0.5 s）模型，已按标准档运行")
                         (kv["note"]?.takeIf { it.isNotEmpty() }?.let { "\n⚠ " + tr(it) } ?: "")) }
                     Thread.sleep(300)
@@ -1131,8 +1280,8 @@ object MicInjector {
     @Volatile var onModelCorrupt: ((String) -> Unit)? = null
     private val corruptSeen = java.util.Collections.synchronizedSet(HashSet<String>())
     fun noteCorrupt(text: String?) {
-        val name = Regex("模型文件损坏：([^，,\\s]+)").find(text ?: return)?.groupValues?.get(1) ?: return
-        if (corruptSeen.add(name)) { L.w("MicInjector 模型文件损坏：$name"); main.post { onModelCorrupt?.invoke(name) } }
+        val name = Regex("Model file damaged: ([^,\\s]+)").find(text ?: return)?.groupValues?.get(1) ?: return
+        if (corruptSeen.add(name)) { L.w("MicInjector model file damaged: $name"); main.post { onModelCorrupt?.invoke(name) } }
     }
 
     /**
@@ -1312,12 +1461,33 @@ object MicInjector {
             done.countDown()
         }.start() }
         // The first time about 360 MB of models must be copied into the shell directory; if the injection service fails to start (reports ERROR), return that reason immediately
-        val until = System.nanoTime() + 90_000_000_000L
+        // alpha.10 (user screenshot 12-15: "sending the models timed out" twice in a row about 70 s after going to the background):
+        // 1. the time limit grows with the total size of the models (from 90 s, copying estimated at 4 MB/s, at most 300 s);
+        // 2. while the system freezes / slows down the app this wait stands still too, and nanoTime jumps over the limit after waking up → false alarm. If a single wait is clearly too long (>2 s), the lost time is added to the limit;
+        // 3. another 5 s after the limit, so that it doesn't count as a timeout if the injection service has just finished copying
+        val totalMb = files.sumOf { it.second.length() } shr 20
+        var until = System.nanoTime() + (90L + totalMb / 4).coerceAtMost(300L) * 1_000_000_000L
+        var last = System.nanoTime(); var frozenMs = 0L
         while (!done.await(250, java.util.concurrent.TimeUnit.MILLISECONDS)) {
             if (errSeq != ph0) return lastErr.ifEmpty { tr("注入服务启动失败") }
-            if (System.nanoTime() > until) return tr("传模型超时")
+            val now = System.nanoTime()
+            val gap = now - last; last = now
+            if (gap > 2_000_000_000L) { until += gap; frozenMs += gap / 1_000_000 }
+            if (now > until) {
+                if (done.await(5, java.util.concurrent.TimeUnit.SECONDS)) break
+                L.w("MicInjector sending the models timed out: ${files.size} models, ${totalMb}MB in all, app frozen for about ${frozenMs}ms meanwhile, binder=${binder?.pingBinder()}")
+                return tr("传模型超时：注入服务长时间没有回应。请回到 App 前台再点开始；仍不行请重新激活 Shizuku（或重启手机）后再试。")
+            }
         }
-        return err
+        if (frozenMs > 0) L.i("MicInjector app frozen for about ${frozenMs}ms while sending the models, waiting time extended")
+        return err?.let { modelDirHuman(it) }
+    }
+
+    /** round5: the injection process can't create /data/local/tmp/micmask-models (the screen used to show only "ENOENT") → plain words, the original text stays in the log */
+    fun modelDirHuman(err: String): String {
+        if (!ModelDirDiag.isModelDirError(err)) return err
+        L.w("MicInjector model folder of the injection service not usable: $err")
+        return tr("注入服务没法在手机的 /data/local/tmp 里建立模型文件夹，模型传不过去（不是导入的模型坏了）。请重启手机、重新激活 Shizuku 后再试，或改用 Root 模式；仍不行请导出日志反馈。详情：{0}", ModelDirDiag.extract(err))
     }
 
     /**
@@ -1333,14 +1503,14 @@ object MicInjector {
     fun clearCalibration(ctx: Context, names: List<String>, semitones: Float) = calibration(ctx, names, semitones, clear = true)
 
     private fun calibration(ctx: Context, names: List<String>, semitones: Float, clear: Boolean): String {
-        if (liveOn) return "失败：请先停止变声"
+        if (liveOn) return "失败：stop voice changing first"
         sendLiveModels(ctx, names)?.let { return "失败：$it" }
         return runCatching {
             call(InjectorService.TX_RVC_CALIBRATE, { d ->
                 d.writeInt(if (clear) 1 else 0)
                 d.writeFloat(semitones)
                 writeTune(d)
-            }) { r -> r.readString() } ?: "失败：测试服务没有返回结果"
+            }) { r -> r.readString() } ?: "失败：the test service returned no result"
         }.getOrElse { "失败：${it.message}" }
     }
 
@@ -1438,6 +1608,8 @@ object MicInjector {
     @Volatile var tuneBtLazy = false
     /** First-sentence buffer protection (PR #9, experimental, default off; takes effect only on Snapdragon) */
     @Volatile var tuneFirstSpeechGuard = false
+    /** MeanVC2 high-frequency restoration switch / engine (BweSr.liveMode: 0 off, 1 automatic, 2 LavaSR, 3 NovaSR); a change while running is sent live by pushTune */
+    @Volatile var tuneBwe = 0
     private fun writeTune(d: android.os.Parcel, tier: Int = tuneTier, voc: Int = tuneVoc, feat: Int = tuneFeat, syn: Int = tuneSyn) { d.writeInt(tier); d.writeFloat(tuneGate); d.writeInt(feat); d.writeInt(syn); d.writeInt(if (tunePin) 1 else 0); d.writeFloat(tuneIdx); d.writeInt(voc); d.writeFloat(tuneRms); d.writeFloat(tuneFormant); d.writeInt(if (tunePl) 1 else 0); d.writeInt(if (tuneDnIn) 1 else 0); d.writeInt(if (tuneDnOut) 1 else 0); d.writeInt(tuneMic)
         // Voiceprint gate (appended at the end; an old shell stops reading at tuneMic, compatible)
         val e = tuneVpEmb
@@ -1460,6 +1632,8 @@ object MicInjector {
         d.writeInt(tuneFormantAlgo)
         // First-sentence buffer protection (PR #9, experimental): appended after the formant algorithm; an old shell stops after reading the formant algorithm and ignores this field (= off)
         d.writeInt(if (tuneFirstSpeechGuard) 1 else 0)
+        // MeanVC2 high-frequency restoration switch / engine: appended after the first-sentence buffer guard; an old shell stops reading after the guard and ignores this field (goes by the model files it received)
+        d.writeInt(tuneBwe)
     }
     /** Progress / result of enrolling the voiceprint gate during voice changing (TX_VP_ENROLL reply); see InjectorService.TX_VP_ENROLL for state */
     class VpEnroll(val state: Int, val sec: Int, val levelDb: Float, val err: Int, val detail: String,
@@ -1579,9 +1753,20 @@ object MicInjector {
         return died && !muted && setMuted(app, true)
     }
 
+    /** Monitor volume 0..1 (kept in sync by the app from the pref monitor_vol); sent once right after the monitor is switched on */
+    @Volatile var monVol = 1f
+
     fun setMonitor(on: Boolean) {
         if (!liveOn) return
         runCatching { call(InjectorService.TX_LIVE_MONITOR, { it.writeInt(if (on) 1 else 0) }) { } }
+        if (on) setMonitorVolume(monVol)
+    }
+
+    /** Monitor volume: a transaction of its own, TX_LIVE_MONVOL (float 0..1), instead of TX_LIVE_MONITOR (so it can't switch the monitor on / off by mistake). An old injection service ignores it */
+    fun setMonitorVolume(v: Float) {
+        monVol = v.coerceIn(0f, 1f)
+        if (!liveOn) return
+        runCatching { call(InjectorService.TX_LIVE_MONVOL, { it.writeFloat(monVol) }) { } }
     }
 
     /** Returns [tail ms, playback duration ms] (meaningful only for sec=0); reads 0 when an old shell service does not reply */
@@ -1605,7 +1790,7 @@ object MicInjector {
         if (app != null && !local && !forceNormal) {
             val keep = if (ok) injPid.takeIf { it > 0 } else -1
             if (ok && keep == null) return   // the current injection process is an old version (does not report pid): cannot tell which one it is, leave it alone
-            Thread { runCatching { sweepInjectors(app, if (ok) "停止：清理其他注入进程" else if (b == null) "停止：未连接注入服务，结束所有注入进程" else "停止：当前注入服务无响应，全部结束", keep ?: -1) } }.start()
+            Thread { runCatching { sweepInjectors(app, if (ok) "stop: cleaning up other injection processes" else if (b == null) "stop: injection service not connected, ending all injection processes" else "stop: the current injection service doesn't answer, ending all of them", keep ?: -1) } }.start()
         }
     }
 
@@ -1674,7 +1859,7 @@ object MicInjector {
                     "VOICE_COMMUNICATION" to android.media.MediaRecorder.AudioSource.VOICE_COMMUNICATION,
                     "MIC" to android.media.MediaRecorder.AudioSource.MIC,
                 )) {
-                    sb.append(name).append("：").append(runCatching { testOnce(app, src) }
+                    sb.append(name).append(": ").append(runCatching { testOnce(app, src) }
                         .getOrElse { tr("出错 {0}", it.message) }).append('\n')
                 }
                 runCatching { call(InjectorService.TX_DISARM) { } }

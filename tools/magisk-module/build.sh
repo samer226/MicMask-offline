@@ -33,6 +33,12 @@ fi
 if [ -n "$NDK" ] && [ -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
   echo "NDK: $NDK"
   python3 native/prepare_deps.py
+  # The version the Zygisk loader reports to the app (MICMASK_ZYGISK) must be = versionCode in module.prop = MicInjector.MODULE_BUILD in the app;
+  # 2.1.4-alpha.9 once reported "Zygisk 4, the app needs 5" because the default cached by CMakeLists was still 4, so it is always taken from module.prop here and compared with the app's constant
+  MCODE="$(sed -n 's/^versionCode=//p' module.prop | tr -d '\r ')"
+  ACODE="$(sed -n 's/.*const val MODULE_BUILD = \([0-9]*\).*/\1/p' "$ROOT/app/src/main/kotlin/com/taocrypt/micmask/inject/MicInjector.kt" | head -1)"
+  if [ -n "$ACODE" ] && [ "$MCODE" != "$ACODE" ]; then echo "::error::module.prop versionCode=$MCODE doesn't match the app's MODULE_BUILD=$ACODE" >&2; exit 1; fi
+  echo "module build number: $MCODE (app MODULE_BUILD=$ACODE)"
   B="$ROOT/build/magisk-native"
   CMAKE="cmake"
   if [ -n "${ANDROID_HOME:-}" ] && ls -d "$ANDROID_HOME"/cmake/*/bin >/dev/null 2>&1; then
@@ -43,7 +49,8 @@ if [ -n "$NDK" ] && [ -f "$NDK/build/cmake/android.toolchain.cmake" ]; then
   [ -x "$(dirname "$CMAKE")/ninja" ] && GEN=(-G Ninja -DCMAKE_MAKE_PROGRAM="$(dirname "$CMAKE")/ninja")
   "$CMAKE" -S native -B "$B" "${GEN[@]}" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE="$NDK/build/cmake/android.toolchain.cmake" \
-    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static
+    -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_static \
+    -DMM_ZYG_VERSION="$MCODE"
   "$CMAKE" --build "$B" -j"$(nproc 2>/dev/null || echo 2)"
   STRIP="$(ls "$NDK"/toolchains/llvm/prebuilt/*/bin/llvm-strip | head -1)"
   mkdir -p "$STAGE/zygisk" "$STAGE/lib/arm64-v8a"

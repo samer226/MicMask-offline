@@ -409,7 +409,7 @@ fun testMusicDrift() {
             if (tick > ticks / 2) { sum += p.sizeMs(); cnt++; maxMs = maxOf(maxMs, p.sizeMs()) }
         }
         val avg = sum / cnt
-        val tag = "连续音乐 ${if (ppm > 0) "+" else ""}${if (kotlin.math.abs(ppm) >= 10_000) "${ppm / 10_000}%" else "$ppm ppm"} ${secs}s"
+        val tag = "continuous music ${if (ppm > 0) "+" else ""}${if (kotlin.math.abs(ppm) >= 10_000) "${ppm / 10_000}%" else "$ppm ppm"} ${secs}s"
         check("$tag：后半段平均水位 $avg ms、最高 $maxMs ms（目标 80）", avg <= 120 && maxMs <= 150 && avg >= 50, "trim=${p.trimmedMs} ins=${p.insertedMs} smooth=${p.smoothOps}")
         check("$tag：断流 ${p.underruns}、平滑拼接 ${p.smoothOps} 次（丢 ${p.trimmedMs} ms / 补 ${p.insertedMs} ms）", p.underruns == 0L)
         check("$tag：最大样本跳变 $worst（原信号 $natural）无爆音", worst <= natural * 16 / 10, "worst=$worst natural=$natural")
@@ -437,7 +437,7 @@ fun testMusicDriftPush() {
             if (tick % 25 == 0) ctl.report(level / 48, tick * 10L)
             if (tick > secs * 50) { sum += level / 48; cnt++; maxMs = maxOf(maxMs, level / 48); minMs = minOf(minMs, level / 48) }
         }
-        val tag = "推入式连续音乐 ${if (kotlin.math.abs(ppm) >= 10_000) "${ppm / 10_000}%" else "$ppm ppm"}"
+        val tag = "pushed continuous music ${if (kotlin.math.abs(ppm) >= 10_000) "${ppm / 10_000}%" else "$ppm ppm"}"
         check("$tag：下游平均 ${sum / cnt} ms（$minMs–$maxMs），目标 80", sum / cnt in 50..120 && maxMs <= 150 && minMs > 10, "drop=${dp.droppedSamples / 48}ms ins=${dp.insertedSamples / 48}ms")
         check("$tag：最大样本跳变 $worst（原信号 $natural）", worst <= natural * 16 / 10)
     }

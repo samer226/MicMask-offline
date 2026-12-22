@@ -23,6 +23,7 @@ object ShizukuCompatGate {
     const val PREF = "shizuku_compat"
     /** Title of the matching section in the manual FAQ (without ###); the App jumps to it via an anchor computed with Md.slug, so change both sides together when renaming */
     const val MANUAL_HEADING = "提示「当前 Shizuku 不是官方版」"
+    const val MANUAL_HEADING_EN = "\"Current Shizuku is not the official version\""
     /** Package name of the official Shizuku manager (RikkaApps) */
     const val OFFICIAL_PKG = "moe.shizuku.privileged.api"
 

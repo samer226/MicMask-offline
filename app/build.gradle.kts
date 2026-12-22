@@ -14,13 +14,16 @@ android {
         applicationId = "com.taocrypt.micmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 197
-        versionName = "2.1.4-alpha.5"
+        versionCode = 207
+        versionName = "2.1.4-alpha.15"
         // Beacon backend (announcements / anonymous stats / feedback): always empty in this offline build → SDK stays off,
         // even if CI provides secrets
         buildConfigField("String", "BEACON_URL", "\"\"")
         buildConfigField("String", "BEACON_APP_ID", "\"\"")
         buildConfigField("String", "BEACON_KEY", "\"\"")
+        // Compared with the injection process, so that an older one still running after an update is restarted
+        fun env(k: String) = (System.getenv(k) ?: "").replace("\\", "").replace("\"", "")
+        buildConfigField("String", "BUILD_STAMP", "\"${env("GITHUB_SHA").take(12).ifEmpty { "local" }}-${env("GITHUB_RUN_ID")}\"")
         ndk {
             // Produce arm64-v8a only (ONNX Runtime and the native vocoder libmicmask_vocoder.so)
             abiFilters += listOf("arm64-v8a")
@@ -65,6 +68,8 @@ android {
         // CI releases are not interrupted by lint
         checkReleaseBuilds = false
         abortOnError = false
+        // round5: with -PlintNewApiOnly=true only NewApi is checked (for the CI report: minSdk 26, finds calls of API 28+ on the startup path)
+        if (project.hasProperty("lintNewApiOnly")) { checkOnly += "NewApi"; xmlReport = true; textReport = true }
     }
 
     compileOptions {
@@ -124,6 +129,8 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-icons:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-blur:0.9.4")
     implementation("top.yukonga.miuix.kmp:miuix-preference:0.9.4")
+    // Background blur of the glass bars and menus (Apache-2.0); needs Android 12, older versions get a half transparent colour
+    implementation("dev.chrisbanes.haze:haze:1.7.3")
     // The recording / synthesis pages need icons such as Mic, Stop, GraphicEq that are not in icons-core
     implementation("androidx.compose.material:material-icons-extended")
 
@@ -140,6 +147,15 @@ dependencies {
     // Note that the coordinate cn.enaium.webrtc:webrtc-aec3-kmp written in the README does not exist; the AAR carries .so for 4 ABIs, the abiFilters above keep only arm64-v8a,
     // the published .so carries debug sections (about 12 MB), and with the NDK installed in CI the AGP strip brings it down to about 1.5 MB. See NOTICE.md for the license
     implementation("cn.enaium.webrtc.aec3:webrtc-aec3-kmp-android:1.0.3")
+
+    // Dimensity NPU: LiteRT CompiledModel + MediaTek's runtime from Google Maven (Apache-2.0; NeuronAdapter is the phone's own). flatbuffers-java writes the .tflite on the phone
+    // Without the libraries that only its model downloader needs (Play asset delivery, Play services, WorkManager): this app never goes online
+    implementation("com.google.ai.edge.litert:litert:2.4.2") {
+        exclude(group = "com.google.android.play"); exclude(group = "com.google.guava")
+        exclude(group = "androidx.lifecycle"); exclude(module = "kotlinx-coroutines-guava")
+    }
+    implementation("com.google.ai.edge.litert:litert-npu-runtime-mediatek:2.4.2")
+    implementation("com.google.flatbuffers:flatbuffers-java:24.3.25")
 
     // Voiceprint focus (Alkove Focus, optional feature, off by default, Apache-2.0): pinned to 0.5.0. The AAR carries two .so for arm64-v8a / x86_64, abiFilters keep only arm64-v8a.
     // The model (.alk) is not bundled; the user imports it (sizes pinned in AlkoveStore.MODELS, update them when upgrading the SDK). See NOTICE.md for the license

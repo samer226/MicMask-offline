@@ -39,7 +39,7 @@ object QnnHubert {
                 1 -> { out += Field(num, w, s, p + 8, p, p + 8); p += 8 }
                 5 -> { out += Field(num, w, s, p + 4, p, p + 4); p += 4 }
                 2 -> { val (len, p2) = varint(b, p); val e = p2 + len.toInt(); out += Field(num, w, s, e, p2, e); p = e }
-                else -> throw IllegalStateException("不支持的 protobuf wire type $w")
+                else -> throw IllegalStateException("unsupported protobuf wire type $w")
             }
         }
         return out
@@ -70,7 +70,7 @@ object QnnHubert {
     fun rewrite(src: File, dst: File): Int {
         val b = src.readBytes()
         val top = fields(b, 0, b.size)
-        val gf = top.firstOrNull { it.num == 7 && it.wire == 2 } ?: error("没有 graph")
+        val gf = top.firstOrNull { it.num == 7 && it.wire == 2 } ?: error("no graph")
         val gfs = fields(b, gf.vStart, gf.vEnd)
         val inits = HashSet<String>()
         for (f in gfs) if (f.num == 5 && f.wire == 2) fields(b, f.vStart, f.vEnd).firstOrNull { it.num == 8 }?.let { inits += str(b, it) }
@@ -157,13 +157,13 @@ object QnnHubert {
     fun qnnErrName(msg: String?): String {
         val c = Regex("Error code: (\\d+)").find(msg ?: return "")?.groupValues?.get(1)?.toIntOrNull() ?: return ""
         return when (c) {
-            6031 -> "QNN_GRAPH_ERROR_ABORTED（执行被中止）"
-            6033 -> "QNN_GRAPH_ERROR_TIMED_OUT（执行超时，推断：图被切成很多个 QNN 分区、HTP 在后面的分区上超时或被占用）"
+            6031 -> "QNN_GRAPH_ERROR_ABORTED (run aborted)"
+            6033 -> "QNN_GRAPH_ERROR_TIMED_OUT (run timed out; probably the graph was cut into many QNN partitions and the HTP timed out or was busy on a later one)"
             6004 -> "QNN_GRAPH_ERROR_INVALID_TENSOR"
             6020 -> "QNN_GRAPH_ERROR_CREATE_FAILED"
             6022 -> "QNN_GRAPH_ERROR_FINALIZE_FAILED"
             6039 -> "QNN_GRAPH_ERROR_INVALID_CONTEXT"
-            in 6000..6999 -> "QNN 图错误 $c"
+            in 6000..6999 -> "QNN graph error $c"
             else -> ""
         }
     }
@@ -172,17 +172,18 @@ object QnnHubert {
      * round16: reads the generated context model (ep.context_embed_mode=1) for how many EPContexts (= QNN partitions) it has, how many nodes stayed on the CPU and their ops,
      * and logs one line. Many partitions mean some ops did not go onto the NPU (copying back and forth between partitions is slow and times out easily); used to locate 6033.
      */
+    internal fun ctxSummaryOf(f: File): String = ctxSummary(f)
     private fun ctxSummary(f: File): String = runCatching {
         val b = f.readBytes()
-        val gf = fields(b, 0, b.size).firstOrNull { it.num == 7 && it.wire == 2 } ?: return "没有 graph"
+        val gf = fields(b, 0, b.size).firstOrNull { it.num == 7 && it.wire == 2 } ?: return "no graph"
         val ops = HashMap<String, Int>()
         for (x in fields(b, gf.vStart, gf.vEnd)) if (x.num == 1 && x.wire == 2) {
             val op = fields(b, x.vStart, x.vEnd).firstOrNull { it.num == 4 }?.let { str(b, it) } ?: "?"
             ops[op] = (ops[op] ?: 0) + 1
         }
         val ep = ops.remove("EPContext") ?: 0
-        "QNN 分区 $ep 个，CPU 节点 ${ops.values.sum()} 个${if (ops.isNotEmpty()) "（" + ops.entries.sortedByDescending { it.value }.take(8).joinToString(" ") { "${it.key}×${it.value}" } + "）" else ""}"
-    }.getOrElse { "读取失败：${it.javaClass.simpleName}" }
+        "QNN partitions $ep, CPU nodes ${ops.values.sum()}${if (ops.isNotEmpty()) " (" + ops.entries.sortedByDescending { it.value }.take(8).joinToString(" ") { "${it.key}×${it.value}" } + ")" else ""}"
+    }.getOrElse { "couldn't be read: ${it.javaClass.simpleName}" }
 
     fun open(env: OrtEnvironment, dir: File, src: File, n: Int, ref: OrtSession, outName: String): OrtSession? {
         val arch = QnnPack.deviceArch() ?: return null
@@ -190,11 +191,11 @@ object QnnHubert {
         val base = File(src.parentFile, src.name.removeSuffix(".onnx") + ".qnn${n}_${arch}_${QnnPack.VERSION}")
         val ctx = File(base.path + ".ctx.onnx"); val meta = File(base.path + ".json")
         if (meta.isFile && runCatching { !org.json.JSONObject(meta.readText()).optBoolean("ok", true) }.getOrDefault(false)) {
-            L.w("NPU HuBERT: judged unusable earlier (${runCatching { org.json.JSONObject(meta.readText()).optString("why") }.getOrNull()}）"); return null
+            L.w("NPU HuBERT: judged unusable earlier (${runCatching { org.json.JSONObject(meta.readText()).optString("why") }.getOrNull()})"); return null
         }
         fun fail(why: String, e: Throwable? = null): OrtSession? {
             if (e != null) L.e("NPU HuBERT: $why", e) else L.w("NPU HuBERT: $why")
-            runCatching { meta.writeText(org.json.JSONObject().put("ok", false).put("why", why + (e?.message?.take(160)?.let { "：$it" } ?: "")).toString()) }
+            runCatching { meta.writeText(org.json.JSONObject().put("ok", false).put("why", why + (e?.message?.take(160)?.let { ": $it" } ?: "")).toString()) }
             return null
         }
         val t0 = System.nanoTime(); var genMs = 0L
@@ -202,9 +203,9 @@ object QnnHubert {
             val g = File(base.path + ".dq.onnx")
             try {
                 val c = rewrite(src, g)
-                L.i("NPU HuBERT: rewrote $c dynamically quantized matmuls (${g.length() shr 20} MB，${(System.nanoTime() - t0) / 1_000_000}ms）")
+                L.i("NPU HuBERT: rewrote $c dynamically quantized matmuls (${g.length() shr 20} MB, ${(System.nanoTime() - t0) / 1_000_000}ms)")
                 env.createSession(g.absolutePath, opts(dir, ctx, n)).close()
-            } catch (e: Throwable) { ctx.delete(); return fail("生成 QNN 上下文失败", e) } finally { g.delete() }
+            } catch (e: Throwable) { ctx.delete(); return fail("generating the QNN context failed", e) } finally { g.delete() }
             genMs = (System.nanoTime() - t0) / 1_000_000
             L.i("NPU HuBERT: generated QNN context ${ctx.name} (${ctx.length() shr 10} KB, ${genMs}ms); ${ctxSummary(ctx)}")
         }
@@ -224,10 +225,10 @@ object QnnHubert {
                     sum += ab / kotlin.math.sqrt(aa * b2 + 1e-30); m++
                 }
                 sum / maxOf(m, 1)
-            }.onFailure { L.e("NPU HuBERT verification error ${qnnErrName(it.message)}", it); markBad(src, "校验出错：${qnnErrName(it.message).ifEmpty { it.message ?: it.javaClass.simpleName }}") }.getOrNull()
+            }.onFailure { L.e("NPU HuBERT verification error ${qnnErrName(it.message)}", it); markBad(src, "error during the check: ${qnnErrName(it.message).ifEmpty { it.message ?: it.javaClass.simpleName }}") }.getOrNull()
             if (cos == null || cos.isNaN()) { s.close(); return null }
             val ok = cos >= CHECK_COS
-            val why = "与 CPU 版平均余弦相似度 ${"%.4f".format(cos)}（阈值 $CHECK_COS）"
+            val why = "mean cosine similarity to the CPU version ${"%.4f".format(cos)} (threshold $CHECK_COS)"
             L.i("NPU HuBERT verification: $why → ${if (ok) "passed" else "failed"}")
             meta.writeText(org.json.JSONObject().put("ok", ok).put("why", why).toString())
             if (!ok) { s.close(); ctx.delete(); return null }

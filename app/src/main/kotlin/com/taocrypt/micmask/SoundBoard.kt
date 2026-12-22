@@ -193,6 +193,8 @@ object SoundBoard {
 
     /** Write a .mim3 (zip) to Download/MicMask/, returns the actual file name */
     private fun writeMim3(ctx: Context, g: String, m: org.json.JSONObject, entries: List<Pair<String, (java.io.OutputStream) -> Unit>>): String {
+        // round5 lint NewApi: MediaStore.Downloads is API 29
+        if (android.os.Build.VERSION.SDK_INT < 29) throw IllegalStateException(tr("Android 9 及以下暂不支持导出音效包到下载目录"))
         var name = "$g.mim3"
         val cv = android.content.ContentValues().apply {
             put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name)
@@ -271,11 +273,13 @@ object SoundBoard {
 
     fun find(ctx: Context, id: String): Sound? = list(ctx).firstOrNull { it.id == id }
 
-    fun safe(n: String) = n.replace(Regex("[\\\\/:*?\"<>|\\n\\r]"), "_").trim().take(40).ifEmpty { "素材" }
+    fun safe(n: String) = SfxGroups.safe(n)
 
     fun displayName(ctx: Context, uri: Uri): String =
         runCatching { ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }
-            .getOrNull()?.substringBeforeLast('.') ?: "素材"
+            .getOrNull()?.substringBeforeLast('.')
+            ?: uri.takeIf { it.scheme == "file" }?.lastPathSegment?.substringBeforeLast('.')   // Local file handed back by the quick recorder
+            ?: "素材"
 
     /** Import from SAF; returns the saved material */
     fun importUri(ctx: Context, uri: Uri, pack: String = PACK_LOCAL): Sound {
@@ -332,6 +336,44 @@ object SoundBoard {
         infoFile(s.file).renameTo(infoFile(dst))
         if (pack != s.pack) s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() }
         return true
+    }
+
+    /**
+     * round5: rename a group (folder + the group in .pack.json). Returns null = success, otherwise the reason to show to the user.
+     * The group of preset sounds (effect packs) can't be renamed: the presets are always installed there.
+     */
+    fun renameGroup(ctx: Context, from: String, input: String): Pair<String?, String?> {
+        if (from == PACK_FX || from == PACK_LOCAL) return null to tr("预设音效和本地音频分组不能改名")
+        val src = File(dir(ctx), from)
+        if (!src.isDirectory) return null to tr("分组不存在")
+        val groups = list(ctx).map { it.pack }.distinct() + ((dir(ctx).listFiles() ?: emptyArray()).filter { it.isDirectory }.map { it.name })
+        return when (val c = SfxGroups.checkNew(input, groups.distinct(), from)) {
+            is SfxGroups.Check.Empty -> null to tr("分组名不能为空")
+            is SfxGroups.Check.Reserved -> null to tr("「{0}」是保留名，换一个", input.trim())
+            is SfxGroups.Check.Same -> from to null
+            is SfxGroups.Check.Exists -> null to tr("已有分组「{0}」：要合并，请多选音效后用「移动到分组」", c.name)
+            is SfxGroups.Check.Ok -> {
+                val dst = File(dir(ctx), c.name)
+                if (!src.renameTo(dst)) return null to tr("改名失败")
+                runCatching {
+                    val m = File(dst, META); if (m.exists()) { val o = org.json.JSONObject(m.readText()); o.put("group", c.name); m.writeText(o.toString()) }
+                }.onFailure { L.w("分组改名：更新 $META 失败 ${it.message}") }
+                L.i("音效分组改名 $from → ${c.name}")
+                c.name to null
+            }
+        }
+    }
+
+    /** round5: moves sounds to the group [group] (created if missing); a number is added if the name exists there. Preset sounds aren't moved. Returns the sounds after moving */
+    fun moveTo(ctx: Context, s: Sound, group: String): Sound? {
+        if (isPreset(s) || s.pack == group) return null
+        val d = File(dir(ctx), group).also { it.mkdirs() }
+        val n = SfxGroups.uniqueName(s.name) { File(d, "$it.pcm").exists() }
+        val dst = File(d, "$n.pcm")
+        if (!s.file.renameTo(dst)) { s.file.copyTo(dst); s.file.delete() }
+        // The source group is empty now: delete it with its manifest (as when sounds are deleted)
+        s.file.parentFile?.let { p -> if (p.list()?.none { it.endsWith(".pcm") } == true && p.name != PACK_FX) p.deleteRecursively() }
+        return Sound(group, n, dst)
     }
 
     /** Any audio Android can decode -> 48k mono PCM16 (at most MAX_SEC seconds) */

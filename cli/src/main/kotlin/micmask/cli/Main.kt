@@ -102,8 +102,8 @@ fun main(args: Array<String>) {
     say("=== Kotlin 管线 vs Python 基准 逐级对齐 ===")
     say("ref    = $refDir")
     say("models = $modelsDir")
-    say("index  = ${indexFile ?: "(不用)"}  rate=$indexRate")
-    say("rnd    = ${if (useRefRnd) "复用基准噪声(可做逐位比对)" else "随机"}")
+    say("index  = ${indexFile ?: "(not used)"}  rate=$indexRate")
+    say("rnd    = ${if (useRefRnd) "reference noise reused (allows a bit-by-bit comparison)" else "random"}")
 
     val manifest = ConcurrentHashMap<String, Pair<String, IntArray>>()
     val manFile = File(refDir, "manifest.txt")
@@ -208,7 +208,7 @@ fun main(args: Array<String>) {
     say(if (bad == 0) "全部 %d 级对齐通过 ✓".format(results.size) else "有 %d 级差异偏大 ✗".format(bad))
 
     File(outDir, "align_kotlin.txt").writeText(report.toString())
-    say("报告: ${File(outDir, "align_kotlin.txt")}")
+    say("report: ${File(outDir, "align_kotlin.txt")}")
 
     netG.close(); hub.close(); rm.close()
 }

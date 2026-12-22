@@ -25,16 +25,21 @@ class FileVcService : Service() {
         runCatching {
             ServiceCompat.startForeground(this, NID, note(applicationContext),
                 if (Build.VERSION.SDK_INT >= 29) ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC else 0)
-        }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}"); stopSelf() }
+        }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}"); gate.onDestroyed(); stopSelf(); return START_NOT_STICKY }
+        // The conversion ended before startForeground: go to the foreground first and stop then, or Android crashes the app
+        if (gate.onForeground()) { L.i("File voice changing foreground service: already finished, stopping right after start"); stopSelf() }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        gate.onDestroyed()
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         super.onDestroy()
     }
 
     companion object {
+        /** round5: pairs startForegroundService with startForeground / stopService (see FgStopGate) */
+        private val gate = FgStopGate()
         private const val NID = 7311
         private const val CH = "file_vc"
         private const val ACTION_CANCEL = "com.taocrypt.micmask.FILEVC_CANCEL"
@@ -70,10 +75,11 @@ class FileVcService : Service() {
 
         fun start(ctx: Context, name: String, cancel: () -> Unit) {
             title = name.take(40); text = ""; pct = -1f; onCancel = cancel; running = true
+            gate.onStartRequested()
             runCatching {
                 val i = Intent(ctx, FileVcService::class.java)
                 if (Build.VERSION.SDK_INT >= 26) ctx.startForegroundService(i) else ctx.startService(i)
-            }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}") }
+            }.onFailure { L.w("File voice changing foreground service failed to start: ${it.message}"); gate.onDestroyed() }
         }
 
         fun update(ctx: Context, stage: String, p: Float) {
@@ -87,7 +93,7 @@ class FileVcService : Service() {
 
         fun stop(ctx: Context) {
             running = false; onCancel = null
-            runCatching { ctx.stopService(Intent(ctx, FileVcService::class.java)) }
+            if (gate.onStopRequested()) runCatching { ctx.stopService(Intent(ctx, FileVcService::class.java)) }
             runCatching { nm(ctx).cancel(NID) }
         }
     }

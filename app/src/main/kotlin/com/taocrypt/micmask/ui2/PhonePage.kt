@@ -109,8 +109,8 @@ private fun way(kind: String) = when (kind) { "ORT" -> tr("CPU（标准）"); "N
 @Composable
 private fun Processors(vm: MainViewModel, st: UiState) {
     val live = MicInjector.procNow.takeIf { st.liveOn && st.liveMode == 0 && it.isNotEmpty() }?.split(';')
-    val npu = live?.let { it.getOrNull(1) == "1" } ?: (vm.aiHubNpu() && vm.procOn("npu") && vm.npuInstalled())
-    val voice = live?.get(0) ?: when (vm.aiWay()) { 1 -> "ORT"; 2 -> "NEON"; 3 -> if (vm.npuInstalled()) "NPU" else ""; 4 -> if (vm.gpuUsable()) "GPU" else ""; else -> "" }
+    val npu = live?.let { it.getOrNull(1) == "1" } ?: (vm.aiHubNpu() && vm.procOn("npu") && vm.npuUsable())
+    val voice = live?.get(0) ?: when (vm.aiWay()) { 1 -> "ORT"; 2 -> "NEON"; 3 -> if (vm.npuUsable()) "NPU" else ""; 4 -> if (vm.gpuUsable()) "GPU" else ""; else -> "" }
     Text(if (live != null) tr("AI 变声现在这样分工：") else tr("按现在的设置，AI 变声会这样分工："), fontSize = 12.sp, color = Faint)
     Line(tr("听懂你说的话"), if (npu) way("NPU") else "CPU")
     Line(tr("测音高"), if (npu || (live?.let { "beside" in it } ?: vm.aiPitchBeside())) tr("CPU，同时进行") else tr("CPU，随后进行"))
@@ -124,14 +124,15 @@ private fun Processors(vm: MainViewModel, st: UiState) {
 @Composable
 internal fun Controls(vm: MainViewModel, st: UiState) {
     var beside by remember(st.liveBench, vm.aiResetGen.intValue) { mutableStateOf(vm.aiPitchBeside()) }
-    val gpu = remember { vm.gpuUsable() }; val arch = remember { vm.npuArch() }; val npu = remember(st.importing, vm.aiResetGen.intValue) { vm.npuInstalled() }
+    val gpu = remember { vm.gpuUsable() }; val arch = remember { vm.npuArch() }; val npu = remember(st.importing, vm.aiResetGen.intValue) { vm.npuUsable() }
     @Composable fun Switch(p: String, title: String, help: String, usable: Boolean, text: String) {
         var on by remember(st.liveBench, vm.aiResetGen.intValue) { mutableStateOf(vm.procOn(p)) }
         SwitchPreference(checked = if (p == "cpu") on || !usable else on && usable, enabled = usable, onCheckedChange = { on = it; vm.setProc(p, it) }, title = title, help = help, summary = text)
     }
     Switch("cpu", tr("使用处理器（CPU）"), help = "使用处理器（CPU）", gpu || npu, if (gpu || npu) tr("关掉后，声音交给显卡或 AI 芯片生成；测音高和前半步仍然要用 CPU") else tr("这台手机只有它能用，不能关"))
     Switch("gpu", tr("使用显卡（GPU）"), help = "使用显卡（GPU）", gpu, if (gpu) tr("打开后，性能测试会试它；要马上用，点下面的按钮") else tr("显卡不支持计算，跳过"))
-    Switch("npu", tr("使用 AI 芯片（NPU）"), help = "使用 AI 芯片（NPU）", npu, if (npu) tr("打开后可以用来听懂语音和生成声音") else if (arch == null) tr("没有能用的 NPU，跳过") else tr("还没导入 NPU 组件，先跳过"))
+    Switch("npu", tr("使用 AI 芯片（NPU）"), help = "使用 AI 芯片（NPU）", npu, if (npu && arch == null) tr("内容特征（HuBERT）和音高（RMVPE）交给天玑 NPU（测试中）；首次使用要在手机上生成并编译模型，约 10–40 秒，另占约 1.2 GB 存储；校验不通过或出错会自动改用 CPU")
+        else if (npu) tr("打开后可以用来听懂语音和生成声音") else if (arch == null) tr("没有能用的 NPU，跳过") else tr("还没导入 NPU 组件，先跳过"))
     TextButton(tr("CPU、GPU、NPU 一起用"), onClick = { vm.useAllProcessors() }, modifier = Modifier.fillMaxWidth().padding(top = 10.dp))
     Text(tr("每个处理器各管一段，缺哪个就由 CPU 接手。不一定最快：「性能测试」会比较后选最快的"), fontSize = 12.sp, color = Faint, modifier = Modifier.padding(top = 4.dp))
     SwitchPreference(checked = beside, onCheckedChange = { beside = it; vm.setAiPitchBeside(it); vm.commitAiTune() }, title = tr("音高同时算"), help = "音高同时算",
