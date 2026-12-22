@@ -1054,11 +1054,26 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- Record-and-play (speaker mode): hold to record a sentence → release to convert → set as the floating ball's pending item ----------------
     private var clipEngine: LiveRvc? = null
-    private var clipEngineVoice: String? = null
+    /** What [clipEngine] was built with; anything else needs a new one */
+    private var clipEngineKey: List<Any?> = emptyList()
+    private val clipEngineLock = Any()
 
-    fun clipStart() {
+    /** The AI for recordings, loaded; it stays in memory for the next one. Blocking */
+    private fun clipAi(voice: String, progress: (String) -> Unit): LiveRvc = synchronized(clipEngineLock) {
+        val tu = _state.value; val key = listOf(voice, tu.aiTier, tu.aiFeatTh, tu.aiSynTh, aiTuneVoc() and LiveRvc.FCPE_FLAG.inv(), aiPhaseLock())
+        if (clipEngineKey != key) { clipEngine?.release(); clipEngine = null }   // a released engine can't be used again
+        val e = clipEngine ?: LiveRvc { canon -> ModelStore.locate(ctx, if (canon.startsWith(ModelStore.DEFAULT_VOICE + "_stream")) ModelStore.voiceFile(voice, canon) else canon) }
+            .also { it.pickCache = File(ctx.filesDir, "pick_clip_$voice.txt"); it.phaseLock = aiPhaseLock(); clipEngine = it; clipEngineKey = key }
+        e.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); e.setVocoder(aiTuneVoc())
+        e.load(progress); e
+    }
+
+    /** [mode] as in [clipStop]. The AI loads while you speak, so it is ready when you let go */
+    fun clipStart(mode: Int) {
         if (_state.value.clipBusy || _state.value.recording) return
         startRecording()
+        val voice = if (mode == 0) ModelStore.currentVoice(ctx) else null
+        if (voice != null) viewModelScope.launch(Dispatchers.Default) { runCatching { clipAi(voice) {} }.onFailure { L.w("Loading the AI during the recording failed, trying again afterwards: ${it.message}") } }
     }
 
     fun clipCancel() = cancelRecording()
@@ -1248,20 +1263,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     val seek = ArrayList<FloatArray>()   // where F1–F4 are to be expected, per 10 ms
                     val changed: ShortArray = if (mode == 0) {
                         val voice = ModelStore.currentVoice(ctx) ?: throw IllegalStateException(tr("还没有音色，先在变声页下载"))
-                        val tu = _state.value
-                        // A changed tier/threads needs a new engine (the executor cannot be reused after release)
-                        clipEngine?.let { if (clipEngineVoice == voice && (it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh) or it.setVocoder(aiTuneVoc()))) { it.release(); clipEngine = null } }
-                        val e = clipEngine?.takeIf { clipEngineVoice == voice } ?: run {
-                            clipEngine?.release()
-                            LiveRvc { canon -> ModelStore.locate(ctx, if (canon.startsWith(ModelStore.DEFAULT_VOICE + "_stream")) ModelStore.voiceFile(voice, canon) else canon) }
-                                .also { it.pickCache = File(ctx.filesDir, "pick_clip_$voice.txt"); it.tune(tu.aiTier, tu.aiGate, tu.aiFeatTh, tu.aiSynTh); it.setVocoder(aiTuneVoc()); clipEngine = it; clipEngineVoice = voice }
-                        }
-                        e.indexRate = aiIndex(); e.protect = aiProtect(); e.setVocoder(aiTuneVoc())
-                        e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo()
-                        if (e.phaseLock != aiPhaseLock()) { e.phaseLock = aiPhaseLock(); e.release() }
-                        e.semis = prefs.getFloat("ai_semis", 0f); e.habits = aiHabits()
                         _state.value = _state.value.copy(clipStage = tr("加载模型"))
-                        e.load({ m -> _state.value = _state.value.copy(clipStage = m) })
+                        val e = clipAi(voice) { m -> _state.value = _state.value.copy(clipStage = m) }
+                        e.indexRate = aiIndex(); e.protect = aiProtect()
+                        e.rmsFollow = aiRms(); e.formant = aiFormant(); e.formantAlgo = aiFormantAlgo()
+                        e.semis = prefs.getFloat("ai_semis", 0f); e.habits = aiHabits()
                         seek += FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, e.formant / 12.0).toFloat() }
                         _state.value = _state.value.copy(clipStage = tr("AI 变声"))
                         e.offline(x) { p -> _state.value = _state.value.copy(clipProgress = p) }

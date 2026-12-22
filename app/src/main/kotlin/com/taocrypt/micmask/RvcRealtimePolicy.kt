@@ -12,6 +12,9 @@ internal fun rvcTogetherCost(listen: Long, speak: Long, blockMs: Int, serial: Bo
 /** Vocoder choice (0 automatic … 4 GPU) with the CPU switched off: an automatic choice goes to a processor that is there ([gpu], [npu] = present and switched on). The NPU first, it was the fastest in every measurement */
 internal fun rvcWay(vocoder: Int, cpu: Boolean, gpu: Boolean, npu: Boolean) = if (vocoder != 0 || cpu) vocoder else if (npu) 3 else if (gpu) 4 else 0
 
+/** A GPU the user (or the speed test) chose is kept while it finishes within 80 % of a block: alone it may be slower than the CPU, but then the CPU is free for the listening stage */
+internal fun rvcGpuKeepsUp(ms: Long, blockMs: Int) = ms * 10 <= blockMs * 8L
+
 internal fun rvcCanUseNeon(vocoder: Int) = vocoder == 0 || vocoder == 2
 
 /** Both layouts use the same decoder weights. The caller serializes access to the native handle. */

@@ -33,6 +33,11 @@ class SpeedReportTest {
         assertTrue("one after the other needs the time of both", c(150, 150) < c(150, 150, serial = true))
     }
 
+    @Test fun aChosenGpuStaysWhileItKeepsUp() {
+        assertTrue("slower than the CPU alone is fine", rvcGpuKeepsUp(240, 300)); assertTrue(rvcGpuKeepsUp(400, 500))
+        assertTrue("no time left for the rest", !rvcGpuKeepsUp(241, 300) && !rvcGpuKeepsUp(900, 500))
+    }
+
     @Test fun switchedOffProcessorsAreReplaced() {
         for (v in 0..4) assertEquals("with the CPU on every choice stays", v, rvcWay(v, true, true, true))
         assertEquals("NPU first", 3, rvcWay(0, false, true, true)); assertEquals(4, rvcWay(0, false, true, false))

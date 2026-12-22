@@ -703,7 +703,7 @@ class LiveFloatService : Service() {
                         st.clipBusy -> {}
                         !vm.hasMicPermission() -> { android.widget.Toast.makeText(applicationContext, tr("需要麦克风权限才能录音"), android.widget.Toast.LENGTH_SHORT).show(); openApp() }
                         else -> { y0 = e.rawY; active = true; v.parent?.requestDisallowInterceptTouchEvent(true)
-                            runCatching { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }; vm.clipStart() }
+                            runCatching { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }; vm.clipStart(st.liveMode.coerceAtMost(1)) }
                     }
                     h.postDelayed({ paintRec(vm()?.state?.value) }, 80)
                 }

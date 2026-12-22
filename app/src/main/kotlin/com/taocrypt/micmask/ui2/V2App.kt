@@ -640,7 +640,7 @@ internal fun ClipRecorder(vm: MainViewModel, st: UiState, mode: Int, auto: Boole
             awaitEachGesture {
                 val down = awaitFirstDown()
                 if (!vm.hasMicPermission()) { perm.launch(android.Manifest.permission.RECORD_AUDIO); return@awaitEachGesture }
-                cancel = false; vm.clipStart()
+                cancel = false; vm.clipStart(mode)
                 while (true) {
                     val ev = awaitPointerEvent()
                     val c = ev.changes.firstOrNull { it.id == down.id } ?: break

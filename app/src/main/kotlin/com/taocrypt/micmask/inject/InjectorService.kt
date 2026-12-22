@@ -2209,6 +2209,7 @@ class InjectorService : Binder {
     /** AI pitch habits ride in the FX array's P_F0_* slots (the AI branch does not run VoiceShaper) */
     private fun habitsTo(e: com.taocrypt.micmask.LiveRvc, a: FloatArray?) {
         if (a != null && a.size > FxChain.P_F0_SPREAD) e.habits = floatArrayOf(a[FxChain.P_F0_MAP], a[FxChain.P_F0_TGT], a[FxChain.P_F0_SPREAD])
+        e.keepWarm = a != null && a.getOrElse(FxChain.P_SHUT) { 0f } >= 0.5f
     }
 
     /** Cold-start inference (called inside engineLock): load models -> start; when the voice is switched, drop the old synthesizer first */

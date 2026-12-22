@@ -152,6 +152,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         const val FUSED_NEON_FLAG = 16
         /** With 1: the sound generator runs on the GPU. With 0 (auto): the speed test also tries the GPU. Normal starts don't, a first try can take seconds */
         const val GPU_FLAG = 32
+        private const val WARM_EVERY_NS = 3_000_000_000L
         /** Pitch beside the speech analysis instead of after it, also when both use the CPU. With the analysis on the NPU it always is */
         const val BESIDE_FLAG = 64
         /** Processors the user switched off. The CPU still does what nothing else can: the first half of the voice, the pitch, and everything when the others fail */
@@ -300,6 +301,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
     @Volatile private var pinCores: List<Int> = emptyList()
     /** Base serial mode decided by effThreads (true when pinned to big cores and the default threads exceed "big cores + 1", the alpha.27 behavior); returned to when scheduling is restored at runtime */
     @Volatile private var baseSerial = false
+    /** [serial] as it was before the GPU took over the sound generator, for when it fails */
+    private var cpuSerial = false
     /** This engine's default core-pinning decision (key = pinBig at the time) */
     private var pinPlan: Pair<Boolean, RvcDefaultPin.Plan>? = null
     /**
@@ -539,7 +542,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** The configuration chosen by the latest benchmark "vocoder;whether HuBERT uses NPU", which the performance test adopts automatically */
     @Volatile var benchCfg = ""
     /** Which processors are at work: sound generator, speech analysis on the NPU, pitch at the same time (same form as [benchCfg]) */
-    val procs get() = "${voc?.kind ?: "ORT"};${if (hubertNpu) 1 else 0}" + if (beside) ";beside" else ""
+    val procs get() = "${voc?.kind ?: "ORT"};${if (hubertNpu) 1 else 0}" + (if (beside) ";beside" else "") + if (vocoder == 4 && voc?.kind != "GPU" && gpuNo.isNotEmpty()) ";gpu=$gpuNo" else ""
+    /** Why the GPU isn't used although it was chosen: voice (can't be split), sound (wrong result), slow, error */
+    @Volatile private var gpuNo = ""
+    /** Push to talk is waiting: keep the models running on noise, so the first words don't meet a cold AI ([stayAwake]) */
+    @Volatile var keepWarm = false
     /** An error occurred in the trial run / preparation of a split vocoder path during this load (as distinct from "measured but not faster") */
     @Volatile var vocTrialFailed = false
     @Volatile private var fusedNeon = false
@@ -1026,8 +1033,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
         if (fixed != null || ortMs > 0) synMs = ortMs
         val cands = ArrayList<Pair<VocPath, Long>>()
         vocTrialFailed = false
-        if (mayGpu) runCatching { buildGpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { L.e("live GPU 声码器准备失败", it) }.getOrNull()
-            ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: vp.close() }
+        gpuNo = ""
+        if (mayGpu) runCatching { buildGpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { gpuNo = "error"; L.e("live GPU 声码器准备失败", it) }.getOrNull()
+            ?.let { vp -> bench(vp, ph0, LEN)?.let { cands += vp to it } ?: run { gpuNo = "error"; vp.close() } }
         if (vocoder == 0 || vocoder == 2 || vocoder == 4 && cands.isEmpty()) runCatching { buildVoc(open(pick.name), netG!!) }.onFailure { L.e("live NEON 声码器准备失败", it) }.getOrNull()
             ?.let { vp -> bench(vp, ph0, LEN, screened = pick.neonMs.takeIf { vocoder == 0 && !tryGpu || vocoder == 2 })?.let { cands += vp to it } ?: vp.close() }
         if (vocoder == 0 || vocoder == 3) runCatching { buildNpu(open(pick.name), netG!!, ph0, pi, pf) }.onFailure { vocTrialFailed = true; L.e("live NPU 声码器准备失败", it) }.getOrNull()
@@ -1046,7 +1054,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 "（NPU 声码器校验在 ${RvcNpuGrey.LOW_DB.toInt()}–${RvcNpuGrey.HIGH_DB.toInt()} dB 灰区未通过：${if (choice == RvcNpuGrey.Choice.NEON) "改用 NEON fp16" else "NEON 跟不上，按原逻辑，音质可能下降"}）")
             if (choice == RvcNpuGrey.Choice.NEON) greyPick = neon?.first
         }
-        val forced = cands.firstOrNull { it.first === greyPick } ?: cands.firstOrNull { (vocoder == 2 && it.first.kind == "NEON") || (vocoder == 3 && it.first.kind == "NPU") }
+        val forced = cands.firstOrNull { it.first === greyPick } ?: cands.firstOrNull { (vocoder == 2 && it.first.kind == "NEON") || (vocoder == 3 && it.first.kind == "NPU") || (vocoder == 4 && it.first.kind == "GPU" && rvcGpuKeepsUp(it.second, BLOCK * 10)) }
         // Speed test: in use both AI stages run at the same time, and an engine beside the CPU (GPU, NPU) slows the listening stage less
         val both = if (!tryGpu || cands.isEmpty()) null else (listOf<VocPath?>(null) + cands.map { it.first }).associateWith { vp -> together(vp, ph0, pi, pf) }
             .also { m -> L.i("live 两段同时运行：" + m.entries.joinToString { (vp, c) -> "${vp?.kind ?: "ORT"} ${c?.joinToString("+") ?: "-"}" }) }
@@ -1054,6 +1062,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val spare = cands.filter { it.first.kind != "NEON" }.takeIf { off and NO_CPU_FLAG != 0 && it.isNotEmpty() }   // without the CPU as long as something else works
         val best = forced ?: (spare ?: cands).minByOrNull { cost(it.first, it.second) }?.takeIf { spare != null || ortMs < 0 || cost(it.first, it.second) * 100 < cost(null, ortMs) * 95 }
         for ((vp, _) in cands) if (vp !== best?.first) vp.close()
+        if (best?.first?.kind != "GPU" && cands.any { it.first.kind == "GPU" }) gpuNo = "slow"
+        if (vocoder == 4 && best?.first?.kind != "GPU") L.w("live GPU chosen but not used: $gpuNo (GPU ${cands.firstOrNull { it.first.kind == "GPU" }?.second ?: "-"}ms, block ${BLOCK * 10}ms, whole graph on the CPU ${ortMs}ms)")
         var timed = both?.get(best?.first)
         // Both on the CPU: whether the pitch is better off beside or after the analysis depends on the number of fast cores
         if (tryGpu && !hubertNpu && profile == null && compatOf(netG!!) == null) {
@@ -1064,6 +1074,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         }
         if (best != null) {
             voc = best.first; synMs = best.second; vocNote = " · ${best.first.kind} 声码器"
+            cpuSerial = serial
             if (best.first.kind == "GPU" && profile == null) { serial = false; baseSerial = false }   // the stages no longer fight over the CPU
             if (grey != null) vocNote += greyNote(grey, best.first.kind)
             L.i("live 声码器：用 ${best.first.kind}${if (greyPick != null && best.first === greyPick) "（NPU 灰区退路）" else if (forced != null) "（设置指定）" else "（${best.second}ms，ORT 整图 ${ortMs}ms）"}")
@@ -2061,6 +2072,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     gated++
                     if (L.enabled) L.m("live block #$id silent (${"%.0f".format(db)}dB < $threshold), skipping inference gate=QUIET blockMs=$blockMs zeroTail=$zeroTail")
                     emitSilence(block, tAvail, inEnd, t0, gateQuiet = true)
+                    if (keepWarm && System.nanoTime() - lastFeatT > WARM_EVERY_NS) stayAwake()
                     return@execute
                 }
                 // Voiceprint gate: for blocks passed by the silence threshold, compute the voiceprint in parallel with HuBERT/RMVPE (about once every 2 blocks), take the result before synthesis
@@ -2284,6 +2296,18 @@ class LiveRvc(private val open0: (String) -> Any?) {
         return parts.joinToString("，")
     }
 
+    /** Both AI stages once on noise, the result thrown away (feature thread). An AI left alone for a while loses its memory pages and the fast clock, and the next block takes several times as long */
+    private fun stayAwake() {
+        warmFeat(1)
+        synExec.execute {
+            if (running) runCatching {
+                val s = netG!!; val v = voc?.takeIf { it.owner === s }
+                val ph = java.util.Random(11).let { r -> FloatArray(T * embOf(s)) { r.nextFloat() - 0.5f } }; val pi = LongArray(T) { 120 }; val pf = FloatArray(T) { 300f }
+                if (v != null && !useResidentOrt) runSplit(v, ph, pi, pf, rec = false) else runNetG(ph, pi, pf)
+            }.onFailure { L.w("live keeping the AI awake failed: ${it.message}") }
+        }
+    }
+
     /** Snapdragon NPU running HuBERT: on success replaces the CPU session, returns the new feature time */
     private fun tryNpuHubert(featMs: Long): Long {
         val dir = runCatching { qnnDir() }.getOrNull() ?: return featMs
@@ -2466,6 +2490,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 L.e("live 声码器 ${v.kind} 运行出错，退回 ORT 整图", t)
                 if (voc === v) {
                     voc = null
+                    if (v.kind == "GPU") { gpuNo = "error"; if (cpuSerial) { serial = true; baseSerial = true } }   // the CPU does both again
                     bindHintPools()
                     runCatching { v.close() }
                 }
@@ -2592,13 +2617,13 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** The sound generator on the phone's GPU, any chip ([GpuVocoder]) */
     private fun buildGpu(f: Any?, owner: OrtSession, ph: FloatArray, pi: LongArray, pf: FloatArray): VocPath? {
         val t = System.nanoTime()
-        val (sp, pre) = splitFor(f, owner) ?: return null
+        val (sp, pre) = splitFor(f, owner) ?: run { gpuNo = "voice"; return null }
         var ref: NeonVocoder.Dec? = null
         try {
             val probe = VocPath(owner, pre, sp, "", "probe", { _, _, _, _ -> FloatArray(0) }, {})
             val zl = preRun(probe, ph, pi, pf).zl
             val dec = GpuVocoder.open(sp, zl, { checkSounds(probe, ph.size, zl) }, tryGpu) { a, b, c, d -> (ref ?: NeonVocoder.open(sp.blob, effS, false).also { ref = it }).run(a, b, c, d) }
-            if (dec == null) { pre.closeOwned(); return null }
+            if (dec == null) { gpuNo = "sound"; pre.closeOwned(); return null }
             L.i("live GPU 声码器就绪：${dec.desc}，用时 ${(System.nanoTime() - t) / 1_000_000}ms")
             return VocPath(owner, pre, sp, dec.desc, "GPU", { a, b, c, d -> dec.run(a, b, c, d) }, { dec.close() })
         } catch (e: Throwable) { pre.closeOwned(); throw e } finally { runCatching { ref?.close() } }

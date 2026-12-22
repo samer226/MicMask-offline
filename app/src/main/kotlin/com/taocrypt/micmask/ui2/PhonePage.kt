@@ -115,6 +115,9 @@ private fun Processors(vm: MainViewModel, st: UiState) {
     Line(tr("听懂你说的话"), if (npu) way("NPU") else "CPU")
     Line(tr("测音高"), if (npu || (live?.let { "beside" in it } ?: vm.aiPitchBeside())) tr("CPU，同时进行") else tr("CPU，随后进行"))
     Line(tr("生成新的声音"), if (voice.isEmpty()) tr("自动选最快的") else way(voice))
+    when (live?.firstOrNull { it.startsWith("gpu=") }?.substring(4)) {
+        "voice" -> tr("没用显卡：这个音色的模型不能拆开"); "sound" -> tr("没用显卡：它算出的声音不对"); "slow" -> tr("没用显卡：它在这台手机上跟不上"); "error" -> tr("没用显卡：驱动出错，详情在日志里"); else -> null
+    }?.let { Text(it, fontSize = 12.sp, color = MiuixTheme.colorScheme.error) }
 }
 
 /** Manual choice of the processors, also in AI → Advanced */
