@@ -6,6 +6,14 @@ Forced update: write a line on its own in the section, `min-version: x`; apps be
 
 ## [2.1.4-alpha.15] - 2026-12-20
 
+**Offline fork, 2026-12-23.** Four more protections on the Basic page under "Voiceprint protection", for what a new voice colour leaves alone. Measured on recordings, not tested on a phone or listened to yet.
+
+- New: "Remove room echo" learns how fast your room falls silent and turns down what is only left over from the sound before. In simulated rooms the tail after a word became 12 to 14 dB quieter. "Maximum privacy" turns it on.
+- New: "Standard nasality" and "Standard voiced consonants" (m, n, l, r, v, z) move two speaking habits toward one level for everybody. "Mask redundant voice traits" and "Maximum privacy" turn them on.
+- New: "Standard voice quality" gives everybody the same vocal cords, without breathiness or creak. It costs some clarity (a small speech recogniser misheard 19% of the words instead of 11%), so no privacy switch turns it on.
+- Fixed: "Standard consonants" also turned down vowels whose pitch got lost for a moment. The anonymity profile "Rebuilt voice" uses it and keeps its shields after a new measurement.
+- The help now says what "Mask redundant voice traits" costs: a small speech recogniser misheard more than half of the words.
+
 **Offline fork, 2026-12-22.** Everything from the original's alpha.6 to alpha.15 that works without the internet, plus the changes below. Not tested on a phone yet.
 
 - Push to talk and "Hold to record preview" keep the AI loaded and awake, for trained and for cloned voices, so the first words aren't late or missing.

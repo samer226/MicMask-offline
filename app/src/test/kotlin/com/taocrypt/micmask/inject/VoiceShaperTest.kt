@@ -503,6 +503,90 @@ class VoiceShaperTest {
         assertTrue("also after a closed microphone", run(p, late).let { z -> rms(z, 2 * SR + 5 * seg + seg / 3, 2 * SR + 6 * seg - seg / 10) } < 1e-4)
     }
 
+    /** A simple room: four echoes that feed themselves (Schroeder), silent (60 dB down) after [t60] s */
+    private fun room(x: FloatArray, t60: Float): FloatArray { val out = x.copyOf()
+        for (d in intArrayOf(1613, 1777, 1949, 2131)) { val g = 10f.pow(-3f * d / (SR * t60)); val b = FloatArray(d); for (i in x.indices) { val e = b[i % d]; b[i % d] = x[i] + e * g; out[i] += 0.07f * e } }
+        return out }
+
+    @Test fun roomEchoGoesAndTheDryVoiceStays() {
+        val on = SR * 4 / 10; val len = SR; val x = (vowel(150f, 0.4f) + FloatArray(SR * 6 / 10)).let { it + it + it + it + it + it }; val lat = (0.03 * SR).toInt()
+        val p = params(FxChain.P_DEREVERB to 1f); val wet = room(x, 0.6f); val y = run(p, wet)
+        fun db(z: FloatArray, from: Int, to: Int) = 20 * kotlin.math.log10(rms(z, from, to))
+        val tail = (3..5).map { val a = it * len + on; db(y, a + SR / 8 + lat, a + SR / 3 + lat) - db(wet, a + SR / 8, a + SR / 3) }.average()
+        val voice = (3..5).map { val a = it * len; db(y, a + SR / 10 + lat, a + on + lat) - db(wet, a + SR / 10, a + on) }.average()
+        println("room echo: tail %+.1f dB, voice %+.1f dB".format(tail, voice))
+        assertTrue("tail $tail", tail < -8); assertEquals(0.0, voice, 2.0)
+        val z = run(p, x); assertTrue("a dry voice stays", (3 * len + SR / 10 until 3 * len + on).all { abs(z[it + lat] - x[it]) < 0.02f })
+        val held = room(vowel(150f, 4f), 1f); assertEquals("a held note stays, at most half of it is taken for echo", 0.0, db(run(p, held), SR * 3, SR * 7 / 2) - db(held, SR * 3, SR * 7 / 2), 3.1)
+    }
+
+    /** Pulses at the samples [at] says, through resonances side by side: frequency, bandwidth, strength */
+    private fun throat(sec: Float, at: (Int) -> Boolean, vararg res: Triple<Double, Double, Double>): FloatArray { val out = FloatArray((SR * sec).toInt())
+        for ((f, bw, g) in res) { val r = kotlin.math.exp(-PI * bw / SR); val c = 2 * r * kotlin.math.cos(2 * PI * f / SR); var y1 = 0.0; var y2 = 0.0
+            for (i in out.indices) { val y = (if (at(i)) 1.0 else 0.0) + c * y1 - r * r * y2; y2 = y1; y1 = y; out[i] += (0.15 * g * y * sin(2 * PI * f / SR)).toFloat() } }
+        return out }
+    private val AH = arrayOf(Triple(650.0, 90.0, 1.0), Triple(1700.0, 120.0, 0.4), Triple(2600.0, 150.0, 0.2))
+
+    @Test fun standardVocalCordsAreTheSameForBreathyAndCreakyVoices() {
+        val p = params(FxChain.P_CORDS_STD to 1f); val from = SR; val to = SR * 7 / 4
+        /** a vowel whose first harmonic is [k] times as strong as usual */
+        fun voice(k: Double) = vowel(150f, 2f).also { v -> for (i in v.indices) v[i] += ((k - 1) * 0.15 * sin(2 * PI * 150 * i / SR)).toFloat() }
+        for (st in listOf(0f, 5f)) { val f = 150.0 * 2.0.pow(st / 12.0)
+            fun h12(x: FloatArray, q: FloatArray) = run(q, x, st).let { 20 * kotlin.math.log10(bandLevel(it, f, from, to) / bandLevel(it, 2 * f, from, to)) }
+            val before = h12(voice(0.7), FxChain.neutral()) - h12(voice(0.2), FxChain.neutral()); val after = h12(voice(0.7), p) - h12(voice(0.2), p)
+            println("vocal cords at %+.0f st: first harmonics %.1f dB apart, %.1f dB after".format(st, before, after))
+            assertTrue(before > 9 && abs(after) < before / 3)
+            assertEquals("pitch", f.toFloat(), f0Of(run(p, voice(1.0), st), from, to), f.toFloat() * 0.02f)
+        }
+    }
+
+    /** "ah" whose voice breaks into creak for 0.3 s: slow, irregular pulses with no pitch or a far too low one */
+    private val creaky: FloatArray by lazy { val r = java.util.Random(5); val on = HashSet<Int>(); var i = 0
+        while (i < SR * 2) { on += i; i += if (i in SR until SR * 13 / 10) (SR / 50.0 * (0.7 + 0.6 * r.nextDouble())).toInt() else SR / 120 }
+        throat(2f, { it in on }, *AH) }
+
+    @Test fun creakBecomesVoiceAndIsNoVoicelessConsonant() {
+        val a = SR * 21 / 20; val b = SR * 5 / 4; val lat = (0.03 * SR).toInt()
+        fun found(y: FloatArray, l: Int): List<Float> { val t = PitchTracker(SR); val f = ArrayList<Float>(); var i = a + l; while (i + HOP <= b + l) { t.push(y, i, HOP); if (t.voiced) f += t.f0; i += HOP }; return f }
+        val none = found(creaky, 0).count { it > 100 }; val now = found(run(params(FxChain.P_CORDS_STD to 1f), creaky), lat)
+        println("creak: pitch in $none of 20 blocks, ${now.size} after, ${now.sorted()[now.size / 2]} Hz")
+        assertTrue(none < 5 && now.size > 15); assertEquals(120f, now.sorted()[now.size / 2], 4f)
+        val y = run(params(FxChain.P_STOP_STD to 1f), creaky)
+        assertEquals("Standard consonants leaves it alone", 0.0, 20 * kotlin.math.log10(rms(y, a + lat, b + lat) / rms(creaky, a, b)), 1.0)
+    }
+
+    @Test fun nasalAndClearVoicesBecomeEquallyNasal() {
+        /** "ah" with the nose's resonance [k] times as strong as the mouth's */
+        fun voice(k: Double) = throat(3f, { it % (SR / 130) == 0 }, *AH, Triple(250.0, 80.0, k))
+        val clear = voice(0.1); val nasal = voice(1.4); val from = SR * 2; val to = SR * 11 / 4; val p = params(FxChain.P_NASAL_STD to 1f)
+        for (st in listOf(0f, 7f)) { val f = SR / (SR / 130) * 2.0.pow(st / 12.0)
+            fun nose(x: FloatArray, q: FloatArray) = run(q, x, st).let { 20 * kotlin.math.log10(bandLevel(it, 2 * f, from, to) / bandLevel(it, 5 * f, from, to)) }
+            val before = nose(nasal, FxChain.neutral()) - nose(clear, FxChain.neutral()); val after = nose(nasal, p) - nose(clear, p)
+            println("nasality at %+.0f st: %.1f dB apart, %.1f dB after".format(st, before, after))
+            assertTrue(before > 10 && after < before * 0.6)
+        }
+    }
+
+    @Test fun voicedConsonantsComeOutEquallyStrongAndVowelsStay() {
+        val p = params(FxChain.P_SOFT_STD to 1f); val v = vowel(150f, 0.3f); val n = SR / 10; val lat = (0.03 * SR).toInt(); val off = FxChain.neutral()
+        /** what is left of a voice behind closed lips: its two lowest harmonics */
+        fun hum(amp: Float) = FloatArray(n) { i -> (amp * (sin(2 * PI * 150 * i / SR) + 0.4 * sin(2 * PI * 300 * i / SR))).toFloat() }
+        fun word(c: FloatArray) = (v + c).let { it + it + it + it }
+        val at = 2 * (v.size + n) + v.size + n / 4
+        fun lvl(x: FloatArray, q: FloatArray, l: Int) = 20 * kotlin.math.log10(rms(run(q, x), at + l, at + l + n / 2))
+        val soft = word(hum(0.02f)); val hard = word(hum(0.16f))
+        val before = lvl(hard, off, 0) - lvl(soft, off, 0); val after = lvl(hard, p, lat) - lvl(soft, p, lat)
+        println("voiced consonants: %.1f dB apart, %.1f dB after".format(before, after))
+        assertTrue(before > 14 && after < before * 0.6)
+        val y = run(p, hard); val mid = 2 * (v.size + n) + SR / 10
+        assertTrue("vowels stay", (mid until mid + SR / 10).all { abs(y[it + lat] - hard[it]) < 0.02f })
+        // "z": the same hum under a hiss that sits elsewhere in every mouth
+        fun z(lo: Float, hi: Float) = word(hum(0.1f).also { h -> hiss(lo, hi, 0.03f, 0.1f).forEachIndexed { i, s -> h[i] += s } })
+        fun mid(x: FloatArray, q: FloatArray, l: Int) = centroid(run(q, x), at + l, at + l + n / 2, 3000.0, 12000.0)
+        val low = z(5600f, 6400f); val high = z(8500f, 9500f)
+        assertTrue(mid(high, off, 0) - mid(low, off, 0) > 2500); assertTrue("one z for all", abs(mid(high, p, lat) - mid(low, p, lat)) < 800)
+    }
+
     @Test fun breathGateTurnsDownQuietSoundsBetweenWords() {
         val g = java.util.Random(4); val seg = SR * 6 / 10
         // voice, then a "breath" (soft noise, ~25 dB under the voice) in each gap

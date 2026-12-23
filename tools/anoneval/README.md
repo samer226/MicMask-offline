@@ -272,6 +272,51 @@ Profile "Rebuilt voice" (`run.sh presets 52`, two runs; the worse one counts):
 | Medium | 4 / 8 | 12 / 12 | 43 / 45 |
 | Strong | 8 / 4 | 8 / 8 | 47 / 49 |
 
+Again on 2026-12-23, after the fix to "Standard consonants" (see the next section), one run: Light 12 % named, 12 % after undo, 30 % misheard; Medium 8 / 12 / 35 %; Strong 4 / 8 / 42 %. The shields stay at the worst of the three runs.
+
+## Room echo, voice quality, nasality, voiced consonants (2026-12-23)
+
+Same speakers and recognisers as in the section above. Each control alone at 100 %, nothing else changed:
+
+| setting | words misheard % | speaker named % (guess 4) |
+|---|---|---|
+| unchanged | 10.6 | 100 |
+| Remove room echo | 11.5, 11.9 | 100 |
+| Standard nasality | 11.5 | 100 |
+| Standard voiced consonants | 11.3 | 100 |
+| these three together | 11.6, 12.5 | 100 |
+| Standard voice quality | 18.9 | 90 |
+| "Mask redundant voice traits" as it was, two runs | 52, 54 | 71, 60 |
+| the same with Standard nasality / Standard voiced consonants / room echo | 56 / 58 / 54 | 63 / 65 / 69 |
+| the same with the first two (as it is now) / with all three | 59 / 53 | 60 / 62 |
+
+"Mask redundant voice traits" draws its sound timing anew in every run, so ±3 points there are noise: the two new controls cost it at most a few points. That it costs so many words at all was not known before.
+
+None of them hides anybody on its own: each takes one clue away. How far that works, as the spread between the 26 speakers (standard deviation of their averages over two recordings, 8 s each, once the control has learned the voice):
+
+| clue | before | after |
+|---|---|---|
+| nose, 250 Hz next to F1 (vowels with F1 above 450 Hz) | 5.0 dB | 2.4 dB |
+| nose, 950 Hz next to F1 (vowels with F2 above 1500 Hz) | 4.9 dB | 3.8 dB |
+| voiced consonants, level under the vowel beside them | 2.2 dB | 1.6 dB |
+| first harmonic next to the second (breathy or creaky) | 3.9 dB | 1.1 dB |
+
+Two of the 26 speakers creak in 18 % and 47 % of their voiced frames (pitch under 0.65 of their median), the others in 1.6 % on average. With Standard voice quality the tone goes on at the last normal pitch there. Without that, words were 17 % misheard and 98 % of the speakers named; keeping the speaker's resonances more exactly (18 % / 88 %) or leaving the first harmonic alone (18 % / 92 %) made no difference beyond noise.
+
+Room echo, recordings put into simulated rooms (the direct sound, then a diffuse tail; 13 speakers, 12 sentence ends). "Away from dry" is the average difference of 20 band levels to the recording without the room:
+
+| room: time to fall 60 dB, direct sound over echo | tail 100–250 ms after a word | vowels | away from dry | words misheard % |
+|---|---|---|---|---|
+| none | −50 → −52 dB | −0.1 dB | 0 → 0.8 dB | 10.6 → 11.5, 11.9 |
+| 0.5 s, +8 dB (living room, phone in the hand) | −27 → −40 dB | −1.1 dB | 4.2 → 3.2 dB | 13.9 → 13.6 |
+| 0.9 s, 0 dB (bare room, speakerphone) | −14 → −26 dB | −2.4 dB | 9.9 → 6.0 dB | 21.6 → 23.7 |
+
+Simulated rooms only, no recordings from real ones. The control hides the room, it does not make words clearer. Nobody has listened yet.
+
+Time per 10 ms of sound on the PC (one thread): resonance shift 0.65 ms, room echo 0.63, nasality 0.65, voiced consonants 0.85, voice quality 0.79, all four together 0.91, Rebuild 0.89.
+
+"Standard consonants" used to turn down vowels whose pitch the tracker had lost (one vowel frame in six): 2223 of 2826 such frames by more than 2 dB, 4.5 dB on average. Loud, dark frames now count as voice: 262 of 2822, 0.5 dB. "Rebuilt voice" uses that control and was measured again: see its table above.
+
 ## Laughs, coughs, sneezes, sighs (2026-12-20)
 
 CED-tiny (int8) on the last second, every 0.25 s; 46 ESC-50 recordings (not in this repository), 3 s each between two 3 s pieces of LibriSpeech. Removed: the middle half of every second that is loud

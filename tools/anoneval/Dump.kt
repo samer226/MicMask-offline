@@ -15,7 +15,7 @@ fun dumpMain(a: Array<String>) {
     fun at(i: Int) = VoicePresets.ALL[i].let { it.at(1) to it.semisAt(1) }
     val cut = Triple(700f, 1900f, true)
     val conds = linkedMapOf<String, Triple<FloatArray, Float, Triple<Float, Float, Boolean>?>>("plain" to Triple(FxChain.neutral(), 0f, null), "plain+max" to Triple(max(FxChain.neutral()), 0f, null))
-    for ((n, i) in listOf("natural-woman" to 9, "irreversible" to 51, "unlinkable" to 50, "warm" to 55)) { val (p, s) = at(i); conds[n] = Triple(p, s, null); conds["$n+max"] = Triple(max(p), s, null) }
+    for ((n, i) in listOf("natural-woman" to 9, "irreversible" to 51, "unlinkable" to 50, "warm" to 56)) { val (p, s) = at(i); conds[n] = Triple(p, s, null); conds["$n+max"] = Triple(max(p), s, null) }
     at(50).let { (p, s) -> conds["unlinkable+max+700-1900"] = Triple(max(p), s, cut) }
     val only = a.getOrNull(3)?.split(",")
     val spk = File(a[1]).listFiles()!!.filter { it.isDirectory }.sortedBy { it.name }

@@ -103,8 +103,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     /** Where the current settings put an average voice's F1–F4, Hz: OutFilter looks for them there */
     var formantHz = FormantEnvShifter.DEF_HZ; private set
 
-    /** Rebuild: the tracker's pitch in semitones, NaN = no voice */
-    private var srcSt = Float.NaN; private var rebuild = false; private var shapeSib = 0f
+    /** The tracker's pitch in semitones, NaN = no voice, for what the formant engine needs it for; [rebuild] = the sound is made anew (P_REBUILD, P_CORDS_STD) */
+    private var srcSt = Float.NaN; private var needsF0 = false; private var rebuild = false; private var shapeSib = 0f
     private var semis = 0f
     private var shapeDirty = true; private var shapeSemis = Float.NaN; private var shapeMap = 0f
     private var trackOn = false; private var postOn = false
@@ -348,8 +348,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         // pitch-habit offset, in 0.25 st steps; at keep = 0 an emotion costs no formant stage, so no extra latency), plus this
         // phrase's secret offsets. Only rebuilt on change.
         val keepMap = if ((p[F.P_FMT_KEEP] > 0f || rebuild) && map > 0f) (mapOff * 4f).roundToInt() / 4f else 0f
-        // the pitch shifter has moved the hiss of an "s" as well, so the line between "s" and "sh" moves along
-        val sibMap = if (p[F.P_SIB_STD] > 0f && !rebuild) (if (map > 0f) mapOff else 0f).roundToInt().toFloat() else 0f
+        // the pitch shifter has moved the hiss of an "s" as well, so the line between "s" and "sh" moves along, and with it all other places the engine listens at
+        val sibMap = if (map > 0f && !rebuild) mapOff.roundToInt().toFloat() else 0f
         if (!shapeDirty && semitones == shapeSemis && keepMap == shapeMap && sibMap == shapeSib) return
         shapeDirty = false; shapeSemis = semitones; shapeMap = keepMap; shapeSib = sibMap
         val moved = semis + p[F.P_EXPR_PITCH] + keepMap
@@ -370,8 +370,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
             // run backwards (measured: undo attack 23–31 % → 19 % at Medium, ~20 % → 8 % at Strong)
             (p[F.P_FMT_SHARP] - 0.4f * p[F.P_IRREV]).coerceAtLeast(0f), p[F.P_WHISPER], p[F.P_MCADAMS] + phraseFmt[4],
             maxOf(p[F.P_MORPH], p[F.P_IRREV]), p[F.P_IRREV], p[F.P_DENOISE], p[F.P_VNORM],
-            p[F.P_SIB_STD], FormantEnvShifter.SIB_HZ * (if (rebuild) 1f else 2f.pow((semis + p[F.P_EXPR_PITCH] + sibMap + fal) / 12f)), rebuild, p[F.P_STOP_STD],
-            FloatArray(10) { p[F.P_VOWEL + it] })
+            p[F.P_SIB_STD], FormantEnvShifter.SIB_HZ * (if (rebuild) 1f else 2f.pow((semis + p[F.P_EXPR_PITCH] + sibMap + fal) / 12f)), p[F.P_REBUILD] >= 0.5f, p[F.P_STOP_STD],
+            FloatArray(10) { p[F.P_VOWEL + it] }, p[F.P_DEREVERB], p[F.P_CORDS_STD] >= 0.5f, p[F.P_NASAL_STD], p[F.P_SOFT_STD])
     }
 
     // ------------------------------------------------------------------ pitch modulation
@@ -474,7 +474,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         grainMs = n[F.P_GRAIN].toInt()
         val mask = n[F.P_EMO_MASK]; val irrev = n[F.P_IRREV]
         (n[F.P_HUM] >= 0.5f).let { if (it && !humOn) hum.reset(); humOn = it }
-        rebuild = n[F.P_REBUILD] >= 0.5f
+        rebuild = n[F.P_REBUILD] >= 0.5f || n[F.P_CORDS_STD] >= 0.5f
+        needsF0 = rebuild || n[F.P_STOP_STD] > 0f || n[F.P_SOFT_STD] > 0f || n[F.P_NASAL_STD] > 0f
         micOn = n[F.P_MICFP] > 0f; if (micOn && n[F.P_MICFP] != micAmt) drawMic(n[F.P_MICFP])
         shufOn = n[F.P_PAUSE_SHUF] >= 0.5f; timing = n[F.P_TIMING]
         lenV = n[F.P_VOWEL_LEN]; lenC = n[F.P_CONS_LEN]; lenOn = abs(lenV - 1f) > 0.01f || abs(lenC - 1f) > 0.01f
@@ -490,7 +491,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         vocFollow = n[F.P_VOCODER] > 0f && n[F.P_VOC_NOTE] < 36f
         trackOn = abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_FRY] > 0f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
             n[F.P_F0_MAP] > 0f || n[F.P_TUNE] > 0f || mask > 0f || vocFollow || irrev > 0f || n[F.P_BREATH_GATE] > 0f ||
-            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut || robot > 0 || harmType > 0 || rebuild || n[F.P_STOP_STD] > 0f ||
+            shufOn || timing > 0f || flatten || cordsOn || toneOn || umCut || robot > 0 || harmType > 0 || needsF0 ||
             lenOn || n[F.P_VIB_DEPTH] > 0f && n[F.P_VIB_NAT] > 0f
         movesPitch = n[F.P_VIB_DEPTH] > 0f || n[F.P_JITTER] > 0f || n[F.P_EXPR_PITCH] != 0f ||
             abs(n[F.P_INTONATION] - 1f) > 0.005f || n[F.P_INFLECT] != 0f || n[F.P_EMPHASIS] > 0f || n[F.P_CRACK] > 0f ||
@@ -584,7 +585,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     /** In place, after the pitch shifter */
     fun process(x: FloatArray, n: Int) {
         if (rebuild) { val base = 2f.pow(semis / 12f); repeat(n) { ratio(base) } }
-        if (rebuild || p[F.P_STOP_STD] > 0f) fenv.source(if (srcSt.isNaN()) 0f else 100f * 2f.pow(srcSt / 12f) * lastRatio)
+        if (needsF0) (if (srcSt.isNaN()) 0f else 100f * 2f.pow(srcSt / 12f)).let { fenv.source(it * lastRatio, if (rebuild) it else it * lastRatio) }
         fenv.process(x, 0, n)
         harm.process(x, n)
         voc.process(x, n, vocRoot)

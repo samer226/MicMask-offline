@@ -254,6 +254,22 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes your p, t, k and the other voiceless consonants equally strong.",
         "How hard you say them is a habit, and changes of pitch or resonance leave it alone. At 100 % their loudness moves most of the way to one standard level. Vowels stay as they are.",
         "It is one small clue among many, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
+    "去除房间回声（隐藏你所在的房间）" to Help(
+        "Takes the echo of your room out of your voice.",
+        "A bathroom, a bare kitchen and a furnished living room each leave their own tail after every word. That tells where you are and links calls made in the same place. The voice engine learns how fast your room falls silent and turns down whatever is only left over from the sound before, by up to 20 dB at 100 %. In simulated rooms the tail after a word became 12 to 14 dB quieter, and words stayed about as clear as before.",
+        "The first 50 ms of echo stay, so a very bare room can still be heard a little. It needs a few seconds of speech to learn the room. About 30 ms of delay, shared with the other resonance controls. Maximum privacy turns it on."),
+    "统一嗓音质感（隐藏气声和嘎吱声）" to Help(
+        "Gives everybody the same vocal cords: no breathiness, no hoarseness, no creak.",
+        "Your resonances stay yours, but the sound of the cords is made new: an even tone at your pitch with one standard amount of breath. Where your voice breaks into creak, the last normal pitch goes on.",
+        "It may sound a little synthetic, and it costs some clarity: in our test a small recogniser misheard 19 % of the words instead of 11 %. A speaker recogniser still knew 90 of 100 people, so use it on top of an anonymity profile. With \"Rebuild the voice\" on, it only adds the part about creak. Not part of Maximum privacy. About 30 ms of delay."),
+    "统一鼻音程度（隐藏鼻音习惯）" to Help(
+        "Makes everybody sound about equally nasal.",
+        "How much of your voice goes through your nose depends on your body and your accent, and a change of pitch leaves it alone. MicMask measures it on your vowels and moves it toward the average of 26 speakers. At 100 % the differences between those speakers shrank by a quarter to a half, and words stayed about as clear as before.",
+        "It needs a few seconds of speech to learn your voice. It is one small clue among many, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
+    "统一“m”“n”“l”“r”“z”力度（隐藏浊辅音习惯）" to Help(
+        "Makes your m, n, l, r, v and z as strong as everybody else's.",
+        "How far your voice drops in these sounds is a habit, and changes of pitch or resonance leave it alone. At 100 % their loudness moves most of the way to one standard level below the vowel next to them, and the hiss in a \"z\" becomes the same for all. Vowels stay as they are, and words stayed about as clear as before in our test.",
+        "It evens out how strong they are, not how long: \"Shuffle sound timing\" covers that. It is one small clue among many, so use it on top of an anonymity profile. About 30 ms of delay, shared with the other resonance controls. Maximum privacy and \"Mask redundant voice traits\" turn it on."),
     "统一发音的开头和结尾（隐藏起音习惯）" to Help(
         "Gives everybody the same start and end of each sound.",
         "Whether you start words hard or softly, and whether your sentences end in creak or breath, is a habit, and changing pitch or resonance leaves it alone. At 100 % every sound fades in over the same 20 ms, and whatever trails more than 15 dB below the sound (creak, breath, a sigh) is faded out. An \"s\" or \"f\" at the end of a word is kept.",
@@ -685,11 +701,11 @@ internal val HELP: Map<String, Help> = mapOf(
         "It makes mistakes in both directions: a drawn-out \"so…\" can vanish, and a lively \"um\" can stay."),
     "遮蔽重复的声音特征" to Help(
         "Your voice repeats the same information in several places. Mood is in melody, loudness, brightness and speed; who you are is also in sound lengths, the pulse of your vocal cords and your vowels. Changing or filtering one of them leaves the others. This switch covers the ones a new voice colour leaves alone.",
-        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds and Standard consonants 100 %, and Normalise articulation 40 %. Basic voices, the sound card and AI voices get all of it (on an AI voice it works on what the model made), Speech mode only the compression. Your own sliders are not changed.",
-        "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like, so combine it with an anonymity profile. Not measured against recognition software yet."),
+        "On top of the voice you use, it turns these up: Neutral melody and loudness 100 % (includes full pitch compression), Compression 100 %, Emotion masking 100 %, Shuffle sound timing 100 %, Hide your vocal cords, Artificial silence, Standard s-sounds, Standard consonants, Standard voiced consonants and Standard nasality 100 %, and Normalise articulation 40 %. Basic voices, the sound card and AI voices get all of it (on an AI voice it works on what the model made), Speech mode only the compression. Your own sliders are not changed.",
+        "Adds up to 0.1 s of delay for the timing plus about 30 ms. It does not change who you sound like: a speaker recogniser still knew about 60 of 100 people, so combine it with an anonymity profile. It costs clarity: a small speech recogniser misheard more than half of the words (11 % without)."),
     "最大隐私" to Help(
         "One switch for every protection, on top of the voice you are using.",
-        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, and all of the above works on what the model made. Your own sliders are not changed, and anything you already set higher stays higher.",
+        "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, room echo, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, and all of the above works on what the model made. Your own sliders are not changed, and anything you already set higher stays higher.",
         "The voice gets breathier and harder to understand, most of all for software. It cannot hide your words, your accent, your phone number or your account. For a natural voice use an AI voice or Speech mode."),
     "打乱停顿节奏" to Help(
         "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
@@ -1306,7 +1322,7 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
     "邪恶女王" to "Male → female villain: lower, creaky and dark, with slow sneering glides.",
     "甜心女王" to "Male → female, sweet and bubbly: high, bright, ends go up.",
     "烟嗓女王" to "Male → female, husky: low, breathy and a little rough.",
-    "重建匿名" to "A voice made from scratch: your pitch goes to one standard height, and only shared sound shapes are left of your own voice, so there is nothing to undo. Clearest at Light, where a small recogniser misheard 31 % of the words; at Medium and Strong almost half.",
+    "重建匿名" to "A voice made from scratch: your pitch goes to one standard height, and only shared sound shapes are left of your own voice, so there is nothing to undo. Clearest at Light, where a small recogniser misheard 30 % of the words; 35 % at Medium, 42 % at Strong.",
     "不可还原匿名" to "A neutral, moderately deep voice that cannot be undone: secret changes every sentence and replaced fine detail, so even someone who knows these settings can't get your voice back.",
     "匿名女声" to "Male → female and hard to trace: a natural woman's voice with the irreversible changes on top.",
     "可爱匿名" to "Cute, small and bright with rising endings, built for strong anonymity: irreversible, a new voice each session.",

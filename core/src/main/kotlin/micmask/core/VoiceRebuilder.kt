@@ -59,11 +59,13 @@ class VoiceRebuilder(sampleRate: Int, private val nFft: Int, private val hop: In
     /** Level of the latest frame, dBFS */
     var level = -200.0; private set
     private val made = DoubleArray(BANDS)
+    /** [own]: how much stronger the speaker's first harmonic is than the second (average, ln amplitude), from so many frames */
+    private var h12 = 0.0; private var h12N = 0
     private var turn = 0.0; private var lastF0 = 0f; private var top = -200.0; private var low = -60.0
     private var rng = 1L
     private fun rand(): Double { rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17); return (rng ushr 11) / (1L shl 53).toDouble() }
     fun seed(s: Long) { rng = if (s == 0L) 1L else s }
-    fun reset() { turn = 0.0; lastF0 = 0f; top = -200.0; low = -60.0 }
+    fun reset() { turn = 0.0; lastF0 = 0f; top = -200.0; low = -60.0; h12 = 0.0; h12N = 0 }
 
     /** Replaces a spectral envelope (natural log) by the nearest shared shapes */
     fun snap(env: DoubleArray) {
@@ -77,7 +79,20 @@ class VoiceRebuilder(sampleRate: Int, private val nFft: Int, private val hop: In
     }
 
     /**
-     * Replaces the frame [re] / [im] (its energy is the loudness, [fullScale] that of a full-scale one). [env] = the envelope it gets, from [snap], perhaps moved since;
+     * Keeps the speaker's own envelope: only what [frame] makes of it is new, the same vocal cords for everybody. The one trace the cords leave in an envelope is
+     * the first harmonic: stronger than the second in a breathy voice, weaker in a creaky one. Both get equally strong, the average of 26 speakers. [f0] = pitch the envelope was taken at (0 = no voice), learned from only if it is [sure].
+     */
+    fun own(env: DoubleArray, f0: Float, sure: Boolean) {
+        measure(env); shape.copyInto(made)
+        if (f0 <= 0f) return
+        val h = f0 / binHz
+        if (sure && level > top - 15) h12 += (env[h.roundToInt()] - env[(2 * h).roundToInt()] - h12) * maxOf(1.0 / ++h12N, 0.005)
+        val d = -h12.coerceIn(-1.15, 1.15) * minOf(1.0, h12N / 25.0)   // at most 10 dB
+        for (k in 0 until (2 * h).toInt()) env[k] += d * minOf(1.0, 2 - k / h)
+    }
+
+    /**
+     * Replaces the frame [re] / [im] (its energy is the loudness, [fullScale] that of a full-scale one). [env] = the envelope it gets, from [snap] or [own], perhaps moved since;
      * [f0] = pitch of the new voice in Hz, 0 = no tone; [whisper] 0..1 takes the tone away.
      */
     fun frame(env: DoubleArray, f0: Float, whisper: Double, fullScale: Double, re: DoubleArray, im: DoubleArray) {

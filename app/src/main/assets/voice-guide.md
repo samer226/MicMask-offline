@@ -49,7 +49,8 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | All of the above at once | **Maximum privacy** (Settings → Privacy) turns every protection up for whatever voice you use |
 | Your words, accent and favourite phrases | **Phrases** (Sounds page): ready-made sentences in a synthetic voice, with your microphone off. Otherwise only you: short, plain sentences, spoken slower than usual |
 | People talking near you | **Voice focus** (Settings → Voiceprint recognition): only your voice goes through. Register your voice first |
-| Background sounds and your room | A quiet room, **Remove background sound**, and **Remove mains hum** (Settings → Output filter), which can date a recording |
+| How breathy, creaky or nasal you sound | **Standard voice quality** (costs some clarity) and **Standard nasality** |
+| Background sounds and your room | A quiet room, **Remove background sound**, **Remove room echo**, and **Remove mains hum** (Settings → Output filter), which can date a recording |
 
 1. Load an anonymity profile and tap **＋ New profile** with "Current settings" to make your own copy.
 2. Move **Target average pitch** (under "Advanced") away from your own. The bigger the move, the harder you are to recognise.

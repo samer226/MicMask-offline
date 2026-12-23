@@ -127,7 +127,9 @@ class FxChain(private val sr: Int = 48000) {
         const val P_VOWEL_LEN = P_VIB_NAT + 7; const val P_CONS_LEN = P_VIB_NAT + 8
         /** F1 of vowel v at P_VOWEL + 2v, its F2 at P_VOWEL + 2v + 1 (semitones) */
         const val P_VOWEL = P_VIB_NAT + 9; const val VOWELS = "aeiou"
-        const val N = P_VOWEL + 2 * 5
+        /** What still gives a masked voice away, part three (formant engine): the room's echo; the same vocal cords (breath, creak), nasality and strength of m, n, l, r, v, z for everybody */
+        const val P_DEREVERB = P_VOWEL + 2 * 5; const val P_CORDS_STD = P_DEREVERB + 1; const val P_NASAL_STD = P_DEREVERB + 2; const val P_SOFT_STD = P_DEREVERB + 3
+        const val N = P_DEREVERB + 4
         /** Indices this chain itself processes (the rest belong to VoiceShaper / recordings) */
         private val OWN = (0..16) + (P_LOW_HZ..P_SUB_HZ)
         /** Values that only shape an effect whose amount is 0 don't make the chain active */

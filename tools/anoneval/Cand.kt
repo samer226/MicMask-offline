@@ -56,6 +56,11 @@ val CAND: List<Cand> = listOf(
     Cand("dry breath gate", 0f, p(F.P_BREATH_GATE to 1f)),
     Cand("dry articulation .5", 0f, p(F.P_VNORM to 0.5f)),
     Cand("dry articulation 1", 0f, p(F.P_VNORM to 1f)),
+    // 2026-12-23: room echo, voice quality, nasality, voiced consonants
+    Cand("dry room echo", 0f, p(F.P_DEREVERB to 1f)),
+    Cand("dry voice quality", 0f, p(F.P_CORDS_STD to 1f)),
+    Cand("dry nasality", 0f, p(F.P_NASAL_STD to 1f)),
+    Cand("dry voiced consonants", 0f, p(F.P_SOFT_STD to 1f)),
     Cand("anon preset + mic", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_MICFP to 1f)),
     Cand("anon preset + articulation .5", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_VNORM to 0.5f)),
     Cand("anon preset + all four", 0f, with(BAL, F.P_RANDOM to 0.4f, F.P_MICFP to 1f, F.P_DENOISE to 0.7f, F.P_BREATH_GATE to 1f, F.P_VNORM to 0.5f)),

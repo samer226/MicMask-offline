@@ -203,6 +203,8 @@ object FxSpec {
             Spec(F.P_EDGE_STD, "统一发音的开头和结尾（隐藏起音习惯）", 0f, 1f, 0f, "%", G_PRIVACY),
             Spec(F.P_VOWEL_LEN, "元音长度", 0.5f, 2f, 1f, "x", G_TIMING), Spec(F.P_CONS_LEN, "辅音长度", 0.5f, 2f, 1f, "x", G_TIMING)))
         .plus(VOWEL_NAMES.mapIndexed { k, l -> Spec(F.P_VOWEL + k, l, -6f, 6f, 0f, "st", G_VOWELS) })
+        .plus(listOf(Spec(F.P_DEREVERB, "去除房间回声（隐藏你所在的房间）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_CORDS_STD, "统一嗓音质感（隐藏气声和嘎吱声）", 0f, 1f, 0f, "onoff", G_PRIVACY),
+            Spec(F.P_NASAL_STD, "统一鼻音程度（隐藏鼻音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_SOFT_STD, "统一“m”“n”“l”“r”“z”力度（隐藏浊辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY)))
         .sortedBy { it.idx }
 
     /** Same order as [FlowCfg.toArray] */

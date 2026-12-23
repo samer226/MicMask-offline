@@ -63,8 +63,9 @@ class FormantEnvShifter(
         const val MAX_DB = 18f
         /** Average frequency of an unchanged voice's hiss: above it is an "s", below it a "sh" */
         const val SIB_HZ = 5000f
-        /** Where [evenStops] puts voiceless consonants, dB below the loudest moment */
+        /** Where [evenConsonants] puts voiceless consonants, dB below the loudest moment, and voiced ones, dB below the vowel beside them */
         private const val STOP_DB = 16.0
+        private const val SOFT_DB = 7.0
         /** Default formant anchors (Hz): F1, F2, F3, F4+ */
         val DEF_HZ = floatArrayOf(500f, 1500f, 2600f, 3800f)
         /** Per-bin gain limit ±24 dB (prevents blow-ups when the envelope estimate is abnormal) */
@@ -79,6 +80,10 @@ class FormantEnvShifter(
         /** How far around its point a vowel still counts (same units); neighbours a and o are 1.06 apart */
         private const val VOWEL_SD = 0.45
         private const val LN2_12 = 0.057762265046662105
+        /** [evenNose]: the usual strength of the resonances near 250 and 950 Hz next to F1 (ln amplitude), average of 26 speakers */
+        private val NOSE_LN = doubleArrayOf(0.06, -2.07)
+        /** [dry]: a room that leaves less than this (dB) is no room, and how much louder than the least of its band a single bin's echo gets */
+        private const val ECHO_MIN = -60.0; private const val ECHO_BIAS = 6.0
     }
 
     private val m = nFft / 2
@@ -145,14 +150,20 @@ class FormantEnvShifter(
     private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
                       val mcadams: Float = 1f, val morph: Float = 0f, val scramble: Float = 0f, val denoise: Float = 0f, val vnorm: Float = 0f,
                       val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false, val stops: Float = 0f,
-                      val vowel: FloatArray = NO_VOWEL) {
+                      val vowel: FloatArray = NO_VOWEL, val echo: Float = 0f, val cords: Boolean = false, val nasal: Float = 0f, val soft: Float = 0f) {
         val uniform = st.all { it == st[0] }
         val vowelOn = vowel.any { abs(it) >= 0.05f }
         val noGain = db.all { abs(it) < 0.05f }
-        val identity = st.all { abs(it) < BYPASS_EPS } && noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f &&
-            abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f && vnorm < 0.005f && sib < 0.005f && !rebuild && stops < 0.005f && !vowelOn
-        /** The formants differ from each other (or are pulled to their averages), so it matters where they are */
-        val tracked = !uniform || !noGain || vnorm >= 0.005f || vowelOn
+        /** The sound itself is made anew, on shared shapes ([rebuild]) or on the speaker's own ([cords]) */
+        val fresh = rebuild || cords
+        /** Nothing but a shift */
+        val plain = noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f && abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f &&
+            vnorm < 0.005f && sib < 0.005f && !fresh && stops < 0.005f && !vowelOn && echo < 0.005f && nasal < 0.005f && soft < 0.005f
+        val identity = plain && st.all { abs(it) < BYPASS_EPS }
+        /** The formants differ from each other (or are pulled to their averages, or measured against), so it matters where they are */
+        val tracked = !uniform || !noGain || vnorm >= 0.005f || vowelOn || nasal >= 0.005f
+        /** How far the pitch shifter has moved the sound before it gets here */
+        val up = (sibHz / SIB_HZ).toDouble()
         fun sameWarp(o: Cfg) = st.contentEquals(o.st) && db.contentEquals(o.db) && hz.contentEquals(o.hz) && mcadams == o.mcadams && vnorm == o.vnorm &&
             vowel.contentEquals(o.vowel)
     }
@@ -177,8 +188,7 @@ class FormantEnvShifter(
     fun setSemitones(st: Float) {
         val v = clean(st, -MAX_SEMIS, MAX_SEMIS, 0f)
         val c = cfg
-        if (!(c.uniform && c.st[0] == v && c.noGain && c.sharp == 1f && c.whisper == 0f && c.hz.contentEquals(DEF_HZ) && c.mcadams == 1f && c.morph == 0f &&
-                c.scramble == 0f && c.denoise == 0f && c.vnorm == 0f && c.sib == 0f && !c.rebuild && c.stops == 0f && !c.vowelOn)) cfg = uniformCfg(v)
+        if (!(c.uniform && c.st[0] == v && c.plain && c.hz.contentEquals(DEF_HZ))) cfg = uniformCfg(v)
     }
 
     /**
@@ -188,29 +198,30 @@ class FormantEnvShifter(
      * [scramble]: 0..1 share of the fine structure above ~1.5 kHz replaced by envelope-shaped noise (see [scramble]);
      * [denoise]: 0..1 background-sound removal (see [denoise]); [vnorm]: 0..1 pulls F1–F3 toward their running averages (vowel space);
      * [sib]: 0..1 gives every "s" and "sh" the same shape ([sibilant]), [sibHz] = the line between the two; [rebuild]: new sound from [VoiceRebuilder], needs [source];
-     * [stops]: 0..1 makes voiceless consonants equally strong ([evenStops]), needs [source].
+     * [stops] / [soft]: 0..1 makes voiceless / voiced consonants equally strong ([evenConsonants]), needs [source].
      * [vowel]: F1, F2 shift in semitones of each of a, e, i, o, u (10 values), applied to the frames that sound like that vowel ([vowelShift]).
+     * [echo]: 0..1 takes the room's echo away ([dry]); [cords]: the same new vocal cords for everybody, on the speaker's own resonances ([VoiceRebuilder.own]), needs [source];
+     * [nasal]: 0..1 moves how nasal the voice is to one level for everybody ([evenNose]).
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
     fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
                  mcadams: Float = 1f, morph: Float = 0f, scramble: Float = 0f, denoise: Float = 0f, vnorm: Float = 0f,
-                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f, vowel: FloatArray = NO_VOWEL) {
+                 sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f, vowel: FloatArray = NO_VOWEL,
+                 echo: Float = 0f, cords: Boolean = false, nasal: Float = 0f, soft: Float = 0f) {
         val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
         val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
         val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
         for (i in 1 until 4) if (h[i] < h[i - 1] * 1.1f) h[i] = h[i - 1] * 1.1f   // keep anchors distinct (interpolation divides by their log ratio)
-        val c = cfg
-        val n = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f),
+        cfg = Cfg(s, d, h, clean(sharp, 0f, 2f, 1f), clean(whisper, 0f, 1f, 0f), clean(mcadams, 0.5f, 1.5f, 1f), clean(morph, 0f, 1f, 0f),
             clean(scramble, 0f, 1f, 0f), clean(denoise, 0f, 1f, 0f), clean(vnorm, 0f, 1f, 0f),
             clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild, clean(stops, 0f, 1f, 0f),
-            if (vowel.all { it == 0f }) NO_VOWEL else FloatArray(10) { clean(vowel.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) })
-        if (!(c.sameWarp(n) && c.sharp == n.sharp && c.whisper == n.whisper && c.morph == n.morph && c.scramble == n.scramble &&
-                c.denoise == n.denoise && c.sib == n.sib && c.sibHz == n.sibHz && c.rebuild == n.rebuild && c.stops == n.stops)) cfg = n
+            if (vowel.all { it == 0f }) NO_VOWEL else FloatArray(10) { clean(vowel.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) },
+            clean(echo, 0f, 1f, 0f), cords, clean(nasal, 0f, 1f, 0f), clean(soft, 0f, 1f, 0f))
     }
 
-    /** Pitch of the voice in the next block, Hz (0 = none): for rebuild and stops. Audio thread */
-    fun source(f0: Float) { srcF0 = f0 }
-    private var srcF0 = 0f
+    /** Pitch of the voice in the next block, Hz (0 = none): for rebuild, cords, stops, soft and nasal. [was]: the pitch it still has, if a new tone is only made here. Audio thread */
+    fun source(f0: Float, was: Float = f0) { srcF0 = f0; wasF0 = was }
+    private var srcF0 = 0f; private var wasF0 = 0f
     /** Made when first needed: most voices never use it */
     private var made: VoiceRebuilder? = null
     val rebuilder: VoiceRebuilder get() = made ?: VoiceRebuilder(sampleRate, nFft, hop).also { it.seed(rng); made = it }
@@ -219,7 +230,9 @@ class FormantEnvShifter(
     fun reset() {
         mode = Mode.BYPASS; total = 0L; nextEnd = 0L
         ring.fill(0f); acc.fill(0.0); qHead = 0; qLen = 0; extraDelay = 0; identityHeld = 0L
-        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset(); nzOk = false; fmN = 0; sibTop = -200.0; stopTop = -200.0; srcF0 = 0f; made?.reset()
+        envPrevOk = false; semitones = 0f; ltaN = 0; tracker.reset(); nzOk = false; fmN = 0; sibTop = -200.0; stopTop = -200.0; srcF0 = 0f; wasF0 = 0f; made?.reset()
+        vowelTop = -200.0; vowelMid = -200.0; heldF0 = 0f; heldWas = 0f; held = 0; usual = 0.0; nose.fill(0.0); noseN.fill(0)
+        for (b in recent + built) b.fill(0.0); for (l in least) l.fill(ECHO_MIN); echoP.fill(0.0); echoG.fill(1.0); echoTop.fill(-200.0); heard = 0
     }
 
     /** Process buf[off, off+len) in place; output has the same length as the input */
@@ -435,12 +448,16 @@ class FormantEnvShifter(
         if (c.morph >= 0.005f) { for (i in 0 until nFft) ms += fr[i] * fr[i]; ms /= winPow }
         rfft.forward(fr, sRe, sIm)
         if (c.denoise >= 0.005f) denoise(c.denoise.toDouble())
+        if (c.echo >= 0.005f) dry(c.echo.toDouble())
+        if (c.fresh || c.nasal >= 0.005f || c.stops >= 0.005f || c.soft >= 0.005f) evenConsonants(c.stops.toDouble(), c.soft.toDouble(), c.up)
         if (c.tracked) {
             tracker.setExpected(c.hz); tracker.update(sRe, sIm, 1e-5 * winPow * m)   // about −50 dBFS
-            if (c.vnorm > 0f || c.vowelOn) learnFormants()
+            if (c.vnorm > 0f || c.vowelOn || c.nasal > 0f) learnFormants()
         }
         prepareWarp(c)
         for (k in 0 until nb) lm[k] = ln(sqrt(sRe[k] * sRe[k] + sIm[k] * sIm[k]) + 1e-8)
+        // below the pitch there is nothing, and that nothing would pull the envelope down at the first harmonic, which gets its strength from there
+        if (c.cords && !c.rebuild && voiced) { val h = (heldWas / binHz0).roundToInt().coerceIn(1, m - 1); val v = maxOf(lm[h - 1], lm[h], lm[h + 1]); for (k in 0..h) lm[k] = maxOf(lm[k], v) }
         // true envelope
         val lift = if (lifterMax > lifter) pitchLifter() else lifter
         lowpass(lm, env, lift)
@@ -453,14 +470,15 @@ class FormantEnvShifter(
             System.arraycopy(env, 0, envPrev, 0, nb); envPrevOk = true
         }
         // rebuild: a shared sound shape takes the place of the speaker's own before anything is moved, so all that follows works on what isn't theirs
-        if (c.rebuild) rebuilder.snap(env)
+        if (c.rebuild) rebuilder.snap(env) else if (c.cords) rebuilder.own(env, if (voiced) heldWas else 0f, srcF0 > 0f)
         // Formant definition: scale the envelope's deviation from a smoother envelope (β > 1 sharper peaks, < 1 broader)
-        val src = if (abs(c.sharp - 1f) < 0.01f) env else {
+        var src = if (abs(c.sharp - 1f) < 0.01f) env else {
             lowpass(env, envS, maxOf(2, lifter / 4))
             val b = c.sharp.toDouble()
             for (k in 0 until nb) envS[k] += b * (env[k] - envS[k])
             envS
         }
+        if (c.nasal >= 0.005f) { if (src === env) System.arraycopy(env, 0, envS, 0, nb); src = envS; evenNose(c.nasal.toDouble(), c.up) }
         val mw = if (c.morph >= 0.005f) morphWeight(c.morph, ms) else 0.0
         var mean = 0.0
         for (k in 0 until nb) {
@@ -481,13 +499,12 @@ class FormantEnvShifter(
         }
         val fit = if (ey > 0.0) minOf(sqrt(ex / ey), MAKEUP * exp(maxOf(mean, 0.0))) else 1.0   // undoing the centring is not a boost
         for (k in 0 until nb) { val g = tmp[k] * fit; sRe[k] *= g; sIm[k] *= g }
-        if (c.rebuild) rebuilder.frame(nenv, srcF0, c.whisper.toDouble(), winPow * m / 2, sRe, sIm) else {
+        if (c.fresh) rebuilder.frame(nenv, if (c.cords && voiced) heldF0 else srcF0, c.whisper.toDouble(), winPow * m / 2, sRe, sIm) else {
             if (c.whisper >= 0.005f) whisper(c.whisper.toDouble(), mean)
             if (c.scramble >= 0.005f) scramble(c.scramble.toDouble(), mean)
         }
         // new noise in every frame, without a window: the overlapping frames add up to half of what the same wave would. What was rebuilt is noise already
-        if (c.sib >= 0.005f) sibilant(c.sib.toDouble(), c.sibHz.toDouble(), if (c.rebuild) 2 / VoiceRebuilder.NOISE_UP else 2.0)
-        if (c.stops >= 0.005f) evenStops(c.stops.toDouble())
+        if (c.sib >= 0.005f || c.soft >= 0.005f) sibilant(c.sib.toDouble(), c.soft.toDouble(), c.sibHz.toDouble(), if (c.fresh) 2 / VoiceRebuilder.NOISE_UP else 2.0)
         // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0
         rfft.inverse(sRe, sIm, fr)
@@ -545,6 +562,47 @@ class FormantEnvShifter(
             gPrev[k] = g; sRe[k] *= g; sIm[k] *= g
         }
         nzOk = true
+    }
+
+    // ---------------------------------------------------------------- room echo
+    /** What is left of a sound one frame later in rooms that need 0.2 to 1.7 s to fall silent (60 dB) */
+    private val keep = doubleArrayOf(0.2, 0.35, 0.6, 1.0, 1.7).map { 10.0.pow(-6.0 * hop / sampleRate / it) }.toDoubleArray()
+    /** Bands in which the room is learned (edges in Hz): soft furniture swallows high notes faster than low ones */
+    private val echoEdge = doubleArrayOf(80.0, 450.0, 900.0, 1500.0, 2400.0, 3800.0, 6000.0, 11000.0).map { minOf(m, (it / binHz0).roundToInt()) }
+    /** Power of the last 50 ms (they belong to the sound itself), what all before that has added up to in each of the rooms, and the smoothed power now */
+    private val recent = Array(maxOf(1, sampleRate / 20 / hop)) { DoubleArray(nb) }; private var recentAt = 0
+    private val built = Array(keep.size) { DoubleArray(nb) }; private val echoP = DoubleArray(nb); private val echoG = DoubleArray(nb) { 1.0 }
+    /** Per room and band: the least there ever was next to [built], dB; per band: its loudest recent moment */
+    private val least = Array(keep.size) { DoubleArray(echoEdge.size - 1) { ECHO_MIN } }; private val echoTop = DoubleArray(echoEdge.size - 1) { -200.0 }; private var heard = 0
+
+    /**
+     * Takes the room's echo away. However abruptly a voice stops, a room lets the sound fall only so fast: what is left then is what the past has built up. So the least
+     * that is ever left, next to that build-up, is the room's own share. It is learned per band (falls quickly, rises slowly after the first seconds) for five speeds of falling; each gives
+     * a lower limit of the echo, and the highest one counts. Whatever a bin holds beyond it is the voice; the rest is turned down, by up to 20·[a] dB.
+     * In a dry place next to nothing is ever left, and nothing changes. The first 50 ms of reflections stay.
+     */
+    private fun dry(a: Double) {
+        val old = recent[recentAt]; for (j in built.indices) { val b = built[j]; val r = keep[j]; for (k in 0 until nb) b[k] = b[k] * r + old[k] }
+        for (k in 0 until nb) { val p = sRe[k] * sRe[k] + sIm[k] * sIm[k]; old[k] = p; echoP[k] += (p - echoP[k]) * 0.5 }
+        recentAt = (recentAt + 1) % recent.size
+        val gMin = 10.0.pow(-a); val rise = maxOf(1.0 / (20 + heard), 0.002)
+        for (b in echoTop.indices) {
+            val from = echoEdge[b]; val to = echoEdge[b + 1]
+            var e = 1e-20; for (k in from until to) e += old[k]
+            val db = 10 * kotlin.math.log10(e); echoTop[b] = maxOf(db, echoTop[b] - 0.05); if (b == 0 && db > echoTop[b] - 20) heard++
+            java.util.Arrays.fill(tmp, from, to, 0.0)
+            for (j in built.indices) {
+                val r = built[j]; var s = 1e-20; for (k in from until to) s += r[k]
+                val past = 10 * kotlin.math.log10(s)
+                if (past + 10 * kotlin.math.log10(1 - keep[j]) > echoTop[b] - 20) { val d = (db - past).coerceAtLeast(ECHO_MIN) - least[j][b]; least[j][b] += d * (if (d < 0) 0.2 else rise) }
+                // a held note is no echo: at most half of it is taken for one
+                val c = minOf(10.0.pow((least[j][b] + ECHO_BIAS) / 10), 0.5 * (1 - keep[j])); for (k in from until to) tmp[k] = maxOf(tmp[k], c * r[k])
+            }
+            for (k in from until to) {
+                val g = maxOf(gMin, sqrt(maxOf(0.0, 1.0 - tmp[k] / (echoP[k] + 1e-20))))
+                echoG[k] += (g - echoG[k]) * (if (g > echoG[k]) 0.7 else 0.4); sRe[k] *= echoG[k]; sIm[k] *= echoG[k]
+            }
+        }
     }
 
     /** Running average and variance of F1–F3 (log Hz, ~2 s) from frames loud enough to be speech */
@@ -620,16 +678,17 @@ class FormantEnvShifter(
     /**
      * Standard s-sounds: where your "s" has its energy is set by your teeth and tongue, and other voice changes leave it alone. In a loud frame whose energy is
      * mostly hiss above 3 kHz, the part above 1.5 kHz becomes new noise in the one shape all get, "s" or "sh" by the average frequency of the hiss. Same energy;
-     * weak hisses (f, th) stay, they would turn into an "s".
+     * weak hisses (f, th) stay, they would turn into an "s". [z]: the same for the hiss of a voiced "z", where most of the energy is the voice underneath.
      */
-    private fun sibilant(a: Double, split: Double, up: Double) {
+    private fun sibilant(a: Double, z: Double, split: Double, up: Double) {
         var all = 1e-20; var high = 0.0; var hf = 0.0; var part = 0.0
         for (k in 1 until nb) {
             val p = sRe[k] * sRe[k] + sIm[k] * sIm[k]; val f = k * binHz0; all += p; part += p * sibW[k]
             if (f in 3000.0..12000.0) high += p; if (f in 2000.0..12000.0) hf += p * f
         }
         val db = 10 * kotlin.math.log10(all / (winPow * m / 2)); sibTop = maxOf(db, sibTop - 0.05)
-        val w = a * ((high / all - 0.4) / 0.2).coerceIn(0.0, 1.0) * ((db - sibTop + 30) / 6).coerceIn(0.0, 1.0)
+        val wz = if (voiced) z * ((high / (part + 1e-20) - 0.7) / 0.15).coerceIn(0.0, 1.0) * ((10 * kotlin.math.log10(high / all + 1e-20) + db - sibTop + 30) / 6).coerceIn(0.0, 1.0) else 0.0
+        val w = maxOf(wz, a * ((high / all - 0.4) / 0.2).coerceIn(0.0, 1.0) * ((db - sibTop + 30) / 6).coerceIn(0.0, 1.0))
         if (w <= 0.0 || part <= 0.0) return
         var band = 1e-20; for (k in 1 until nb) { val f = k * binHz0; if (f in 2000.0..12000.0) band += sRe[k] * sRe[k] + sIm[k] * sIm[k] }
         val t = if (hf / band >= split) sShape else shShape
@@ -643,20 +702,58 @@ class FormantEnvShifter(
         }
     }
 
-    // ---------------------------------------------------------------- standard p, t, k
-    private var stopTop = -200.0
+    // ---------------------------------------------------------------- standard consonants
+    private var stopTop = -200.0; private var vowelTop = -200.0; private var vowelMid = -200.0
+    /** Whether the frame has voice in it, and the last pitch of the full voice, for creak and for frames whose pitch the tracker lost ([held] = how many in a row) */
+    private var voiced = false; private var heldF0 = 0f; private var heldWas = 0f; private var held = 0
+    /** Upper part of the speaker's usual pitch (70 % lie below, ln Hz): what is 40 % lower is creak, slow and uneven pulses, not a low note */
+    private var usual = 0.0
+    /** How far the frame's level between 640 and 2800 Hz lies under the vowel beside it, dB: a vowel stays under 8 */
+    private var dip = 0.0
 
     /**
-     * How hard you say p, t, k and the other voiceless consonants is a habit no change of pitch or resonances touches: their level moves 70 % of the way to
-     * [STOP_DB] below the loudest recent moment. All of them, because a "t" can't be told from the start of an "s" while it is spoken. What is far quieter is background and stays.
+     * How hard you say your consonants is a habit no change of pitch or resonances touches: their level moves 70 % of the way to one place for everybody.
+     * Voiceless ones ([stops]: p, t, k, s, f) to [STOP_DB] below the loudest recent moment; all of them, because a "t" can't be told from the start of an "s" while it is spoken.
+     * Voiced ones ([soft]: m, n, l, r, v, z) to [SOFT_DB] below the vowel beside them; they are voice whose level between 640 and 2800 Hz, where every vowel is strong,
+     * has dropped by more than 8 dB. What is far quieter than either is background and stays.
+     * Voice = the tracker's word, or, where it lost the pitch (creak, quick changes: one vowel frame in six), loud and dark for at most 0.4 s.
      */
-    private fun evenStops(a: Double) {
-        var e = 1e-20; for (k in 1 until nb) e += sRe[k] * sRe[k] + sIm[k] * sIm[k]
-        val db = 10 * kotlin.math.log10(e / (winPow * m / 2)); stopTop = maxOf(db, stopTop - 0.05)
-        if (srcF0 > 0f) return
-        val sure = ((db - stopTop + 34) / 6).coerceIn(0.0, 1.0)
-        val g = exp(a * sure * (0.7 * (stopTop - STOP_DB - db)).coerceIn(-12.0, 6.0) / 20 * 2.302585092994046)
+    private fun evenConsonants(stops: Double, soft: Double, up: Double) {
+        var e = 1e-20; var low = 0.0; var mid = 1e-20
+        for (k in 1 until nb) { val p = sRe[k] * sRe[k] + sIm[k] * sIm[k]; val f = k * binHz0 / up; e += p; if (f < 1000) low += p; if (f > 640 && f < 2800) mid += p }
+        val full = winPow * m / 2; val db = 10 * kotlin.math.log10(e / full); val mdb = 10 * kotlin.math.log10(mid / full)
+        stopTop = maxOf(db, stopTop - 0.05); vowelTop = maxOf(db, vowelTop - 0.3); vowelMid = maxOf(mdb, vowelMid - 0.3)
+        val dark = low > 0.7 * e && db > stopTop - 25
+        if (srcF0 > 0f) { val l = ln(wasF0.toDouble()); if (usual == 0.0) usual = l; usual += if (l > usual) 0.007 else -0.003 }
+        if (srcF0 > 0f && ln(wasF0 / 0.6) > usual) { heldF0 = srcF0; heldWas = wasF0; held = 0 } else if (dark) held++ else held = 0
+        voiced = srcF0 > 0f || dark && held <= 40; dip = vowelMid - mdb
+        val move = if (!voiced) stops * 0.7 * (stopTop - STOP_DB - db) else soft * ((dip - 8) / 6).coerceIn(0.0, 1.0) * 0.7 * (vowelTop - SOFT_DB - db)
+        if (move == 0.0) return
+        val g = exp(((db - stopTop + 34) / 6).coerceIn(0.0, 1.0) * move.coerceIn(-12.0, 6.0) / 20 * 2.302585092994046)
         for (k in 0 until nb) { sRe[k] *= g; sIm[k] *= g }
+    }
+
+    // ---------------------------------------------------------------- even nasality
+    private val nose = DoubleArray(2); private val noseN = IntArray(2)
+    /** 1 from [lo] to [hi], falling to 0 at two thirds of [lo] and at one and a half times [hi] */
+    private fun hump(f: Double, lo: Double, hi: Double) = 0.5 + 0.5 * cos(PI * (ln(maxOf(lo / maxOf(f, 1.0), f / hi, 1.0)) / ln(1.5)).coerceAtMost(1.0))
+
+    /**
+     * How much of your voice goes through your nose shows in two places (the measures of Chen, 1997): the nose's own resonances near 250 and 950 Hz, next to the strength of F1.
+     * Both are averaged over the vowels where no formant lies on them (~2 s of them), and the difference to the average of 26 speakers is taken off the envelope [envS].
+     */
+    private fun evenNose(a: Double, up: Double) {
+        val f1 = tracker.hz[0]; val f2 = tracker.hz[1]
+        fun at(hz: Double) = env[(hz / binHz0).roundToInt().coerceIn(0, m)]
+        fun peak(lo: Double, hi: Double): Double { var v = -1e9; for (k in (lo * up / binHz0).roundToInt()..minOf(m, (hi * up / binHz0).roundToInt())) v = maxOf(v, env[k]); return v }
+        fun learn(i: Int, v: Double) { nose[i] += (v - nose[i]) * maxOf(1.0 / ++noseN[i], 0.005) }
+        if (loud && srcF0 > 0f && dip < 8) {
+            if (f1 > 450 * up) learn(0, peak(200.0, 300.0) - at(f1))
+            if (f2 > 1500 * up && f1 < 700 * up) learn(1, peak(850.0, 1100.0) - at(f1))
+        }
+        fun off(i: Int) = a * minOf(1.0, noseN[i] / 25.0) * (NOSE_LN[i] - nose[i]).coerceIn(-1.15, 1.15)   // at most 10 dB
+        val lo = off(0); val hi = off(1) * ((f2 / up - 1200) / 300).coerceIn(0.0, 1.0)   // an "oh" has its F2 there
+        for (k in 0 until minOf(nb, (1700 * up / binHz0).toInt())) { val f = k * binHz0 / up; envS[k] += lo * hump(f, 200.0, 300.0) + hi * hump(f, 850.0, 1100.0) }
     }
 
     /** Seeds the noise of [whisper] / [scramble] (irreversible mode passes a secret, so the noise can't be replayed) */
