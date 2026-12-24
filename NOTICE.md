@@ -285,6 +285,22 @@ The plugin is **not included in the APK or the desktop installer** and is releas
 
 Synthetic speech made on a PC by `tools/phrases.py` with Kokoro-82M v0.19 (voices `af` and `am_michael`), https://huggingface.co/hexgrad/Kokoro-82M, Apache-2.0. The model itself is not shipped.
 
+### Vocal expressions (`app/src/main/assets/expressions/`)
+
+Made on a PC by `tools/expressions.py` from 426 recordings; `tools/expressions.json` says which part of which recording each one is. Changed: cut, low rumble removed, loudness adjusted, saved as Ogg Vorbis.
+
+Recordings of real people:
+
+- FSD50K (Fonseca et al.), https://zenodo.org/records/4060432: 74 sounds from Freesound. The numbers are Freesound sound IDs (`https://freesound.org/s/<number>/`).
+  - CC BY 3.0, https://creativecommons.org/licenses/by/3.0/: AderuMoro (213293, 264918); andrutzab (391169); balloonhead (362335); Ch0cchi (15291); digifishmusic (65370); Eelke (162860); jorickhoofd (180296, 180309, 180310); kleine_blume (319537); LiamG_SFX (323083); LittleRainySeasons (334053, 338719); monkslut (35208); njazzz (149978); Otakua (219914); silversatyr (333271); unfa (180036); ZyryTSounds (219110).
+  - CC0 1.0: aldenroth2 (272031); anas76 (222022); AntumDeluge (417826); aslamshoev (343411); bennyConsulting (156558); BigKahuna360 (263508); bowlingballout (87412); ckvoiceover (401333); Danieka (221518); ddarkerthanblackk (266359); DissingCreeps (359154); domvoice (150231); Drkvixn91 (318081, 318084, 318087); Ellenskellington (220307, 220311); etheron369 (331630); fernandesbljr (391301); FngerSounds (249791); georgisound (369295); Halgrimm (218894); husky70 (157303); jasonLON (125403); jawbutch (344415); jmayoff (254884); joe_anderson22 (426897); JohnsonBrandEditing (243376, 243380); JúliaLN (382989); Kinoton (368798); Kodack (256603); loisgwenllian (142602); MadamVicious (219778, 223851); Mafon2 (278108); NikoMyth (348134); noahpardo (352389); Reitanna (220026, 235097, 235165, 252241, 252242, 323698, 323711, 323712, 343986, 351162); RutgerMuller (51136); tcrocker68 (235586); tgfcoder (146873); thatkellytrna (425782); Topschool (404142); Under7dude (163383).
+- EmoGator, https://github.com/fredbuhl/EmoGator, Fred W. Buhl, Apache-2.0: 100 recordings.
+
+Made by computer:
+
+- Vocal Burst DB, https://huggingface.co/datasets/laion/vocal-burst-db, LAION, CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/): 227 recordings.
+- Synthetic Vocal Bursts and Voice Acting, https://huggingface.co/datasets/laion/synthetic-vocal-bursts-voice-acting, LAION, CC BY 4.0: 25 recordings.
+
 ### sherpa-onnx, espeak-ng, Silero VAD, ONNX Runtime 1.28.2 (Speech mode)
 
 Speech mode (`speech/`) uses sherpa-onnx 1.13.8 from its official Android release (`sherpa-onnx-1.13.8.aar`, unmodified apart from what `tools/sherpa_vendor.py` does):

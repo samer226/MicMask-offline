@@ -537,8 +537,10 @@ class LiveFloatService : Service() {
         if (force || now - lastStatT >= 900) { lastStatT = now; stat.text = statText() }
         // Mode buttons
         modeRow.removeAllViews()
-        recRow.visibility = if (speaker) View.VISIBLE else View.GONE
-        talkBtn.visibility = if (on && st?.ptt == true) View.VISIBLE else View.GONE; paintTalk(st)
+        val later = st?.sendLater == true
+        recRow.visibility = if (speaker || later) View.VISIBLE else View.GONE; playBtn.visibility = if (later) View.GONE else View.VISIBLE
+        if (later) paintRec(st)
+        talkBtn.visibility = if (on && !later && st?.ptt == true) View.VISIBLE else View.GONE; paintTalk(st)
         if (speaker) {
             MODES.take(2).forEachIndexed { i, n ->
                 modeRow.addView(chip(n, if (mode == i) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.pickMode(i) })
@@ -647,11 +649,11 @@ class LiveFloatService : Service() {
         if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
         sfxStop = line(chip(tr("■ 停止音效"), MUTE_RED) { vm()?.stopSound() }).also { it.visibility = View.GONE; sfxRow.addView(it) }
         if (st.coverCount > 0) sfxRow.addView(line(chip(if (st.coverOn) tr("■ 结束掩护") else tr("现在掩护"), if (st.coverOn) MUTE_RED else 0x33FFFFFF) { vm()?.coverNow() }))
-        if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) })
+        if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) && !SoundBoard.isExpr(it.pack) })
             sfxRow.addView(line(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) MUTE_RED else 0x33FFFFFF) { vm()?.setMicOff(!st.micOff) }))
         // One small title and one row that scrolls sideways per group
         (st.sounds.filter { it.info?.fav == true }.map { FAV to it } + shown.map { it.pack to it }).groupBy({ it.first }, { it.second }).forEach { (pack, list) ->
-            val title = when (pack) { FAV -> tr("收藏"); SoundBoard.PACK_FX -> tr("预设音效"); SoundBoard.PACK_LOCAL -> tr("本地音频"); else -> pack }
+            val title = if (pack == FAV) tr("收藏") else SoundBoard.packLabel(pack)
             sfxRow.addView(TextView(this).apply { text = "▍$title"; setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, sdp(4), 0, sdp(3)) })
             val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             list.forEach { so ->
@@ -687,7 +689,8 @@ class LiveFloatService : Service() {
             st == null -> tr("先打开 App")
             busy -> "${st.clipStage} ${Math.round(st.clipProgress * 100)}%"
             recCancel -> tr("松开取消")
-            rec -> tr("录音中 %d:%02d · 松手转换，上滑取消").format(st.recElapsedMs / 60000, st.recElapsedMs / 1000 % 60)
+            rec -> (if (st.sendLater) tr("录音中 %d:%02d · 松手发送，上滑取消") else tr("录音中 %d:%02d · 松手转换，上滑取消")).format(st.recElapsedMs / 60000, st.recElapsedMs / 1000 % 60)
+            st.sendLater -> tr("按住 说一句（现在听不到你）")
             else -> tr("按住 录一句")
         }
         recBtn.background = round(when { recCancel -> 0xFFE5484D.toInt(); rec -> ACCENT; busy -> 0x22FFFFFF; else -> 0x33FFFFFF }, R2)
@@ -745,7 +748,7 @@ class LiveFloatService : Service() {
                     when {
                         vm == null || st == null -> openApp()
                         st.clipBusy -> {}
-                        !vm.hasMicPermission() -> { android.widget.Toast.makeText(applicationContext, tr("需要麦克风权限才能录音"), android.widget.Toast.LENGTH_SHORT).show(); openApp() }
+                        !st.sendLater && !vm.hasMicPermission() -> { android.widget.Toast.makeText(applicationContext, tr("需要麦克风权限才能录音"), android.widget.Toast.LENGTH_SHORT).show(); openApp() }
                         else -> { y0 = e.rawY; active = true; v.parent?.requestDisallowInterceptTouchEvent(true)
                             runCatching { v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY) }; vm.clipStart(st.liveMode.coerceAtMost(1)) }
                     }

@@ -32,6 +32,8 @@ LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)|val [A-Z]+_NAMES\s*=\
 DYNAMIC = ['模拟麦克风', '自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
            # OutFilter.PROFILES, shown with tr(list[i])
            '电话（300–3400 Hz）', '窄带电话（300–3000 Hz）', '最窄（250–2600 Hz）']
+for g in json.load(open(os.path.join(ROOT, 'app/src/main/assets/expressions/index.json'), encoding='utf-8')):   # vocal expressions: groups and names
+    DYNAMIC += [g['group']] + [i['name'] for i in g['items']]
 HAN = re.compile(r'[\u4e00-\u9fff]')
 
 

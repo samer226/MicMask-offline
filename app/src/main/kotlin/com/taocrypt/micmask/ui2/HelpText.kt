@@ -208,9 +208,13 @@ internal val HELP: Map<String, Help> = mapOf(
         "It can shorten the wait on phones with many fast cores. On phones with few of them both jobs get in each other's way.",
         "The speed test finds out which is better and sets this switch."),
     "能跑多快" to Help(
-        "Tests the AI voice on this phone and sets the fastest combination.",
-        "It tries the CPU (two ways), the GPU and the NPU one by one, tunes how the GPU splits its work, runs them together as in real use, and then tries different numbers of CPU threads. The list shows how much of the time each piece length takes: up to 80% runs smoothly.",
+        "Tests the AI voice on this phone, says honestly whether it keeps up, and finds the settings that suit it.",
+        "It tries the CPU (two ways), the GPU and the NPU one by one, runs them together as in real use, tries the lighter pitch method FCPE and cloned voices if their files are there, and then different numbers of CPU threads. The lists show how much of the time each choice takes: up to 80% runs smoothly. Below them is every setting: what is set now → what the test suggests.",
         "Takes 1–2 minutes plus the thread test. Let the phone cool down first, and run it again after a system update."),
+    "自动设置" to Help(
+        "Lets the app choose the settings that suit this phone.",
+        "On = the result of the speed test is used at once, and if a trained voice can't keep up during a call the app changes to the lighter pitch method FCPE by itself (it tells you). Off = the app only suggests; you apply it with the button or change each setting yourself.",
+        "It never changes your voice by itself. Everything it sets can be changed below or in AI → Advanced."),
     "使用处理器（CPU）" to Help(
         "Lets the main processor make the AI voice.",
         "Switch it off to give that work to the graphics chip or the AI chip, for example when a game needs the processor. It can't be left out completely: the pitch and the first half of the voice always need it, and it takes over if the others fail.",
@@ -780,6 +784,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "The last step of the AI, which turns its result into sound.",
         "Auto tests the CPU methods (and the NPU, if its component is installed) and uses the fastest. ORT = standard, NEON = optimised CPU code, NPU = Snapdragon AI chip, GPU = the graphics chip, on any brand. With GPU or NPU the other half of the AI has the CPU for itself.",
         "Run Benchmark once: it compares everything with both halves of the AI working and keeps the fastest. The GPU isn't always faster, and it can warm the phone."),
+    "细化步数" to Help(
+        "How often a cloned voice is polished before you hear it.",
+        "Every 120 ms piece of sound is refined in 3, 2 or 1 steps. Three sound best; each step less saves computing time. Auto starts with what this phone manages, takes one step away before the sound breaks up and adds it again after a calm minute.",
+        "Fix it at 3 for the best sound on a fast phone, or at 1 if the voice still stutters. It works while the voice changer runs."),
     "音高算法" to Help(
         "The method used to read the pitch of your voice.",
         "RMVPE is the most reliable. FCPE is about four times faster with slightly different pitch and needs its own model file.",
@@ -818,7 +826,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "Use the anonymity check below to test the result. Your words, accent and phrasing still come through."),
     "本地音色" to Help(
         "The AI voices stored on this phone.",
-        "Tap one to use it, hold ⋮⋮ and drag to reorder. Import adds .zip, .pth, .onnx or .index files. Benchmark measures how fast this phone is. Blend mixes two .pth voices into a new one that belongs to nobody.",
+        "Tap one to use it, hold ⋮⋮ and drag to reorder. Import adds .zip, .pth, .onnx or .index files. Benchmark measures how fast this phone is. Blend mixes two .pth voices into a new one that belongs to nobody. Light, Medium and Heavy say how much computing a trained voice takes; cloned voices (MeanVC2) take less than any of them.",
         "Only use voices you are allowed to use. A blended voice avoids imitating a real person."),
     "混合比例" to Help(
         "How much each of the two voices contributes to the new one.",
@@ -859,6 +867,14 @@ internal val HELP: Map<String, Help> = mapOf(
         "Ready-made sentences and short paragraphs, spoken by a synthetic voice, sorted by situation.",
         "Pick a woman's or a man's voice once. Then tap \"Send to mic\" here, or the phrase in the floating window, and the others hear it at once. Nothing of your voice is in them, so there is nothing to recognise: only which phrase you chose and when.",
         "Tap a tile to hear it yourself first. Add your own recordings to a group with \"Add sounds\". If no voice changing is running, a phrase opens the microphone channel with your own voice switched off."),
+    "表情音" to Help(
+        "Coughs, sighs, laughs and the other sounds people make without words, by women and by men. Some are recordings of real people, the others are made by computer.",
+        "Tap a tile to hear it yourself, \"Send to mic\" to let the others hear it; in the floating window one tap sends it. Most have several recordings, and each tap takes another one, so it never sounds like a repeated clip.",
+        "The star puts your favourites at the top of the floating window, the switch beside a group hides the group there."),
+    "经过我的变声器" to Help(
+        "The others hear the cough or laugh in the same voice as you.",
+        "On: the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer you are using, with all its settings, about as loud as you talk. Choose the recordings closest to your real voice, because the voice changer is set for that. Sounds the AI can't do (sniffing, a kiss, a snore, a scream) skip it and are sent as recorded. A cloned voice can only speak: it takes the spoken ones (\"oh no\", \"hmm\"), while laughs, coughs and the like are sent as recorded too, so with it choose the recordings that fit the cloned voice.",
+        "Off: the others hear the recording itself, so choose the one that fits the voice they know. That is also what happens in Speech mode and while your microphone is off, and in AI mode with voice focus or the voiceprint gate, which would remove it as another person."),
     "只发送常用语和音效" to Help(
         "Keeps your voice out completely: the others hear only the phrases and sounds you tap.",
         "Your microphone is replaced by silence, also after the voice changer. Combine it with Phrases to answer without speaking. It switches itself off when you stop.",
@@ -1102,6 +1118,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes the loud parts of each word quieter and lifts the rest.",
         "Works in every mode, on the finished sound. The other compressor, on the Basic page, shapes the voice itself; with both on, the sound can get dense and tiring.",
         "In our test shouting came out 6 dB louder than calm speech at 30%, 2 dB at 60% and 1 dB at 100%, instead of 10 dB. 100% is best for anonymity, 30% for a natural sound."),
+    "先说后发" to Help(
+        "Lets slow phones use the AI voice in a call: you speak a sentence, the phone changes it, and only then is it played into the call.",
+        "Hold the button on the AI page or in the floating window (or the phone or headset button from Settings → Privacy → Phone button), speak, let go. The whole sentence is changed without any hurry, so the voice never breaks up; the others hear it a few seconds later. Your own microphone stays closed the whole time. Swipe up to throw a sentence away. One sentence can be up to 60 seconds long.",
+        "Everything set on the AI page counts: voice, pitch, effects, privacy. The sentence is stored nowhere. Switching this on or off during a call mutes you for a few seconds while the channel starts anew."),
     "按住说话" to Help(
         "The others hear you only while you hold the button.",
         "The button appears on the Voice page and in the floating window while the voice changer runs. It closes the microphone itself, before the voice changer, in every live mode. Phrases, sounds and cover recordings still go out. After you let go it stays open for 0.3 seconds, so the last word isn't cut; with the AI voice the end arrives a little later.",

@@ -27,12 +27,13 @@ object SoundBoard {
 
     fun isFx(s: Sound) = s.pack != PACK_LOCAL
     /** Preset sounds: the ones that ship with the app cannot be deleted / renamed (other sounds the user adds to the "预设音效" group can still be deleted as usual) */
-    fun isPreset(s: Sound) = s.pack == PACK_FX && s.name in ORDER
+    fun isPreset(s: Sound) = s.pack == PACK_FX && s.name in ORDER || isExpr(s.pack) && !s.file.exists()
     // the stored name stays Chinese (it is the asset file name and the dedupe key); only the label is translated
     private val EN = mapOf("大笑" to "Laughter", "鼓掌" to "Applause", "欢呼" to "Cheering", "唏嘘" to "Booing", "哇哦" to "Wow",
         "叮" to "Ding", "失败" to "Sad trombone", "冷笑话" to "Rimshot", "乌鸦" to "Crow", "女人笑" to "Woman laughing", "摩托车" to "Motorcycle", "火车" to "Train", "汽车" to "Car",
         "狗叫" to "Dog", "婴儿哭" to "Baby crying", "下雨" to "Rain", "咖啡馆" to "Café", "门铃" to "Doorbell", "电话铃" to "Phone ringing", "键盘" to "Keyboard", "警笛" to "Siren")
-    fun label(s: Sound): String = if (I18n.english && isPreset(s)) EN[s.name] ?: s.name else s.name
+    fun label(s: Sound): String = if (isExpr(s.pack)) tr(s.name) else if (I18n.english && isPreset(s)) EN[s.name] ?: s.name else s.name
+    fun packLabel(pack: String): String = when { pack == PACK_FX -> tr("预设音效"); pack == PACK_LOCAL -> tr("本地音频"); isExpr(pack) -> EXPR + tr(pack.removePrefix(EXPR)); else -> pack }
 
     /** On first launch decode the streamer-favorite sound effects in assets/sfx into the "效果包" pack; deleted ones are not restored */
     fun installBuiltins(ctx: Context) {
@@ -63,7 +64,7 @@ object SoundBoard {
     const val REC = "🎙 "
     fun isRec(pack: String) = pack.startsWith(REC)
     /** Heard instead of the user, so the microphone stays off when the channel is only opened for it */
-    fun isSpoken(pack: String) = isPhrase(pack) || isRec(pack)
+    fun isSpoken(pack: String) = isPhrase(pack) || isRec(pack) || isExpr(pack)
 
     /** Decode the phrases of one voice ("f" / "m") into their groups. Replaces the other voice; sounds the user added to these groups stay */
     fun installPhrases(ctx: Context, voice: String, progress: (Int, Int) -> Unit) {
@@ -81,6 +82,31 @@ object SoundBoard {
                 save(ctx, pack, name, pcm)
             }
         } finally { tmp.delete() }
+    }
+
+    // ---------------------------------------------------------------- vocal expressions
+    /** Cough, sigh, laugh …: assets/expressions/index.json + f/ and m/ (recordings of women and men, chosen by tools/expressions.py). They stay packed until they are played */
+    const val EXPR = "😮 "
+    fun isExpr(pack: String) = pack.startsWith(EXPR)
+    /** [f], [m] = how many recordings there are, [noise] = no AI can do it (no voice in it, or a scream), [word] = spoken ("oh no", "hmm") */
+    private class Expression(val file: String, val f: Int, val m: Int, val noise: Boolean, val word: Boolean) { var last = 0 }
+    @Volatile private var expressions: Map<String, Expression>? = null
+    private fun expressions(ctx: Context) = expressions ?: LinkedHashMap<String, Expression>().also { all ->
+        val groups = org.json.JSONArray(ctx.assets.open("expressions/index.json").use { it.readBytes().toString(Charsets.UTF_8) })
+        for (g in 0 until groups.length()) { val o = groups.getJSONObject(g); val l = o.getJSONArray("items")
+            for (i in 0 until l.length()) l.getJSONObject(i).let { all["$EXPR${o.getString("group")}/${it.getString("name")}"] = Expression(it.getString("file"), it.getInt("f"), it.getInt("m"), it.optBoolean("noise"), it.optBoolean("word")) } }
+        expressions = all }
+
+    /** [s] with a file that can be played, 48k PCM. For an expression one of its recordings by [voice] ("f" / "m") is unpacked, not the same as last time; the caller deletes that file */
+    fun open(ctx: Context, s: Sound, voice: String): Sound {
+        val e = expressions(ctx)[s.id] ?: return s
+        val n = if (voice == "m") e.m else e.f
+        e.last = if (n < 2) 1 else (1..n).filter { it != e.last }.random()
+        val ogg = File.createTempFile("expr", ".ogg", ctx.cacheDir)
+        try {
+            ctx.assets.open("expressions/$voice/${e.file}-${e.last}.ogg").use { i -> ogg.outputStream().use { i.copyTo(it) } }
+            return s.copy(file = File.createTempFile("expr", ".pcm", ctx.cacheDir).also { it.writeBytes(bytes(decode(null, ogg.absolutePath))) })
+        } finally { ogg.delete() }
     }
 
     /** Effect packs accept only .mim3 */
@@ -244,7 +270,7 @@ object SoundBoard {
     }
 
     /** Groups already in the sound packs (for choosing a group in "Add sound") */
-    fun fxGroups(ctx: Context): List<String> = list(ctx).map { it.pack }.filter { it != PACK_LOCAL }.distinct()
+    fun fxGroups(ctx: Context): List<String> = list(ctx).map { it.pack }.filter { it != PACK_LOCAL && !isExpr(it) }.distinct()
 
     fun audioExt(ctx: Context, uri: Uri): String {
         val n = runCatching { ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull().orEmpty()
@@ -253,7 +279,7 @@ object SoundBoard {
         return when (ctx.contentResolver.getType(uri)) { "audio/mpeg" -> "mp3"; "audio/ogg" -> "ogg"; "audio/mp4", "audio/aac" -> "m4a"; "audio/wav", "audio/x-wav" -> "wav"; "audio/flac" -> "flac"; else -> "mp3" }
     }
 
-    data class Sound(val pack: String, val name: String, val file: File, val info: RecInfo? = null) {
+    data class Sound(val pack: String, val name: String, val file: File, val info: RecInfo? = null, val noise: Boolean = false, val word: Boolean = false) {
         val id: String get() = "$pack/$name"
         val durMs: Long get() = file.length() / 2 * 1000 / SR
     }
@@ -264,10 +290,12 @@ object SoundBoard {
         (dir(ctx).listFiles() ?: emptyArray()).filter { it.isDirectory }.sortedBy { if (it.name == "本地") "" else it.name }
             .flatMap { d -> (d.listFiles() ?: emptyArray()).filter { it.name.endsWith(".pcm") }
                 .sortedWith(compareBy<File>({ ORDER.indexOf(it.name.removeSuffix(".pcm")).let { i -> if (i < 0) 99 else i } }, { it.lastModified() }))
-                .map { f -> Sound(d.name, f.name.removeSuffix(".pcm"), f, infoFile(f).takeIf { it.length() in 1..100_000 }?.let { RecInfo.decode(it.readText()) }) } }
+                .map { f -> Sound(d.name, f.name.removeSuffix(".pcm"), f, info(f)) } } +
+            expressions(ctx).map { (id, e) -> val f = File(dir(ctx), "$id.pcm"); Sound(id.substringBefore('/'), f.name.removeSuffix(".pcm"), f, info(f), e.noise, e.word) }
 
+    private fun info(pcm: File) = infoFile(pcm).takeIf { it.length() in 1..100_000 }?.let { RecInfo.decode(it.readText()) }
     private fun infoFile(pcm: File) = File(pcm.parentFile, pcm.name.removeSuffix(".pcm") + ".json")
-    fun setInfo(s: Sound, info: RecInfo) { infoFile(s.file).writeText(info.encode()) }
+    fun setInfo(s: Sound, info: RecInfo) { infoFile(s.file).also { it.parentFile?.mkdirs() }.writeText(info.encode()) }
     fun saveRecording(ctx: Context, group: String, name: String, pcm: ShortArray, info: RecInfo): Sound =
         save(ctx, REC + group.removePrefix(REC), safe(name), pcm).also { setInfo(it, info.copy(loud = RecInfo.loudness(pcm))) }
 
@@ -319,12 +347,13 @@ object SoundBoard {
         val d = File(dir(ctx), safe(pack)).also { it.mkdirs() }
         var f = File(d, "$name.pcm"); var k = 2
         while (f.exists()) f = File(d, "$name ($k).pcm").also { k++ }
-        val bb = java.nio.ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN)
-        bb.asShortBuffer().put(pcm)
-        f.writeBytes(bb.array())
+        f.writeBytes(bytes(pcm))
         L.i("Sound pack import ${f.parentFile?.name}/${f.name} ${pcm.size * 1000L / SR}ms")
         return Sound(d.name, f.name.removeSuffix(".pcm"), f)
     }
+
+    fun pcm(f: File): ShortArray = java.nio.ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().let { b -> ShortArray(b.remaining()).also { b.get(it) } }
+    private fun bytes(pcm: ShortArray): ByteArray = java.nio.ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN).also { it.asShortBuffer().put(pcm) }.array()
 
     fun delete(s: Sound) { if (isPreset(s)) return; s.file.delete(); infoFile(s.file).delete(); s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() } }
 

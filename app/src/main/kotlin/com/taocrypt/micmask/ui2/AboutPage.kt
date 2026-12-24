@@ -73,6 +73,9 @@ object AboutLinks {
     const val SITE = "https://micmask.taocrypt.com/"
     /** Standalone module download page on the website (site/module/index.html: full disclaimer to read + download only after a countdown) */
     const val SITE_MODULE = "${SITE}module/"
+    /** One zip with the base models and the real-time kit, built by tools/starter_pack.py */
+    const val STARTER = "https://github.com/samer226/MicMask-offline/releases/download/starter-1/MicMask-starter-1.zip"
+    const val STARTER_MB = 200
     val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"
 
     /**

@@ -18,10 +18,10 @@ object MaskFinder {
 
     /**
      * Basic voice changing of [dry] (48 kHz) with the settings [p] and pitch shift [semis], the way the live loop does it:
-     * voice shaper, pitch shifter, effects. [onBlock] gets, per 10 ms block, where F1–F4 are to be expected and how far it got (0..1).
+     * voice shaper, pitch shifter, effects. [shape] = other settings for the voice shaper. [onBlock] gets, per 10 ms block, where F1–F4 are to be expected and how far it got (0..1).
      */
-    fun render(dry: FloatArray, p: FloatArray, semis: Float, seed: Long, onBlock: (FloatArray, Float) -> Unit = { _, _ -> }): FloatArray {
-        val shaper = VoiceShaper(SR, seed).also { it.set(p) }
+    fun render(dry: FloatArray, p: FloatArray, semis: Float, seed: Long, shape: FloatArray = p, onBlock: (FloatArray, Float) -> Unit = { _, _ -> }): FloatArray {
+        val shaper = VoiceShaper(SR, seed).also { it.set(shape) }
         val ratio = 2.0.pow(semis / 12.0).toFloat()
         val fx = FxChain(SR).also { it.set(p) }
         val out = FloatArray(dry.size); val hop = SR / 100; val buf = FloatArray(hop)

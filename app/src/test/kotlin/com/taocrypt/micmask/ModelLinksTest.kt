@@ -20,6 +20,9 @@ class ModelLinksTest {
         assertEquals((Mv2Import.STREAM + Mv2Import.SPEAKER).toSet(), links.filter { "MeanVC2-ONNX/resolve" in it }.map { Mv2Import.identify(it) }.toSet())
     }
 
+    /** The buttons in the app open the file that the page describes */
+    @Test fun theStarterFileIsOnThePage() = assertEquals(1, links.count { it == com.taocrypt.micmask.ui2.AboutLinks.STARTER })
+
     @Test fun linksCanBePasted() = assertEquals(emptyList<String>(), links.filter { !Regex("https://[!-~]+").matches(it) })
 
     @Test fun linkedPiecesAreComplete() {

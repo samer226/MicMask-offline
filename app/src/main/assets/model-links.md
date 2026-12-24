@@ -19,6 +19,16 @@ Everything else on this page is optional.
 
 Most files come from projects that have nothing to do with the author of the original MicMask. Four exist only in the author's own places, because the author made them: HuBERT in the format this app needs, FCPE, and the high-frequency models LavaSR and NovaSR. Those sections say so.
 
+## The quick way: one starter file
+
+One zip (200 MB) with everything AI Voice needs except a voice: HuBERT, the small RMVPE, FCPE and the real-time kit for cloned voices:
+
+```
+https://github.com/samer226/MicMask-offline/releases/download/starter-1/MicMask-starter-1.zip
+```
+
+Tap **Voice → AI Voice → Import model** and pick the zip as it is; do not unpack it. Then add a voice: a ready-made one, or a clone (for that you also need the speaker encoder). Both are described below.
+
 ## Getting started
 
 Shizuku lets MicMask reach the microphone of other apps without root:

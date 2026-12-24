@@ -6,6 +6,15 @@ Forced update: write a line on its own in the section, `min-version: x`; apps be
 
 ## [2.1.4-alpha.15] - 2026-12-20
 
+**Offline fork, 2026-12-24.** Vocal expressions, and AI voices for slower phones. Checked on a computer, not tested on a phone yet.
+
+- New: vocal expressions. Sounds → Expressions has 115 sounds people make without words (cough, clear your throat, sniffle, sigh, laugh, cry, yawn, gasp and many more), each by women and by men. One tap here or in the floating window plays one into the call. It goes through the Basic or AI voice changer you are using, so it comes out in the same voice as you; a switch sends the recording unchanged instead. A cloned voice can only speak, so with it only the spoken ones ("oh no", "hmm") are changed, and laughs, coughs and the like are sent as recorded. About 40 in 100 recordings are of real people, the rest are made by computer.
+- New: the app sets itself up for your phone. The speed test on the Phone tab now says in words whether trained and cloned voices run smoothly, shows for every setting what is set and what suits this phone, and applies it. You can switch that off, apply it by hand or change each setting yourself.
+- New: "Talk first, send later" on the AI Voice page, for phones that can't keep up. Hold, say a sentence, let go: the whole sentence is changed and then played into the call, without breaks.
+- New: cloned voices no longer stutter on slow phones. "Refinement steps" on Auto takes a step away before the sound breaks up and adds it again later. If a trained voice can't keep up, the app changes to the lighter pitch method FCPE and says so, or offers other ways.
+- New: every trained voice shows how heavy it is: Light, Medium or Heavy.
+- New: one starter file with all the base models, linked in the app, instead of collecting single files.
+
 **Offline fork, 2026-12-23.** Four more protections on the Basic page under "Voiceprint protection", for what a new voice colour leaves alone. Measured on recordings, not tested on a phone or listened to yet.
 
 - New: "Remove room echo" learns how fast your room falls silent and turns down what is only left over from the sound before. In simulated rooms the tail after a word became 12 to 14 dB quieter. "Maximum privacy" turns it on.

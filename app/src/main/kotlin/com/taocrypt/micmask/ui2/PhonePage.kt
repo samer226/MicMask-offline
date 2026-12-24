@@ -12,6 +12,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -22,6 +23,8 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.taocrypt.micmask.AiSetup
+import com.taocrypt.micmask.Fit
 import com.taocrypt.micmask.LatencySnapshot
 import com.taocrypt.micmask.MainViewModel
 import com.taocrypt.micmask.PhoneInfo
@@ -29,6 +32,7 @@ import com.taocrypt.micmask.SpeedProfile
 import com.taocrypt.micmask.UiState
 import com.taocrypt.micmask.inject.MicInjector
 import com.taocrypt.micmask.tr
+import com.taocrypt.micmask.ui2.chrome.FoldContent
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -140,17 +144,33 @@ internal fun Controls(vm: MainViewModel, st: UiState) {
 }
 
 @Composable
+private fun look(f: Fit) = when (f) { Fit.SMOOTH -> tr("流畅") to Color(0xFF2E9E5B); Fit.TIGHT -> tr("很紧，容易断音") to Color(0xFFD08A00); Fit.NO -> tr("跟不上") to MiuixTheme.colorScheme.error }
+
+@Composable
 private fun Speed(vm: MainViewModel, st: UiState) {
-    val busy = st.liveBenching || st.benchTuning
-    val test = remember(st.liveBench, st.liveBenching, vm.aiResetGen.intValue) { vm.speedReport() }
-    if (test == null) Text(tr("还没测过。按处理器看，这台手机属于：{0}", tr(SpeedProfile.suggested.label)), fontSize = 13.sp)
-    else {
-        val (r, voice) = test; val best = r.best()
-        Text(if (best != null) tr("这台手机每 {0} 秒算一次就能流畅，声音约晚 {1} 毫秒", best.blockMs / 1000f, best.delayMs) else tr("AI 变声在这台手机上跟不上，建议用普通变声"), fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-        Text(tr("音色 {0}。不含通话软件自己的延迟", voice), fontSize = 12.sp, color = Faint)
-        Text(tr("每次算多长"), Modifier.padding(top = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    val busy = st.liveBenching || st.benchTuning; val gen = vm.aiResetGen.intValue
+    val test = remember(st.liveBench, busy, gen) { vm.speedReport() }; val clone = remember(st.liveBench, busy, gen) { vm.cloneSpeed() }
+    // As it runs now: with the pitch method in use
+    val r = test?.first?.let { if (vm.aiF0Fcpe()) it.withLight() ?: it else it }
+    if (r == null && clone == null) Text(tr("还没测过。按处理器看，这台手机属于：{0}", tr(SpeedProfile.suggested.label)), fontSize = 13.sp)
+    if (r != null) Text(AiSetup.verdict(r), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = look(r.fit()).second)
+    if (clone != null) Text(AiSetup.verdict(clone), fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = look(AiSetup.fit(clone)).second)
+    if (r != null && r.fit() != Fit.SMOOTH) Text(when {
+        clone == null -> tr("克隆的音色轻得多：导入 MeanVC2 实时套装后再测一次")
+        AiSetup.fit(clone) == Fit.SMOOTH -> tr("在这台手机上用克隆的音色：在「更多 › 提取音色」里用一段录音就能做一个")
+        else -> tr("AI 变声在这台手机上跟不上，建议用普通变声")
+    } + "\n" + tr("想用训练的音色：打开 AI 变声页的「先说后发」，手机再慢声音也不会断"), fontSize = 13.sp)
+    if (clone != null) {
+        Text(tr("克隆的音色每 {0} 秒要算多久", com.taocrypt.micmask.MeanVc2Live.BLOCK_MS / 1000f), Modifier.padding(top = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        clone.forEachIndexed { i, ms -> val load = (ms * 100 / com.taocrypt.micmask.MeanVc2Live.BLOCK_MS).toInt(); val (text, color) = look(Fit.of(load))
+            Line(tr("细化 {0} 步", clone.size - i), tr("{0} 毫秒", ms) + " · " + text, load / 100f, color, bold = clone.size - i == com.taocrypt.micmask.Mv2Steps.fitting(clone)) }
+    }
+    if (test != null && r != null) {
+        val best = r.best()
+        Text(tr("音色 {0}。不含通话软件自己的延迟", test.second), Modifier.padding(top = 10.dp), fontSize = 12.sp, color = Faint)
+        Text(tr("每次算多长") + if (r === test.first) " · RMVPE" else " · FCPE", Modifier.padding(top = 4.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
         r.possible().forEach { o ->
-            val (text, color) = when { o.loadPct <= 80 -> tr("流畅") to Color(0xFF2E9E5B); o.loadPct <= 100 -> tr("很紧，容易断音") to Color(0xFFD08A00); else -> tr("跟不上") to MiuixTheme.colorScheme.error }
+            val (text, color) = look(Fit.of(o.loadPct))
             Line(tr("{0} 秒", o.blockMs / 1000f), tr("负荷 {0}% · 约 {1} 毫秒 · {2}", o.loadPct, o.delayMs, text), o.loadPct / 100f, color, bold = o.blockMs == best?.blockMs)
         }
         Text(tr("每个处理器生成 {0} 秒声音要多久", r.blockMs / 1000f), Modifier.padding(top = 10.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
@@ -163,4 +183,24 @@ private fun Speed(vm: MainViewModel, st: UiState) {
     TextButton(if (st.liveBenching) tr("测试中…") else if (st.benchTuning) tr("试线程中…") else tr("为这台手机测速并优化"), onClick = { vm.runLiveBench() }, enabled = ready && !busy && !st.liveOn,
         modifier = Modifier.fillMaxWidth().padding(top = 10.dp), colors = ButtonDefaults.textButtonColorsPrimary())
     if (st.liveOn) Text(tr("先停止变声再测试"), Modifier.padding(top = 4.dp), fontSize = 12.sp, color = Faint)
+    Setup(vm, st, busy)
+}
+
+/** Every setting that decides the speed: what is set, what the test suggests, and the controls to change it */
+@Composable
+private fun Setup(vm: MainViewModel, st: UiState, busy: Boolean) {
+    val gen = vm.aiResetGen.intValue
+    val now = remember(st.aiTier, st.aiFeatTh, st.aiSynTh, gen) { vm.setupNow() }; val best = remember(busy, gen) { vm.setupBest() }
+    val steps = remember(gen) { vm.aiMv2Steps() }; val same = (best == null || best == now) && steps == 0
+    Text(tr("这台手机的设置"), Modifier.padding(top = 16.dp), fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+    @Composable fun Both(name: String, a: String, b: String) = Line(name, if (a == b) a else "$a → $b", color = if (a == b) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.primary, bold = a != b)
+    now.rows().zip((best ?: now).rows()).forEach { (a, b) -> Both(a.first, a.second, b.second) }
+    Both(tr("细化步数"), if (steps == 0) tr("自动") else tr("{0} 步", steps), tr("自动"))
+    Text(if (!same) tr("箭头左边是现在的设置，右边是建议") else if (best == null) tr("测速后，这里会写出适合这台手机的设置") else tr("现在的设置和建议一样"), Modifier.padding(top = 4.dp), fontSize = 12.sp, color = Faint)
+    if (!same) TextButton(tr("采用建议"), onClick = { best?.let { vm.applySetup(it) }; vm.setAiMv2Steps(0) }, enabled = !busy, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.textButtonColorsPrimary())
+    var auto by remember(gen) { mutableStateOf(vm.aiAutoSetup()) }
+    SwitchPreference(checked = auto, onCheckedChange = { auto = it; vm.setAiAutoSetup(it) }, title = tr("自动设置"), help = "自动设置", summary = tr("测完速直接采用建议；变声中跟不上时，测音高自动换成更轻的 FCPE。关掉后只给建议，由你决定"))
+    var open by rememberSaveable { mutableStateOf(false) }
+    AdvFoldTitle(tr("自己设置每一项"), tr("和 AI 变声「高级」里是同一套设置，在哪里改都一样"), open, false) { open = !open }
+    FoldContent(open) { Column { TierPick(vm, st); ThreadPick(vm, st); BackendPick(vm, st); StepsPick(vm) } }
 }

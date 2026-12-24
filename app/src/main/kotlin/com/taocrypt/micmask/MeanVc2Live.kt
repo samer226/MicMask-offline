@@ -58,6 +58,7 @@ class MeanVc2Live(private val threads: Int) {
     @Volatile var gatedMs = 0L; private set
     /** Push to talk is waiting ([LiveRvc.pttWarm]) */
     @Volatile var stayWarm = false
+    internal val refine = Mv2Steps()
     private val wStep = ArrayDeque<Long>()
     @Volatile private var over = 0L
 
@@ -149,13 +150,29 @@ class MeanVc2Live(private val threads: Int) {
             runCatching { s.process(FloatArray(MeanVc2Stream.SR / 2)) }.onFailure { L.w("MeanVC2 live: warm-up failed (${it.message}), does not matter for use") }
             s.reset()
             L.i("MeanVC2 live: warm-up with 500 ms of silence took ${(System.nanoTime() - t0) / 1_000_000}ms")
+            runCatching { speed(1) }.onSuccess { refine.begin(Mv2Steps.fitting(it)) }.onFailure { L.w("MeanVC2 live: couldn't measure the speed (${it.message}), starting with ${refine.now} refinement steps") }
         }
+    }
+
+    /** What one piece costs on this phone with 3, 2 and 1 refinement steps (ms), measured on [seconds] of noise. Only the refining model runs once per step, so one run with 3 steps tells all three */
+    internal fun speed(seconds: Int): LongArray {
+        val s = checkNotNull(stream) { "MeanVC2 is not loaded" }
+        check(!running) { "can't measure while inference is running" }
+        val rnd = java.util.Random(1); var made = 0
+        s.reset(); s.steps = Mv2Steps.MAX
+        val t0 = System.nanoTime()
+        repeat(seconds * 50) { made += (s.process(FloatArray(MeanVc2Stream.SR / 50) { rnd.nextGaussian().toFloat() * 0.05f }).size + 160) / 1920 }
+        val all = (System.nanoTime() - t0) / 1e6; val refining = s.timing[2]
+        s.reset()
+        return LongArray(Mv2Steps.MAX) { ((all - refining * it / Mv2Steps.MAX) / maxOf(1, made)).toLong() }
+            .also { L.i("MeanVC2 live: one ${BLOCK_MS}ms piece takes ${it.joinToString("/")}ms with 3/2/1 refinement steps") }
     }
 
     fun start(io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
         val s = checkNotNull(stream) { "MeanVC2 is not loaded" }
         if (running) return
         s.reset(); steps = 0; gatedMs = 0; over = 0; synchronized(wStep) { wStep.clear() }
+        refine.begin(); s.steps = refine.now
         running = true
         th = Thread({
             runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO) }
@@ -163,7 +180,7 @@ class MeanVc2Live(private val threads: Int) {
             catch (_: InterruptedException) {}
             catch (t: Throwable) { L.e("MeanVC2 live: exception in the inference thread", t); running = false }
         }, "mv2-live").apply { start() }
-        L.i("MeanVC2 live: started (pull every ${PULL * 1000 / SR48}ms, block ${BLOCK_MS}ms, prebuffer ${PRIME_MS}ms, feed after silence ${PREROLL_MS}ms, threads $threads, pitch shift ${semis()} semitones (${SolaPitchShifter.ALGO})")
+        L.i("MeanVC2 live: started (pull every ${PULL * 1000 / SR48}ms, block ${BLOCK_MS}ms, prebuffer ${PRIME_MS}ms, feed after silence ${PREROLL_MS}ms, threads $threads, refinement steps ${refine.now}${if (refine.choice == 0) " (automatic)" else ""}, pitch shift ${semis()} semitones (${SolaPitchShifter.ALGO})")
     }
 
     private fun loop(s: MeanVc2Stream, io: LiveRvc.Io, gateDb: () -> Float, semis: () -> Float) {
@@ -200,7 +217,14 @@ class MeanVc2Live(private val threads: Int) {
         val pre = FloatArray(preN); var preW = 0; var preFill = 0
         /** Remaining samples (48 kHz) of the output made by that feed (converted silence), set to 0 */
         var muteLeft = 0
+        /** Everything the thread computes for the pieces it makes, waiting for sound left out */
+        var mark = 0L; var busy = 0L; var made = 0
         while (running) {
+            if (mark != 0L) { busy += System.nanoTime() - mark; mark = 0L }
+            if (made > 0) {
+                val was = s.steps; s.steps = refine.done(busy / 1_000_000, made); busy = 0L; made = 0
+                if (s.steps != was) L.i("MeanVC2 live: refinement steps $was → ${s.steps}")
+            }
             val raw = io.pull(PULL)
             if (raw.isEmpty()) { Thread.sleep(5); continue }
             val x = FloatArray(raw.size) { raw[it] / 32768f }
@@ -272,7 +296,7 @@ class MeanVc2Live(private val threads: Int) {
                 if (stayWarm && System.nanoTime() - warmT > LiveRvc.WARM_EVERY_NS) { s.process(FloatArray(MeanVc2Stream.SR * BLOCK_MS / 1000)); warmT = System.nanoTime() }
                 continue
             }
-            val t0 = System.nanoTime()
+            val t0 = System.nanoTime(); mark = t0
             val x16 = down.process(feed)
             val in16 = swapHist?.let { it + x16 } ?: x16
             val y16 = s.process(in16)
@@ -282,7 +306,7 @@ class MeanVc2Live(private val threads: Int) {
             val dt = (System.nanoTime() - t0) / 1_000_000
             if (y16.isEmpty()) continue
             val n = maxOf(1, (y16.size + 160) / 1920)
-            steps += n; nCalls++; if (dt > maxMs) maxMs = dt
+            steps += n; made = n; nCalls++; if (dt > maxMs) maxMs = dt
             if (dt > BLOCK_MS * n) over++
             synchronized(wStep) { wStep.addLast(dt); while (wStep.size > 30) wStep.removeFirst() }
             var y: FloatArray
@@ -317,7 +341,7 @@ class MeanVc2Live(private val threads: Int) {
             io.push(ShortArray(y.size) { if (mute || it < m0) 0 else (y[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() })
             val now = System.nanoTime()
             if (now - statT > 5_000_000_000L) {
-                L.m("MeanVC2 live/5s steps=$steps calls=$nCalls longest=${maxMs}ms over budget total=$over gated silence total=${gatedMs}ms input=${"%.0f".format(db)}dB" +
+                L.m("MeanVC2 live/5s steps=$steps calls=$nCalls longest=${maxMs}ms over budget total=$over refinement=${s.steps} gated silence total=${gatedMs}ms input=${"%.0f".format(db)}dB" +
                     (if (kotlin.math.abs(lastSemis) >= SolaPitchShifter.EPS) " transposed ${"%.1f".format(lastSemis)} semitones mean extra delay ${"%.1f".format(ps.takeMeanDelayMs())}ms" else "") +
                     (sr?.let { " | " + it.stats() } ?: ""))
                 statT = now; nCalls = 0; maxMs = 0
@@ -407,6 +431,6 @@ class MeanVc2Live(private val threads: Int) {
         val l = synchronized(wStep) { wStep.toList().sorted() }
         if (l.isEmpty()) return "blk:$BLOCK_MS;n:0;gated:0;drop:0"
         val p50 = l[(l.size - 1) / 2]; val p95 = l[((l.size - 1) * 0.95).toInt()]
-        return "blk:$BLOCK_MS;feat:0;syn:$p50;lag:${p50 + bweDelayMs};fp95:0;sp95:$p95;lp95:${p95 + bweDelayMs};work:$p50;over:$over;n:$steps;drop:0;gated:0"
+        return "blk:$BLOCK_MS;feat:0;syn:$p50;lag:${p50 + bweDelayMs};fp95:0;sp95:$p95;lp95:${p95 + bweDelayMs};work:$p50;over:$over;n:$steps;drop:0;gated:0;st:${refine.now}${if (refine.slow) ";slow:1" else ""}"
     }
 }

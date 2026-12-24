@@ -23,6 +23,30 @@ object ModelCheck {
         null
     }.getOrElse { "couldn't be read: ${it.message}" }
 
+    /** Filter lengths of the upsampling layers (ConvTranspose) in the order of the graph; empty = none, or not readable */
+    fun upsampling(f: File) = runCatching { upsampling(RandomAccessFile(f, "r").use { it.channel.map(FileChannel.MapMode.READ_ONLY, 0, it.length()) }) }.getOrDefault(emptyList())
+    internal fun upsampling(b: java.nio.ByteBuffer): List<Int> {
+        fun text(s: Int, e: Int) = String(ByteArray(e - s) { b.get(s + it) }, Charsets.US_ASCII)
+        fun each(from: Int, to: Int, field: Int, cb: (Int, Int) -> Unit) = walk(b, from, to) { num, wire, s, e -> if (num == field && wire == 2) cb(s, e) }
+        val out = ArrayList<Int>()
+        each(0, b.limit(), 7) { gs, ge -> each(gs, ge, 1) { ns, ne ->   // graph, its nodes
+            var op = ""; var len = 0
+            each(ns, ne, 4) { s, e -> op = text(s, e) }
+            if (op == "ConvTranspose") each(ns, ne, 5) { s, e ->   // its attributes: name = 1, whole numbers = 8, one by one or packed
+                var name = ""; var last = 0
+                walk(b, s, e) { num, wire, vs, ve -> when {
+                    num == 1 && wire == 2 -> name = text(vs, ve)
+                    num == 8 && wire == 0 -> last = vs
+                    num == 8 && wire == 2 -> { var v = 0; var sh = 0; for (i in vs until ve) { val x = b.get(i).toInt(); v = v or ((x and 0x7f) shl sh); sh += 7; if (x >= 0) { last = v; v = 0; sh = 0 } } }
+                } }
+                if (name == "kernel_shape") len = last
+            }
+            if (op == "ConvTranspose") out += len
+        } }
+        return out
+    }
+
+    /** [cb] gets field number, wire type, and where its content starts and ends; for a plain number (wire type 0) the number itself instead of the start */
     private fun walk(b: java.nio.ByteBuffer, from: Int, to: Int, cb: (Int, Int, Int, Int) -> Unit): String? {
         var p = from
         fun varint(): Long? {
@@ -41,7 +65,7 @@ object ModelCheck {
             val num = (tag ushr 3).toInt(); val w = (tag and 7).toInt()
             if (num <= 0) return "invalid field number at $at"
             when (w) {
-                0 -> { varint() ?: return "cut off at $at"; cb(num, w, p, p) }
+                0 -> { val v = varint() ?: return "cut off at $at"; cb(num, w, v.toInt(), p) }
                 1 -> { if (p + 8 > to) return "cut off at $at"; cb(num, w, p, p + 8); p += 8 }
                 5 -> { if (p + 4 > to) return "cut off at $at"; cb(num, w, p, p + 4); p += 4 }
                 2 -> {

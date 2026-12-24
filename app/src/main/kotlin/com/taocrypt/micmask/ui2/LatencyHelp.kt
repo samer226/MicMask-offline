@@ -37,6 +37,7 @@ import com.taocrypt.micmask.LatencyReport
 import com.taocrypt.micmask.LatencySnapshot
 import com.taocrypt.micmask.MainViewModel
 import com.taocrypt.micmask.UiState
+import com.taocrypt.micmask.tierLabel
 import com.taocrypt.micmask.tr
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -82,8 +83,6 @@ internal fun Mv2CompareDialog() {
             colors = ButtonDefaults.textButtonColorsPrimary())
     }
 }
-
-private fun tierLabel(t: Int) = when (t) { 5 -> tr("极速 0.15s"); 4 -> tr("低延迟 0.2s"); 3 -> tr("高级 0.25s"); 1 -> tr("标准 0.3s"); 2 -> tr("省电 0.5s"); else -> tr("自动") }
 
 @Composable
 private fun levelText(l: LatLevel): Pair<String, Color> = when (l) {

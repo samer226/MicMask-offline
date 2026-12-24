@@ -54,7 +54,7 @@ class KeyTalkService : AccessibilityService() {
 
     override fun onKeyEvent(e: KeyEvent): Boolean {
         val st = MainViewModel.current?.state?.value
-        return keys.press(e.keyCode, e.action == KeyEvent.ACTION_DOWN, st?.pttKey ?: 0, st != null && st.ptt && st.liveOn)
+        return keys.press(e.keyCode, e.action == KeyEvent.ACTION_DOWN, st?.pttKey ?: 0, st != null && (st.ptt || st.sendLater) && st.liveOn)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

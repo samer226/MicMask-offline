@@ -106,6 +106,12 @@ class InjectorService : Binder {
     @Volatile private var sfxPos = 0
     @Volatile private var sfxGain = 1f
     @Volatile private var sfxLoop = false
+    /** Vocal expressions in the user's own changed voice */
+    private val said = Said(SR)
+    /** Whether the voice changer lets an expression through. Otherwise the recording itself is mixed in like any other sound.
+     *  shortcut: voice focus and the voiceprint gate would take it for somebody else inside the AI, so with them it is always the recording; tell the engine which samples are ours if that is missed */
+    private fun sayable(how: Int) = how and Said.VOICE != 0 && running && !micOff && speech == null &&
+        (!liveExternal || how and Said.NOISE == 0 && !focus.enabled && (!liveRvcHere || engineState == "运行" && engine?.spk?.active != true))
     /** Voice-pack mixing: layered after the effect chain (music / sound effects are not affected by voice effects), soft limiter prevents clipping */
     private fun mixSfx(buf: FloatArray, n: Int) {
         val a = sfx ?: return
@@ -200,6 +206,11 @@ class InjectorService : Binder {
         const val TX_USER_APPS = 37
         /** Monitor volume (2.1.4-alpha.15): float 0..1, only sets the playback volume of the monitor's AudioTrack (PCM and AEC reference unchanged); doesn't affect whether the monitor is on */
         const val TX_LIVE_MONVOL = 38
+        /**
+         * Talk first, send later: a sentence of the plain microphone (after echo cancellation), which the app changes as a whole and sends with [TX_SFX_PLAY]. Recorded here, because Android gives an app's own
+         * recording silence while another app is in a call. op(int): 1 = start, seconds(int) → 1, or 0 without a session; 0 = stop, from(int) → the part from that sample on (bytes, empty = that was all); -1 = drop it
+         */
+        const val TX_TAKE = 39
         const val USER_APPS_MAGIC = 0x55415031
         /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; the app also sends it right before every TX_LIVE_START */
         const val TX_LIVE_MUTE = 31
@@ -767,18 +778,28 @@ class InjectorService : Binder {
                 TX_SFX_PLAY -> {
                     val pfd = data.readFileDescriptor()
                     val gain = data.readFloat().coerceIn(0f, 2f)
-                    val loop = data.readInt() == 1
+                    val how = data.readInt(); val loop = how and Said.LOOP != 0; val own = sayable(how)
                     val bytes = pfd?.let { readAll(it) } ?: ByteArray(0)
                     val n = bytes.size / 2
                     val a = ShortArray(n) { i -> ((bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)).toShort() }
-                    sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = if (n > 0) a else null
-                    slog('I', "voice pack play ${n * 1000L / SR}ms volume=$gain loop=$loop injecting=$running")
+                    // one sound at a time, whichever way it goes
+                    if (own) { sfx = null; said.play(a, gain, loop) } else { said.stop(); sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = if (n > 0) a else null }
+                    slog('I', "voice pack play ${n * 1000L / SR}ms volume=$gain loop=$loop through the voice changer=$own injecting=$running")
                     reply?.writeNoException()
                     reply?.writeInt(n)
                     return true
                 }
+                TX_TAKE -> {
+                    val op = data.readInt()
+                    if (op != 0) take = if (op > 0 && running) Take(SR * data.readInt().coerceIn(1, 120)) else null
+                    // The AI runs in the app now: an engine left here by an earlier session would take its memory twice
+                    if (op > 0 && !liveExternal && engine != null) Thread({ withEngineLock("talk first, send later") { if (!liveExternal) runCatching { retireEngine() } } }, "engine-free").start()
+                    reply?.writeNoException()
+                    if (op == 0) reply?.writeByteArray(take?.read(data.readInt()) ?: ByteArray(0)) else reply?.writeInt(if (take != null) 1 else 0)
+                    return true
+                }
                 TX_SFX_STOP -> {
-                    sfx = null
+                    sfx = null; said.stop()
                     reply?.writeNoException()
                     return true
                 }
@@ -2126,6 +2147,7 @@ class InjectorService : Binder {
     @Volatile private var tuneFirstSpeechGuard = false
     /** MeanVC2 high-frequency restoration switch / engine (0 off, 1 automatic, 2 LavaSR, 3 NovaSR, -1 = not sent by an old app), appended after the first-sentence buffer guard; a change while running goes to MeanVc2Live at once and applies with the next block */
     @Volatile private var tuneBwe = -1
+    @Volatile private var tuneMv2Steps = 0
     private val firstSpeechGuardOn get() = CpuPin.qualcomm && tuneFirstSpeechGuard
     @Volatile private var tunePl = false
     @Volatile private var tuneDnIn = false
@@ -2276,6 +2298,8 @@ class InjectorService : Binder {
                                     if (bm != tuneBwe) slog('I', "high-frequency restoration → ${com.taocrypt.micmask.LiveRvc.bweModeLabel(bm)}${if (engine?.mv2Active == true) " (voice changing is on, switches with the next block)" else ""}")
                                     tuneBwe = bm
                                 }
+                                // Refinement steps of cloned voices: appended last
+                                if (d.dataAvail() >= 4) tuneMv2Steps = d.readInt().coerceIn(0, com.taocrypt.micmask.Mv2Steps.MAX)
                             }
                         }
                     }
@@ -2285,7 +2309,7 @@ class InjectorService : Binder {
         }
         engine?.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
         val plChanged = engine?.let { it.phaseLock != tunePl } ?: false
-        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn; it.bweMode = tuneBwe }
+        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn; it.bweMode = tuneBwe; it.mv2Steps = tuneMv2Steps }
         slog('I', "voice parameters: loudness follow=$tuneRms formant=$tuneFormant formant algorithm=${com.taocrypt.micmask.LiveRvc.formantAlgoLabel(tuneFormantAlgo)} phase lock=$tunePl input denoise=$tuneDnIn output denoise=$tuneDnOut post effects=${postFxLabel(fxPostSrc)}" +
             if (CpuPin.qualcomm) " first-phrase buffer guard=${if (tuneFirstSpeechGuard) "on" else "off"}" else "")
         engine?.indexRate = tuneIdx; engine?.protect = tuneProtect; engine?.adpfTight = tuneAdpf
@@ -2389,7 +2413,7 @@ class InjectorService : Binder {
             it.pinBig = tunePin; it.indexRate = tuneIdx; it.protect = tuneProtect; it.adpfTight = tuneAdpf; it.setVocoder(tuneVoc)
             it.schedPr3 = schedPr3; it.backlogMode = tuneBacklog; it.npuGreyNeon = tuneNpuGrey
             it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut
-            it.bweMode = tuneBwe
+            it.bweMode = tuneBwe; it.mv2Steps = tuneMv2Steps
             it.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
             it.focus = focus
             // after-211: this session's tier-downgrade record is kept across engine rebuilds (after a parameter-change reload the downgraded block length is reused directly), cleared when voice changing stops
@@ -2792,6 +2816,9 @@ class InjectorService : Binder {
     @Volatile private var vpEnCons = 0f
     @Volatile private var vpEnWin = 0
     private var vpEnE2 = 0.0; private var vpEnN = 0
+
+    /** See [TX_TAKE] */
+    @Volatile private var take: Take? = null
 
     private fun vpEnrollFail(err: Int, detail: String) {
         vpEnBuf = null; vpEnErr = err; vpEnDetail = detail; vpEnState = 4
@@ -4598,14 +4625,16 @@ class InjectorService : Binder {
                     slog('I', "AEC: turned off"); aecWhy = "off"
                 }
                 if (vpEnState == 1 && rec != null) vpEnrollFeed(mic, hop)
+                if (rec != null) take?.feed(mic, hop)
                 // Enrolling and the level meter keep the plain microphone: a voiceprint must not depend on these settings
                 if (rec != null) mic = inF.process(mic, hop)
                 // Voice focus: people nearby are taken out before the voice changer, the recogniser and the anonymity meter hear the microphone
                 if (!liveExternal) { if (focus.enabled) mic = focusFeed.process(mic) else if (focusFeed.on) { focusFeed.reset(); focus.reset() } }
                 if (bleepNew) renewBleeper()
                 if (rec != null) bleeper?.let { mic = it.process(mic, hop) }
+                val saying = said.busy; mic = said.process(mic, hop)
                 if (liveExternal) {
-                    if (rec != null) micRing.write(mic, 0, hop)
+                    if (rec != null || saying) micRing.write(mic, 0, hop)
                     var e2 = 0.0
                     for (i in 0 until hop) { val x = inBuf[i] / 32768f; e2 += x * x }
                     liveLevelDb = (10 * Math.log10(e2 / hop + 1e-12)).toFloat()
@@ -4899,7 +4928,7 @@ class InjectorService : Binder {
      * or starts again, instead of handing the recording apps the real voice.
      */
     private fun holdSilence() {
-        phase = "HOLD"; leakFlag = false; sfx = null
+        phase = "HOLD"; leakFlag = false; sfx = null; said.stop()
         slog('E', "voice changing ended by itself ($lastError): sending silence until stopped, the apps do not get the real microphone")
         runCatching { engine?.stop() }; speech?.stop()
         val mono = ShortArray(SR / 100); val fb = FloatArray(mono.size); val bytes = ByteArray(CHUNK_BYTES)
@@ -5533,12 +5562,12 @@ class InjectorService : Binder {
     @Synchronized
     private fun disarm(why: String) {
         // arm() re-arms through here: the speech session TX_LIVE_START just installed must survive that
-        if (why != "re-arm") { speech?.stop(); speech = null; pendingSpeech?.stop(); pendingSpeech = null }
+        if (why != "re-arm") { speech?.stop(); speech = null; pendingSpeech?.stop(); pendingSpeech = null; take = null }
         if (!running && policy == null && !shmActive) return
         running = false
         setMonitor(false)
         synchronized(capLock) { capturePreview?.finish("cancelled"); capturePreview = null; previewOrigin = null }
-        sfx = null
+        sfx = null; said.stop()
         slog('I', "DISARM ($why)")
         clearSessionTier("voice changing stopped")
         micHint = ""

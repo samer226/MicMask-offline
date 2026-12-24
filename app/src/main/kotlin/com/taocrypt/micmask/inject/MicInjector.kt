@@ -1094,7 +1094,7 @@ object MicInjector {
                     if (ShellRouteGate.isRoutingErr(err) && !privMode) rememberShellNoRoute(app)
                     main.post { status(tr("启动失败：{0}", err)) }; setPhase(Phase.ERROR, tr("实时变声启动失败：{0}", err)); return@Thread
                 }
-                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; leakNow = false; bleepBad = false; cableGone = false; appNow = ""
+                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; slowNow = false; leakNow = false; bleepBad = false; cableGone = false; appNow = ""
                 latReset()
                 liveOn = true
                 mutePref(app).edit().putBoolean("live", true).apply()
@@ -1143,6 +1143,7 @@ object MicInjector {
                     kv["under"]?.toLongOrNull()?.let { underNow = it }
                     kv["bench"]?.takeIf { it.isNotEmpty() && it != lastBench }?.let { b -> lastBench = b; onBench?.invoke(b) }
                     perfOf(kv)
+                    (";slow:1" in kv["perf"].orEmpty()).let { if (it && !slowNow) { L.w("MicInjector injection process reports that the AI voice is too slow for this phone"); main.post { onTooSlow?.invoke() } }; slowNow = it }
                     main.post { status((modeLabel ?: if (external) tr("AI 变声") else tr("普通变声")) + (if (kv["sink"] == "shm") tr(" · 进程内供音") else "") + tr(" · 麦电平 {0} · 目标在录={1} · 缓冲 {2} ms · 断流 {3}", kv["live"], kv["recs"], (kv["outBuf"]?.toIntOrNull() ?: 0) / 48, kv["under"]) + (kv["eng"]?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: statusExtra?.invoke()?.let { " · $it" } ?: "") +
                         // Original shell-side micHint text (for i18n_check): tr("没有收到麦克风数据，正在重建录音") tr("麦克风被系统静音，采集到的是纯静音") tr("目标应用在录音，但采集到的一直是纯静音") tr("麦克风被系统静音") tr("通话占用了降噪录音，已自动改用原始麦克风") tr("麦克风只录到静音，正在换录音方式") tr("麦克风只录到静音：请检查系统的麦克风权限/隐私开关，或在设置里换录音方式")
                         // alpha.18 source-switch hints: tr("目标被系统静音，已切换方案：原始麦克风 + 无障碍登记") tr("目标被系统静音，已切换方案：无障碍录音") tr("目标被系统静音，已切换方案：未处理录音 + 无障碍登记") tr("目标被系统静音，已切换方案：原始麦克风") tr("目标仍被系统静音：已试过的录音方式都无法解除") tr("本机录音被路由进注入通道，已改用原始麦克风")
@@ -1164,6 +1165,9 @@ object MicInjector {
     @Volatile var onEngineStuck: (() -> Unit)? = null
     /** Speaker echo risk (speaker playback + target recording continuously + other apps playing): callback at most once per voice-changing session */
     @Volatile var onEchoRisk: (() -> Unit)? = null
+    /** Main thread: the AI voice can't keep up and has nothing lighter to switch to by itself; again after it recovered or got another setting */
+    @Volatile var onTooSlow: (() -> Unit)? = null
+    @Volatile private var slowNow = false
     /** Main thread: a target app has been hearing the real mic (not our injection) for 2 s; fires once per episode */
     @Volatile var onLeak: (() -> Unit)? = null
     /** Per-app voices: the recording app changed (package, "" = none) */
@@ -1367,6 +1371,7 @@ object MicInjector {
             tr("块就绪至推送 {0} / {1} ms（中位/p95）· 块长 {2} ms", lag, p["lp95"], blk),
             if (fmLat > 0L) tr("共振峰（包络）算法延迟 {0} ms，已计入延迟约", fmLat) else "",
             tr("超预算 {0}/{1} 块 · 丢块 {2} · 静音块 {3}", p["over"], p["n"], p["drop"], p["gated"]),
+            p["st"]?.let { tr("细化 {0} 步（最多 3 步，少一步更省力）", it) }.orEmpty(),
             if ((p["wdrop"] ?: 0L) > 0L) tr("最近 {0} 次放行丢了 {1} 块，实时率按处理不过来的比例计", (p["wn"] ?: 0L) + (p["wdrop"] ?: 0L), p["wdrop"] ?: 0L) else "",
             tr("输出缓冲 {0} ms · 断流 {1} · 麦电平 {2} · 目标在录 {3}", ob, kv["under"], kv["live"], kv["recs"]),
             kv["micQueued"]?.toLongOrNull()?.let { tr("输入排队 {0} ms · 本次采集覆盖 {1} ms", it / 48, (kv["micLost"]?.toLongOrNull() ?: 0) / 48) }.orEmpty(),
@@ -1610,6 +1615,8 @@ object MicInjector {
     @Volatile var tuneFirstSpeechGuard = false
     /** MeanVC2 high-frequency restoration switch / engine (BweSr.liveMode: 0 off, 1 automatic, 2 LavaSR, 3 NovaSR); a change while running is sent live by pushTune */
     @Volatile var tuneBwe = 0
+    /** Refinement steps of cloned voices: 0 automatic, 1–3 fixed; a change while running is sent by [pushTune] */
+    @Volatile var tuneMv2Steps = 0
     private fun writeTune(d: android.os.Parcel, tier: Int = tuneTier, voc: Int = tuneVoc, feat: Int = tuneFeat, syn: Int = tuneSyn) { d.writeInt(tier); d.writeFloat(tuneGate); d.writeInt(feat); d.writeInt(syn); d.writeInt(if (tunePin) 1 else 0); d.writeFloat(tuneIdx); d.writeInt(voc); d.writeFloat(tuneRms); d.writeFloat(tuneFormant); d.writeInt(if (tunePl) 1 else 0); d.writeInt(if (tuneDnIn) 1 else 0); d.writeInt(if (tuneDnOut) 1 else 0); d.writeInt(tuneMic)
         // Voiceprint gate (appended at the end; an old shell stops reading at tuneMic, compatible)
         val e = tuneVpEmb
@@ -1634,6 +1641,7 @@ object MicInjector {
         d.writeInt(if (tuneFirstSpeechGuard) 1 else 0)
         // MeanVC2 high-frequency restoration switch / engine: appended after the first-sentence buffer guard; an old shell stops reading after the guard and ignores this field (goes by the model files it received)
         d.writeInt(tuneBwe)
+        d.writeInt(tuneMv2Steps)
     }
     /** Progress / result of enrolling the voiceprint gate during voice changing (TX_VP_ENROLL reply); see InjectorService.TX_VP_ENROLL for state */
     class VpEnroll(val state: Int, val sec: Int, val levelDb: Float, val err: Int, val detail: String,
@@ -1690,14 +1698,25 @@ object MicInjector {
     /** The voice settings to start with. Sent before the audio runs: a new injection process has none, and would pass on the real voice until the first [setFx] */
     @Volatile var startFx: (() -> FloatArray)? = null
 
-    /** Voice pack: hand a 48k mono s16le file to the injection process to mix into the microphone channel. Returns the sample count, -1 on failure */
-    fun playSfx(f: File, gain: Float, loop: Boolean): Int = runCatching {
+    /** Voice pack: hand a 48k mono s16le file to the injection process to mix into the microphone channel. [how] = [Said.LOOP], [Said.VOICE], [Said.NOISE]. Returns the sample count, -1 on failure */
+    fun playSfx(f: File, gain: Float, how: Int): Int = runCatching {
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
-            call(InjectorService.TX_SFX_PLAY, { d -> d.writeFileDescriptor(pfd.fileDescriptor); d.writeFloat(gain); d.writeInt(if (loop) 1 else 0) }) { it.readInt() }
+            call(InjectorService.TX_SFX_PLAY, { d -> d.writeFileDescriptor(pfd.fileDescriptor); d.writeFloat(gain); d.writeInt(how) }) { it.readInt() }
         }
     }.getOrDefault(-1)
 
     fun stopSfx() { runCatching { call(InjectorService.TX_SFX_STOP) { } } }
+
+    /** Talk first, send later: records the plain microphone in the injection process, [secs] at most. False = no session */
+    fun takeStart(secs: Int) = liveOn && runCatching { call(InjectorService.TX_TAKE, { it.writeInt(1); it.writeInt(secs) }) { it.readInt() == 1 } }.getOrDefault(false)
+    fun takeDrop() { runCatching { call(InjectorService.TX_TAKE, { it.writeInt(-1) }) { } } }
+    /** Ends it and fetches it (48 kHz mono); null = the session ended meanwhile */
+    fun takeStop(): ShortArray? = runCatching {
+        val out = java.io.ByteArrayOutputStream()
+        while (true) { val part = call(InjectorService.TX_TAKE, { it.writeInt(0); it.writeInt(out.size() / 2) }) { it.createByteArray() }; if (part == null || part.isEmpty()) break; out.write(part) }
+        takeDrop()
+        ShortArray(out.size() / 2).also { java.nio.ByteBuffer.wrap(out.toByteArray()).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
+    }.onFailure { L.w("MicInjector fetching the recorded sentence failed: ${it.message}") }.getOrNull()
 
     /** Hands over the recordings for cover ([kind] 0) or talk time (1); 48k mono s16le. Returns see [InjectorService.TX_CLIPS] */
     fun sendClips(kind: Int, files: List<File>): IntArray? = runCatching {

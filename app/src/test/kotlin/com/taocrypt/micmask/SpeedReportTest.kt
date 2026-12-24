@@ -16,6 +16,19 @@ class SpeedReportTest {
         assertNull("no times: config of a normal start", SpeedReport.parse("NEON;0")); assertNull(SpeedReport.parse("")); assertNull(SpeedReport.parse("GPU;1;t=1,2"))
     }
 
+    @Test fun theLighterPitchMethodAndClonedVoicesTravelToo() {
+        val r = SpeedReport.parse("NEON;0" + SpeedReport.tail(260, 200, 300, false, listOf("NEON" to 200L), longArrayOf(120, 190)))!!
+        assertEquals(500, r.best()!!.blockMs); assertEquals(listOf<Any>(120L, 190L, 300), r.withLight()!!.let { listOf(it.listen, it.speak, it.blockMs) }); assertEquals(250, r.withLight()!!.best()!!.blockMs)
+        assertEquals(listOf("NEON" to 200L), r.ways); assertNull("FCPE wasn't there", report(120, 80, 300).withLight())
+        assertEquals(listOf(88L, 63L, 40L), SpeedReport.parseClone(SpeedReport.clone(longArrayOf(88, 63, 40)))!!.toList())
+        assertNull("not taken for each other", SpeedReport.parse(SpeedReport.clone(longArrayOf(88, 63, 40)))); assertNull(SpeedReport.parseClone("GPU;1;t=1,2,300,0")); assertNull(SpeedReport.parseClone("MV2;0;m=1,x"))
+    }
+
+    @Test fun theVerdictIsHonest() {
+        assertEquals(listOf(Fit.SMOOTH, Fit.TIGHT, Fit.TIGHT, Fit.NO), listOf(80, 81, 100, 101).map { Fit.of(it) })
+        assertEquals(Fit.SMOOTH, report(120, 80, 300).fit()); assertEquals("only 0.5 s nearly fits", Fit.TIGHT, report(450, 200, 300).fit()); assertEquals(Fit.NO, report(700, 900, 500).fit())
+    }
+
     @Test fun blockLengthsAreJudgedByTheSlowerStage() {
         // Both at once: 120 ms of work fit a 0.15 s piece exactly at 80 %
         assertEquals(listOf(80, 60, 48, 40, 25), report(120, 80, 300).possible().map { it.loadPct })

@@ -669,7 +669,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
             // 2.1.4-alpha.2: among the latest 30 admits of 27-version scheduling, the number of processed / in-flight-full dropped blocks (the app uses it to correct the real-time ratio: dropped blocks mean saturation)
             ";wn:${wAdm.count { !it }};wdrop:${wAdm.count { it }}" +
             // Algorithmic delay of formant "envelope (experimental)" (0 when bypassed, not reported)
-            (if (fenvLatMs > 0) ";fmLat:$fenvLatMs" else "")
+            (if (fenvLatMs > 0) ";fmLat:$fenvLatMs" else "") + (if (tooSlow) ";slow:1" else "")
     }
     /** 2.1.4-alpha.2: the latest [W_ADM] admit results of 27-version scheduling (false = processed, true = dropped because in-flight full); PR #3 scheduling only has false */
     private val wAdm = ArrayDeque<Boolean>()
@@ -798,6 +798,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
      */
     @Volatile var bweMode: Int = -1
         set(v) { field = v; mv2?.bweMode = v }
+    /** Refinement steps of cloned voices ([Mv2Steps.choice]), also changed while running */
+    @Volatile var mv2Steps = 0
+        set(v) { field = v; mv2?.refine?.choice = v }
 
     private fun mv2Load(onLog: (String) -> Unit) {
         // Close the RVC synthesizer first to save memory (HuBERT / pitch stay, so going back to an RVC voice only reloads the synthesizer)
@@ -810,7 +813,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val m = mv2 ?: MeanVc2Live(2).also { mv2 = it }
         // High-frequency restoration (off by default): the app sends mv2_sr_* once they are there (whatever arrives can be used); switch / engine are in bweMode
         m.bweFiles = (open0(BweSr.SHELL_LAVA) as? File) to (open0(BweSr.SHELL_NOVA) as? File)
-        m.bweMode = bweMode; m.stayWarm = pttWarm
+        m.bweMode = bweMode; m.stayWarm = pttWarm; m.refine.choice = mv2Steps
         m.load({ g -> MeanVc2Stream.SHELL[g]?.let { open0(it) as? File } }, open0(MeanVc2Stream.SHELL_EMB) as File, onLog)
         // Prebuffer of the injection service = callback value + 80 ms → start amount MeanVc2Live.PRIME_MS (P1 dropout fix: 200 → 300 ms)
         onConfig?.invoke(MeanVc2Live.PRIME_MS - 80)
@@ -822,7 +825,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
     fun load(onLog: (String) -> Unit, force: Boolean = false) {
         val loadStart = System.nanoTime()
         if (!running && pump != null) awaitStoppedWork()
-        if (mv2Voice) { check(!running) { "can't reload while inference is running" }; mv2Load(onLog); return }
+        if (mv2Voice) {
+            check(!running) { "can't reload while inference is running" }; mv2Load(onLog)
+            if (force) { onLog("measuring MeanVC2 …"); mv2!!.speed(3).let { benchCfg = SpeedReport.clone(it); benchSummary = "MeanVC2: ${MeanVc2Live.BLOCK_MS} ms steps · ${it.joinToString("/")}ms with 3/2/1 refinement steps" } }
+            return
+        }
         mv2Drop()
         // after-211: the per-session downshift record kept the large block length, but the record was cleared (restarted after stopping voice changing) -> reload back to the tier picked by the benchmark
         if (netG != null && loadComplete && !force && !temporaryTier && !(resumedTier && sessionTier == null)) {
@@ -1157,6 +1164,13 @@ class LiveRvc(private val open0: (String) -> Any?) {
             timed = if (pitchBeside) side else after
             L.i("live pitch and features: one after the other ${after?.joinToString("+")}, at the same time ${side?.joinToString("+")} → ${if (pitchBeside) "same time" else "one after the other"}")
         }
+        // The lighter pitch method in the same way, for phones that are too slow with RMVPE
+        var light: LongArray? = null; val heavy = f0
+        if (tryGpu && heavy?.kind == 0 && !hubOnNpu && profile == null && compatOf(netG!!) == null && open(ModelStore.FCPE) != null) {
+            runCatching { f0 = openF0(1) { l, n -> load(l, n) }; if (f0?.kind == 1) light = together(best?.first, ph0, pi, pf) }.onFailure { L.w("live FCPE not measured: ${it.message}") }
+            if (f0 !== heavy) { val used = f0; f0 = heavy; runCatching { used?.s?.closeOwned() } }
+            L.i("live with FCPE instead of RMVPE: ${light?.joinToString("+") ?: "not measured"}")
+        }
         if (best != null) {
             voc = best.first; synMs = best.second; vocNote = " · ${best.first.kind} vocoder"
             cpuSerial = serial
@@ -1195,7 +1209,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         // The performance test uses this to avoid pinning "ORT whole graph" as the user setting (that is how it got pinned to ORT on 11-28 21:42, and the NPU vocoder was never used afterwards)
         benchCfg = "${best?.first?.kind ?: "ORT"};${if (hubOnNpu) 1 else 0}" + (if (best == null && vocTrialFailed) ";fail" else "") + (if (pitchBeside) ";beside" else "") +
             if (!tryGpu) "" else (timed ?: longArrayOf(featMs, synMs, if (serial) 1 else 0)).let { t ->
-                SpeedReport.tail(t[0], t[1], BLOCK * 10, t[2] == 1L, (both?.mapNotNull { (vp, x) -> x?.let { (vp?.kind ?: "ORT") to it[1] } } ?: listOf("ORT" to ortMs)).filter { it.second > 0 }) }
+                SpeedReport.tail(t[0], t[1], BLOCK * 10, t[2] == 1L, (both?.mapNotNull { (vp, x) -> x?.let { (vp?.kind ?: "ORT") to it[1] } } ?: listOf("ORT" to ortMs)).filter { it.second > 0 }, light) }
         if ((if (serial) synMs + featMs else maxOf(synMs, featMs)) > BLOCK * 10) L.w("live even the fastest tier on this device is over budget, audio will break up")
         if (fixed != null) {
             check(fixed.model == curName && fixed.blockMs == BLOCK * 10 && fixed.backend == (voc?.kind ?: "ORT")) {
@@ -1268,13 +1282,18 @@ class LiveRvc(private val open0: (String) -> Any?) {
         considerRecovery(src, sustained = false)
     }
 
+    /** The sound keeps breaking up and there is nothing lighter this engine can switch to by itself. The app is told ([perf]) and offers something */
+    @Volatile private var tooSlow = false
     @Volatile private var largerHeldLogNs = 0L
     private fun considerRecovery(src: String, sustained: Boolean, inputOverload: Boolean = false) {
         if (!running || shifting || replay != null || offlineMode) return
         val protectStandard = inputOverload && adaptiveCpu
         val next = nextRvcTier(tier, CUT > 0, BLOCK * 10, protectStandard)
-        if (profile == null && (next == RvcTierStep.NONE || noB50Logged)) return
         val now = System.nanoTime()
+        if (profile == null && (next == RvcTierStep.NONE || noB50Logged)) {
+            if (!tooSlow && now - startT >= 5_000_000_000L && (sustained || synchronized(trouble) { trouble.repeated(now) })) { tooSlow = true; L.w("live too slow for this phone: $src, no lighter setting left (tier=$tier, ${BLOCK * 10} ms)") }
+            return
+        }
         // Capture debt can trigger a wider graph from auto or from an uncropped 250 ms tier as well.
         // Compare against actual 300 ms completions at this voice before paying to load another graph.
         val compareWide = profile == null && adaptiveCpu && io is BufferedIo &&
@@ -1489,7 +1508,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         running = true
         health.reset(); noB50Logged = false; speechGate.reset(); phAcc = 0f; lastLagMs = 0
         awaitingSpeechAfterQuiet = true
-        startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
+        startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }; tooSlow = false
         // Last run a short-step tier could not keep up and fell back to standard: restore it on restart
         val cut = if (autoCut && LEN == 35) 5 else cutFor(tier, LEN)
         if (cut > 0 && CUT == 0 && netG != null) { CUT = cut; L.i("live short-step tier: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
@@ -1823,7 +1842,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     LEN = nl; CUT = if (autoCut && nl == 35) 5 else cutFor(tier, nl)
                     updateTierNote()
                     bindHintPools(ortHints)
-                    health.reset(); startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }
+                    health.reset(); startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }; tooSlow = false
                     if (BLOCK != blk0) onConfig?.invoke(BLOCK * 10)
                     if (st.compareAndSet(0, 1)) { oldS = os; oldV = ov } else {
                         runCatching { ov?.close() }; runCatching { os?.closeOwned() }; runCatching { oldHub?.closeOwned() }
@@ -2730,6 +2749,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     if (hubert == null || want != f0Want) { runCatching { nf.s.closeOwned() }; return@execute }
                     val old = f0
                     f0 = nf; f0Tried = want
+                    startT = System.nanoTime(); synchronized(trouble) { trouble.clear() }; tooSlow = false   // judged anew
                     runCatching { old?.s?.closeOwned() }
                     runCatching {
                         val z = java.util.Random(7).let { r -> FloatArray(16320) { (r.nextFloat() - 0.5f) * 0.01f } }
