@@ -4,6 +4,47 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [2.1.4] - 2026-12-25
+
+New in this fork:
+
+- 13 more vocal expressions by women and men: dog, cat, rooster, cow and sheep impressions, "uh-oh", "whoa", booing, whining, yodelling, ululating, throat singing and beatboxing.
+- Sounds the AI voice can't do, such as a sniff or a snore, are moved to its pitch and tone instead of being sent as recorded.
+- Stutter, lisp and wet lisp with adjustable strength, for Basic and AI voices, live and in recordings.
+- Settings > Speaking rhythm: live speaking speed from 80 to 120 % and automatic breaths, in every mode.
+
+The original's stable release after 2.1.3, merged into this fork. Left out: everything that needs the internet (update check, website, sponsor wall). Besides the test versions below:
+
+- One "Play aloud while sending to mic" switch for the sound pack and local audio pages (like "Loop when sending to mic"). On in either before the update = on.
+- Fixed: a sound or local audio went on playing after voice changing had stopped, and the next start went on from there. A new volume applies at once.
+- Floating window: a progress bar with the time while local audio plays, drag it to jump. The end of a sound is judged by where it really is, also after a jump.
+- Floating window: the mode buttons are rebuilt only when something changes, not every second. If you never set its height, it stops growing at about 78% of the screen and scrolls inside, so nothing ends up off the screen.
+- Start screen: Android 12 and later draw the icon in about 1 second. It ends early when the app is ready, and stays still if animations are off.
+- Exported logs include the state of the system's audio (with Shizuku or root), and other apps starting or ending a recording during voice changing is logged: helps to find out why a screen recorder hangs.
+- Some Xiaomi / Redmi phones (HyperOS, Android 15) refused to start with Shizuku ("Given calling package android does not match caller's uid 2000"): the system setting is now read in another way and the start is tried again. Other phones aren't affected.
+
+## [2.1.4-alpha.17] - 2026-12-24
+
+**The module is build 6 now: if you use the in-process feed, flash the module of this version and reboot.**
+
+- Fixed: changing advanced settings or the pitch several times in a row could hang for about 30 seconds until the voice changer restarted. Reloads are merged and queued now.
+- Monitor volume: the position where you let go always counts.
+- Dimensity NPU: if the speech analysis or the pitch hangs for seconds, this session goes on with the CPU (the NPU gets one more try at the next start). The recording buffer is larger, so words said around the push-to-talk key aren't lost meanwhile.
+- Dimensity NPU vocoder: a failed trial run is tried again after an update. If it can't be used, NEON and the ORT full graph are compared and the faster one is used. Less delay at the start. "Latency too high?" says so and sets the vocoder to Auto with one tap.
+- In-process feed: ByteDance apps (Douyin, Toutiao and others) load in a compatible way, so they no longer hang on their splash screen.
+
+## [2.1.4-alpha.16] - 2026-12-23
+
+- "Live Monitor" and "Monitor volume" are below "Compatibility recording" in the settings now.
+- Noise reduction: joins the pieces by the length really recorded; steady speech and singing no longer slowly count as noise, while hum and whine are still learned; faster with the same result.
+- FCPE pitch reuses what the last block already worked out.
+- A paused NPU vocoder is released when the voice changes or voice changing stops. The Dimensity NPU vocoder's first check looks at the whole output.
+- Stopping and starting again at once: old status checks no longer disturb the new session.
+- "Is the target app recording" no longer counts the system's own recordings and notices at once when it stops.
+- Voice index: sorted by similarity when there are few candidates.
+- Results of the benchmark, thread search or calibration no longer overwrite a voice or setting chosen meanwhile.
+- Previews stop at once, and switching between them quickly no longer causes errors.
+
 ## [2.1.4-alpha.15] - 2026-12-20
 
 **Offline fork, 2026-12-24.** Vocal expressions, and AI voices for slower phones. Checked on a computer, not tested on a phone yet.

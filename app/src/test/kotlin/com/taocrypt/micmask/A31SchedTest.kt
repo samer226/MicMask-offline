@@ -71,8 +71,8 @@ class A31SchedTest {
 
     @Test fun speechDropHoldNearTargetOpen() {
         val hold = RvcBacklog.holdSamples(sr)
-        assertEquals(sr * 5 / 2, hold)
-        assertEquals(0, RvcBacklog.speechDrop(RvcBacklog.CAP_3, hold, block, sr, 5_000, hold = true))        // within the raised limit of 2.5 s nothing is dropped
+        assertEquals(sr * 4, hold)                                                                            // was 2.5 s
+        assertEquals(0, RvcBacklog.speechDrop(RvcBacklog.CAP_3, hold, block, sr, 5_000, hold = true))        // nothing dropped within the wider 4 s
         assertEquals(block, RvcBacklog.speechDrop(RvcBacklog.CAP_3, hold + 1, block, sr, 5_000, hold = true)) // beyond it, it is still dropped
         assertEquals(true, RvcBacklog.hold(0, Long.MAX_VALUE))      // target isn't recording
         assertEquals(true, RvcBacklog.hold(1, 1_999))               // the mic was just opened

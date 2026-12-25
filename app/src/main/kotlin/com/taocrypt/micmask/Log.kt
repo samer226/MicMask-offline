@@ -287,6 +287,15 @@ object L {
                 z.write(collectLogcat(logcatLines).toByteArray(Charsets.UTF_8))
                 z.closeEntry()
             }
+            // With Shizuku / root, add the state of the system's audio (recording sessions, injection rules, input threads, screen recorders) to find out why another app's recording hangs
+            if (logcatLines > 0) runCatching {
+                val st = collectAudioState(if (logcatLines >= 20000) 300_000 else 60_000)
+                if (st.isNotEmpty()) {
+                    z.putNextEntry(ZipEntry("audio-state.txt"))
+                    z.write(st.toByteArray(Charsets.UTF_8))
+                    z.closeEntry()
+                }
+            }
         }
     }
 
@@ -329,7 +338,16 @@ object L {
             val pkg = BuildConfig.APPLICATION_ID
             val keys = mutableListOf(" $pid ", pkg.replace(".", "\\."), "MicMask", "FATAL", "AndroidRuntime", " DEBUG ", "[Tt]ombstone", "crash_dump", "libc ",
                 "AudioFlinger", "AudioPolicy", "AudioRecord", "AudioService", "AudioDeviceBroker", "AudioSystem", "APM_", "audio_hw", "BtHelper", "[Bb]luetooth.*([Ss]co|SCO|[Hh]fp|HFP|[Hh]eadset|LeAudio|LE_AUDIO)",
-                "ActivityManager", "lmkd", "LowMemoryKiller", "ApplicationExitInfo")
+                "ActivityManager", "lmkd", "LowMemoryKiller", "ApplicationExitInfo",
+                // Screen recorder that hangs after "record sound" and leaves no file: screen recording / video / encoder and muxer chain
+                "MediaRecorder", "StagefrightRecorder", "AudioSource", "MPEG4Writer", "MediaMuxer", "MediaCodec", "CCodec", "Codec2", "ACodec",
+                "[Ss]creen[Rr]ecord", "[Ss]mart[Ss]hot", "RecordService", "MediaProjection", "AudioPlaybackCapture", "RemoteSubmix", "r_submix")
+            // Same: every line of the audio and codec services and of screen recorders (matched by the PID column; any process with record / screen / smartshot in its name)
+            runCatching {
+                inj.shellCmd("ps -A -o PID,NAME 2>/dev/null | grep -iE 'audioserver|media\\.(codec|swcodec)|mediaserver|record|screen|smartshot' | grep -v micmask")
+                    .lineSequence().mapNotNull { it.trim().split(Regex("\\s+")).firstOrNull()?.toIntOrNull() }.distinct().take(20)
+                    .forEach { keys += " $it " }
+            }
             // Package names in the in-process audio supply whitelist (keep only legal package-name characters; escape dots)
             com.taocrypt.micmask.inject.TargetSpec.pkgs(inj.zygTargets).filter { t -> t.isNotEmpty() && t.all { it.isLetterOrDigit() || it == '.' || it == '_' } }.take(30).forEach { keys += it.replace(".", "\\.") }
             val pat = keys.joinToString("|")
@@ -344,6 +362,32 @@ object L {
         val props = listOf("persist.sys.log.ctrl", "persist.log.tag", "log.tag", "persist.logd.size", "ro.logd.kernel", "persist.vivo.log.enable", "sys.vivo.log", "ro.vivo.product.release.name")
             .joinToString(" ") { k -> "$k=${run("getprop", k).second.trim().ifEmpty { "-" }}" }
         sb.append("# probably: the system keeps no logs for this app (some phone makers turn logs off by default; on vivo/iQOO, dial *#*#112#*#*, turn the log switch on, reproduce the problem and export again). Related properties: $props\n")
+        return sb.toString()
+    }
+
+    /**
+     * Snapshot of the system's audio state (only with Shizuku / root, otherwise "" and not in the zip). Run as shell:
+     *  - dumpsys media.audio_policy (recording clients, AudioPolicy injection rules / mixes, inputs), dumpsys media.audio_flinger (input threads and clients)
+     *  - the recording parts of dumpsys audio, screen recorder / codec processes (ps), screen recorders' foreground services (only those packages)
+     * At most [cap] bytes each; Bluetooth / device MAC addresses masked except for the last two parts. Taken at export, so an export during the hang shows who still holds the recording.
+     */
+    private fun collectAudioState(cap: Int): String {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (!runCatching { inj.shizukuRunning() }.getOrDefault(false)) return ""
+        val mac = Regex("(?i)\\b([0-9a-f]{2}[:-]){3}([0-9a-f]{2})[:-]([0-9a-f]{2}[:-][0-9a-f]{2})\\b")
+        fun sec(title: String, cmd: String): String {
+            val out = runCatching { inj.shellCmd(cmd) }.getOrElse { "ERR ${it.message}" }.replace(mac, "XX:XX:XX:XX:\$3")
+            val body = if (out.length > cap) out.take(cap) + "\n… (cut, ${out.length} characters originally)" else out
+            return "===== $title =====\n# $cmd\n${body.ifBlank { "(no output)" }}\n\n"
+        }
+        val sb = StringBuilder()
+        sb.append("# State of the system's audio (read as shell through Shizuku/root, at export ")
+            .append(SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())).append(")\n\n")
+        sb.append(sec("screen recorder / audio / codec processes", "ps -A -o PID,PPID,UID,S,NAME 2>/dev/null | grep -iE 'audioserver|media\\.(codec|swcodec)|mediaserver|record|screen|smartshot|micmask'"))
+        sb.append(sec("screen recorders' foreground services", "dumpsys activity services 2>/dev/null | grep -iE -A4 'ServiceRecord.*(record|screen|smartshot)' | head -n 120"))
+        sb.append(sec("dumpsys audio (recording)", "dumpsys audio 2>/dev/null | grep -iE -B1 -A12 'record|capture' | head -n 400"))
+        sb.append(sec("dumpsys media.audio_policy", "dumpsys media.audio_policy 2>/dev/null"))
+        sb.append(sec("dumpsys media.audio_flinger", "dumpsys media.audio_flinger 2>/dev/null"))
         return sb.toString()
     }
 

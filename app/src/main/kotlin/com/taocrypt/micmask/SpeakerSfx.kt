@@ -17,6 +17,8 @@ object SpeakerSfx {
     // Voice pack
     @Volatile private var sfx: ShortArray? = null
     @Volatile private var sfxPos = 0
+    /** A jump waiting to be done (taken by the mixing thread at the start of its next block; writing sfxPos directly would be overwritten by the block being mixed) */
+    @Volatile private var sfxSeek = -1
     @Volatile private var sfxGain = 1f
     @Volatile private var sfxLoop = false
     @Volatile private var sfxTrack: Thread? = null
@@ -26,7 +28,7 @@ object SpeakerSfx {
         val b = runCatching { f.readBytes() }.getOrNull() ?: return -1
         val x = ShortArray(b.size / 2) { i -> ((b[2 * i].toInt() and 0xff) or (b[2 * i + 1].toInt() shl 8)).toShort() }
         val a = if (filter == null) x else com.taocrypt.micmask.inject.OutFilter(SR).also { it.set(filter) }.offline(FloatArray(x.size) { x[it] / 32768f }).let { y -> ShortArray(y.size) { (y[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() } }
-        sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = a
+        sfxSeek = -1; sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = a
         if (sfxTrack == null) sfxTrack = Thread({ sfxOnly() }, "speaker-sfx").also { it.start() }
         return a.size
     }
@@ -44,6 +46,12 @@ object SpeakerSfx {
         } finally { runCatching { t.release() } }
     }
 
+    /** Controls of the copy played out loud: jump, volume and repeat at once; [state] = [position, length, repeat], length 0 = nothing playing */
+    fun seek(pos: Int) { sfx?.let { a -> sfxSeek = pos.coerceIn(0, maxOf(0, a.size - 1)) } }
+    fun setGain(g: Float) { sfxGain = g }
+    fun setLoop(v: Boolean) { sfxLoop = v }
+    fun state(): IntArray { val a = sfx; return intArrayOf(if (a == null) 0 else sfxPos, a?.size ?: 0, if (sfxLoop) 1 else 0) }
+
     private fun newTrack(bufMs: Int): AudioTrack {
         val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
@@ -59,6 +67,7 @@ object SpeakerSfx {
     private fun mixSfx(buf: FloatArray, n: Int) {
         val a = sfx ?: return
         var p = sfxPos; val g = sfxGain / 32768f
+        sfxSeek.let { k -> if (k >= 0) { sfxSeek = -1; p = k } }
         for (i in 0 until n) {
             if (p >= a.size) { if (sfxLoop) p = 0 else { sfx = null; break } }
             val y = buf[i] + a[p++] * g

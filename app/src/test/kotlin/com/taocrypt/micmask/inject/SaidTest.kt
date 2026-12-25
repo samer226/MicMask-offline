@@ -31,6 +31,16 @@ class SaidTest {
         s.play(ShortArray(0), 1f, false); s.run(2); assertTrue("an empty recording is none", !s.busy)
     }
 
+    @Test fun whatTheAiCantDoMovesToTheHeightOfTheAiVoice() {
+        val x = ShortArray(48000) { i -> val t = i / 48000.0; ((1..12).sumOf { kotlin.math.sin(2 * Math.PI * 180 * it * t) / it } * 6000).toInt().toShort() }
+        fun hz(a: ShortArray) = MaskFinder.medianHz(FloatArray(a.size) { a[it] / 32768f })
+        val man = 2.9f; val woman = 12.4f
+        assertSame("already the same voice", x, Said.toVoice(x, true, woman)); assertSame("AI voice not heard yet", x, Said.toVoice(x, true, Float.NaN))
+        assertEquals("a woman's sound for a man's AI voice", 180 * Math.pow(2.0, (man - woman) / 12.0), hz(Said.toVoice(x, true, man)).toDouble(), 3.0)
+        val up = Said.toVoice(x, false, woman); assertEquals(180 * Math.pow(2.0, (woman - man) / 12.0), hz(up).toDouble(), 5.0)
+        assertTrue("nothing cut off at the end", up.size > x.size && up.takeLast(480).all { kotlin.math.abs(it.toInt()) < 50 })
+    }
+
     @Test fun itIsAsLoudAsTheUserTalks() {
         assertEquals(1f, Said.match(0f)); assertEquals(1f, Said.match(Said.SPEECH)); assertEquals(0.5f, Said.match(Said.SPEECH / 2))
         assertEquals("a broken level can't blow it up", 3f, Said.match(1f)); assertEquals("nor can background noise taken for speech make it vanish", 0.25f, Said.match(1e-5f))

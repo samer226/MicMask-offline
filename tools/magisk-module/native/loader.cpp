@@ -4,10 +4,14 @@
 //  - MicMask itself: setenv MICMASK_ZYGISK=<version> (the App uses Os.getenv to tell that the Zygisk part of the module is active), then unload
 //  - whitelisted processes: open + mmap /dev/micmask/{pcm,stat} directly (then close the fd; the mapping stays valid after specialization, so no root fd is left in the process),
 //    claim a consumer slot, load the backend .so by fd, initialize ShadowHook, and install the audio capture hooks in postAppSpecialize
+//  - build 6: ByteDance apps (planFor in shpath.h) don't start the built-in ShadowHook (a process can only have one, see bytedance/android-inline-hook#109),
+//    the backend only hooks JNI and borrows the app's own ShadowHook once it is ready (see the top of backend.cpp)
 // The structure follows GlassMic (lm060719/glassmic-module, GPL-3.0) native/zygisk_module.cpp; the companion / daemon was removed.
 #include <sys/types.h>
 #include "zygisk.hpp"
 #include "micmask_shm.h"
+#include "shpath.h"
+#include "zmark.h"
 #include <android/dlext.h>
 #include <android/log.h>
 #include <cerrno>
@@ -24,35 +28,15 @@
 #include <unistd.h>
 
 #ifndef MM_ZYG_VERSION
-#define MM_ZYG_VERSION "5"   // = module.prop versionCode = App MicInjector.MODULE_BUILD (MM_MODULE_BUILD in micmask_shm.h is the build number of the shared memory header; the layout is unchanged so it is still 3)
+#define MM_ZYG_VERSION "6"   // = module.prop versionCode = the app's MicInjector.MODULE_BUILD (MM_MODULE_BUILD in micmask_shm.h is the build of the shared memory header; its layout is unchanged, still 3)
 #endif
 #define LOGW(...) __android_log_print(ANDROID_LOG_WARN, "MicMaskZyg", __VA_ARGS__)
 
 namespace {
 constexpr const char* SELF_PKG = "com.taocrypt.micmask";
-// 2.1.4: Zygisk stage markers (for boot diagnostics). post-fs-data.sh creates /dev/micmask/zyg (0666, micmask_shm label) and service.sh collects it into the diagnostics directory.
-// One line each is written only when forking system_server, for MicMask itself, and on a whitelist hit / hard deny / load failure, as a single open+write+close; nothing more is written once the file exceeds 64 KB.
-constexpr const char* ZYG_MARK = "/dev/micmask/zyg";
-
-void zmark(const char* fmt, ...) {
-    int fd = open(ZYG_MARK, O_WRONLY | O_APPEND | O_CLOEXEC);
-    if (fd < 0) return;
-    struct stat st {};
-    if (fstat(fd, &st) != 0 || st.st_size > 65536) { close(fd); return; }
-    char b[320];
-    int n = snprintf(b, sizeof(b), "%ld %d ", long(time(nullptr)), int(getpid()));
-    if (n < 0) n = 0;
-    va_list ap;
-    va_start(ap, fmt);
-    int m = vsnprintf(b + n, sizeof(b) - size_t(n), fmt, ap);
-    va_end(ap);
-    if (m > 0) n += m;
-    if (n > int(sizeof(b)) - 2) n = int(sizeof(b)) - 2;
-    b[n++] = '\n';
-    ssize_t w = write(fd, b, size_t(n));
-    (void)w;
-    close(fd);
-}
+// Zygisk stage marks (for the start-up diagnosis), see zmark.h (shared by loader and backend since build 6).
+// One line each only when system_server forks, for MicMask itself, for a listed app / a refused one / a failed load, and when the path is chosen.
+using mm::zmark;
 
 // 2.1.4: hard-deny list of critical system processes: never loaded regardless of what the whitelist says (if in-process audio crashed in these processes it would hang the boot or trigger a RescueParty reboot / factory reset prompt).
 // Kept consistent with inject/ZygDeny.kt on the App side (the App UI filters in sync; the App also strips them when writing the whitelist).
@@ -261,14 +245,21 @@ public:
         auto bind = reinterpret_cast<void (*)(const mm::MmPcm*, mm::MmSlot*)>(dlsym(backend_, "mm_zyg_bind"));
         auto meta = reinterpret_cast<void (*)(JNIEnv*, void*)>(dlsym(backend_, "mm_zyg_metadata"));
         auto prepare = reinterpret_cast<int (*)(int)>(dlsym(backend_, "mm_zyg_prepare"));
+        auto plan = reinterpret_cast<void (*)(const char*, int)>(dlsym(backend_, "mm_zyg_plan"));
         install_ = reinterpret_cast<void (*)()>(dlsym(backend_, "mm_zyg_install"));
-        if (!bind || !meta || !prepare || !install_) { fail(2002); return; }
+        if (!bind || !meta || !prepare || !plan || !install_) { fail(2002); return; }
+        const mm::ShPlan p = mm::planFor(base);
+        const long long t0 = mm::monoUs();
         bind(pcm, slot_);
+        plan(name, p);
         meta(env_, api_);
+        const long long t1 = mm::monoUs();
         int e = prepare(nothing);
         if (nothing >= 0) close(nothing);
         if (e != 0 && slot_) slot_->error.store(uint32_t(e));
-        zmark("prepared %s e=%d", name, e);
+        // plan=defer: ByteDance app, built-in ShadowHook not started; jni_ms = time to hook JNI, prep_ms = prepare (with shadowhook_init on the built-in path)
+        zmark("prepared %s e=%d plan=%s jni_ms=%.1f prep_ms=%.1f", name, e, p == mm::PLAN_DEFER ? "defer" : "embedded",
+              (t1 - t0) / 1000.0, (mm::monoUs() - t1) / 1000.0);
         selected_ = true;
     }
 

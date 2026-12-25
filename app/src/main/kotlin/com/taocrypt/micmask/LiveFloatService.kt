@@ -27,6 +27,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import android.widget.SeekBar
 import android.widget.TextView
 import com.taocrypt.micmask.inject.MicInjector
 import com.taocrypt.micmask.ui2.cardPresets
@@ -92,6 +93,8 @@ class LiveFloatService : Service() {
     /** The "Sound pack" subtitle and spacing: when all sound packs are off (and no sound is playing) it is hidden together with sfxRow, leaving no blank space (2.1.1-alpha.27) */
     private val sfxHead = ArrayList<View>()
     private var lastSfxKey = ""
+    /** What the mode row looked like when last built (it used to be rebuilt every second) */
+    private var lastModeKey = ""
     private var lastPresetKey = ""
     private var lastStatT = 0L
 
@@ -146,7 +149,7 @@ class LiveFloatService : Service() {
         dockRight = p.getBoolean("lf_right", false); homeY = lp.y
         ballDp = p.getInt("lf_ball_dp", 45).coerceIn(32, 80); ballAlpha = p.getFloat("lf_ball_alpha", 0.9f).coerceIn(0.2f, 1f)
         ps = p.getFloat("lf_panel_scale", 0.85f).coerceIn(0.7f, 1.5f); panelAlpha = p.getFloat("lf_panel_alpha", 1f).coerceIn(0.3f, 1f)
-        lastSfxKey = ""; lastPresetKey = ""; 
+        lastSfxKey = ""; lastPresetKey = ""; lastModeKey = ""; 
         p.unregisterOnSharedPreferenceChangeListener(prefL); p.registerOnSharedPreferenceChangeListener(prefL)
         // Ball = app icon + status color ring (gray = not started, blue = voice changing, orange = AI still outputting)
         ring = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x00000000); setStroke(dp(3), RING_OFF) }
@@ -251,6 +254,23 @@ class LiveFloatService : Service() {
     private var bodyScroll: android.widget.ScrollView? = null
     /** Control window width and height (px): width defaults to 268dp, height 0 = follows the content */
     private fun panelW() = Prefs.main(applicationContext).getInt("lf_panel_w", 268).let { minOf(dp(it), screen().first - dp(8)) }
+    /**
+     * Height never set by hand (fits its content): above 78% of the screen it is capped and the rest scrolls inside the panel,
+     * so the lower buttons no longer end up off the screen. Checked on opening and after turning the phone.
+     */
+    private fun capAutoHeight() {
+        if (!::panel.isInitialized || Prefs.main(applicationContext).getInt("lf_panel_h", 0) > 0) return
+        val l = panel.layoutParams as? LinearLayout.LayoutParams ?: return
+        // Back to fitting the content first, then measure: with less content or after turning back it wouldn't stay at the old cap otherwise
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        if (l.height != wrap) { l.height = wrap; panel.layoutParams = l; bodyScroll?.layoutParams = scrollLp(wrap) }
+        panel.post {
+            val maxH = (screen().second * 0.78f).toInt()
+            if (maxH > 0 && panel.height > maxH) { l.height = maxH; panel.layoutParams = l; bodyScroll?.layoutParams = scrollLp(maxH) }
+            place(false)
+        }
+    }
+
     private fun panelH() = Prefs.main(applicationContext).getInt("lf_panel_h", 0).let { if (it <= 0) ViewGroup.LayoutParams.WRAP_CONTENT else minOf(dp(it), screen().second - dp(80)) }
     private fun scrollLp(ph: Int) = if (ph == ViewGroup.LayoutParams.WRAP_CONTENT) LinearLayout.LayoutParams(-1, -2) else LinearLayout.LayoutParams(-1, 0, 1f)
 
@@ -437,7 +457,7 @@ class LiveFloatService : Service() {
         panel.visibility = if (on) View.VISIBLE else View.GONE
         panel.alpha = 0f; if (on) panel.animate().alpha(1f).setDuration(160).start()
         refresh(true)
-        root?.post { place(false) }
+        root?.post { if (on) capAutoHeight(); place(false) }
         scheduleHide()
     }
 
@@ -468,7 +488,7 @@ class LiveFloatService : Service() {
     }
 
     override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
-        super.onConfigurationChanged(newConfig); root?.post { place(false) }
+        super.onConfigurationChanged(newConfig); root?.post { capAutoHeight(); place(false) }
     }
 
     // Poll the output state quickly during AI voice changing to color the ring
@@ -535,46 +555,48 @@ class LiveFloatService : Service() {
         // Performance: once per second
         val now = System.currentTimeMillis()
         if (force || now - lastStatT >= 900) { lastStatT = now; stat.text = statText() }
-        // Mode buttons
-        modeRow.removeAllViews()
         val later = st?.sendLater == true
         recRow.visibility = if (speaker || later) View.VISIBLE else View.GONE; playBtn.visibility = if (later) View.GONE else View.VISIBLE
-        if (later) paintRec(st)
+        if (speaker || later) paintRec(st)
         talkBtn.visibility = if (on && !later && st?.ptt == true) View.VISIBLE else View.GONE; paintTalk(st)
-        if (speaker) {
-            MODES.take(2).forEachIndexed { i, n ->
-                modeRow.addView(chip(n, if (mode == i) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.pickMode(i) })
-            }
-            paintRec(st)
-        } else MODES.forEachIndexed { i, n ->
-            // Sound Card depends on Shizuku injection: not shown when not authorized (speaker playback mode)
-            if (i == 2 && !runCatching { com.taocrypt.micmask.inject.MicInjector.shizukuGranted() }.getOrDefault(false)) return@forEachIndexed
-            val sel = st != null && mode == i
-            modeRow.addView(chip(if (on && sel) "■ $n" else n, if (on && sel) ACCENT else if (sel) 0x553482FF else 0x33FFFFFF, R1) {
-                if (vm == null) openApp() else vm.startMode(i)
-            })
-        }
-        if (!speaker) {
-            // Ear monitor (placed after Sound Card): only labeled "耳返" (ear monitor), the color indicates the switch; for use with earphones, speaker playback would feed back
-            val mon = st?.liveMonitor == true
-            modeRow.addView(chip(tr("耳返"), if (mon) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.requestLiveMonitor(!mon, fromFloat = true) })
-            // Noise reduction (call recording source, with echo cancellation / noise reduction): toggling during voice changing automatically restarts once
-            val aec = st?.liveAec == true
-            modeRow.addView(chip(tr("降噪"), if (aec) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleLiveAecAnywhere() })
-            // Panic mute: red while on; the target apps get silence
-            val muted = st?.liveMuted == true
-            modeRow.addView(chip(tr("静音"), if (muted) 0xFFE5484D.toInt() else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.togglePanicMute() })
-            modeRow.addView(chip(tr("按住说话"), if (st?.ptt == true) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.setPtt(st?.ptt != true) })
-            if (mode == 1) modeRow.addView(chip(tr("触控板"), if (padOn) ACCENT else 0x33FFFFFF, R1) {
-                padOn = !padOn; padView.visibility = if (padOn) View.VISIBLE else View.GONE; refresh(true) })
-        }
         if (mode != 1 && padOn) { padOn = false; padView.visibility = View.GONE }
-        if (!speaker) {
-            // after-211: the "Post" button in AI mode, each tap cycles Post (none) → Basic → Sound Card, taking effect immediately during voice changing
-            if (mode == 0) {
-                val pf = st?.aiPostFx ?: 0
-                val name = if (pf == com.taocrypt.micmask.AiPostFx.CARD) tr("声卡") else if (pf == com.taocrypt.micmask.AiPostFx.NORMAL) tr("普通") else tr("后期")
-                modeRow.addView(chip(name, if (pf != 0) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleAiPostFx() })
+        // Mode buttons: rebuilt only when something they show has changed, not with every performance refresh (once per second), which disturbed the layout
+        val shizuku = runCatching { MicInjector.shizukuGranted() }.getOrDefault(false)
+        val modeKey = listOf(mode, on, speaker, System.identityHashCode(vm), st != null, st?.liveMonitor, st?.liveAec, st?.liveMuted, st?.ptt, padOn, st?.aiPostFx, shizuku, tr("耳返")).toString()
+        if (force || modeKey != lastModeKey) {
+            lastModeKey = modeKey
+            modeRow.removeAllViews()
+            if (speaker) {
+                MODES.take(2).forEachIndexed { i, n ->
+                    modeRow.addView(chip(n, if (mode == i) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.pickMode(i) })
+                }
+            } else MODES.forEachIndexed { i, n ->
+                // Sound Card depends on Shizuku injection: not shown when not authorized (speaker playback mode)
+                if (i == 2 && !shizuku) return@forEachIndexed
+                val sel = st != null && mode == i
+                modeRow.addView(chip(if (on && sel) "■ $n" else n, if (on && sel) ACCENT else if (sel) 0x553482FF else 0x33FFFFFF, R1) {
+                    if (vm == null) openApp() else vm.startMode(i)
+                })
+            }
+            if (!speaker) {
+                // Ear monitor (placed after Sound Card): labelled only "ear monitor", the color shows on/off; meant for headphones, a speaker would feed back
+                val mon = st?.liveMonitor == true
+                modeRow.addView(chip(tr("耳返"), if (mon) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.requestLiveMonitor(!mon, fromFloat = true) })
+                // Noise reduction (call recording source, with echo cancellation / noise reduction): toggling during voice changing automatically restarts once
+                val aec = st?.liveAec == true
+                modeRow.addView(chip(tr("降噪"), if (aec) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleLiveAecAnywhere() })
+                // Panic mute: red while on; the target apps get silence
+                val muted = st?.liveMuted == true
+                modeRow.addView(chip(tr("静音"), if (muted) 0xFFE5484D.toInt() else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.togglePanicMute() })
+                modeRow.addView(chip(tr("按住说话"), if (st?.ptt == true) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.setPtt(st?.ptt != true) })
+                if (mode == 1) modeRow.addView(chip(tr("触控板"), if (padOn) ACCENT else 0x33FFFFFF, R1) {
+                    padOn = !padOn; padView.visibility = if (padOn) View.VISIBLE else View.GONE; refresh(true) })
+                // after-211: the "Post" button in AI mode, each tap cycles Post (none) → Basic → Sound Card, taking effect immediately during voice changing
+                if (mode == 0) {
+                    val pf = st?.aiPostFx ?: 0
+                    val name = if (pf == com.taocrypt.micmask.AiPostFx.CARD) tr("声卡") else if (pf == com.taocrypt.micmask.AiPostFx.NORMAL) tr("普通") else tr("后期")
+                    modeRow.addView(chip(name, if (pf != 0) ACCENT else 0x33FFFFFF, R1) { if (vm == null) openApp() else vm.toggleAiPostFx() })
+                }
             }
         }
         fitDefaultWidth()
@@ -642,12 +664,16 @@ class LiveFloatService : Service() {
     private fun rebuildSfx(vm: MainViewModel?, st: UiState?) {
         sfxScrolls.forEach { (k, v) -> sfxScrollX[k] = v.scrollX }
         val y = bodyScroll?.scrollY ?: 0
-        sfxRow.removeAllViews(); sfxChips.clear(); sfxScrolls.clear(); sfxStop = null
+        sfxRow.removeAllViews(); sfxChips.clear(); sfxScrolls.clear(); sfxStop = null; seekRow = null
         if (vm == null || st == null) return
         fun line(c: View) = LinearLayout(this).apply { setPadding(0, sdp(2), 0, sdp(2)); addView(c) }
         val shown = st.sounds.filter { it.pack !in st.packsOff }
         if (st.sounds.isEmpty()) sfxRow.addView(chip(tr("去 App 导入素材"), 0x33FFFFFF) { openApp() })
-        sfxStop = line(chip(tr("■ 停止音效"), MUTE_RED) { vm()?.stopSound() }).also { it.visibility = View.GONE; sfxRow.addView(it) }
+        // The progress bar of local audio sits in the same row as "stop", so it takes no extra space
+        sfxStop = line(chip(tr("■ 停止音效"), MUTE_RED) { vm()?.stopSound() }).also {
+            it.gravity = Gravity.CENTER_VERTICAL; it.addView(buildSeekRow(), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            it.visibility = View.GONE; sfxRow.addView(it)
+        }
         if (st.coverCount > 0) sfxRow.addView(line(chip(if (st.coverOn) tr("■ 结束掩护") else tr("现在掩护"), if (st.coverOn) MUTE_RED else 0x33FFFFFF) { vm()?.coverNow() }))
         if (st.micOff || shown.any { SoundBoard.isSpoken(it.pack) && !SoundBoard.isExpr(it.pack) })
             sfxRow.addView(line(chip(if (st.micOff) tr("🎙 麦克风关：只发常用语") else tr("🎙 麦克风开"), if (st.micOff) MUTE_RED else 0x33FFFFFF) { vm()?.setMicOff(!st.micOff) }))
@@ -669,6 +695,49 @@ class LiveFloatService : Service() {
         bodyScroll?.let { b -> b.post { b.scrollTo(0, y) } }
     }
 
+    /**
+     * Progress bar for local audio, shown only while one plays, to the right of "stop" in the same row; drag to jump.
+     * Follows the real position every 250 ms (not while dragging).
+     */
+    private var seekRow: LinearLayout? = null
+    private lateinit var seekBar: SeekBar
+    private lateinit var seekTime: TextView
+    private var seekDragging = false
+    private var seekTickOn = false
+    private val seekTick = object : Runnable { override fun run() {
+        seekTickOn = false
+        val st = vm()?.state?.value
+        if (!expanded || seekRow?.visibility != View.VISIBLE || st?.sfxPlaying == null) return
+        if (!seekDragging) vm()?.sfxProgress()?.let { r ->
+            seekBar.max = maxOf(1, r[1]); seekBar.progress = r[0].coerceIn(0, r[1])
+            seekTime.text = "${mmss(r[0])} / ${mmss(r[1])}"
+        }
+        seekTickOn = true; h.postDelayed(this, 250)
+    } }
+    private fun mmss(samples: Int): String { val sec = samples / SoundBoard.SR; return "%d:%02d".format(sec / 60, sec % 60) }
+    private fun buildSeekRow(): LinearLayout {
+        seekTime = TextView(this).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 10f * ps; typeface = Typeface.MONOSPACE; text = "0:00 / 0:00" }
+        seekBar = SeekBar(this).apply {
+            max = 1000
+            progressTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            thumbTintList = android.content.res.ColorStateList.valueOf(ACCENT)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x55FFFFFF)
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar, v: Int, fromUser: Boolean) { if (fromUser) seekTime.text = "${mmss(v)} / ${mmss(sb.max)}" }
+                override fun onStartTrackingTouch(sb: SeekBar) { seekDragging = true; cancelHide() }
+                override fun onStopTrackingTouch(sb: SeekBar) {
+                    seekDragging = false
+                    if (sb.max > 1) vm()?.sfxSeekTo(sb.progress.toFloat() / sb.max)
+                    scheduleHide()
+                }
+            })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
+            addView(seekBar, LinearLayout.LayoutParams(0, dp(32), 1f)); addView(seekTime)
+        }.also { seekRow = it }
+    }
+
     private fun paintSfx(st: UiState?) {
         val playing = st?.sfxPlaying
         sfxChips.forEach { (id, c, name) ->
@@ -676,6 +745,15 @@ class LiveFloatService : Service() {
             if (c.text.toString() != t) { c.text = t; c.background = round(if (on) ACCENT else 0x33FFFFFF, R2) }
         }
         sfxStop?.visibility = if (playing != null) View.VISIBLE else View.GONE
+        // Only local audio has the progress bar, the built-in sounds are short
+        val local = playing != null && st?.sounds?.firstOrNull { it.id == playing }?.pack == SoundBoard.PACK_LOCAL
+        seekRow?.let { r ->
+            if ((r.visibility == View.VISIBLE) != local) {
+                r.visibility = if (local) View.VISIBLE else View.GONE
+                if (local) { seekBar.progress = 0; seekTime.text = "0:00 / 0:00" }
+            }
+            if (local && !seekTickOn) { seekTickOn = true; h.post(seekTick) }
+        }
         // All sound packs off: the whole bar (title, spacing, content) is hidden until a pack is turned on, a sound plays, or there is a button that must stay in reach
         val hide = st != null && st.sounds.isNotEmpty() && st.sounds.none { it.pack !in st.packsOff || it.info?.fav == true } && playing == null && !st.micOff && st.coverCount == 0
         sfxHead.forEach { it.visibility = if (hide) View.GONE else View.VISIBLE }
@@ -786,7 +864,7 @@ class LiveFloatService : Service() {
 
     private fun remove() {
         vm()?.talk(false)   // the window can close under the finger
-        h.removeCallbacksAndMessages(null)
+        h.removeCallbacksAndMessages(null); seekTickOn = false
         root?.let { runCatching { wm.removeViewImmediate(it) } }
         root = null; running = false
         LiveService.refresh(applicationContext)

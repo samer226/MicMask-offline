@@ -148,6 +148,8 @@ data class LatencySnapshot(
     val bg: PhaseStats? = null,
     /** 2.1.4-alpha.2: target app most recently judged "many dropped blocks and big cores frequency-capped" (summary of the injection service's target window), null if none */
     val slowApp: SlowAppInfo? = null,
+    /** The vocoder is set to NPU but the NPU vocoder wasn't used this time (NEON / ORT instead), see [LatencyAdvisor.npuVocMissing] */
+    val npuVocFailed: Boolean = false,
 )
 
 /** Parsed result of the injection service status field slow=package,drop rate,big-core MHz,frequency ratio %,27-version scheduling */
@@ -179,7 +181,10 @@ enum class LatVerdict { NO_DATA, BUFFER_BOUND, MARGINAL, COMPUTE_BOUND }
 enum class LatTip {
     /** 2.1.4-alpha.2: a target app has many dropped blocks and frequency-capped big cores while recording in the foreground */
     APP_THROTTLED,
-    THROTTLED, FASTER_TIER, CHIP_UPGRADE, POWER_SAVE_OFF, COOL_DOWN, CHARGE, CLEAR_BG,
+    THROTTLED,
+    /** The vocoder is set to NPU but isn't used: set it to automatic and test the speed again before advising a faster phone */
+    NPU_VOCODER,
+    FASTER_TIER, CHIP_UPGRADE, POWER_SAVE_OFF, COOL_DOWN, CHARGE, CLEAR_BG,
     BG_LOCK_RECENTS, BATTERY_OPT, BG_FLOAT, BG_GAME_QUALITY, LIGHT_VOICE, WIRED,
 }
 
@@ -320,7 +325,9 @@ object LatencyAdvisor {
         val fasterOk = ft >= 0 && v == LatVerdict.BUFFER_BOUND
         if (s.slowApp != null) tips += LatTip.APP_THROTTLED
         if (throttled) tips += LatTip.THROTTLED
-        if (high && chipLimited) tips += LatTip.CHIP_UPGRADE           // real-time factor near / above 1: "get a new phone" goes first
+        // NPU vocoder not used: change the vocoder setting and test again first; "get another phone" comes later then
+        if (s.npuVocFailed) tips += LatTip.NPU_VOCODER
+        if (high && chipLimited && !s.npuVocFailed) tips += LatTip.CHIP_UPGRADE           // Real-time factor near / above 1: another phone goes to the top
         if (fasterOk) tips += LatTip.FASTER_TIER
         if (chipLimited) tips += LatTip.CHIP_UPGRADE
         if (s.powerSave == true) tips += LatTip.POWER_SAVE_OFF
@@ -358,6 +365,13 @@ object LatencyAdvisor {
     /** Status line "smooth / slow": true = smooth */
     fun fluent(rtf: Float, recentDrops: Long): Boolean = rtf < LatencyRules.FLUENT_RTF_MAX && recentDrops == 0L
 
+    /**
+     * Vocoder set to NPU ([vocSetting] = 3), voice changing on, and the tier note carries the "NPU vocoder not usable" mark (written when the engine falls back to NEON / ORT) → no NPU vocoder this time.
+     * Only the mark counts: after stepping down the note doesn't name the vocoder, so a missing "NPU vocoder" proves nothing
+     */
+    fun npuVocMissing(vocSetting: Int, live: Boolean, bench: String): Boolean =
+        vocSetting == 3 && live && bench.contains(NpuVocFallback.NOTE)
+
     /** One-line summary for logs / export (Chinese, not translated) */
     fun logLine(s: LatencySnapshot, r: LatencyReport): String = buildString {
         append("chip=").append(listOfNotNull(s.socModel, s.hardware, s.board).filter { it.isNotBlank() }.joinToString("/").ifEmpty { "?" }).append("(").append(r.chip).append(")")
@@ -372,6 +386,7 @@ object LatencyAdvisor {
         append(" memory free=").append(s.availMemMb ?: "-").append("/").append(s.totalMemMb ?: "-").append("MB low=").append(s.lowMemory ?: "-").append(" process PSS=").append(s.procPssMb ?: "-").append("MB")
         append(" process CPU=").append(s.procCpuPct?.let { "%.0f%%".format(it) } ?: "-").append(" system CPU=").append(s.sysCpuPct?.let { "%.0f%%".format(it) } ?: "not readable")
         append(" output=").append(s.output)
+        append(" NPU vocoder not used=").append(s.npuVocFailed)
         append(" throttled app=").append(s.slowApp?.let { "${it.pkg}/dropped ${it.dropPct}%/big cores ${it.bigMhz}MHz(${it.freqPct}%)/${if (it.sched27) "v27" else "PR3"}" } ?: "-")
         append(" | foreground=").append(phase(s.fg)).append(" background=").append(phase(s.bg)).append(" clearly worse in the background=").append(r.bgWorse)
         append(" | items=").append(r.findings.joinToString(",") { "${it.item}:${it.level}" })

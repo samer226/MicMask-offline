@@ -371,7 +371,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
             (p[F.P_FMT_SHARP] - 0.4f * p[F.P_IRREV]).coerceAtLeast(0f), p[F.P_WHISPER], p[F.P_MCADAMS] + phraseFmt[4],
             maxOf(p[F.P_MORPH], p[F.P_IRREV]), p[F.P_IRREV], p[F.P_DENOISE], p[F.P_VNORM],
             p[F.P_SIB_STD], FormantEnvShifter.SIB_HZ * (if (rebuild) 1f else 2f.pow((semis + p[F.P_EXPR_PITCH] + sibMap + fal) / 12f)), p[F.P_REBUILD] >= 0.5f, p[F.P_STOP_STD],
-            FloatArray(10) { p[F.P_VOWEL + it] }, p[F.P_DEREVERB], p[F.P_CORDS_STD] >= 0.5f, p[F.P_NASAL_STD], p[F.P_SOFT_STD])
+            FloatArray(10) { p[F.P_VOWEL + it] }, p[F.P_DEREVERB], p[F.P_CORDS_STD] >= 0.5f, p[F.P_NASAL_STD], p[F.P_SOFT_STD], p[F.P_LISP], p[F.P_SLUSH])
     }
 
     // ------------------------------------------------------------------ pitch modulation

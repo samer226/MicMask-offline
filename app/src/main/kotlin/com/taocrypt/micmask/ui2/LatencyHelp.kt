@@ -169,6 +169,7 @@ private fun tipText(t: LatTip, s: LatencySnapshot) = when (t) {
             com.taocrypt.micmask.inject.MicInjector.appLabel(it.pkg), it.dropPct, it.bigMhz, it.freqPct)
     } ?: tr("某个应用在前台录音时被系统限频，变声跟不上")
     LatTip.THROTTLED -> tr("手机发热降频：建议先降温、关掉后台不用的应用，再看延迟")
+    LatTip.NPU_VOCODER -> tr("声码器设成了「NPU」，但本机这次没能用上 NPU，合成改在 CPU 上做，延迟因此偏高。建议把「声码器」改成「自动」，停止变声后再做一次「性能测试」")
     LatTip.FASTER_TIER -> tr("换更快档位：算力有余，块长越短延迟越低")
     LatTip.CHIP_UPGRADE -> tr("延迟偏高主要受芯片性能限制，最有效的办法是换性能更强的手机（实测骁龙 8 Gen 3 及以上、天玑 9400 及以上开 NPU 可在 1000 ms 以内）")
     LatTip.POWER_SAVE_OFF -> tr("关闭省电模式")
@@ -249,6 +250,10 @@ internal fun LatencyHelpDialog(vm: MainViewModel, st: UiState, openMv2: () -> Un
                             LatTip.FASTER_TIER -> if (rep.fasterTier >= 0) TextButton(tr("改用 {0}", tierLabel(rep.fasterTier)), onClick = {
                                 L.i("Latency self-check: one-tap tier change → ${rep.fasterTier}")
                                 vm.setAiTune(tier = rep.fasterTier); vm.commitAiTune(); close()
+                            }, modifier = Modifier.fillMaxWidth())
+                            LatTip.NPU_VOCODER -> if (vm.aiVocoder() == 3) TextButton(tr("声码器改为「自动」"), onClick = {
+                                L.i("Latency check: the NPU vocoder isn't used, one tap sets the vocoder to automatic")
+                                vm.setAiVocoder(0); gen++
                             }, modifier = Modifier.fillMaxWidth())
                             LatTip.APP_THROTTLED -> if (vm.aiSchedMode() != com.taocrypt.micmask.RvcSched.AUTO || vm.aiBacklog() != com.taocrypt.micmask.RvcBacklog.CAP_3)
                                 TextButton(tr("调度改自动、积压 3 块"), onClick = {

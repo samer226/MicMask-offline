@@ -470,6 +470,20 @@ class VoiceShaperTest {
             assertEquals("rebuilt, as loud as before", rms(low, from, from + SR / 4), rms(run(q, low), from, from + SR / 4), 0.02)
     }
 
+    @Test fun lispTurnsSIntoThOrWetAndLeavesTheRest() {
+        val th = params(FxChain.P_LISP to 1f); val wet = params(FxChain.P_SLUSH to 1f); val from = SR / 2; val lat = (0.03 * SR).toInt()
+        val s = hiss(5200f, 8000f, 0.1f); val sh = hiss(2800f, 3900f, 0.1f); val v = vowel(150f, 1.2f); fun loud(x: FloatArray) = rms(x, from, from + SR / 4)
+        val a = run(th, s); val b = run(wet, s)
+        println("lisp: s %.3f -> th %.3f, wet %.3f; below 4.5 kHz %.2f -> %.2f, %.2f".format(loud(s), loud(a), loud(b), band(s, from, 1500f, 4500f).first, band(a, from, 1500f, 4500f).first, band(b, from, 1500f, 4500f).first))
+        assertTrue("th is weaker", loud(a) / loud(s) in 0.2..0.5); assertTrue("and flat", band(a, from, 1500f, 4500f).first > 0.2)
+        assertTrue("wet is low", band(b, from, 1500f, 4500f).first > 0.6); assertTrue(loud(b) / loud(s) in 0.4..1.2)
+        assertEquals("sh stays with th", loud(sh), loud(run(th, sh)), 0.01)
+        for (p in listOf(th, wet)) { val y = run(p, v); assertTrue("vowels stay", (from until from + SR / 4).all { abs(y[it + lat] - v[it]) < 0.02f }) }
+        // an AI voice gets the lisp and the stutter of the chosen conditions, but none of their other changes
+        val ai = FxChain.neutral(); Expression.applyAi(ai, ExprSel(emo = "开心", cond = setOf("咬舌", "口吃", "醉酒"))); val want = params(FxChain.P_LISP to 0.9f, FxChain.P_STUTTER to 0.6f)
+        assertArrayEquals(want, ai, 1e-6f); assertEquals(0.9f, VoicePresets.privacyOnly(ai)[FxChain.P_LISP], 1e-6f); assertEquals(3, Expression.AI_CONDITIONS.size)
+    }
+
     @Test fun voicelessConsonantsComeOutEquallyStrongAndVowelsStay() {
         val p = params(FxChain.P_STOP_STD to 1f); val v = vowel(150f, 0.3f); val gap = FloatArray(SR * 6 / 100); val n = SR * 5 / 100; val lat = (0.03 * SR).toInt()
         /** vowel, closure, burst, closure, three times */

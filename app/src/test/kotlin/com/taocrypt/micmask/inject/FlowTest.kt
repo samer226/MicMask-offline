@@ -61,6 +61,45 @@ class FlowTest {
         assertTrue(step(y) < step(x) * 1.6f)
     }
 
+    /** From the first to the last word of each sentence, s */
+    private fun sentences(x: FloatArray): List<Double> {
+        val l = ArrayList<Double>(); var from = -1; var last = -1
+        blocks(x).forEachIndexed { i, r -> if (r > 0.02f) { if (from < 0) from = i; last = i } else if (from >= 0 && i - last > 40) { l += (last - from + 1) / 100.0; from = -1 } }
+        return l
+    }
+
+    @Test fun liveSpeedChangesTheSentencesAndCatchesUpInThePauses() {
+        fun middle(l: List<Double>) = l.sorted()[l.size / 2]
+        val x = talk(40.0, gap = 1.4); val plain = middle(sentences(x))
+        for (v in floatArrayOf(0.8f, 1.2f)) {
+            val r = Rhythm(sr, 3); r.set(0f, 1.5f, v); var top = 0
+            val y = run(x) { b, _ -> r.process(b, n); top = maxOf(top, r.delay) }; val now = middle(sentences(y))
+            println("speed $v: a sentence of $plain s takes $now s, longest delay ${top / 48} ms, words ${words(x)} -> ${words(y)}, step ${step(x)} -> ${step(y)}")
+            assertEquals(plain / v, now, plain * 0.06); assertTrue("delay ${top / 48} ms", top <= sr * 0.55); assertTrue(step(y) < step(x) * 1.6f)
+            assertTrue("${words(x)} / ${words(y)}", words(y) in words(x) - 6..words(x))
+        }
+    }
+
+    @Test fun stutterSticksAtWordsAndCatchesUpInThePauses() {
+        val x = talk(60.0, gap = 3.0); val r = Rhythm(sr, 11); r.set(0f, 1.5f, stutter = 0.6f); var top = 0; var near = 0
+        val y = run(x) { b, _ -> r.process(b, n); top = maxOf(top, r.delay); if (r.delay < sr / 20) near++ }
+        println("stutter: longest delay ${top / 48} ms, within 50 ms ${near / 60} % of the time, words ${words(x)} -> ${words(y)}, step ${step(x)} -> ${step(y)}")
+        assertTrue("delay ${top / 48} ms", top <= sr * 1.54); assertTrue("repeats", words(y) > words(x) * 1.2); assertTrue(step(y) < step(x) * 1.6f); assertTrue("$near", near > 600)
+        val s = ShortArray(x.size) { (x[it] * 32767).toInt().toShort() }; assertTrue(Rhythm(sr, 11).also { it.set(0f, 1.5f, stutter = 0.6f) }.offline(s).size > s.size)
+    }
+
+    @Test fun breathsAreSoftAndGiveWayToTheVoice() {
+        val x = talk(40.0, gap = 0.5)
+        fun go(often: Float) = Rhythm(sr, 5).let { r -> r.set(0f, 1.5f, breaths = often, breathDb = -24f); run(x) { b, _ -> r.process(b, n) } }
+        assertArrayEquals(x, go(0f), 0f)
+        val y = go(1f); val b = blocks(FloatArray(x.size) { y[it] - x[it] }); val v = blocks(x); val said = v.filter { it > 0.03f }.average()
+        val starts = (1 until b.size).filter { b[it] > 0f && b[it - 1] == 0f }; val db = 20 * kotlin.math.log10(b.maxOrNull()!! / said)
+        println("breaths: ${starts.size} in 40 s after ${sentences(x).size} sentences, loudest $db dB against the voice")
+        assertTrue("one in 1.5 s of voice: ${starts.size}", starts.size in sentences(x).size / 2 - 1..sentences(x).size); assertEquals(-24.0, db, 4.0)
+        assertTrue("none over a word", (4 until b.size).none { b[it] > 0f && (0..4).all { k -> v[it - k] > 0.02f } })
+        val s = ShortArray(x.size) { (x[it] * 32767).toInt().toShort() }; assertEquals(s.size, Rhythm(sr, 5).also { it.set(0f, 1.5f, breaths = 1f) }.offline(s).size)
+    }
+
     @Test fun coverFillsTheGapAndEndsAtAPause() {
         val c = Cover(sr, 2); val none = talk(1.0); assertFalse(c.request())
         assertArrayEquals(none, run(none) { b, _ -> c.process(b, n, missing = true, ready = false) }, 0f)
@@ -101,7 +140,8 @@ class FlowTest {
     }
 
     @Test fun settingsTravelWithTheParameters() {
-        val c = FlowCfg(0.35f, 2.2f, 3, -18f, 1.5f, 12f, 800f); val p = FxChain.neutral().also { c.put(it) }
+        val c = FlowCfg(0.35f, 2.2f, 3, -18f, 1.5f, 12f, 800f, 1.1f, 0.6f, -30f); val p = FxChain.neutral().also { c.put(it) }
+        assertEquals("saved by an older version", c.copy(speed = 1f, air = 0f, airDb = -24f), FlowCfg.of("0.35,2.2,3,-18,1.5,12,800"))
         assertEquals(c, FlowCfg.inside(p)); assertEquals(c, FlowCfg.of(c.toArray().joinToString(",")))
         assertEquals(FlowCfg(), FlowCfg.inside(FxChain.neutral())); assertEquals(FlowCfg(), FlowCfg.of(null)); assertEquals(FlowCfg(), FlowCfg.of("x,,NaN"))
         // the analytics switch turns up, never down

@@ -25,9 +25,14 @@ internal fun LazyListScope.flowItems(vm: MainViewModel, st: UiState) {
     item(key = "rhythm") {
         var f by rememberFold("rhythm", true)
         Column {
-            FoldTitle("rhythm", tr("说话节奏"), if (c.rhythm > 0f) "${(c.rhythm * 100).roundToInt()}%" else if (st.hideSpeech) tr("由「躲开语音分析」打开") else tr("关"), f, help = "说话节奏") { f = it }
+            val now = listOfNotNull(if (c.rhythm > 0f) "${(c.rhythm * 100).roundToInt()}%" else if (st.hideSpeech) tr("由「躲开语音分析」打开") else null,
+                if (c.speed != 1f) tr("语速 {0}%", (c.speed * 100).roundToInt()) else null, if (c.air > 0f) tr("自动换气") else null)
+            FoldTitle("rhythm", tr("说话节奏"), now.joinToString(" · ").ifEmpty { tr("关") }, f, help = "说话节奏") { f = it }
             if (!f) Card(Modifier.fillMaxWidth().padding(PagePad)) {
                 LabeledSlider("节奏变化", "${(c.rhythm * 100).roundToInt()}%", tr("随机停顿，语速和音长不断变化"), c.rhythm, 0f..1f) { vm.setFlow(c.copy(rhythm = snapTo(it, 0.05f))) }
+                LabeledSlider("实时语速", "${(c.speed * 100).roundToInt()}%", tr("说得更慢会积累延迟，停顿时再追回来；更快最多需要半秒提前量"), c.speed, 0.8f..1.2f) { vm.setFlow(c.copy(speed = snapTo(it, 0.05f))) }
+                LabeledSlider("自动换气", if (c.air <= 0f) tr("关") else "${(c.air * 100).roundToInt()}%", tr("说完一段话后，在停顿里加入轻轻的吸气声"), c.air, 0f..1f) { vm.setFlow(c.copy(air = snapTo(it, 0.05f))) }
+                if (c.air > 0f) LabeledSlider("换气音量", "${c.airDb.roundToInt()} dB", tr("和你说话的音量相比"), c.airDb, -36f..-18f) { vm.setFlow(c.copy(airDb = it.roundToInt().toFloat())) }
                 LabeledSlider("最长延迟", secs(c.maxDelay), tr("实时说话只能往后推，所以对方会晚听到这么久"), c.maxDelay, 0.2f..5f) { vm.setFlow(c.copy(maxDelay = snapTo(it, 0.1f))) }
             }
         }

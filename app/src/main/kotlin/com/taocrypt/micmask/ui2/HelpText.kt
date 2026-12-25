@@ -156,6 +156,21 @@ internal val HELP: Map<String, Help> = mapOf(
     "最长延迟" to Help(
         "Others never hear you later than this.",
         "The delay grows with every added pause and shrinks in your own pauses. A shorter limit leaves less room for changes."),
+    "实时语速" to Help(
+        "Makes you sound like a slower or faster speaker, at the same pitch.",
+        "Slower: the delay grows while you speak and shrinks again in your pauses. Faster: MicMask waits up to half a second before each sentence and then catches up with you. Once that head start is used up, you are heard at your own speed until your next pause. Recordings simply get longer or shorter.",
+        "90 to 110 % is easiest in a conversation. The delay never passes \"Longest delay\"."),
+    "自动换气" to Help(
+        "Adds soft breaths in your pauses, as people take them when they talk.",
+        "Useful for voices that sound too clean, such as synthetic ones, or when noise removal has taken your own breaths away. A breath only comes once you have spoken for 1.5 seconds. Each one is different, and it stops as soon as you go on.",
+        "The slider sets how many pauses get a breath. 0 % turns it off."),
+    "换气音量" to Help(
+        "How loud the added breaths are compared with your voice.",
+        "About -24 dB sounds natural. Calling apps that remove background noise may also remove soft breaths; turn them up there."),
+    "口吃和咬舌" to Help(
+        "Speech impediments, also for AI voices.",
+        "The AI changes who you sound like, not how you speak. So a stutter and two kinds of lisp work on its voice too, live and in recordings.",
+        "The same choice counts in the Basic voice changer. A stutter adds delay, never more than \"Longest delay\" under Settings > Speaking rhythm."),
     "掩护录音" to Help(
         "Plays a recording in your current voice when the voice changer falls silent.",
         "Useful when the AI is loading or too slow, while a recording is being converted, or when you tap \"Cover now\". Your microphone is off while one plays. It ends at a natural pause as soon as the voice is back; what you said meanwhile in AI mode (up to 10 s) follows late. Loudness and background are matched, and the same recording never plays twice in a row.",
@@ -799,7 +814,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "共振峰算法" to Help("How the formant slider above is calculated.", "PSOLA only touches voiced sounds and costs no delay. Envelope also covers consonants, but needs more CPU and adds about 30 ms."),
     "相位锁定" to Help("Lines up the pieces of sound the AI produces.", "Can remove a faint ticking between pieces. Switching reloads the model."),
     "高频补全" to Help("Adds the high tones that cloned voices lack.", "Cloned voices stop at 8 kHz and sound a little dull. This fills in what is above, live and for files. Live it adds about 0.1 seconds of delay and some CPU load; a phone that can't keep up changes to a lighter way by itself.", "Needs a small extra model. The app asks for the file, and the links page says where to get it."),
-    "高频补全:引擎" to Help("Which model fills in the high tones.", "LavaSR sounds better, NovaSR is much smaller and lighter. Automatic starts with LavaSR and steps down if the phone can't keep up."),
+    "sr:引擎" to Help("Which model fills in the high tones.", "LavaSR sounds better, NovaSR is much smaller and lighter. Automatic starts with LavaSR and steps down if the phone can't keep up."),
     "LavaSR 精度" to Help("Which LavaSR file is used.", "fp16 sounds better, int8 saves power. Automatic uses int8 live and fp16 for files. A change counts from the next time voice changing starts."),
     "首句缓冲保护" to Help("Keeps a little more sound in reserve during silence.", "Helps if the first words after a pause are cut off. Adds a short delay at the start of a sentence."),
     "NEON 合并计算" to Help("Combines several calculation steps of the NEON vocoder into one.", "May reduce stutter. The result is checked first and the normal method is used if it differs."),
@@ -873,7 +888,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "The star puts your favourites at the top of the floating window, the switch beside a group hides the group there."),
     "经过我的变声器" to Help(
         "The others hear the cough or laugh in the same voice as you.",
-        "On: the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer you are using, with all its settings, about as loud as you talk. Choose the recordings closest to your real voice, because the voice changer is set for that. Sounds the AI can't do (sniffing, a kiss, a snore, a scream) skip it and are sent as recorded. A cloned voice can only speak: it takes the spoken ones (\"oh no\", \"hmm\"), while laughs, coughs and the like are sent as recorded too, so with it choose the recordings that fit the cloned voice.",
+        "On: the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer you are using, with all its settings, about as loud as you talk. Choose the recordings closest to your real voice, because the voice changer is set for that. Sounds the AI can't do (sniffing, a kiss, a snore, a scream) skip it: MicMask takes the women's or men's recording, whichever is closer to the AI voice, and moves it to that voice's pitch and tone. A cloned voice can only speak: it says the spoken ones (\"oh no\", \"hmm\"), and laughs, coughs and the like are moved in the same way. With \"talk first, send later\" they are sent as recorded.",
         "Off: the others hear the recording itself, so choose the one that fits the voice they know. That is also what happens in Speech mode and while your microphone is off, and in AI mode with voice focus or the voiceprint gate, which would remove it as another person."),
     "只发送常用语和音效" to Help(
         "Keeps your voice out completely: the others hear only the phrases and sounds you tap.",
@@ -1287,6 +1302,9 @@ internal val EXPR_ABOUT: Map<String, String> = mapOf(
     "鼻音过重" to "Everything goes through the nose.",
     "嘴里含东西" to "Mumbling with a full mouth.",
     "戴口罩" to "Muffled by cloth.",
+    "口吃" to "Sticks at the start of words: repeats it, stretches it or can't get it out for a moment.",
+    "咬舌" to "\"S\" and \"z\" sound like \"th\".",
+    "漏风" to "\"S\" and \"sh\" sound wet and slushy.",
 )
 
 /** One line per built-in voice preset (basic mode; the anonymity profiles included) */

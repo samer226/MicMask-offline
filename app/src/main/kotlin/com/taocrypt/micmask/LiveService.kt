@@ -168,7 +168,7 @@ class LiveService : Service() {
                 // Inference runs in the shell process: when the App goes to the background the system throttles/freezes it (11~28 s stalls have appeared in the log), the shell process does not
                 MicInjector.startLive(applicationContext, target, semis,
                     source, external = true,
-                    primeMs = 380, rvcInShell = true) { msg ->
+                    primeMs = LivePrime.forTier(Prefs.main(applicationContext).getInt("ai_tier", 0)), rvcInShell = true) { msg ->
                     status(msg)
                     if (!MicInjector.liveOn) stopSelf()
                 }

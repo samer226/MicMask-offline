@@ -372,9 +372,23 @@ object RvcBacklog {
 
     /** alpha.8 (ph-1645): while the target app isn't recording, or within [HOLD_AFTER_OPEN_MS] after it opened the mic, the limit for speech is raised to [HOLD_LIMIT_MS] (only silence is compressed, no speech dropped),
      *  so that what was said before the push-to-talk key isn't dropped as the "oldest backlog"; beyond that it is still dropped (to keep the backlog finite) */
-    const val HOLD_LIMIT_MS = 2500   // The input ring micRing has only 3 s; any more would overwrite the oldest in the ring
+    /** Was 2500 with a 3 s input ring: when an MT6991's NPU hung for about 3 s the ring itself was overwritten,
+     *  so the wider limit did nothing. Now the ring has [MIC_RING_MS] and the limit is 4 s: one such hang stays below it, with 2 s of ring to spare */
+    const val HOLD_LIMIT_MS = 4000
     const val HOLD_AFTER_OPEN_MS = 2000L
+    /** Length of the engine's recording ring micRing (was 3 s). Costs about 288 KB more; normally less than one block waits in it, only a hang uses it */
+    const val MIC_RING_MS = 6000
     fun holdSamples(rate: Int): Int = rate * HOLD_LIMIT_MS / 1000
+
+    /** How much of the recording made while loading (cold start) is kept: at most 1 s. In System Mic mode while the target app isn't recording yet (voice message button not pressed),
+     *  up to [START__HOLD_MS]: nobody hears the output then, and the extra delay is cut when recording starts. A reload still drops everything */
+    const val START_KEEP_MS = 1000
+    const val START_KEEP_HOLD_MS = 2500
+    fun startKeepSamples(first: Boolean, stale: Int, external: Boolean, targetRec: Int, rate: Int): Int {
+        if (!first || stale <= 0 || rate <= 0) return 0
+        val ms = if (external && targetRec == 0) START_KEEP_HOLD_MS else START_KEEP_MS
+        return minOf(stale, rate * ms / 1000)
+    }
     /** [rec] number of target recordings (-1 = unknown / doesn't apply); [sinceOpenMs] ms since the mic was last opened (0→≥1), Long.MAX_VALUE if never */
     fun hold(rec: Int, sinceOpenMs: Long): Boolean = rec == 0 || (rec > 0 && sinceOpenMs < HOLD_AFTER_OPEN_MS)
 

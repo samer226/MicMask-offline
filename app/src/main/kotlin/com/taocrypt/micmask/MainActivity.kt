@@ -41,11 +41,22 @@ class MainActivity : ComponentActivity() {
         val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
         val t0 = SystemClock.uptimeMillis()
-        // Release when the first frame is ready or after at most 0.8 seconds
-        splash.setKeepOnScreenCondition { !firstFrame && SystemClock.uptimeMillis() - t0 < 800 }
+        // Android 12+ draws the play icon on the start screen (splash_anim, about 1 s): once the first frame is ready it stays until 0.7 s (outline and fill done), at most 1.1 s;
+        // with animations switched off in the system the icon shows its last frame and nothing waits. Android 11 and older: still icon, first frame or 0.8 s as before.
+        val animIcon = android.os.Build.VERSION.SDK_INT >= 31 && android.animation.ValueAnimator.areAnimatorsEnabled()
+        val minMs = if (animIcon) 700L else 0L
+        val maxMs = if (animIcon) 1100L else 800L
+        splash.setKeepOnScreenCondition {
+            val el = SystemClock.uptimeMillis() - t0
+            el < maxMs && (!firstFrame || el < minMs)
+        }
         splash.setOnExitAnimationListener { p ->
-            // Exit: background and icon fade out together (same as GitHub), the icon doesn't linger on its own
-            p.view.animate().alpha(0f).setDuration(180)
+            // Leaving: background and icon fade out together; with the animation the icon grows slightly, so an unfinished one ends smoothly too
+            if (animIcon) runCatching {
+                p.iconView.animate().scaleX(1.06f).scaleY(1.06f).setDuration(220)
+                    .setInterpolator(android.view.animation.DecelerateInterpolator()).start()
+            }
+            p.view.animate().alpha(0f).setDuration(if (animIcon) 220 else 180)
                 .setInterpolator(android.view.animation.AccelerateInterpolator())
                 .withEndAction { p.remove() }.start()
         }

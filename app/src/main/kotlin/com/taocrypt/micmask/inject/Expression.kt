@@ -134,7 +134,15 @@ object Expression {
         Expr("鼻音过重", "👃", F.P_NASAL to 0.9f, F.P_F1_DB to -3f, F.P_FMT_SHARP to -0.2f),
         Expr("嘴里含东西", "🍬", F.P_F1 to -3f, F.P_F2 to -2f, F.P_F2_DB to -4f, F.P_F3_DB to -4f, F.P_FMT_SHARP to -0.4f, F.P_HIGH to -6f, F.P_HICUT to -14000f, F.P_NASAL to 0.2f),
         Expr("戴口罩", "😷", F.P_HICUT to -14000f, F.P_HIGH to -5f, F.P_F3_DB to -3f, F.P_F4_DB to -5f, F.P_SIBILANCE to -0.4f),
+        Expr("口吃", "🔂", F.P_STUTTER to 0.6f),
+        Expr("咬舌", "😛", F.P_LISP to 0.9f),
+        Expr("漏风", "👅", F.P_SLUSH to 0.9f),
     )
+    /** What an AI voice can have too: the AI makes the voice, but not when and how clearly it speaks */
+    private val FOR_AI = listOf(F.P_STUTTER, F.P_LISP, F.P_SLUSH)
+    val AI_CONDITIONS = CONDITIONS.filter { it.delta.keys.all { i -> i in FOR_AI } }
+    fun forAi(sel: ExprSel) = sel.copy(emo = "", style = "", cond = AI_CONDITIONS.map { it.key }.filter { it in sel.cond }.toSet())
+    fun applyAi(a: FloatArray, sel: ExprSel) { val b = apply(FxSpec.neutral(), forAi(sel)); for (i in FOR_AI) a[i] = b[i] }
 
     /** The user's slider values with the chosen layers added on top, clamped to every parameter's range */
     fun apply(base: FloatArray, sel: ExprSel): FloatArray {

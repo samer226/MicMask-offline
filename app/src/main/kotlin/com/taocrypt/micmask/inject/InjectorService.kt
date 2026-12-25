@@ -79,7 +79,7 @@ class InjectorService : Binder {
     private val stumbles = ArrayDeque<Long>()
     /** [missing], [ready] see [Cover.process]. Only used in the liveLoop thread */
     private fun flow(buf: FloatArray, n: Int, missing: Boolean, ready: Boolean) {
-        flowCfg.let { c -> if (c !== flowNow) { flowNow = c; rhythm.set(c.rhythm, c.maxDelay); talk.set(c.talk, c.talkDb, c.talkEvery, c.talkLongest); cover.after = c.coverAfter.toInt() } }
+        flowCfg.let { c -> if (c !== flowNow) { flowNow = c; rhythm.set(c.rhythm, c.maxDelay, c.speed, c.stutter, c.air, c.airDb); talk.set(c.talk, c.talkDb, c.talkEvery, c.talkLongest); cover.after = c.coverAfter.toInt() } }
         rhythm.process(buf, n)
         val off = micOff
         if (off) { voiceTap(buf, n); java.util.Arrays.fill(buf, 0, n, 0f) }   // the ear return keeps the voice, recordings still go out
@@ -104,10 +104,14 @@ class InjectorService : Binder {
     private val fxBuf = FloatArray(SR / 100)
     @Volatile private var sfx: ShortArray? = null
     @Volatile private var sfxPos = 0
+    /** A jump waiting to be done (taken by the mixing thread at the start of its next block; writing sfxPos directly would be overwritten by the block being mixed) */
+    @Volatile private var sfxSeek = -1
     @Volatile private var sfxGain = 1f
     @Volatile private var sfxLoop = false
     /** Vocal expressions in the user's own changed voice */
     private val said = Said(SR)
+    /** How high the AI voice usually is, for the expressions the AI can't do ([Said.toVoice]) */
+    private val aiTrk = micmask.core.PitchTracker(SR); private val aiPitch = micmask.core.F0Habits()
     /** Whether the voice changer lets an expression through. Otherwise the recording itself is mixed in like any other sound.
      *  shortcut: voice focus and the voiceprint gate would take it for somebody else inside the AI, so with them it is always the recording; tell the engine which samples are ours if that is missed */
     private fun sayable(how: Int) = how and Said.VOICE != 0 && running && !micOff && speech == null &&
@@ -116,6 +120,7 @@ class InjectorService : Binder {
     private fun mixSfx(buf: FloatArray, n: Int) {
         val a = sfx ?: return
         var p = sfxPos
+        sfxSeek.let { k -> if (k >= 0) { sfxSeek = -1; p = k } }
         val g = sfxGain / 32768f
         for (i in 0 until n) {
             if (p >= a.size) { if (sfxLoop) p = 0 else { sfx = null; break } }
@@ -227,6 +232,9 @@ class InjectorService : Binder {
         const val TX_CLIPS = 34
         /** Every process of the phone, see ProcWatch.write */
         const val TX_PROCS = 35
+        /** Controls of the sound playing: op 0 = state only, 1 = jump to sample arg, 2 = volume arg/1000, 3 = repeat arg; returns [SFX_CTL_MAGIC], position, length (0 = nothing playing), repeat */
+        const val TX_SFX_CTL = 40
+        const val SFX_CTL_MAGIC = 0x53464331
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "in-process feed not connected: "
         const val GUARD_MAGIC = 0x47524431
@@ -467,8 +475,10 @@ class InjectorService : Binder {
                     liveExternal = head.external
                     val primeReq = head.primeMs.coerceIn(20, 1500)
                     // Link receive: the source is remote audio, do not reuse the pre-buffer set by the AI engine tier (tierPrimeMs may be the 330 ms+ left by the last AI voice changing)
-                    livePrimeMs = if (linkRx) primeReq else maxOf(primeReq, tierPrimeMs)
                     val rvcHere = head.rvcHere
+                    // AI on this device with its tier already chosen → the tier's own value (a warm start doesn't call onConfig; it used to take max(380, 330) = 380)
+                    livePrimeMs = com.taocrypt.micmask.LivePrime.start(linkRx, rvcHere, primeReq, tierPrimeMs)
+                    if (rvcHere && !linkRx) slog('I', "buffer before the start: asked for ${primeReq}ms, tier ${tierPrimeMs}ms → using ${livePrimeMs}ms")
                     liveRvcHere = rvcHere
                     if (data.dataAvail() >= 16) readTune(data)
                     micRing.clear(); outRing.clear()
@@ -742,29 +752,15 @@ class InjectorService : Binder {
                 TX_LIVE_TUNE -> {
                     val reload = readTune(data)
                     if (reload && engine != null) {
-                        slog('I', "advanced settings changed, reloading the models")
-                        val wasRunning = running && liveExternal
-                        val old = engine
+                        // Merged and queued (RetuneQueue): at most one running and one waiting; a waiting one is replaced by the next instead of starting a thread each time
                         val my = startSeq.incrementAndGet()
-                        Thread({
-                            // exitstuck: serialized with engine-start (engineLock). Previously there was no lock here: while the previous reload was still loading / benchmarking the same engine,
-                            // a second parameter change (dragging the thread slider fires many) would release it, closing the ORT session under a thread still using it (the injection process died after the 23:48:59 log, inferred to be this)
-                            withEngineLock("reloading the models") {
-                                if (engine === old) {
-                                    try { retireEngine() } catch (e: Exception) {
-                                        engineState = "couldn't release the old engine"
-                                        slog('E', engineState, e)
-                                        return@withEngineLock
-                                    }
-                                }
-                                when {
-                                    !wasRunning -> {}
-                                    !running -> slog('I', "reloading the models: voice changing has stopped, inference not started again")
-                                    my != startSeq.get() -> slog('I', "reloading the models: replaced by a newer change")
-                                    else -> coldStart(my)
-                                }
-                            }
-                        }, "engine-retune").start()
+                        val r = retuneQ.request(my, System.nanoTime())
+                        slog('I', "advanced settings changed, reloading the models #${r.id}" + when {
+                            r.superseded != null -> " (replaces #${r.superseded} in the queue, ${r.busy?.let { "#$it still running" } ?: "waiting for the lock"})"
+                            r.busy != null -> " (queued behind #${r.busy})"
+                            else -> ""
+                        })
+                        if (r.spawn) Thread({ runRetune() }, "engine-retune").start()
                     }
                     reply?.writeNoException()
                     return true
@@ -783,7 +779,10 @@ class InjectorService : Binder {
                     val n = bytes.size / 2
                     val a = ShortArray(n) { i -> ((bytes[2 * i].toInt() and 0xff) or (bytes[2 * i + 1].toInt() shl 8)).toShort() }
                     // one sound at a time, whichever way it goes
-                    if (own) { sfx = null; said.play(a, gain, loop) } else { said.stop(); sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = if (n > 0) a else null }
+                    if (own) { sfx = null; said.play(a, gain, loop) } else {
+                        val b = if (how and Said.VOICE != 0 && liveExternal && !micOff) Said.toVoice(a, how and Said.WOMAN != 0, aiPitch.median) else a
+                        said.stop(); sfxSeek = -1; sfxPos = 0; sfxGain = gain; sfxLoop = loop; sfx = if (n > 0) b else null
+                    }
                     slog('I', "voice pack play ${n * 1000L / SR}ms volume=$gain loop=$loop through the voice changer=$own injecting=$running")
                     reply?.writeNoException()
                     reply?.writeInt(n)
@@ -796,6 +795,22 @@ class InjectorService : Binder {
                     if (op > 0 && !liveExternal && engine != null) Thread({ withEngineLock("talk first, send later") { if (!liveExternal) runCatching { retireEngine() } } }, "engine-free").start()
                     reply?.writeNoException()
                     if (op == 0) reply?.writeByteArray(take?.read(data.readInt()) ?: ByteArray(0)) else reply?.writeInt(if (take != null) 1 else 0)
+                    return true
+                }
+                TX_SFX_CTL -> {
+                    val op = data.readInt(); val arg = data.readInt()
+                    when (op) {
+                        1 -> sfx?.let { a -> sfxSeek = arg.coerceIn(0, maxOf(0, a.size - 1)) }
+                        2 -> sfxGain = (arg / 1000f).coerceIn(0f, 2f)
+                        3 -> sfxLoop = arg == 1
+                    }
+                    if (op != 0) slog('I', "voice pack: " + when (op) { 1 -> "jump to ${arg * 1000L / SR}ms"; 2 -> "volume=${arg / 1000f}"; else -> "loop=${arg == 1}" })
+                    reply?.writeNoException()
+                    reply?.writeInt(SFX_CTL_MAGIC)
+                    val a = sfx
+                    reply?.writeInt(if (a == null) 0 else sfxPos)
+                    reply?.writeInt(a?.size ?: said.size)   // an expression that goes through the voice changer isn't in sfx
+                    reply?.writeInt(if (sfxLoop) 1 else 0)
                     return true
                 }
                 TX_SFX_STOP -> {
@@ -2092,7 +2107,12 @@ class InjectorService : Binder {
         }
         slog('E', "inference load stuck: engineLock held by ${h?.name ?: "?"} ($lockTag) for ${held / 1000}s, no progress for ${idle / 1000}s, heap ${heapLine()}; marked as stuck, asking the app to restart the injection process. Call stacks: $sb")
         engineState = "失败：推理加载卡住（${held / 1000}s），正在重启注入服务"
-        InjectorGuard.record("loading the inference is stuck for ${held / 1000}s ($lockTag), marked as stuck")
+        // The app often can't fetch the error line above in time, so the clean-up record keeps a short stack too (thread holding the lock + live-feat / live-syn)
+        val brief = runCatching {
+            Thread.getAllStackTraces().entries.filter { (t, _) -> t === h || t.name == "live-feat" || t.name == "live-syn" || t.name == "live-f0swap" }
+                .take(4).joinToString(" | ") { (t, st) -> "${t.name}(${t.state}): " + com.taocrypt.micmask.ReleaseWait.top(st.map { f -> "${f.className.substringAfterLast('.')}.${f.methodName}" }, 6) }
+        }.getOrDefault("")
+        InjectorGuard.record("loading the inference is stuck for ${held / 1000}s ($lockTag), marked as stuck" + if (brief.isNotEmpty()) "; stack: $brief" else "")
     }
 
     /**
@@ -2393,6 +2413,46 @@ class InjectorService : Binder {
         slog('I', "RVC_TIER_SESSION action=CLEAR reason=$why from=${st.from} to=${st.to}")
     }
 
+    /** Queue that merges model reloads (see [com.taocrypt.micmask.RetuneQueue]) */
+    private val retuneQ = com.taocrypt.micmask.RetuneQueue()
+
+    /**
+     * Worker thread (engine-retune) for "advanced settings changed, reloading the models".
+     * One after the other with engine-start (engineLock). Without the lock, a second change (dragging the threads slider sends many) released the engine while the previous reload
+     * was still loading or testing it: the ORT session was closed under the thread using it (the injection process died after such a log, inferred cause).
+     * The job is taken only once the lock is held (the latest one waiting), and every step logs its time: lock → old engine released → loaded and started.
+     */
+    private fun runRetune() {
+        withEngineLock("reloading the models") {
+            val job = retuneQ.begin() ?: return@withEngineLock
+            val tag = "reloading the models #${job.id}"
+            val t0 = System.nanoTime()
+            try {
+                slog('I', "$tag starts: waited ${(t0 - job.queuedNs) / 1_000_000}ms for the lock${if (job.merged > 1) ", ${job.merged} changes merged" else ""}")
+                if (rebuildEngine && engine != null) {
+                    val t1 = System.nanoTime()
+                    try { retireEngine() } catch (e: Exception) {
+                        engineState = "couldn't release the old engine"
+                        slog('E', "$tag: $engineState", e)
+                        return@withEngineLock
+                    }
+                    slog('I', "$tag: old engine released in ${(System.nanoTime() - t1) / 1_000_000}ms")
+                }
+                when {
+                    !running -> slog('I', "$tag: voice changing has stopped, not starting the AI again")
+                    !liveExternal -> slog('I', "$tag: not in AI mode, only released the old engine")
+                    job.seq != startSeq.get() -> slog('I', "$tag: replaced by a newer change")
+                    engine?.isRunning == true -> slog('I', "$tag: the engine already runs with the new settings, skipped")
+                    else -> {
+                        val t2 = System.nanoTime()
+                        coldStart(job.seq)
+                        slog('I', "$tag done: loaded and started in ${(System.nanoTime() - t2) / 1_000_000}ms (${(System.nanoTime() - t0) / 1_000_000}ms in all) state=${engineState.ifEmpty { "-" }}")
+                    }
+                }
+            } finally { retuneQ.end(job.id) }
+        }
+    }
+
     private fun retireEngine() {
         engine?.let { old ->
             rebuildEngine = true
@@ -2672,7 +2732,8 @@ class InjectorService : Binder {
                 val first = flushSession != armGen.toLong()
                 // alpha.8 (ph-1645, Xiaomi MT6991, "the beginning has no sound"): at the first cold start of a session, keep up to the last 1 s of the loading time if it has speech (from the first speech frame on);
                 // if all of it is quiet (peak below silence gate +6 dB) everything is dropped as before; reloads / parameter changes still drop everything (reason in alpha.6: keeping 1 s delays the whole session by 1 s)
-                val keepMax = if (first) minOf(stale, SR) else 0
+                // System Mic mode and the target isn't recording yet (voice message button not pressed): keep up to 2.5 s (RvcBacklog.startKeepSamples)
+                val keepMax = com.taocrypt.micmask.RvcBacklog.startKeepSamples(first, stale, liveExternal, tgtRecNow, SR)
                 var d = if (running && stale - keepMax > 0) micRing.spliceOut(0, stale - keepMax, 0) else 0
                 var kept = 0
                 if (running && keepMax > 0) {
@@ -2684,7 +2745,7 @@ class InjectorService : Binder {
                 val now = System.nanoTime()
                 val stages = if (traceStartup) "gen=$generation loadEngineMs=${(loadedNs - setupT0) / 1_000_000} atMs=${now / 1_000_000} firstSpeechGuard=${if (tuneFirstSpeechGuard) 1 else 0} " else ""
                 slog('I', "RVC_START_FLUSH session=$armGen first=${if (first) 1 else 0} setupMs=${(now - setupT0) / 1_000_000} $stages" +
-                    "inputBeforeMs=${stale * 1000 / SR} droppedMs=${d * 1000 / SR} blockMs=${e.BLOCK_S * 1000 / SR} keptMs=${kept * 1000 / SR} dropped recording made while loading ${d * 1000 / SR}ms")
+                    "inputBeforeMs=${stale * 1000 / SR} droppedMs=${d * 1000 / SR} blockMs=${e.BLOCK_S * 1000 / SR} keptMs=${kept * 1000 / SR} keepMaxMs=${keepMax * 1000 / SR} targetRec=$tgtRecNow dropped recording made while loading ${d * 1000 / SR}ms")
             }
             previewOrigin = PreviewOrigin(armGen, engGen + 1, micRing.stats(), outRing.writtenSamples)
             e.protectFirstSpeech = firstSpeechGuardOn
@@ -2729,7 +2790,8 @@ class InjectorService : Binder {
     private var primeAdaptNs = 0L
     /** after-alpha.4: target trough for slow reclaiming during silence (the lowest point of the output buffer sawtooth) */
     private val SLOW_VALLEY_MS = 150
-    private val micRing = ShortRing(SR * 3)
+    /** 6 s (RvcBacklog.MIC_RING_MS): an NPU that hangs for about 3 s no longer overwrites what was said meanwhile */
+    private val micRing = ShortRing(SR * com.taocrypt.micmask.RvcBacklog.MIC_RING_MS / 1000)
     /** 10 s: while a cover recording plays, what the user says meanwhile waits here */
     private val outRing = ShortRing(SR * 10)
     // Link receive / send tap (removed with the network code): always off now.
@@ -3065,16 +3127,37 @@ class InjectorService : Binder {
      * the volume is like a gain change of the echo path, which AEC3's echo path estimate absorbs). The output sent to the target app isn't affected.
      */
     @Volatile private var monVol = 1f
-    private var monVolLogMs = 0L
+    /** Log throttle for the ear monitor volume (at most one line per second, the last value held back follows after 1 s, see [com.taocrypt.micmask.LatestThrottle]) */
+    private val monVolLog = com.taocrypt.micmask.LatestThrottle<Int>(1000L)
+    @Volatile private var monVolFlushArmed = false
     private fun monVolPct() = Math.round(monVol * 100)
+    private fun monVolLine(pct: Int, tail: String = "") = "ear monitor volume=$pct%$tail${if (monTrack == null) " (the monitor is off; applies once it is on)" else ""}"
     private fun setMonVolume(v: Float) {
         val x = if (v.isNaN()) 1f else v.coerceIn(0f, 1f)
         val changed = x != monVol
         monVol = x
         monTrack?.let { t -> runCatching { t.setVolume(x) }.onFailure { slog('W', "setting the ear monitor volume failed", it) } }
-        // The app sends it about every 100 ms while dragging: at most one log line per second (the app logs the final value on release as "UI ear monitor volume=")
+        // While dragging, the app sends about every 100 ms (and the final value on release): at most one log line per second. Only the first value of each second used to be logged, as if the final one hadn't arrived
+        if (!changed) return
         val now = android.os.SystemClock.elapsedRealtime()
-        if (changed && now - monVolLogMs >= 1000L) { monVolLogMs = now; slog('I', "ear monitor volume=${monVolPct()}%${if (monTrack == null) " (the monitor is off; applies once it is on)" else ""}") }
+        monVolLog.offer(monVolPct(), now)?.let { slog('I', monVolLine(it)) }
+        if (monVolLog.hasPending() && !monVolFlushArmed) {
+            monVolFlushArmed = true
+            Thread({
+                try {
+                    while (true) {
+                        Thread.sleep(1050L)
+                        monVolLog.flush(android.os.SystemClock.elapsedRealtime())?.let { slog('I', monVolLine(it, " (final)")) }
+                        if (!monVolLog.hasPending()) {
+                            monVolFlushArmed = false
+                            // a value held back while the flag was being cleared started no thread of its own
+                            if (!monVolLog.hasPending()) break
+                            monVolFlushArmed = true
+                        }
+                    }
+                } catch (_: InterruptedException) { monVolFlushArmed = false }
+            }, "monvol-log").apply { isDaemon = true; start() }
+        }
     }
 
     private val monBuf = ShortArray(SR / 100)
@@ -3294,7 +3377,12 @@ class InjectorService : Binder {
                     Thread.sleep(10); head = monHead(t)
                 }
                 if (head < 0L) Thread.sleep(t.bufferSizeInFrames * 1000L / SR + 10L)
-                if (o != count || head < o) slog('W', "monitoring playback head did not confirm all samples head=$head written=$o captured=$count")
+                // Less than one mixing period (≤40 ms) short is the normal tail of a stream-mode AudioTrack, stop() in finally plays it: only noted
+                when (com.taocrypt.micmask.PreviewDrain.judge(head, o, count, SR)) {
+                    com.taocrypt.micmask.PreviewDrain.Verdict.OK -> {}
+                    com.taocrypt.micmask.PreviewDrain.Verdict.TAIL -> slog('I', "preview ended: play head ${if (head >= 0) "${(o - head) * 1000 / SR}ms before the end" else "unreadable"} (less than one mixing period, played on stop) head=$head written=$o")
+                    com.taocrypt.micmask.PreviewDrain.Verdict.SHORT -> slog('W', "preview: the play head didn't confirm all samples head=$head written=$o captured=$count")
+                }
             } catch (t: Throwable) { slog('E', "preview playback failed", t) }
             finally { runCatching { track?.stop() }; runCatching { track?.release() }; previewPlaying = false; aecPrevRef.clear() }
         }, "preview").start()
@@ -3336,6 +3424,8 @@ class InjectorService : Binder {
         val c = shellCtx
         var rec: android.media.AudioRecord? = null
         var watchdog: Thread? = null
+        // Recovery can keep running=true while tearing down this session.
+        val watchdogStop = java.util.concurrent.atomic.AtomicBoolean()
         try {
             resetLiveWrite(); leakSinceNs = 0L; leakFlag = false
             avoidVoip = false; ownLoopReq = 0; ownLoopTries = 0; ownLoopLastNs = 0L; micShareTried.clear(); micShareGaveUp = false; shareRetakeNs = 0L; p1cDone.clear()
@@ -3415,7 +3505,15 @@ class InjectorService : Binder {
                         btRestore(if (tuneMic == 3) (if (btParked) "on-demand holding: the target is not recording" else "no Bluetooth headset microphone found, back to automatic") else "the input channel is not a Bluetooth headset")
                     if (want != null) slog('I', "LIVE specified input device ${want.type}/${want.productName} → ${r.setPreferredDevice(want)}")
                 }
-                r.startRecording()
+                try { r.startRecording() } catch (e: SecurityException) {
+                    // HyperOS refuses to read a system setting inside startRecording (package name android doesn't match the uid) → seed the settings provider and try once more
+                    if (!SettingsSeed.isPkgUidMismatch(e)) throw e
+                    // Only after exactly this exception (other phones aren't affected); later reads of system settings in this process use the seeded provider too
+                    hiddenApiOnce
+                    slog('W', "the system refused to start recording (package name and uid don't match when reading a setting, HyperOS enterprise check): ${describe(e)}; seeding the settings provider (${SettingsSeed.seed()}) and trying again")
+                    r.startRecording()
+                    slog('I', "start of recording: the second try worked")
+                }
                 if (tuneMic == 3) Thread({ runCatching { Thread.sleep(600) }; if (curRec === r || curRec == null) logRoute(r, "Bluetooth headset: ") }, "bt-route").apply { isDaemon = true; start() }
                 lastReadNs = System.nanoTime()
                 val rd = runCatching { r.routedDevice }.getOrNull()
@@ -3504,13 +3602,16 @@ class InjectorService : Binder {
                 var micChk = 0
                 var tgtPrev = -1
                 var btIdleSince = 0L
-                while (running) {
+                while (running && !watchdogStop.get()) {
                     runCatching { Thread.sleep(200) }
+                    if (!running || watchdogStop.get()) break
                     // Chosen apps: a clone uid of a target shows up while recording (not in the rule yet) → add it to the rule; done before counting the recordings, so it already counts as a target in this round
                     runCatching { cloneCheck() }.onFailure { slog('W', "checking for cloned apps failed: ${describe(it)}") }
                     // Target mic-open detection (AI external mode only): placed in the watchdog thread (once every 200 ms), not doing binder calls in the mic-reading / writing main loop.
                     // The first time only records the baseline: a target already recording when voice changing starts does not count as opening the mic
+                    if (watchdogStop.get()) break
                     val rc = recCount()
+                    if (watchdogStop.get()) break
                     tgtRecNow = rc
                     if (rc > 0) tgtRecSeenNs = System.nanoTime()
                     // alpha.8: tells the engine whether the target is recording (backlog handling keeps speech while the target isn't recording / within 2 s after it opened the mic); sending over Link isn't covered
@@ -3878,7 +3979,7 @@ class InjectorService : Binder {
             focusFeed.reset(); if (!liveExternal) focus.reset()   // AI: the engine resets it
             renewBleeper()
             rhythm.reset(); talk.reset(); cover.reset(); stumbles.clear(); val micLvl = VoiceLevel(); var sinceSpeech = 1000
-            loop.reset(); shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)) }; inF.reset(); outF.reset(); monF.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            loop.reset(); shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)) }; inF.reset(); outF.reset(); monF.reset(); aiPitch.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -3911,6 +4012,7 @@ class InjectorService : Binder {
             val tapBuf = ShortArray(hop)
             var statT = System.nanoTime(); var rdMax = 0L; var wrMax = 0L; var obMin = Int.MAX_VALUE; var obMax = 0
             var lastUnder = 0L; var lastRec = -1; var liveDrop0 = liveDropSamples
+            var lastRecDet = ""   // recording sessions noted last (a change is logged even if the number of targets stays the same)
             // Output backlog trimming (alpha.9): minimum output buffer within the current 1 s window / the last complete window (-1 = no complete window yet)
             var trimWinMin = Int.MAX_VALUE; var trimLastMin = -1; var trimWinT = System.nanoTime()
             var trimZeroLogNs = 0L; var lastQuietTrim = false
@@ -3956,7 +4058,10 @@ class InjectorService : Binder {
                     (if (rs != null) " catch-up speed=${"%.3f".format(rs.first)} resyncs+$rxResyncSec" else "") +
                     (if (liveDropSamples != liveDrop0) " couldn't write=${(liveDropSamples - liveDrop0) * 1000 / SR}ms" else ""))
                 rxResyncSec = 0; liveDrop0 = liveDropSamples
-                if (rc != lastRec) { slog('I', "target recording count $lastRec → $rc ${recDetail()}"); lastRec = rc }
+                // Recordings by others than the targets, such as the system's screen recorder (uid < 10000), don't count as targets and left no trace; a changed list of sessions is logged now (at most once per second)
+                val recDet = recDetail()
+                if (rc != lastRec) { slog('I', "target recordings $lastRec → $rc $recDet"); lastRec = rc; lastRecDet = recDet }
+                else if (recDet != lastRecDet) { slog('I', "recording sessions changed (still $rc target recordings): $recDet"); lastRecDet = recDet }
                 echoTick(rec != null, rc)
                 if (shmActive && cable == null) shmReport(rc)
                 if (liveRvcHere && !linkRx) {
@@ -4825,6 +4930,7 @@ class InjectorService : Binder {
                         }
                     }
                     lastExt = fxBuf[hop - 1]
+                    if (k == hop) { aiTrk.push(fxBuf, 0, hop); if (aiTrk.voiced) aiPitch.learn(micmask.core.F0Habits.st(aiTrk.f0)) }
                     if (pk > VOICED_PEAK) lastVoicedNs = System.nanoTime()
                     val aiSt = if (liveRvcHere) tuneFormant else 0f; seek(FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, aiSt / 12.0).toFloat() })
                     // the privacy protections (Maximum privacy, Mask redundant traits, Hide from speech analytics, pause shuffle) on the AI voice;
@@ -4910,10 +5016,11 @@ class InjectorService : Binder {
                 slog('E', "liveLoop", t)
             }
         } finally {
+            watchdogStop.set(true)
+            watchdog?.interrupt()
             curRec = null; loop.reset(); bleeper?.stop(); bleeper = null
             a11yThread?.interrupt(); a11yThread = null
             if (a11yOn) a11yBoost(false)
-            watchdog?.interrupt()
             runCatching { rec?.stop() }
             runCatching { aec?.release() }; runCatching { ns?.release() }; aec = null; ns = null; sysAecOn = false
             if (softAec?.ready == true) runCatching { aecReport("at the stop") }
@@ -5624,7 +5731,10 @@ class InjectorService : Binder {
         list.joinToString(prefix = "[", postfix = "]") { r ->
             val uid = g(r, "getClientUid") as? Int ?: -1
             val pkg = g(r, "getClientPackageName") ?: runCatching { pm?.getNameForUid(uid) }.getOrNull()
-            "uid=$uid $pkg src=${g(r, "getClientAudioSource")} muted=${g(r, "isClientSilenced")} device=${(g(r, "getAudioDevice") as? android.media.AudioDeviceInfo)?.type}"
+            val dev = (g(r, "getAudioDevice") as? android.media.AudioDeviceInfo)?.type
+            // The session number tells several recordings of one uid apart; device 25 (REMOTE_SUBMIX) = connected to the injection channel
+            "uid=$uid $pkg src=${g(r, "getClientAudioSource")} muted=${g(r, "isClientSilenced")} device=$dev" +
+                (if (dev == android.media.AudioDeviceInfo.TYPE_REMOTE_SUBMIX) "(injection channel)" else "") + " session=${g(r, "getClientAudioSessionId")}"
         }
     }.getOrDefault("")
 
@@ -5632,9 +5742,8 @@ class InjectorService : Binder {
         val list = am?.activeRecordingConfigurations ?: return 0
         val getUid = android.media.AudioRecordingConfiguration::class.java.getMethod("getClientUid")
         // round7 N15: manual targets only count ARMED uids (previously non-target recordings such as an input method also counted as 'target recording' and triggered the 'target mic open' backlog trim); when the system hides uids (-1) count as before
-        list.count { val u = getUid.invoke(it) as Int
-            if (u == Process.myUid() || u == ShellAudioRecord.REC_UID || (u == callerUid && u >= 0) || telephonyRec(it)) false
-            else if (!scopeAll && u >= 0) u in targetUids else true }
+        list.count { TargetOpenRules.countRecording(getUid.invoke(it) as Int, scopeAll, targetUids,
+            callerUid, Process.myUid(), ShellAudioRecord.REC_UID, telephonyRec(it)) }
     }.getOrDefault(0)
 
     /**
@@ -5733,6 +5842,7 @@ class InjectorService : Binder {
             "proc=${engine?.takeIf { engineState == "运行" }?.procs ?: ""}",
             "perf=${engine?.takeIf { engineState == "运行" }?.perf() ?: ""}",
             "anon=${anon.score.takeIf { !it.isNaN() }?.let { "%.2f".format(java.util.Locale.ROOT, it) } ?: ""}",
+            "aist=${aiPitch.median.takeIf { liveExternal && !it.isNaN() }?.let { "%.1f".format(java.util.Locale.ROOT, it) } ?: ""}",
             "sp=${speech?.state?.replace('|', '/') ?: ""}",
             speech?.last.let { l -> "spN=${l?.seq ?: 0}|spL=${l?.lang.orEmpty()}|spT=${l?.text.orEmpty().replace('|', '/').replace('\n', ' ')}" },
             "gen=$engGen",

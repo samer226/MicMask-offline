@@ -204,7 +204,9 @@ object FxSpec {
             Spec(F.P_VOWEL_LEN, "元音长度", 0.5f, 2f, 1f, "x", G_TIMING), Spec(F.P_CONS_LEN, "辅音长度", 0.5f, 2f, 1f, "x", G_TIMING)))
         .plus(VOWEL_NAMES.mapIndexed { k, l -> Spec(F.P_VOWEL + k, l, -6f, 6f, 0f, "st", G_VOWELS) })
         .plus(listOf(Spec(F.P_DEREVERB, "去除房间回声（隐藏你所在的房间）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_CORDS_STD, "统一嗓音质感（隐藏气声和嘎吱声）", 0f, 1f, 0f, "onoff", G_PRIVACY),
-            Spec(F.P_NASAL_STD, "统一鼻音程度（隐藏鼻音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_SOFT_STD, "统一“m”“n”“l”“r”“z”力度（隐藏浊辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY)))
+            Spec(F.P_NASAL_STD, "统一鼻音程度（隐藏鼻音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_SOFT_STD, "统一“m”“n”“l”“r”“z”力度（隐藏浊辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY),
+            Spec(F.P_STUTTER, "口吃", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_LISP, "咬舌", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_SLUSH, "漏风", 0f, 1f, 0f, "%", G_HIDDEN),
+            Spec(F.P_SPEED, "实时语速", 0.8f, 1.2f, 1f, "x", G_HIDDEN), Spec(F.P_AIR, "自动换气", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_AIR_DB, "换气音量", -36f, -18f, -24f, "dB", G_HIDDEN)))
         .sortedBy { it.idx }
 
     /** Same order as [FlowCfg.toArray] */

@@ -14,8 +14,8 @@ android {
         applicationId = "com.taocrypt.micmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 207
-        versionName = "2.1.4-alpha.15"
+        versionCode = 210
+        versionName = "2.1.4"
         // Beacon backend (announcements / anonymous stats / feedback): always empty in this offline build → SDK stays off,
         // even if CI provides secrets
         buildConfigField("String", "BEACON_URL", "\"\"")

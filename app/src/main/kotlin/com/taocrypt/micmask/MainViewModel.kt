@@ -365,6 +365,8 @@ data class UiState(
     val sfxPlaying: String? = null,
     val sfxGain: Float = 0.8f,
     val sfxLoop: Boolean = false,
+    /** The sound playing now only comes out of the speaker (long press in the floating window, speaker mode), it isn't sent into the microphone */
+    val sfxViaSpeaker: Boolean = false,
     /** Also play out loud while sending audio (local speaker / current output): one switch each for effect packs and local audio, default off */
     val sfxMonFx: Boolean = false,
     val sfxMonLocal: Boolean = false,
@@ -418,6 +420,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     private val ctx: Context get() = getApplication()
 
+    /** Whose speed test result it is: one that arrives after the voice was changed or voice changing started / stopped is dropped */
+    private val bench = BenchOwnership()
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -448,14 +452,21 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         Thread({ com.taocrypt.micmask.backup.BackupFolder.auto(ctx)?.let { e -> android.os.Handler(android.os.Looper.getMainLooper()).post { toast(tr("备份文件夹出错：{0}", e.message ?: e.javaClass.simpleName)) } } }, "auto-backup").start()
         // Quick recorder: recordings made with the floating button go back to where it was opened
         viewModelScope.launch { QuickRec.result.collect { r -> if (r != null) { QuickRec.result.value = null; onQuickRec(r) } } }
-        // When live voice changing starts the engine benchmarks/reads the cache and records the result on the current voice (temporary results of an automatic tier downgrade are not recorded)
-        com.taocrypt.micmask.inject.MicInjector.onBench = { r ->
-            val v = _state.value.liveVoice
-            // "Vocoder preparing" is the temporary summary after hot-switching the voice (the ORT full graph speaks first); the final summary after NEON/NPU takes over is recorded later
-            if (v.isNotEmpty() && !r.contains("automatic") && !r.contains("preparing") && _state.value.voicePending.isEmpty()) {
-                ctx.getSharedPreferences("live", 0).edit().putString("bench_$v", r).apply()
-                _state.value = _state.value.copy(liveBench = r)
+        // When live voice changing starts the engine benchmarks/reads the cache and records the result on the current voice (temporary results of an automatic tier downgrade are not recorded).
+        // One callback per session, stamped with it: a late summary of a session that was stopped or restarted isn't written any more
+        com.taocrypt.micmask.inject.MicInjector.benchReporter = {
+            val stamp = bench.snapshot()
+            val report: (String) -> Unit = { r ->
+                bench.publishSession(stamp) {
+                    val v = _state.value.liveVoice
+                    // "Vocoder preparing" is the temporary summary after hot-switching the voice (the ORT full graph speaks first); the final summary after NEON/NPU takes over is recorded later
+                    if (v.isNotEmpty() && !r.contains("automatic") && !r.contains("preparing") && _state.value.voicePending.isEmpty()) {
+                        ctx.getSharedPreferences("live", 0).edit().putString("bench_$v", r).apply()
+                        _state.value = _state.value.copy(liveBench = r)
+                    }
+                }
             }
+            report
         }
         // round7 R1: the injection process reports inference loading stuck → restart the injection process and restart AI voice changing (automatically only once; stop and prompt if stuck repeatedly)
         com.taocrypt.micmask.inject.MicInjector.onEngineStuck = {
@@ -1065,6 +1076,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Unconditional stop (for the floating window/notification): ignores state, always sends DISARM */
     fun stopAll() {
+        bench.sessionChanged()
         stopSoundLocal(); stopPreview()
         // User stop: also clean up other (orphan) injection processes; when not connected to the injection service (e.g. reopened after the App was cleaned up), end all injection processes
         com.taocrypt.micmask.inject.MicInjector.stopLive(ctx)
@@ -1181,8 +1193,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Signature of the current conversion parameters: AI = voice + pitch + tier, Basic = pitch + effects */
     private fun clipSig(mode: Int): String {
         val st = _state.value
-        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.outNotch}|${st.outMax}|${st.outNorm}|${st.outComp}|${st.outFmt}|${st.outBits}|${st.micIn}|${st.micSim}|${st.maxPriv}|${st.maskRedundant}|${st.hideSpeech}|${st.flow.rhythm}|${st.flow.maxDelay}|${if (focusOn()) AlkoveStore.printTime(ctx) ?: 0 else ""}"
-        return if (mode == 0) "0|$out|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}"
+        val out = "${st.outHp}|${st.outLp}|${st.outHum}|${st.outCut}|${st.outNotch}|${st.outMax}|${st.outNorm}|${st.outComp}|${st.outFmt}|${st.outBits}|${st.micIn}|${st.micSim}|${st.maxPriv}|${st.maskRedundant}|${st.hideSpeech}|${st.flow.rhythm}|${st.flow.maxDelay}|${st.flow.speed}|${st.flow.air}|${st.flow.airDb}|${if (focusOn()) AlkoveStore.printTime(ctx) ?: 0 else ""}"
+        return if (mode == 0) "0|$out|${ModelStore.currentVoice(ctx)}|${prefs.getFloat("ai_semis", 0f)}|${st.aiTier}|${st.aiGate}|${st.aiFeatTh}|${st.aiSynTh}|${aiIndex()}|${com.taocrypt.micmask.inject.Expression.forAi(st.expr).encode()}"
         else "1|$out|${st.pauseShuffle}|${st.pitchSemis}|${st.fx.joinToString(",")}|${st.expr.encode()}"
     }
 
@@ -1365,7 +1377,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                         seek += FloatArray(4) { micmask.core.FormantEnvShifter.DEF_HZ[it] * Math.pow(2.0, e.formant / 12.0).toFloat() }
                         _state.value = _state.value.copy(clipStage = tr("AI 变声"))
                         // what the injection process does with the AI voice while it runs live: privacy settings and effects
-                        val a = if (take != null) activeFx(st0) else null
+                        val a = if (take != null) activeFx(st0) else FxChain.neutral().also { com.taocrypt.micmask.inject.Expression.applyAi(it, st0.expr) }.takeIf { it[FxChain.P_LISP] + it[FxChain.P_SLUSH] > 0f }
                         e.offline(x) { p -> _state.value = _state.value.copy(clipProgress = p) }.let { y -> if (a == null) y else
                             com.taocrypt.micmask.inject.MaskFinder.render(FloatArray(y.size) { y[it] / 32768f }, a, 0f, raw.hashCode().toLong(), com.taocrypt.micmask.inject.VoicePresets.privacyOnly(a))
                                 .let { f -> ShortArray(f.size) { (f[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() } } }
@@ -1384,8 +1396,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                             seek += hz; if (++blk % 50 == 0) _state.value = _state.value.copy(clipProgress = done) }
                         ShortArray(out.size) { (out[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() }
                     }
-                    val flow = FxChain.neutral().also { p -> st0.flow.put(p); com.taocrypt.micmask.inject.VoicePresets.protect(p, st0.maxPriv, st0.maskRedundant, st0.hideSpeech) }.let { com.taocrypt.micmask.inject.FlowCfg.inside(it) }
-                    val unfiltered = com.taocrypt.micmask.inject.Rhythm(SoundBoard.SR, raw.hashCode().toLong()).also { it.set(flow.rhythm, flow.maxDelay) }.offline(changed)
+                    val flow = FxChain.neutral().also { p -> st0.flow.put(p); com.taocrypt.micmask.inject.Expression.applyAi(p, st0.expr); com.taocrypt.micmask.inject.VoicePresets.protect(p, st0.maxPriv, st0.maskRedundant, st0.hideSpeech) }.let { com.taocrypt.micmask.inject.FlowCfg.inside(it) }
+                    val timed = if (flow.speed == 1f) changed else micmask.core.TimeStretch.stretch(FloatArray(changed.size) { changed[it] / 32768f }, SoundBoard.SR, flow.speed)
+                        .let { f -> ShortArray(f.size) { (f[it].coerceIn(-1f, 1f) * 32767f).toInt().toShort() } }
+                    val unfiltered = com.taocrypt.micmask.inject.Rhythm(SoundBoard.SR, raw.hashCode().toLong()).also { it.set(flow.rhythm, flow.maxDelay, 1f, flow.stutter, flow.air, flow.airDb) }.offline(timed)
                     if (take != null) { sendTake(unfiltered); return@runCatching null }
                     clipPlain = unfiltered to describe(mode)
                     // the output filter comes last in both modes, as in live voice changing
@@ -1449,7 +1463,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (inj.liveOn || _state.value.liveOn) {
-            stopSoundLocal(); letGo()
+            bench.sessionChanged()
+            // Sounds stop together with voice changing: only the display was cleared before, the copy played out loud went on
+            stopSound(); letGo()
             inj.stopLive(ctx)
             // Inference is in the shell process and stops with DISARM
             LiveService.stop(ctx)
@@ -1480,6 +1496,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.modeLabel = listOf(tr("AI 变声"), tr("普通变声"), tr("虚拟声卡"), tr("语音转写变声")).getOrNull(_state.value.liveMode)
         if (_state.value.liveMode == 0 && (aiVocoder() == 3 || aiHubNpu()) && npuArch() != null && !npuInstalled()) L.w("UI start live voice changing: NPU selected but the NPU component is missing (possibly deleted by a cleaner app), using CPU this time; please re-download it under AI page 'Advanced'")
         L.i("UI start live voice changing: mode=${com.taocrypt.micmask.inject.MicInjector.modeLabel} recording=${if (_state.value.liveAec) "call (echo cancellation)" else "raw microphone"} semitones=${_state.value.liveSemis} target=${if (scopeAuto()) "auto-detect" else _state.value.qqInjectTarget}")
+        bench.sessionChanged()
         _state.value = _state.value.copy(liveOn = true, liveMsg = tr("启动中…"))
         val later = _state.value.sendLater
         var weakSince = 0L; var weakWarned = false   // per session: one alarm when the meter says "still you" for 20 s
@@ -1641,7 +1658,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         3 -> FxChain.neutral()   // speech mode: the synthetic voice goes out as is
         else -> AiPostFx.compose(st.aiPostFx, st.aiGain, st.fx.toFloatArray(), st.fxCard.toFloatArray())
             // the AI pitch habits ride in the P_F0_* slots (the shell hands them to the AI engine; FxChain ignores them)
-            .also { aiHabits(st).copyInto(it, FxChain.P_F0_MAP) }
+            .also { aiHabits(st).copyInto(it, FxChain.P_F0_MAP); com.taocrypt.micmask.inject.Expression.applyAi(it, st.expr) }
     }.also { com.taocrypt.micmask.inject.OutFilter.put(it, st.outHp, st.outLp, st.outHum, st.outCut, st.outNotch, st.outMax, st.outNorm, st.outComp, st.outFmt, st.outBits)
         st.micIn.put(it); st.micSim.put(it); st.flow.put(it)
         it[FxChain.P_PAUSE_SHUF] = if (st.pauseShuffle) 1f else 0f; it[FxChain.P_MIC_OFF] = if (st.micOff) 1f else 0f; it[FxChain.P_SHUT] = if (st.ptt && !held || st.aiLater && st.liveMode == 0) 1f else 0f
@@ -1717,7 +1734,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Emotion / style / condition layers (basic mode); applied live and to recordings */
     fun setExpr(sel: com.taocrypt.micmask.inject.ExprSel) {
         _state.value = _state.value.copy(expr = sel); prefs.edit().putString("expr", sel.encode()).apply()
-        L.i("UI expression layer → ${sel.encode()}"); pushIfActive(1)
+        L.i("UI expression layer → ${sel.encode()}"); pushIfActive(if (_state.value.liveMode == 0) 0 else 1)
     }
     /** mode: 1 = pitch, 2 = sound card */
     fun setFx(mode: Int, i: Int, v: Float) = setFxMany(mode, mapOf(i to v))
@@ -2029,7 +2046,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         vcfgEnsure()
         _state.value = _state.value.copy(voiceTab = prefs.getInt("voice_tab", 0), speakVoice = prefs.getString("speak_voice", "").orEmpty(), speakSpeed = prefs.getFloat("speak_speed", 1f), speakSid = prefs.getInt("speak_sid", 0), exprVoice = prefs.getString("expr_voice", "f") ?: "f", exprFollow = prefs.getBoolean("expr_follow", true), speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs(), sounds = SoundBoard.list(ctx), sfxTab = prefs.getInt("sfx_tab", 0), gridLayout = prefs.getBoolean("grid_layout", true),
             sfxGain = prefs.getFloat("sfx_gain", 0.8f), sfxLoop = prefs.getBoolean("sfx_loop", false),
-            sfxMonFx = prefs.getBoolean("sfx_mon_fx", false), sfxMonLocal = prefs.getBoolean("sfx_mon_local", false), fx = loadFx("fx"), fxPreset = prefs.getString("fx_preset", "原声") ?: "原声",
+            sfxMonFx = sfxMonInit(), sfxMonLocal = sfxMonInit(), fx = loadFx("fx"), fxPreset = prefs.getString("fx_preset", "原声") ?: "原声",
             presetLevel = prefs.getInt("preset_level", 1).coerceIn(0, 2),
             expr = com.taocrypt.micmask.inject.ExprSel.decode(prefs.getString("expr", null)),
             fxCard = loadFx("fx_card"), fxCardPreset = prefs.getString("fx_card_preset", "原声") ?: "原声",
@@ -3280,9 +3297,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** No AI can do it, or the voice is a cloned one, which can only speak and turns a laugh or a cough into babble */
     private fun notForAi(s: SoundBoard.Sound) = s.noise || !s.word && liveVoiceMv2()
+    /** Whose recording of [s]: the chosen ones suit your own voice, but a sound the AI can't do has to suit the AI voice (above or below 159 Hz); [Said.toVoice] brings it closer still */
+    private fun exprVoice(s: SoundBoard.Sound): String {
+        val st = _state.value; val ai = com.taocrypt.micmask.inject.MicInjector.aiSt
+        return if (ai == null || !st.exprFollow || !notForAi(s)) st.exprVoice else if (ai > 8f) "f" else "m"
+    }
     /** Runs [use] with something to play: an expression is unpacked for that long. If it can't be, there is no file, which every player reports */
     private suspend fun <T> opened(s: SoundBoard.Sound, use: suspend (SoundBoard.Sound) -> T): T {
-        val x = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { runCatching { SoundBoard.open(ctx, s, _state.value.exprVoice) }.getOrElse { L.e("Unpacking ${s.id} failed", it); s } }
+        val x = withContext(Dispatchers.IO + kotlinx.coroutines.NonCancellable) { runCatching { SoundBoard.open(ctx, s, exprVoice(s)) }.getOrElse { L.e("Unpacking ${s.id} failed", it); s } }
         try { return use(x) } finally { if (x !== s) x.file.delete() }
     }
     /** In-page preview: plays through the speaker, does not enter the mic; tap the same one again to stop */
@@ -3462,14 +3484,61 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun deleteSound(s: SoundBoard.Sound) { if (_state.value.sfxPlaying == s.id) stopSound(); SoundBoard.delete(s); refreshSounds() }
     fun renameSound(s: SoundBoard.Sound, n: String) { if (!SoundBoard.rename(s, n)) _state.value = _state.value.copy(toast = tr("重名或无法改名")); refreshSounds() }
-    fun setSfxGain(v: Float) { _state.value = _state.value.copy(sfxGain = v); prefs.edit().putFloat("sfx_gain", v).apply() }
+    fun setSfxGain(v: Float) {
+        _state.value = _state.value.copy(sfxGain = v); prefs.edit().putFloat("sfx_gain", v).apply()
+        // Works on what is playing at once, on both copies: the one sent into the microphone and the one played out loud
+        if (_state.value.sfxPlaying != null) {
+            SpeakerSfx.setGain(v)
+            val inj = com.taocrypt.micmask.inject.MicInjector
+            if (inj.liveOn && !_state.value.sfxViaSpeaker) viewModelScope.launch(Dispatchers.IO) { inj.sfxCtl(2, (v * 1000).toInt()) }
+        }
+    }
     fun setSfxLoop(v: Boolean) { _state.value = _state.value.copy(sfxLoop = v); prefs.edit().putBoolean("sfx_loop", v).apply() }
-    /** Also play out loud while sending audio: [fx]=true effect pack page, false local audio page */
+    /** Progress of what is playing: [position, length] in samples; null if unknown */
+    fun sfxProgress(): IntArray? {
+        if (_state.value.sfxPlaying == null) return null
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        val r = if (!_state.value.sfxViaSpeaker && inj.liveOn) inj.sfxCtl(0) else SpeakerSfx.state()
+        return r?.takeIf { it[1] > 0 }
+    }
+    /** Dragged the progress bar: jumps to [frac] (0..1), the copy sent into the microphone and the one played out loud together */
+    fun sfxSeekTo(frac: Float) {
+        val id = _state.value.sfxPlaying ?: return
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        val via = _state.value.sfxViaSpeaker
+        viewModelScope.launch(Dispatchers.IO) {
+            val loc = SpeakerSfx.state()
+            val len = if (!via && inj.liveOn) inj.sfxCtl(0)?.get(1) ?: 0 else loc[1]
+            if (len <= 0) return@launch
+            val pos = (frac.coerceIn(0f, 1f) * (len - 1)).toInt()
+            if (!via && inj.liveOn) inj.sfxCtl(1, pos)
+            if (loc[1] > 0) SpeakerSfx.seek(pos)
+            L.i("Sound: jump in $id → ${pos * 1000L / SoundBoard.SR}ms / ${len * 1000L / SoundBoard.SR}ms (${if (via) "speaker" else "microphone"})")
+        }
+    }
+    /** Waits until the sound is over, then clears "playing" ([loop]: right away, it stays). Asks for the real position, so it is right after dragging; an old injection process can't tell, then by its length */
+    private suspend fun awaitSfxEnd(id: String, viaInj: Boolean, n: Int, loop: Boolean) {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        val q: suspend () -> IntArray? = { kotlinx.coroutines.withContext(Dispatchers.IO) { if (viaInj) inj.sfxCtl(0) else SpeakerSfx.state() } }
+        if (viaInj && q() == null) {
+            if (!loop) { kotlinx.coroutines.delay(n * 1000L / SoundBoard.SR + 100); if (_state.value.sfxPlaying == id) _state.value = _state.value.copy(sfxPlaying = null) }
+            return
+        }
+        if (loop) return
+        kotlinx.coroutines.delay(300)
+        while (_state.value.sfxPlaying == id) {
+            val r = q()
+            if (r == null || r[1] <= 0) { if (_state.value.sfxPlaying == id) _state.value = _state.value.copy(sfxPlaying = null); return }
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    /** "Play out loud while sending" is one switch for the effect and the local audio page; on if either of the two older ones was */
+    private fun sfxMonInit() = prefs.getBoolean("sfx_mon_fx", false) || prefs.getBoolean("sfx_mon_local", false)
     fun setSfxMonitor(fx: Boolean, v: Boolean) {
-        _state.value = if (fx) _state.value.copy(sfxMonFx = v) else _state.value.copy(sfxMonLocal = v)
-        prefs.edit().putBoolean(if (fx) "sfx_mon_fx" else "sfx_mon_local", v).apply()
+        _state.value = _state.value.copy(sfxMonFx = v, sfxMonLocal = v)
+        prefs.edit().putBoolean("sfx_mon_fx", v).putBoolean("sfx_mon_local", v).apply()
         if (!v && _state.value.sfxPlaying != null && com.taocrypt.micmask.inject.MicInjector.liveOn) SpeakerSfx.stopSfx()
-        L.i("UI also play out loud while sending audio (${if (fx) "effect pack" else "local audio"}) → $v")
+        L.i("UI also play out loud while sending audio (${if (fx) "effect pack" else "local audio"} page, same switch for both) → $v")
     }
     private fun stopSoundLocal() { sfxJob?.cancel(); sfxJob = null; if (_state.value.sfxPlaying != null) _state.value = _state.value.copy(sfxPlaying = null) }
     fun stopSound() { stopSoundLocal(); com.taocrypt.micmask.inject.MicInjector.stopSfx(); SpeakerSfx.stopSfx() }
@@ -3479,11 +3548,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.sfxPlaying == id) { stopSound(); return }
         val s = _state.value.sounds.firstOrNull { it.id == id } ?: SoundBoard.find(ctx, id) ?: return
         sfxJob?.cancel()
-        _state.value = _state.value.copy(sfxPlaying = id, toast = tr("外放：{0}", SoundBoard.label(s)))
+        _state.value = _state.value.copy(sfxPlaying = id, sfxViaSpeaker = true, toast = tr("外放：{0}", SoundBoard.label(s)))
         sfxJob = viewModelScope.launch {
             val n = opened(s) { x -> withContext(Dispatchers.IO) { SpeakerSfx.playSfx(x.file, _state.value.sfxGain, _state.value.sfxLoop, outFor(s)) } }
             if (n <= 0) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("播放失败")); return@launch }
-            if (!_state.value.sfxLoop) { kotlinx.coroutines.delay(n * 1000L / SoundBoard.SR + 100); if (_state.value.sfxPlaying == id) _state.value = _state.value.copy(sfxPlaying = null) }
+            awaitSfxEnd(id, false, n, _state.value.sfxLoop)
         }
     }
 
@@ -3500,13 +3569,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Returns when it is over, right away if it repeats */
     private suspend fun play(s: SoundBoard.Sound, loop: Boolean, gain: Float = _state.value.sfxGain) {
         val id = s.id
-        _state.value = _state.value.copy(sfxPlaying = id)
+        _state.value = _state.value.copy(sfxPlaying = id, sfxViaSpeaker = !com.taocrypt.micmask.inject.MicInjector.liveOn && speakerMode())
         val inj = com.taocrypt.micmask.inject.MicInjector
         if (!inj.liveOn && speakerMode()) {
             // Speaker mode: play straight from the speaker
             val n = kotlinx.coroutines.withContext(Dispatchers.IO) { SpeakerSfx.playSfx(s.file, _state.value.sfxGain, loop, outFor(s)) }
             if (n <= 0) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("播放失败")); return }
-            if (!loop) { kotlinx.coroutines.delay(n * 1000L / SoundBoard.SR + 100); if (_state.value.sfxPlaying == id) _state.value = _state.value.copy(sfxPlaying = null) }
+            awaitSfxEnd(id, false, n, loop)
             return
         }
         if (!inj.liveOn) {
@@ -3522,7 +3591,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (!inj.liveOn) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("麦克风通道没打开，播放失败")); return }
             kotlinx.coroutines.delay(300)
         }
-        val how = (if (loop) Said.LOOP else 0) or (if (SoundBoard.isExpr(s.pack) && _state.value.exprFollow) Said.VOICE else 0) or (if (notForAi(s)) Said.NOISE else 0)
+        val how = (if (loop) Said.LOOP else 0) or (if (SoundBoard.isExpr(s.pack) && _state.value.exprFollow) Said.VOICE else 0) or (if (notForAi(s)) Said.NOISE else 0) or (if (exprVoice(s) == "f") Said.WOMAN else 0)
         val n = kotlinx.coroutines.withContext(Dispatchers.IO) { inj.playSfx(s.file, gain, how) }
         if (n <= 0) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("播放失败")); return }
         // Also play out loud while sending audio: play another copy of the same material in the App via the media stream (USAGE_MEDIA, volume follows the media volume, goes to the current output) for the user to hear.
@@ -3533,10 +3602,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (SfxMonitorRule.playLocal(mon, earMon, injLive))
             kotlinx.coroutines.withContext(Dispatchers.IO) { SpeakerSfx.playSfx(s.file, _state.value.sfxGain, loop, outFor(s)) }
         L.i("Send to mic ${s.name}: play-out-loud-while-sending=${if (mon) "on" else "off"} ear monitor=${if (earMon) "on" else "off"} (the ear monitor has no effects) → local effect path: ${SfxMonitorRule.localPath(mon, earMon, injLive)}")
-        if (!loop) {
-            kotlinx.coroutines.delay(n * 1000L / SoundBoard.SR + 100)
-            if (_state.value.sfxPlaying == id) _state.value = _state.value.copy(sfxPlaying = null)
-        }
+        awaitSfxEnd(id, true, n, loop)
     }
     /** Recordings are stored without the output filter; without the injection process it is applied here */
     private fun outFor(s: SoundBoard.Sound) = if (SoundBoard.isRec(s.pack)) com.taocrypt.micmask.inject.OutFilter.saved(prefs) else null
@@ -3602,19 +3668,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Monitor volume 0..1 (default 1 = 100%): kept in monitor_vol; not part of any "Restore defaults" */
     fun monVolume(): Float = prefs.getFloat("monitor_vol", 1f).coerceIn(0f, 1f)
-    private var monVolSentMs = 0L
-    /** While dragging: save and send at most about every 100 ms; [commitMonVolume] sends the final value on release */
+    /** Sent at most every 100 ms while dragging; letting go ([commitMonVolume]) always sends the last value */
+    private val monVolSend = LatestThrottle<Float>(100L)
+    /** While dragging: saves and sends now and then */
     fun setMonVolume(v: Float) {
         val x = v.coerceIn(0f, 1f)
         prefs.edit().putFloat("monitor_vol", x).apply()
         com.taocrypt.micmask.inject.MicInjector.monVol = x
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (now - monVolSentMs >= 100L) { monVolSentMs = now; com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x) }
+        monVolSend.offer(x, android.os.SystemClock.elapsedRealtime())?.let { com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(it) }
     }
-    fun commitMonVolume() {
-        val x = monVolume()
-        monVolSentMs = android.os.SystemClock.elapsedRealtime()
-        com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(x)
+    /** Let go: the final value is always sent; [v] null = the saved one */
+    fun commitMonVolume(v: Float? = null) {
+        val x = (v ?: monVolume()).coerceIn(0f, 1f)
+        if (v != null) { prefs.edit().putFloat("monitor_vol", x).apply(); com.taocrypt.micmask.inject.MicInjector.monVol = x }
+        com.taocrypt.micmask.inject.MicInjector.setMonitorVolume(monVolSend.finish(x, android.os.SystemClock.elapsedRealtime()))
         L.i("UI ear monitor volume=${Math.round(x * 100)}%")
     }
 
@@ -3765,6 +3832,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = st.copy(liveBenching = true, liveMsg = if (clear) tr("正在清除测速配置…") else if (CpuPin.mediaTek && aiSchedPr3()) tr("正在用内置人声测速，中断后 30 分钟内再点「性能测试」可接着测")
             else tr("正在用内置人声测速，中断后 30 分钟内再点「CPU／NEON 实验测速」可接着测"))
         syncTune()
+        val ticket = bench.begin()
         viewModelScope.launch {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
@@ -3774,14 +3842,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             L.i("RVC-CAL UI voice=${st.liveVoice} clear=$clear $result")
             val summary = result.lineSequence().take(2).joinToString(" ")
-            val current = _state.value
-            if (current.liveVoice == st.liveVoice && !result.startsWith("失败")) {
-                val editor = ctx.getSharedPreferences("live", 0).edit()
-                if (clear) editor.remove("bench_${st.liveVoice}") else editor.putString("bench_${st.liveVoice}", summary)
-                editor.apply()
+            val fresh = bench.publish(ticket) {
+                val current = _state.value
+                if (current.liveVoice == st.liveVoice && !result.startsWith("失败")) {
+                    val editor = ctx.getSharedPreferences("live", 0).edit()
+                    if (clear) editor.remove("bench_${st.liveVoice}") else editor.putString("bench_${st.liveVoice}", summary)
+                    editor.apply()
+                }
+                _state.value = current.copy(liveBenching = false, liveMsg = summary, benchDialog = result,
+                    liveBench = if (current.liveVoice == st.liveVoice) summary else current.liveBench)
             }
-            _state.value = current.copy(liveBenching = false, liveMsg = summary, benchDialog = result,
-                liveBench = if (current.liveVoice == st.liveVoice) summary else current.liveBench)
+            if (!fresh) L.i("RVC-CAL UI the result came too late (voice changed, or voice changing started / stopped meanwhile), not saved")
+            if (bench.finish(ticket) && !fresh) _state.value = _state.value.copy(liveBenching = false)
         }
     }
 
@@ -3805,6 +3877,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (com.taocrypt.micmask.inject.MicInjector.liveOn || _state.value.liveBenching || threadTune.isActive) return
         if (!LiveRvc.modelPresent(ctx)) { _state.value = _state.value.copy(liveBench = tr("缺实时变声模型，先在模型页导入")); return }
         _state.value = _state.value.copy(liveBenching = true, liveMsg = tr("性能测试中，约 1–2 分钟…"))
+        val ticket = bench.begin()
         Thread {
             // Test in "fully automatic" mode: tier auto, every vocoder method is tested, and with the NPU component installed even HuBERT is tried on the NPU; after testing, the fastest config is saved
             // Tier / vocoder are specified temporarily for this benchmark only (liveBench parameter), global tune parameters are not changed
@@ -3815,6 +3888,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             val raw = runCatching { inj.liveBench(ctx, ModelStore.liveNames(ctx), tier = 0, voc = testVoc) }.getOrElse { "失败：${it.message}" }
             val r = raw.substringBefore('§'); val cfg = raw.substringAfter('§', "")
             L.i("UI benchmark result: $raw")
+            if (!bench.current(ticket)) { benchStale(ticket); return@Thread }
             val report = SpeedReport.parse(cfg)
             // For the Phone page. shortcut: the thread search that follows can make it a little faster than this, measure again after it if that matters
             if (report != null) {
@@ -3823,12 +3897,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val clone = SpeedReport.parseClone(cfg) ?: report?.let { benchClone(testVoc) }
             clone?.let { prefs.edit().putString("$SPEED_KEY.mv2", SpeedReport.clone(it)).apply() }
+            if (!bench.current(ticket)) { benchStale(ticket); return@Thread }
             val verdict = listOfNotNull(report?.let { AiSetup.verdict(it) }, clone?.let { AiSetup.verdict(it) }).joinToString("\n")
             L.i("UI speed test verdict: ${report?.fit()} trained, ${clone?.let { AiSetup.fit(it) }} cloned")
             if (report == null && clone != null) {   // a cloned voice is selected: its steps are all there is to set
                 if (auto) setAiMv2Steps(0)
                 _state.value = _state.value.copy(liveBenching = false, liveBench = r, liveMsg = verdict, benchDialog = verdict)
-                aiResetGen.intValue++; return@Thread
+                aiResetGen.intValue++; bench.finish(ticket); return@Thread
             }
             // The joint test of MediaTek chips only knows ORT and NEON: it follows when the GPU isn't the fastest. It finds the block length and the cores by itself
             if (joint && !cfg.startsWith("GPU")) {
@@ -3842,6 +3917,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (parts == null || report == null) {
                 _state.value = _state.value.copy(liveBenching = false, liveBench = r, liveMsg = if (r.startsWith("失败")) r else tr("性能测试完成"),
                     benchDialog = if (r.startsWith("失败")) r else listOf(tr("性能测试完成"), r).joinToString("\n\n"))
+                bench.finish(ticket)
                 return@Thread
             }
             val kind = parts[0]
@@ -3870,6 +3946,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // No thread group to try: output the result directly (as before)
                 L.i("UI benchmark: $setup (no thread candidates)")
                 _state.value = _state.value.copy(liveBenching = false, liveBench = r, liveMsg = verdict, benchDialog = listOf(told(), r).joinToString("\n\n"))
+                bench.finish(ticket)
                 return@Thread
             }
             // Main benchmark done: pop up the result immediately, thread search continues in the background (before, it waited until up to 9 thread groups were all tested, and users complained "it takes ages to pop up after testing")
@@ -3904,16 +3981,20 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (RvcDefaultPin.benchBetter(cost, a + b, bestCost, pa + pb)) { best = Triple(f, s, a to b); bestCost = cost }
                 }
                 if (stopped || threadTune.shouldStop()) L.i("UI benchmark: thread search interrupted (voice changing started or UI closed), adopting the fastest group tested so far")
-                val nowF = _state.value.aiFeatTh; val nowS = _state.value.aiSynTh
-                setup = setup.copy(feat = best.first, syn = best.second); keepBest(setup)
-                if (auto && BenchThreadTune.userChanged(curF, curS, nowF, nowS)) {
-                    // The user changed the threads manually during the search: respect the user, do not overwrite
-                    note = tr("线程寻优期间你手动改了线程，保留你的设置 {0}/{1}", nowF, nowS)
-                } else if (auto) {
-                    setAiTune(feat = best.first, syn = best.second)
-                    prefs.edit().putInt("ai_feat_th", best.first).putInt("ai_syn_th", best.second).apply()
-                    syncTune(); commitAiTune()
+                setup = setup.copy(feat = best.first, syn = best.second)
+                val fresh = bench.publish(ticket) {
+                    val nowF = _state.value.aiFeatTh; val nowS = _state.value.aiSynTh
+                    keepBest(setup)
+                    if (auto && BenchThreadTune.userChanged(curF, curS, nowF, nowS)) {
+                        // The user changed the threads manually during the search: respect the user, do not overwrite
+                        note = tr("线程寻优期间你手动改了线程，保留你的设置 {0}/{1}", nowF, nowS)
+                    } else if (auto) {
+                        setAiTune(feat = best.first, syn = best.second)
+                        prefs.edit().putInt("ai_feat_th", best.first).putInt("ai_syn_th", best.second).apply()
+                        syncTune(); commitAiTune()
+                    }
                 }
+                if (!fresh) note = tr("线程寻优期间换了音色或开 / 停了变声，结果没有采用")
                 L.i("UI benchmark: $setup")
             } catch (t: Throwable) {
                 L.w("UI benchmark: thread search errored: ${t.message}")
@@ -3928,11 +4009,18 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = cur.copy(benchTuning = false, liveMsg = if (pending) cur.liveMsg else note ?: verdict,
                 benchDialog = if (dialogOpen) listOfNotNull(note, told(), r).joinToString("\n\n") else cur.benchDialog,
                 toast = if (dialogOpen) cur.toast else note ?: tr("线程寻优完成：{0}", "${best.first} / ${best.second}"))
+            bench.finish(ticket)
             if (pending) viewModelScope.launch(Dispatchers.Main) {
                 // Start was tapped during the search: do it now (if another entry already started in the meantime, do not switch again, to avoid turning it into "stop")
                 if (!_state.value.liveOn && !com.taocrypt.micmask.inject.MicInjector.liveOn) { L.i("UI thread search finished, making up the earlier 'start voice changing'"); toggleLive() }
             }
         }.start()
+    }
+
+    /** The speed test came too late: drops it and only ends its own "busy" */
+    private fun benchStale(ticket: BenchOwnership.Ticket) {
+        L.i("UI benchmark: the voice was changed or voice changing started / stopped meanwhile, result dropped")
+        if (bench.finish(ticket)) _state.value = _state.value.copy(liveBenching = false, benchTuning = false)
     }
 
     // ---------------------------------------------------------------- v2 voice management
@@ -4254,10 +4342,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun refreshVoices() {
         if (!voiceSwitching) vcfgEnsure()
         val v = ModelStore.currentVoice(ctx) ?: ""
-        _state.value = _state.value.copy(liveVoices = orderVoices(ModelStore.voices(ctx)), voicePins = voicePins(), packsOff = packsOff(), liveVoice = v,
-            voiceCfgs = if (vcfgEnabled()) prefs.all.keys.mapNotNull { VoiceCfg.voiceOfKey(it) }.toSet() else emptySet(), voiceCfgOn = vcfgEnabled(),
-            // summaries saved by older versions are in Chinese: left out until the voice runs again
-            liveBench = ctx.getSharedPreferences("live", 0).getString("bench_$v", "")?.takeUnless(DynTr.HAN::containsMatchIn) ?: "")
+        val cfgs = if (vcfgEnabled()) prefs.all.keys.mapNotNull { VoiceCfg.voiceOfKey(it) }.toSet() else emptySet()
+        bench.locked {
+            // The voice was changed somewhere else (its file was deleted, another app has its own voice): a late speed test result must not be noted for the new one
+            if (v != _state.value.liveVoice) bench.selectionChanged()
+            _state.value = _state.value.copy(liveVoices = orderVoices(ModelStore.voices(ctx)), voicePins = voicePins(), packsOff = packsOff(), liveVoice = v,
+                voiceCfgs = cfgs, voiceCfgOn = vcfgEnabled(),
+                // summaries saved by older versions are in Chinese: left out until the voice runs again
+                liveBench = ctx.getSharedPreferences("live", 0).getString("bench_$v", "")?.takeUnless(DynTr.HAN::containsMatchIn) ?: "")
+        }
         // Protocol revision 2 (E8): when the voice changes, push it to connected devices that may switch it remotely (not repeated if the current voice didn't change)
     }
 
@@ -4266,6 +4359,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.liveBenching || voiceSwitching) return
         if (v == _state.value.liveVoice) return
         if (threadTune.isActive) { _state.value = _state.value.copy(toast = tr("正在后台试线程（性能测试），完成后再换音色")); return }
+        bench.selectionChanged()   // results still on their way are for the old voice
         val inj = com.taocrypt.micmask.inject.MicInjector
         val hot = inj.liveOn && _state.value.liveAi && !_state.value.sendLater
         val old = _state.value.liveVoice
@@ -4427,7 +4521,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun latencyCheck(): Pair<LatencySnapshot, LatencyReport> {
         val bench = _state.value.liveBench
         val backend = Regex("NPU|NEON|ORT|Compat").findAll(bench).map { it.value }.distinct().joinToString("+")
-        return LatencyProbe.run(ctx, _state.value.aiTier, backend)
+        // The vocoder is set to NPU but fell back to NEON / ORT (the tier summary says so): the first advice is to change that setting, not the phone
+        val npuVocFailed = LatencyAdvisor.npuVocMissing(aiVocoder(), com.taocrypt.micmask.inject.MicInjector.liveOn, bench)
+        return LatencyProbe.run(ctx, _state.value.aiTier, backend, npuVocFailed)
     }
 
     /** dl-net-hint: when a download failure looks like a network problem, append a sentence after the error text (and show a network explanation once, only once per download) */
@@ -5907,6 +6003,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         if (current === this) current = null
+        bench.sessionChanged()
         threadTune.cancel()
         super.onCleared()
         recorder.release()

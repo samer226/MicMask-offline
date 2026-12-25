@@ -133,5 +133,20 @@
   {"file": "113", "name": "啦啦啦", "f": 1, "m": 1},
   {"file": "114", "name": "嘟囔", "f": 2, "m": 2, "word": true},
   {"file": "115", "name": "气泡音", "f": 2, "m": 2}
+ ]},
+ {"group": "模仿和绝活", "items": [
+  {"file": "116", "name": "学狗叫", "f": 3, "m": 2, "noise": true},
+  {"file": "117", "name": "学猫叫", "f": 2, "m": 3},
+  {"file": "118", "name": "学公鸡叫", "f": 2, "m": 2, "noise": true},
+  {"file": "119", "name": "学牛叫", "f": 2, "m": 3},
+  {"file": "120", "name": "学羊叫", "f": 3, "m": 3},
+  {"file": "121", "name": "哎哟不妙", "f": 1, "m": 2, "word": true},
+  {"file": "122", "name": "哇哦", "f": 2, "m": 2, "word": true},
+  {"file": "123", "name": "起哄嘘声", "f": 2, "m": 3},
+  {"file": "124", "name": "撒娇抱怨", "f": 2, "m": 1},
+  {"file": "125", "name": "约德尔唱法", "f": 1, "m": 2, "noise": true},
+  {"file": "126", "name": "颤舌欢呼", "f": 1, "m": 1, "noise": true},
+  {"file": "127", "name": "呼麦", "f": 2, "m": 3, "noise": true},
+  {"file": "128", "name": "口技节奏", "f": 2, "m": 3, "noise": true}
  ]}
 ]

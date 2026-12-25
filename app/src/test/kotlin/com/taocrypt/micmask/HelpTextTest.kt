@@ -17,7 +17,8 @@ import java.io.File
 class HelpTextTest {
     private val src = File("src/main/kotlin/com/taocrypt/micmask").walk().filter { it.extension == "kt" && it.name != "HelpText.kt" }.associate { it.name to it.readText() }
 
-    @Test fun everyParameterHasHelp() = assertEquals(emptyList<String>(), FxSpec.ALL.map { it.label }.filter { it !in HELP })
+    /** A parameter that can only be chosen as a condition (stutter, lisp) is described there, under the same name */
+    @Test fun everyParameterHasHelp() = assertEquals(emptyList<String>(), FxSpec.ALL.map { it.label }.filter { it !in HELP && it !in EXPR_ABOUT })
 
     @Test fun everyHelpButtonHasText() {
         val call = Regex("""(?:\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|HzSlider|Head)\(|\bhelp = |\b(?:specSection|SpecExpander)\([^"\n]*)"([^"]+)"""")

@@ -66,10 +66,14 @@ object ShmSink {
                    val rate: Int, val channels: Int, val alive: Boolean, val smoothed: Long = 0) {
         fun hooks(): String = buildList {
             if (hookMask and 2 != 0) add("AudioRecord")
+            if (hookMask and 128 != 0) add("AudioRecord.JNI")
             if (hookMask and 4 != 0) add("AAudio.read")
             if (hookMask and 8 != 0) add("AAudio.cb")
             if (hookMask and 16 != 0) add("OpenSL")
-        }.joinToString("+").ifEmpty { "无" } + (if (hookMask and 64 != 0) " (AAudio exclusive mode reduced to shared)" else if (hookMask and 32 != 0) " (the app asked for AAudio exclusive / low latency)" else "")
+        }.joinToString("+").ifEmpty { "none" } + (if (hookMask and 64 != 0) " (AAudio exclusive mode reduced to shared)" else if (hookMask and 32 != 0) " (the app asked for AAudio exclusive / low latency)" else "") +
+            // Module build 6, ByteDance apps (128 = Java recording taken over through JNI, 256 = borrowed the app's own ShadowHook, 512 = still waiting for it)
+            (if (hookMask and 256 != 0) " (borrowed the app's own ShadowHook)" else if (hookMask and 512 != 0) " (waiting for the app's own ShadowHook)"
+             else if (hookMask and 128 != 0 && hookMask and (2 or 4 or 8 or 16) == 0) " (ByteDance app: only Java recording taken over)" else "")
         fun stageText(): String = when (stage) { 1 -> "mapped"; 2 -> "installing"; 3 -> "hooked"; 4 -> "failed"; else -> "not started" }
         fun line(): String = "$pkg(pid $pid) ${stageText()} hook=${hooks()}" + (if (error != 0) " err=$error" else "") +
             " last read=${if (lastReadAgoMs < 0) "never" else "${lastReadAgoMs}ms ago"} replaced=$reads times short by=${underrunMs}ms skipped=${skippedMs}ms passed through=$passthru smoothed=$smoothed times" +

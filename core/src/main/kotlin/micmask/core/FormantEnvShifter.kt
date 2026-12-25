@@ -150,7 +150,7 @@ class FormantEnvShifter(
     private class Cfg(val st: FloatArray, val db: FloatArray, val hz: FloatArray, val sharp: Float, val whisper: Float,
                       val mcadams: Float = 1f, val morph: Float = 0f, val scramble: Float = 0f, val denoise: Float = 0f, val vnorm: Float = 0f,
                       val sib: Float = 0f, val sibHz: Float = SIB_HZ, val rebuild: Boolean = false, val stops: Float = 0f,
-                      val vowel: FloatArray = NO_VOWEL, val echo: Float = 0f, val cords: Boolean = false, val nasal: Float = 0f, val soft: Float = 0f) {
+                      val vowel: FloatArray = NO_VOWEL, val echo: Float = 0f, val cords: Boolean = false, val nasal: Float = 0f, val soft: Float = 0f, val lisp: Float = 0f, val slush: Float = 0f) {
         val uniform = st.all { it == st[0] }
         val vowelOn = vowel.any { abs(it) >= 0.05f }
         val noGain = db.all { abs(it) < 0.05f }
@@ -158,7 +158,7 @@ class FormantEnvShifter(
         val fresh = rebuild || cords
         /** Nothing but a shift */
         val plain = noGain && abs(sharp - 1f) < 0.01f && whisper < 0.005f && abs(mcadams - 1f) < 0.005f && morph < 0.005f && scramble < 0.005f && denoise < 0.005f &&
-            vnorm < 0.005f && sib < 0.005f && !fresh && stops < 0.005f && !vowelOn && echo < 0.005f && nasal < 0.005f && soft < 0.005f
+            vnorm < 0.005f && sib < 0.005f && !fresh && stops < 0.005f && !vowelOn && echo < 0.005f && nasal < 0.005f && soft < 0.005f && lisp + slush < 0.005f
         val identity = plain && st.all { abs(it) < BYPASS_EPS }
         /** The formants differ from each other (or are pulled to their averages, or measured against), so it matters where they are */
         val tracked = !uniform || !noGain || vnorm >= 0.005f || vowelOn || nasal >= 0.005f
@@ -202,12 +202,13 @@ class FormantEnvShifter(
      * [vowel]: F1, F2 shift in semitones of each of a, e, i, o, u (10 values), applied to the frames that sound like that vowel ([vowelShift]).
      * [echo]: 0..1 takes the room's echo away ([dry]); [cords]: the same new vocal cords for everybody, on the speaker's own resonances ([VoiceRebuilder.own]), needs [source];
      * [nasal]: 0..1 moves how nasal the voice is to one level for everybody ([evenNose]).
+     * [lisp]: 0..1 turns "s" and "z" into "th"; [slush]: 0..1 lets the air of every hiss go past the sides of the tongue ([sibilant]).
      * Any thread; takes effect on the next block. setSemitones(x) equals setShape(all x, all 0 dB, DEF_HZ, 1, 0).
      */
     fun setShape(st: FloatArray, db: FloatArray, hz: FloatArray = DEF_HZ, sharp: Float = 1f, whisper: Float = 0f,
                  mcadams: Float = 1f, morph: Float = 0f, scramble: Float = 0f, denoise: Float = 0f, vnorm: Float = 0f,
                  sib: Float = 0f, sibHz: Float = SIB_HZ, rebuild: Boolean = false, stops: Float = 0f, vowel: FloatArray = NO_VOWEL,
-                 echo: Float = 0f, cords: Boolean = false, nasal: Float = 0f, soft: Float = 0f) {
+                 echo: Float = 0f, cords: Boolean = false, nasal: Float = 0f, soft: Float = 0f, lisp: Float = 0f, slush: Float = 0f) {
         val s = FloatArray(4) { clean(st.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) }
         val d = FloatArray(4) { clean(db.getOrElse(it) { 0f }, -MAX_DB, MAX_DB, 0f) }
         val h = FloatArray(4) { clean(hz.getOrElse(it) { DEF_HZ[it] }, 100f, sampleRate * 0.4f, DEF_HZ[it]) }.also { it.sort() }
@@ -216,7 +217,7 @@ class FormantEnvShifter(
             clean(scramble, 0f, 1f, 0f), clean(denoise, 0f, 1f, 0f), clean(vnorm, 0f, 1f, 0f),
             clean(sib, 0f, 1f, 0f), clean(sibHz, 2500f, 9000f, SIB_HZ), rebuild, clean(stops, 0f, 1f, 0f),
             if (vowel.all { it == 0f }) NO_VOWEL else FloatArray(10) { clean(vowel.getOrElse(it) { 0f }, -MAX_SEMIS, MAX_SEMIS, 0f) },
-            clean(echo, 0f, 1f, 0f), cords, clean(nasal, 0f, 1f, 0f), clean(soft, 0f, 1f, 0f))
+            clean(echo, 0f, 1f, 0f), cords, clean(nasal, 0f, 1f, 0f), clean(soft, 0f, 1f, 0f), clean(lisp, 0f, 1f, 0f), clean(slush, 0f, 1f, 0f))
     }
 
     /** Pitch of the voice in the next block, Hz (0 = none): for rebuild, cords, stops, soft and nasal. [was]: the pitch it still has, if a new tone is only made here. Audio thread */
@@ -504,7 +505,9 @@ class FormantEnvShifter(
             if (c.scramble >= 0.005f) scramble(c.scramble.toDouble(), mean)
         }
         // new noise in every frame, without a window: the overlapping frames add up to half of what the same wave would. What was rebuilt is noise already
-        if (c.sib >= 0.005f || c.soft >= 0.005f) sibilant(c.sib.toDouble(), c.soft.toDouble(), c.sibHz.toDouble(), if (c.fresh) 2 / VoiceRebuilder.NOISE_UP else 2.0)
+        val up = if (c.fresh) 2 / VoiceRebuilder.NOISE_UP else 2.0
+        if (c.sib >= 0.005f || c.soft >= 0.005f) sibilant(c.sib.toDouble(), c.soft.toDouble(), c.sibHz.toDouble(), up)
+        val lisp = minOf(1f, c.lisp + c.slush).toDouble(); if (lisp >= 0.005) sibilant(lisp, lisp, c.sibHz.toDouble(), up, c.slush / (c.lisp + c.slush).toDouble())
         // the imaginary parts of DC and Nyquist must be 0
         sIm[0] = 0.0; sIm[m] = 0.0
         rfft.inverse(sRe, sIm, fr)
@@ -674,13 +677,16 @@ class FormantEnvShifter(
         exp(maxOf(db, -40.0) / 20.0 * 2.302585092994046) }
     /** "s": full from 5 to 8.5 kHz; "sh": from 2.6 to 4.8 kHz; dB per octave beside that */
     private val sShape = hissShape(5000.0, 8500.0, 24.0, 12.0); private val shShape = hissShape(2600.0, 4800.0, 24.0, 10.0)
+    /** "th": nearly flat; a sideways "s": from 2 to 4.2 kHz */
+    private val thShape = hissShape(1400.0, 9000.0, 12.0, 12.0); private val sideShape = hissShape(2000.0, 4200.0, 24.0, 12.0)
 
     /**
      * Standard s-sounds: where your "s" has its energy is set by your teeth and tongue, and other voice changes leave it alone. In a loud frame whose energy is
      * mostly hiss above 3 kHz, the part above 1.5 kHz becomes new noise in the one shape all get, "s" or "sh" by the average frequency of the hiss. Same energy;
      * weak hisses (f, th) stay, they would turn into an "s". [z]: the same for the hiss of a voiced "z", where most of the energy is the voice underneath.
+     * [side] >= 0: a lisp instead. 0 = tongue between the teeth, an "s" becomes a "th", 10 dB weaker, while "sh" stays as it is; 1 = the air goes past the sides of the tongue, wet and bubbling, in "sh" too.
      */
-    private fun sibilant(a: Double, z: Double, split: Double, up: Double) {
+    private fun sibilant(a: Double, z: Double, split: Double, up: Double, side: Double = -1.0) {
         var all = 1e-20; var high = 0.0; var hf = 0.0; var part = 0.0
         for (k in 1 until nb) {
             val p = sRe[k] * sRe[k] + sIm[k] * sIm[k]; val f = k * binHz0; all += p; part += p * sibW[k]
@@ -691,9 +697,12 @@ class FormantEnvShifter(
         val w = maxOf(wz, a * ((high / all - 0.4) / 0.2).coerceIn(0.0, 1.0) * ((db - sibTop + 30) / 6).coerceIn(0.0, 1.0))
         if (w <= 0.0 || part <= 0.0) return
         var band = 1e-20; for (k in 1 until nb) { val f = k * binHz0; if (f in 2000.0..12000.0) band += sRe[k] * sRe[k] + sIm[k] * sIm[k] }
-        val t = if (hf / band >= split) sShape else shShape
+        val isS = hf / band >= split * if (side >= 0) 0.9 else 1.0
+        if (side == 0.0 && !isS) return
+        val t = if (side >= 0.5) sideShape else if (side >= 0) thShape else if (isS) sShape else shShape
         var en = 1e-20; for (k in 0 until nb) en += t[k] * t[k] * sibW[k]
-        val g = up * sqrt(part / en)
+        rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)
+        val g = up * sqrt(part / en) * if (side < 0) 1.0 else if (side < 0.5) 0.32 else 0.35 + 0.9 * ((rng ushr 11) * (1.0 / (1L shl 53)))
         for (k in 0 until nb) {
             val b = sibW[k] * w; if (b == 0.0) continue
             rng = rng xor (rng shl 13); rng = rng xor (rng ushr 7); rng = rng xor (rng shl 17)

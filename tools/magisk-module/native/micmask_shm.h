@@ -66,7 +66,10 @@ enum : uint32_t { MM_STAGE_NONE = 0, MM_STAGE_BOUND = 1, MM_STAGE_INSTALLING = 2
 // hookMask bits
 enum : uint32_t { MM_HOOK_RECORD_META = 1, MM_HOOK_RECORD_READ = 2, MM_HOOK_AAUDIO_READ = 4, MM_HOOK_AAUDIO_CB = 8, MM_HOOK_OPENSL = 16,
                   // round 6: the app requested AAudio EXCLUSIVE / low latency (may take the MMAP path); and it was downgraded to shared / normal because the AAudio hooks are incomplete (fallback)
-                  MM_HOOK_AAUDIO_EXCL_SEEN = 32, MM_HOOK_AAUDIO_FORCED_SHARED = 64 };
+                  MM_HOOK_AAUDIO_EXCL_SEEN = 32, MM_HOOK_AAUDIO_FORCED_SHARED = 64,
+                  // Build 6 (ByteDance apps): Java AudioRecord.read taken over through JNI hooks (no inline hooks needed);
+                  // inline hooks through the target app's own ShadowHook; waiting for the app's own ShadowHook (no inline hooks yet)
+                  MM_HOOK_JNI_READ = 128, MM_HOOK_SH_HOST = 256, MM_HOOK_SH_WAIT = 512 };
 
 struct alignas(64) MmSlot {
     std::atomic<int32_t> pid;             // 0 = idle

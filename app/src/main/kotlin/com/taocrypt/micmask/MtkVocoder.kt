@@ -48,6 +48,13 @@ object MtkVocoder {
     internal fun unloadGate(held: Boolean) { if (held && gate.isWriteLockedByCurrentThread) gate.writeLock().unlock() }
     private val rejectSnr = ThreadLocal<Double?>()
     fun lastRejectSnr(): Double? = rejectSnr.get()
+    /** Why the last [open] gave no NPU vocoder (null = success, or not supported on this phone):
+     *  trial = trial run failed / build = building the model failed / env = environment failed / buffer = buffers failed / write = writing the graph failed / lib = library not found /
+     *  verdict = judged unusable earlier (not the comparison) / crash = crash protection / snr = failed the comparison ([NpuVocFallback.SNR]) */
+    private val failWhy = ThreadLocal<String?>()
+    fun lastFail(): String? = failWhy.get()
+    /** App version noted in the verdict file (a failed trial run no longer counts in another version, see [NpuTrialVerdict]) */
+    private val appVer: Long get() = BuildConfig.VERSION_CODE.toLong()
 
     /** Chips the MediaTek runtime in the app is made for (named in libLiteRtCompilerPlugin_MediaTek.so 2.4.2; look again when it is updated). No Helio among them */
     private val CHIPS = setOf("mt6853", "mt6877", "mt6878", "mt6879", "mt6886", "mt6893", "mt6895", "mt6897", "mt6983", "mt6985", "mt6989", "mt6991", "mt6993", "mt8171", "mt8188", "mt8189")
@@ -281,7 +288,13 @@ object MtkVocoder {
         init { require(ins.size == 1 + (if (hasCond) 1 else 0) + sp.stages.size) { "wrong number of LiteRT inputs: ${ins.size}" } }
 
         /** Same interface as NeonVocoder.Dec.run: z[C*T] har[T*upp] cond[c0]? → 48k waveform [T*480] */
-        @Synchronized fun run(z: FloatArray, tt: Int, har: FloatArray, cond: FloatArray?): FloatArray {
+        @Synchronized fun run(z: FloatArray, tt: Int, har: FloatArray, cond: FloatArray?): FloatArray =
+            render(z, tt, har, cond, checkRaw = false)
+
+        @Synchronized internal fun checkWave(z: FloatArray, har: FloatArray, cond: FloatArray?): FloatArray =
+            render(z, t, har, cond, checkRaw = true)
+
+        private fun render(z: FloatArray, tt: Int, har: FloatArray, cond: FloatArray?, checkRaw: Boolean): FloatArray {
             require(tt == t) { "block length $tt doesn't match the NPU graph $t" }
             val c = sp.cin
             for (ci in 0 until c) { val base = ci * t; for (k in 0 until t) zt[k * c + ci] = z[base + k] }
@@ -290,7 +303,10 @@ object MtkVocoder {
             if (hasCond) ins[k++].writeFloat(cond ?: zeroCond)
             for (i in sp.stages.indices) ins[k++].writeFloat(if (har.size == hl[i]) har else har.copyOf(hl[i]))
             infer { m.run(ins, outs) }
-            return QnnVocoder.tail48(sp, t, outs[0].readFloat())
+            val raw = outs[0].readFloat()
+            // Only a check: throws if too short (tail48 would hide the cut with zeros), more than one frame too long, or not finite; tail48 deals with the extra samples as before
+            if (checkRaw) fitVocoderWave(raw, vocoderSamples(t, sp.upp), sp.upp, "raw NPU output")
+            return QnnVocoder.tail48(sp, t, raw)
         }
 
         override fun close() {
@@ -305,11 +321,11 @@ object MtkVocoder {
      */
     fun open(split: NeonVocoder.Split, t: Int, samples: List<Triple<FloatArray, FloatArray, FloatArray?>>?,
              ref: ((FloatArray, Int, FloatArray, FloatArray?) -> FloatArray)?): Dec? {
-        rejectSnr.set(null)
+        rejectSnr.set(null); failWhy.set(null)
         if (!supported) return null
         val stem = split.blob.name.removeSuffix(".mmvoc")
         val base = File(split.blob.parentFile, "$stem.mtk${t}_$VERSION")
-        if (!crashEnter(base, File(base.path + ".json"), "Dimensity NPU vocoder")) return null
+        if (!crashEnter(base, File(base.path + ".json"), "Dimensity NPU vocoder")) { failWhy.set("crash"); return null }
         try { return openBody(split, t, samples, ref) } finally { crashExit(base) }
     }
 
@@ -388,19 +404,61 @@ object MtkVocoder {
     }
     internal fun cacheOk(cache: File) { runCatching { File(cache.path + ".ok").writeText(System.currentTimeMillis().toString()) } }
 
+    /** Status code of a LiteRtException (a private field, by reflection; null if unreadable) */
+    private fun liteRtStatus(t: Throwable): String? = if (t !is com.google.ai.edge.litert.LiteRtException) null else
+        runCatching { t.javaClass.getDeclaredField("status").apply { isAccessible = true }.get(t)?.toString() }.getOrNull()
+
+    /** Each input / output: the shape we wrote into the graph (NWC), the tensor type LiteRT reports, the buffer it wants (bytes). Logged when a trial run fails */
+    private fun shapeLine(m: CompiledModel, sp: QnnVocoder.Spec, t: Int, hasCond: Boolean): String {
+        val want = ArrayList<Pair<String, IntArray>>()
+        want += "z" to intArrayOf(1, 1, t, sp.cin)
+        if (hasCond) want += "cond" to intArrayOf(1, 1, 1, sp.c0)
+        var l = t
+        for ((i, st) in sp.stages.withIndex()) { l *= st.rate; want += "h$i" to intArrayOf(1, 1, l, st.noiseS) }
+        fun one(n: String, shape: IntArray, input: Boolean): String {
+            val ty = runCatching { (if (input) m.getInputTensorType(n) else m.getOutputTensorType(n)).toString() }.getOrElse { "?(${it.javaClass.simpleName})" }
+            val req = runCatching { (if (input) m.getInputBufferRequirements(n) else m.getOutputBufferRequirements(n)).bufferSize }.getOrNull()
+            return "$n expected ${shape.joinToString("×")} (${shape.fold(4L) { a, b -> a * b }} B) LiteRT $ty buffer ${req ?: "?"} B"
+        }
+        return "tensors: " + (want.map { (n, sh) -> one(n, sh, true) } + one("y", intArrayOf(1, 1, t * sp.upp, 1), false)).joinToString("; ")
+    }
+
+    /** Latest native errors of the LiteRT / MediaTek runtime in this process's logcat (at most 12 lines, waits 2 s; says why if unreadable) */
+    internal fun nativeLogTail(max: Int = 12): String = runCatching {
+        val p = ProcessBuilder("logcat", "-d", "-t", "400", "--pid=${android.os.Process.myPid()}", "-v", "brief").redirectErrorStream(true).start()
+        val lines = java.util.Collections.synchronizedList(ArrayList<String>())
+        val rd = Thread({ runCatching { p.inputStream.bufferedReader().forEachLine { lines.add(it) } } }, "litert-logcat").apply { isDaemon = true; start() }
+        if (!p.waitFor(2, java.util.concurrent.TimeUnit.SECONDS)) p.destroy()
+        rd.join(500)
+        val got = LiteRtDiag.pick(synchronized(lines) { lines.toList() }, L.TAG, max)
+        if (got.isEmpty()) "(no LiteRT / MediaTek line among ${lines.size} logcat lines)" else got.joinToString(" | ")
+    }.getOrElse { "unreadable (${it.javaClass.simpleName}: ${it.message})" }
+
     private fun openBody(split: NeonVocoder.Split, t: Int, samples: List<Triple<FloatArray, FloatArray, FloatArray?>>?,
              ref: ((FloatArray, Int, FloatArray, FloatArray?) -> FloatArray)?): Dec? {
         if (!supported) return null
-        val lib = libDir() ?: run { L.w("Dimensity NPU vocoder: LiteRT MediaTek library not found (libLiteRtDispatch_MediaTek.so)"); return null }
+        val lib = libDir() ?: run { L.w("Dimensity NPU vocoder: LiteRT MediaTek library not found (libLiteRtDispatch_MediaTek.so)"); failWhy.set("lib"); return null }
         val stem = split.blob.name.removeSuffix(".mmvoc")
         val base = File(split.blob.parentFile, "$stem.mtk${t}_$VERSION")
         val tfl = File(base.path + ".tflite"); val meta = File(base.path + ".json"); val cache = File(base.path + ".cache")
-        val mj = if (meta.isFile) runCatching { org.json.JSONObject(meta.readText()) }.getOrNull() else null
+        val mj0 = if (meta.isFile) runCatching { org.json.JSONObject(meta.readText()) }.getOrNull() else null
+        // "Trial run failed" no longer counts for good: if the versionCode in the verdict differs from the current one (an old verdict without one too), delete it and try once more;
+        // not if already judged in this run (verdicts)
+        val retryTrial = mj0 != null && verdicts[base.path] != false && NpuTrialVerdict.retry(
+            if (mj0.has("ok")) mj0.optBoolean("ok", true) else null, mj0.optString("why").takeIf { it.isNotEmpty() },
+            mj0.optString("kind").takeIf { it.isNotEmpty() }, mj0.optBoolean("crash", false), mj0.optLong("appVer", -1L), appVer)
+        if (retryTrial) {  // retryTrial implies that mj0 isn't null
+            L.i("Dimensity NPU vocoder: judged unusable earlier (${mj0.optString("why")}, app version ${mj0.optLong("appVer", -1L).takeIf { it >= 0 } ?: "not noted"}), " +
+                "now $appVer: deleting the verdict and trying once more (if it fails again, this version is noted and not tried again)")
+            meta.delete()
+        }
+        val mj = if (retryTrial) null else mj0
         val prevOk: Boolean? = mj?.optBoolean("ok", true)
         val prevSnr: Double? = mj?.optDouble("snr")?.takeIf { !it.isNaN() }
         if (verdicts[base.path] == false || prevOk == false) {
-            L.w("Dimensity NPU vocoder: judged unusable earlier (${mj?.optString("why") ?: "already judged in this run"}); delete ${meta.name} to try again")
-            rejectSnr.set(prevSnr); return null
+            L.w("Dimensity NPU vocoder: judged unusable earlier (${mj?.optString("why") ?: "already judged in this run"}); delete ${meta.name} to try again" +
+                if (mj != null && NpuTrialVerdict.isTrialFail(mj.optString("why"), mj.optString("kind"))) ", or update the app, which tries once more by itself" else "")
+            rejectSnr.set(prevSnr); failWhy.set(if (prevSnr != null) NpuVocFallback.SNR else "verdict"); return null
         }
         val soc = soc()
         val hasCond = split.cond != null
@@ -416,7 +474,7 @@ object MtkVocoder {
                 tfl.delete()
                 L.e("Dimensity NPU vocoder: writing the graph failed", e)
                 meta.writeText(org.json.JSONObject().put("ok", false).put("why", "writing the graph failed: ${e.message?.take(160)}").toString())
-                return null
+                failWhy.set("write"); return null
             }
             cache.deleteRecursively()
         }
@@ -427,24 +485,34 @@ object MtkVocoder {
         val t1 = System.nanoTime()
         val held = loadGate(fresh, "Dimensity NPU vocoder")
         val opts = mapOf(Environment.Option.DispatchLibraryDir to lib, Environment.Option.CompilerPluginLibraryDir to lib)
-        val env = try { Environment.create(CacheCtx(cache), opts, true) } catch (e: Throwable) { unloadGate(held); L.e("Dimensity NPU vocoder: creating the LiteRT environment failed (libDir=$lib)", e); return null }
+        val env = try { Environment.create(CacheCtx(cache), opts, true) } catch (e: Throwable) { unloadGate(held); L.e("Dimensity NPU vocoder: creating the LiteRT environment failed (libDir=$lib); ${LiteRtDiag.chain(e, status = ::liteRtStatus)}", e); failWhy.set("env"); return null }
         val acc = runCatching { env.getAvailableAccelerators().toString() }.getOrDefault("?")
         val m = try { CompiledModel.create(tfl.path, CompiledModel.Options(Accelerator.NPU), env) } catch (e: Throwable) { unloadGate(held);
-            L.e("Dimensity NPU vocoder: building the model failed ($soc, accelerator $acc), deleting the cache and trying again next time", e); runCatching { env.close() }; cache.deleteRecursively(); return null
+            L.e("Dimensity NPU vocoder: building the model failed ($soc, accelerator $acc), deleting the cache and trying again next time; ${LiteRtDiag.chain(e, status = ::liteRtStatus)}; native log: ${nativeLogTail()}", e)
+            runCatching { env.close() }; cache.deleteRecursively(); failWhy.set("build"); return null
         }
         unloadGate(held)
         val loadMs = (System.nanoTime() - t1) / 1_000_000
         val cacheKb = cache.walkTopDown().filter { it.isFile }.sumOf { it.length() } shr 10
         val dec = try { Dec(env, m, sp, t, hasCond, "") } catch (e: Throwable) {
-            L.e("Dimensity NPU vocoder: creating the input/output buffers failed", e); runCatching { m.close() }; runCatching { env.close() }; return null
+            L.e("Dimensity NPU vocoder: creating the input/output buffers failed; ${LiteRtDiag.chain(e, status = ::liteRtStatus)}; ${shapeLine(m, sp, t, hasCond)}", e)
+            runCatching { m.close() }; runCatching { env.close() }; failWhy.set("buffer"); return null
         }
         // Steady time per block (median of 3): clearly slow mostly means that some operators fell back to the CPU; written to the log so that it can be seen
+        var lastErr = ""
         val runMs = samples?.firstOrNull()?.let { (z, har, cond) ->
             runCatching {
                 dec.run(z, t, har, cond)
                 List(3) { val a = System.nanoTime(); dec.run(z, t, har, cond); (System.nanoTime() - a) / 1e6 }.sorted()[1]
-            }.onFailure { L.e("Dimensity NPU vocoder: trial run failed ($soc)", it) }.getOrNull() ?: run { dec.close(); cache.deleteRecursively()
-                meta.writeText(org.json.JSONObject().put("ok", false).put("why", "trial run failed").put("soc", soc).toString()); return null }
+            }.onFailure {
+                // Java alone only says "Failed to invoke the compiled model". Added: the chain of exceptions (with LiteRT's status code),
+                // expected shape / reported tensor type / wanted buffer of every input and output, and the native errors of the LiteRT and MediaTek runtime from this process's logcat
+                L.e("Dimensity NPU vocoder: trial run failed ($soc, accelerator $acc); ${LiteRtDiag.chain(it, status = ::liteRtStatus)}; ${shapeLine(m, sp, t, hasCond)}; native log: ${nativeLogTail()}", it)
+                lastErr = LiteRtDiag.chain(it, max = 2, status = ::liteRtStatus)
+            }.getOrNull() ?: run { dec.close(); cache.deleteRecursively()
+                meta.writeText(org.json.JSONObject().put("ok", false).put("why", "trial run failed").put("kind", NpuTrialVerdict.KIND_TRIAL).put("soc", soc)
+                    .put("ver", VERSION).put("appVer", appVer).put("appName", BuildConfig.VERSION_NAME).put("err", lastErr.take(300)).toString())
+                failWhy.set("trial"); return null }
         }
         dec.desc = "Dimensity NPU (LiteRT ${VERSION.substringAfter('-')}) fp16 · $soc · T=$t · " +
             (if (fresh) "first compilation ${loadMs}ms" else "loaded from the cache in ${loadMs}ms") + " · cache ${cacheKb} KB" +
@@ -453,24 +521,24 @@ object MtkVocoder {
         if (!samples.isNullOrEmpty() && ref != null && !meta.isFile && verdicts[base.path] == null) {
             val each = ArrayList<String>()
             val snr = runCatching {
-                var sig = 0.0; var err = 0.0
+                val energy = VocoderWaveEnergy()
+                val expected = vocoderSamples(t, sp.perFrame)
                 for ((z, har, cond) in samples) {
-                    val a = ref(z, t, har, cond); val b = dec.run(z, t, har, cond)
-                    var s1 = 0.0; var e1 = 0.0
-                    for (i in 0 until minOf(a.size, b.size)) { val d = (a[i] - b[i]).toDouble(); s1 += a[i].toDouble() * a[i]; e1 += d * d }
-                    each += "%.1f".format(10 * kotlin.math.log10(s1 / maxOf(e1, 1e-30)))
-                    sig += s1; err += e1
+                    val reference = ref(z, t, har, cond)
+                    val candidate = dec.checkWave(z, har, cond)
+                    each += "%.1f".format(energy.add(reference, candidate, expected, sp.perFrame))
                 }
-                10 * kotlin.math.log10(sig / maxOf(err, 1e-30))
+                energy.trimNote().takeIf { it.isNotEmpty() }?.let { L.i("Dimensity NPU vocoder check: $it") }
+                energy.snr()
             }.onFailure { L.e("Dimensity NPU vocoder: error during the check", it) }.getOrNull()
-            if (snr == null || snr.isNaN()) { dec.close(); return null }
+            if (snr == null || snr.isNaN()) { dec.close(); failWhy.set("check"); return null }
             val ok = QnnVocoder.verdict(snr, prevOk)
             val why = "SNR against the native fp32 vocoder ${"%.1f".format(snr)} dB (${samples.size} fixed samples ${each.joinToString("/")})"
             L.i("Dimensity NPU vocoder check: $why → ${if (ok) "passed" else "failed"}")
             meta.writeText(org.json.JSONObject().put("ok", ok).put("why", why).put("snr", snr).put("rule", RULE).put("soc", soc)
                 .put("ver", VERSION).put("runMs", runMs ?: -1.0).toString())
             verdicts[base.path] = ok
-            if (!ok) { dec.close(); cache.deleteRecursively(); tfl.delete(); rejectSnr.set(snr); return null }
+            if (!ok) { dec.close(); cache.deleteRecursively(); tfl.delete(); rejectSnr.set(snr); failWhy.set(NpuVocFallback.SNR); return null }
         }
         verdicts.putIfAbsent(base.path, true)
         cacheOk(cache)

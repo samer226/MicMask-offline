@@ -3,22 +3,30 @@ package com.taocrypt.micmask.inject
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// What happens to the finished voice before sounds are mixed in, 10 ms at a time, in every mode: rhythm, talk time and cover recordings.
+// What happens to the finished voice before sounds are mixed in, 10 ms at a time, in every mode: rhythm with breaths, talk time and cover recordings.
 
-/** Settings of the three; as part of the parameters that every mode sends ([FxChain.P_FLOW]). [rhythm] 0..1, [maxDelay] s, [talk] see [TalkTime.set], [coverAfter] ms without a voice, 0 = only on request */
-data class FlowCfg(val rhythm: Float = 0f, val maxDelay: Float = 1.5f, val talk: Int = 0, val talkDb: Float = -20f, val talkEvery: Float = 2f, val talkLongest: Float = 10f, val coverAfter: Float = 600f) {
-    fun toArray() = floatArrayOf(rhythm, maxDelay, talk.toFloat(), talkDb, talkEvery, talkLongest, coverAfter)
-    fun put(p: FloatArray) { toArray().copyInto(p, FxChain.P_FLOW) }
+/**
+ * Settings of the three; as part of the parameters that every mode sends ([FxChain.P_FLOW], [FxChain.P_SPEED]). [rhythm] 0..1, [maxDelay] s, [talk] see [TalkTime.set], [coverAfter] ms without a voice, 0 = only on request;
+ * [speed] 1 = as spoken, [air] 0..1 = how many pauses get a breath, [airDb] against the voice. [stutter] belongs to the conditions ([Expression]): read here, but not saved or sent with the rest.
+ */
+data class FlowCfg(val rhythm: Float = 0f, val maxDelay: Float = 1.5f, val talk: Int = 0, val talkDb: Float = -20f, val talkEvery: Float = 2f, val talkLongest: Float = 10f, val coverAfter: Float = 600f,
+                   val speed: Float = 1f, val air: Float = 0f, val airDb: Float = -24f, val stutter: Float = 0f) {
+    fun toArray() = floatArrayOf(rhythm, maxDelay, talk.toFloat(), talkDb, talkEvery, talkLongest, coverAfter, speed, air, airDb)
+    fun put(p: FloatArray) = put(toArray(), p)
     companion object {
+        /** Values at [FxChain.P_FLOW]; later ones follow at [FxChain.P_SPEED] */
         const val SIZE = 7
-        fun inside(p: FloatArray): FlowCfg { val a = FxSpec.sanitize(p); val i = FxChain.P_FLOW; return FlowCfg(a[i], a[i + 1], a[i + 2].toInt(), a[i + 3], a[i + 4], a[i + 5], a[i + 6]) }
+        private fun put(a: FloatArray, p: FloatArray) { a.copyInto(p, FxChain.P_FLOW, 0, minOf(a.size, SIZE)); if (a.size > SIZE) a.copyInto(p, FxChain.P_SPEED, SIZE, minOf(a.size, SIZE + 3)) }
+        fun inside(p: FloatArray): FlowCfg { val a = FxSpec.sanitize(p); val i = FxChain.P_FLOW; val j = FxChain.P_SPEED
+            return FlowCfg(a[i], a[i + 1], a[i + 2].toInt(), a[i + 3], a[i + 4], a[i + 5], a[i + 6], a[j], a[j + 1], a[j + 2], a[FxChain.P_STUTTER]) }
         /** As saved in Settings */
-        fun of(saved: String?): FlowCfg = inside(FxChain.neutral().also { numbers(saved).let { a -> a.copyInto(it, FxChain.P_FLOW, 0, minOf(a.size, SIZE)) } })
+        fun of(saved: String?): FlowCfg = inside(FxChain.neutral().also { put(numbers(saved), it) })
     }
 }
 
@@ -58,25 +66,34 @@ class RoomTone(private val sr: Int, private val rnd: Random) {
 }
 
 /**
- * Changes when things are said: longer and shorter pauses between words and sentences, and a speed and sound length that keep wandering. Live speech can only be held back, so the delay grows with
- * every pause added and shrinks again in the user's own pauses; it never passes [max] seconds. The voice itself is untouched: whole pitch periods are left out or repeated (WSOLA).
+ * Changes when things are said: longer and shorter pauses between words and sentences, a speed and sound length that keep wandering, another speed altogether, a stutter. Live speech can only be held back, so the
+ * delay grows with everything added and shrinks again in the user's own pauses; it never passes [max] seconds. The voice itself is untouched: whole pitch periods are left out or repeated (WSOLA).
  */
 class Rhythm(private val sr: Int, seed: Long = System.nanoTime()) {
-    private val rnd = Random(seed); private val level = VoiceLevel(); private val tone = RoomTone(sr, rnd)
+    private val rnd = Random(seed); private val level = VoiceLevel(); private val tone = RoomTone(sr, rnd); private val breath = Breath(sr, rnd)
     private val q = FloatArray(sr * 8); private var wr = 0L; private var nat = 0L
     private var amount = 0f; private var max = 0; private var on = false
+    /** Faster than spoken is only possible with a head start: [lead] samples, built up in every pause and used up while speaking */
+    private var speed = 1f; private var lead = 0
+    /** A word that sticks begins at [from]: its first [piece] samples are said [times] times more, or it is stretched for [slow] samples */
+    private var stutter = 0f; private var from = 0L; private var piece = 0; private var times = 0; private var again = false; private var slow = 0
+    private val idle get() = amount == 0f && speed == 1f && stutter == 0f
     private var hold = 0; private var held = 0
     private var quiet = 0; private var talked = 0
     private var rate = 1f; private var phrase = 1f; private var left = 0; private var drift = 0f; private var target = 0f
     private var last = 0f
 
-    fun set(amount: Float, maxSeconds: Float) { this.amount = amount.coerceIn(0f, 1f); max = (maxSeconds.coerceIn(0.2f, 5f) * sr).toInt(); if (target > max) target = max * 0.5f }
-    fun reset() { wr = 0; nat = 0; on = false; hold = 0; quiet = 0; talked = 0; drift = 0f; left = 0; rate = 1f; phrase = 1f; target = 0f; last = 0f }
-    /** A whole recording; longer than before by the added pauses */
+    fun set(amount: Float, maxSeconds: Float, speed: Float = 1f, stutter: Float = 0f, breaths: Float = 0f, breathDb: Float = -24f) {
+        this.amount = amount.coerceIn(0f, 1f); max = (maxSeconds.coerceIn(0.2f, 5f) * sr).toInt(); if (target > max) target = max * 0.5f
+        this.speed = if (abs(speed - 1f) < 0.01f) 1f else speed.coerceIn(0.8f, 1.2f); lead = minOf(max * 0.8f, maxOf(0f, this.speed - 1f) * 2.5f * sr).toInt()
+        this.stutter = stutter.coerceIn(0f, 1f); breath.set(breaths, breathDb)
+    }
+    fun reset() { wr = 0; nat = 0; on = false; hold = 0; quiet = 0; talked = 0; drift = 0f; left = 0; rate = 1f; phrase = 1f; target = 0f; last = 0f; times = 0; again = false; slow = 0; breath.reset() }
+    /** A whole recording; longer than before by what is added */
     fun offline(x: ShortArray): ShortArray {
-        if (amount == 0f) return x
+        if (idle && !breath.on) return x
         reset(); val n = sr / 100; val b = FloatArray(n); var out = ShortArray(x.size + max + sr); var w = 0; var i = 0
-        while (nat < x.size) {
+        while (if (idle) i < x.size else nat < x.size) {
             for (k in 0 until n) b[k] = if (i + k < x.size) x[i + k] / 32768f else 0f
             i += n; process(b, n); if (w + n > out.size) out = out.copyOf(out.size * 2)
             for (k in 0 until n) out[w + k] = (b[k].coerceIn(-1f, 1f) * 32767f).toInt().toShort(); w += n
@@ -89,41 +106,60 @@ class Rhythm(private val sr: Int, seed: Long = System.nanoTime()) {
     private fun at(i: Long) = q[Math.floorMod(i, q.size.toLong()).toInt()]
     private fun level(from: Long, n: Int): Float { var e = 0.0; for (i in 0 until n) { val v = at(from + i); e += v.toDouble() * v }; return sqrt(e / n).toFloat() }
 
-    fun process(x: FloatArray, n: Int) {
-        if (!on) { if (amount == 0f) return; on = true; wr = 0; nat = 0 }
+    fun process(x: FloatArray, n: Int) { time(x, n); breath.process(x, n) }
+    private fun time(x: FloatArray, n: Int) {
+        if (!on) { if (idle) return; on = true; wr = 0; nat = 0 }
         for (i in 0 until n) q[((wr + i) % q.size).toInt()] = x[i]
         wr += n
         val r = rms(x, n); if (!level.feed(r) && level.still(r)) tone.learn(x, n)
-        if (amount == 0f) {   // switched off: back to the present in one soft step
+        if (idle) {   // switched off: back to the present in one soft step
             val from = nat; val to = wr - n; for (i in 0 until n) { val a = (i + 1f) / n; x[i] = at(from + i) * (1 - a) + at(to + i) * a }
-            on = false; hold = 0; return
+            on = false; hold = 0; times = 0; again = false; slow = 0; return
         }
-        if (hold > 0) { // an added pause: the voice fades out, its background goes on
-            val fade = sr / 200; if (held == 0) last = if (nat > 0) at(nat - 1) else 0f
-            for (i in 0 until n) { val a = minOf(1f, (held + i + 1f) / fade); x[i] = tone.next() * a + last * maxOf(0f, 1f - (held + i + 1f) / fade) }
-            held += n; hold -= n; if (hold <= 0) { hold = 0; fadeIn = true }
-            return
-        }
-        val here = level(nat, n); val speech = level.speech(here)
-        if (speech) { if (quiet >= 25) { phrase = 1f + amount * 0.10f * (rnd.nextFloat() * 2 - 1); target = max * amount * (0.1f + 0.5f * rnd.nextFloat()) }; quiet = 0; talked++ } else quiet++
-        val room = max - delay
-        if (!speech && talked >= 12 && room > n) {
+        if (hold > 0) { pause(x, n); return }
+        val here = level(nat, n); val speech = level.speech(here); val room = max - delay
+        if (speech) {
+            if (quiet >= 25) { phrase = 1f + amount * 0.10f * (rnd.nextFloat() * 2 - 1); target = max * amount * (0.1f + 0.5f * rnd.nextFloat()) }
+            val word = quiet >= 8; quiet = 0; talked++
+            if (word && stutter > 0f && rnd.nextFloat() < 0.85f * stutter) stick(n, room)
+        } else quiet++
+        if (times > 0 && nat - from >= piece) { if (room > piece + sr / 10) { times--; again = true; later(n, sr * (30 + rnd.nextInt(70)) / 1000) } else times = 0 }
+        if (hold > 0) { pause(x, n); return }
+        if (!speech && quiet >= 12 && lead - delay >= n) later(n, lead - delay)
+        else if (!speech && amount > 0f && talked >= 12 && room > n) {
             val add = when {
                 quiet == 3 && rnd.nextFloat() < 0.5f * amount + 0.1f -> 0.06f + 0.24f * rnd.nextFloat() * amount
                 quiet == 25 && rnd.nextFloat() < 0.6f * amount + 0.2f -> (0.2f + 0.9f * rnd.nextFloat()) * amount
                 else -> 0f
             }
             if (quiet == 25) talked = 0
-            if (add > 0f) { hold = (minOf((add * sr).toInt(), room) / n) * n; held = 0 }
+            if (add > 0f) later(n, minOf((add * sr).toInt(), room))
         }
         // a long pause of the user's own is where the delay shrinks again
-        if (!speech && quiet >= 12 && hold == 0 && delay - n > target + n && delay >= 3 * n && !level.speech(level(nat + n, n)) && !level.speech(level(nat + 2 * n, n))) { join(x, n, n.toLong()); return }
+        if (!speech && quiet >= 12 && hold == 0 && delay - n > maxOf(target, lead.toFloat()) + n && delay >= 3 * n && !level.speech(level(nat + n, n)) && !level.speech(level(nat + 2 * n, n))) { join(x, n, n.toLong()); return }
         left -= n
-        if (left <= 0) { left = sr * (60 + rnd.nextInt(170)) / 1000; rate = phrase + amount * 0.22f * (rnd.nextFloat() * 2 - 1) }
-        val r2 = when { delay > max * 0.85f -> maxOf(rate, 1.12f); delay < sr / 25 + n -> minOf(rate, 1f); else -> rate }
+        if (left <= 0) { left = sr * (60 + rnd.nextInt(170)) / 1000; rate = speed * (phrase + amount * 0.22f * (rnd.nextFloat() * 2 - 1)) }
+        val long = slow > 0 && nat - from >= sr / 25; if (long) slow = if (room > n) slow - n else 0
+        val r2 = when { long -> 0.1f; delay > max * 0.85f -> maxOf(rate, if (speed < 1f) 1f else 1.12f); delay < sr / 25 + n -> minOf(rate, 1f); else -> rate }
         drift += (r2 - 1f) * n
-        val jump = if (abs(drift) >= sr * 0.004f) bestJump(n) else 0
+        var jump = if (abs(drift) >= sr * 0.004f) bestJump(n) else 0
+        // a hiss never repeats itself, so any place will do
+        if (long && jump == 0 && drift < -sr * 0.01f) jump = maxOf(-sr / 200 - rnd.nextInt(sr / 40), (from - nat).toInt())
         if (jump != 0) { drift -= jump; join(x, n, jump.toLong()) } else { for (i in 0 until n) x[i] = at(nat + i); nat += n; soften(x, n) }
+    }
+    private fun later(n: Int, samples: Int) { hold = samples / n * n; held = 0 }
+    /** The voice fades out, its background goes on */
+    private fun pause(x: FloatArray, n: Int) {
+        val fade = sr / 200; if (held == 0) last = if (nat > 0) at(nat - 1) else 0f
+        for (i in 0 until n) { val a = minOf(1f, (held + i + 1f) / fade); x[i] = tone.next() * a + last * maxOf(0f, 1f - (held + i + 1f) / fade) }
+        held += n; hold -= n; if (hold <= 0) { hold = 0; fadeIn = true; if (again) { again = false; nat = from; quiet = 0; drift = 0f } }
+    }
+    /** A word begins and sticks: "b-b-ball", "sssun", or nothing comes out for a moment */
+    private fun stick(n: Int, room: Int) {
+        from = maxOf(0L, nat - n); times = 0; slow = 0; val kind = rnd.nextFloat()
+        if (kind < 0.55f) { times = 1 + rnd.nextInt(if (stutter > 0.5f) 4 else 2); piece = sr * (90 + rnd.nextInt(70)) / 1000 }
+        else if (kind < 0.8f) slow = sr * (300 + rnd.nextInt(600)) / 1000
+        else later(n, minOf(sr * (250 + rnd.nextInt(650)) / 1000, room))
     }
     private var fadeIn = false
     private fun soften(x: FloatArray, n: Int) { if (fadeIn) { fadeIn = false; val f = minOf(n, sr / 200); for (i in 0 until f) { val a = (i + 1f) / f; x[i] = x[i] * a + tone.next() * (1 - a) } } }
@@ -142,6 +178,42 @@ class Rhythm(private val sr: Int, seed: Long = System.nanoTime()) {
             d += 4
         }
         return if (top > 0.8f || abs(drift) > sr * 0.03f && top > 0.3f || !level.speech(level(nat, n))) best else 0
+    }
+}
+
+/** Soft breaths in the user's pauses, once they have spoken for 1.5 s: air through three resonances, different every time. One ends within 30 ms when the voice goes on */
+class Breath(private val sr: Int, private val rnd: Random) {
+    private val level = VoiceLevel(); private var often = 0f; private var amp = 0f
+    private var talked = 0; private var quiet = 0; private var len = 0; private var pos = 0; private var fade = 0f; private var flutter = 1f
+    private val c = FloatArray(3); private val r = FloatArray(3); private val g = FloatArray(3); private val z1 = FloatArray(3); private val z2 = FloatArray(3)
+    val on get() = often > 0f
+    /** [often]: share of the pauses, 0..1; [db] against the voice */
+    fun set(often: Float, db: Float) { this.often = often.coerceIn(0f, 1f); amp = 10f.pow(db / 20f) }
+    fun reset() { talked = 0; quiet = 0; len = 0 }
+    fun process(x: FloatArray, n: Int) {
+        if (!on && len == 0) return
+        val speech = level.feed(rms(x, n))
+        if (speech) { quiet = 0; talked += n } else quiet += n
+        if (len == 0) { if (speech || talked < sr * 1.5 || quiet !in sr / 5 until sr / 5 + n || rnd.nextFloat() >= often) return; start() }
+        for (i in 0 until n) {
+            fade = (fade + if (speech) -1f / (sr * 0.03f) else 1f / (sr * 0.03f)).coerceIn(0f, 1f)
+            val w = rnd.nextFloat() - 0.5f; var y = 0f
+            for (k in 0..2) { val v = w + c[k] * z1[k] - r[k] * r[k] * z2[k]; y += (v - z2[k]) * g[k]; z2[k] = z1[k]; z1[k] = v }
+            // drawn in slowly, let go quickly
+            x[i] += y * flutter * amp * level.voice * fade * sin(PI * (pos / len.toDouble()).pow(1.4)).toFloat()
+            if (++pos >= len) { len = 0; return }
+        }
+        flutter += (0.7f + 0.6f * rnd.nextFloat() - flutter) * 0.2f
+        if (speech && fade == 0f) len = 0
+    }
+    private fun start() {
+        len = sr * (280 + rnd.nextInt(320)) / 1000; pos = 0; talked = 0; fade = 0f; flutter = 1f; z1.fill(0f); z2.fill(0f)
+        val size = 0.9f + 0.2f * rnd.nextFloat()
+        for (k in 0..2) { val hz = HZ[k] * size * (0.95f + 0.1f * rnd.nextFloat()); r[k] = exp(-PI.toFloat() * WIDTH[k] / sr); c[k] = 2 * r[k] * cos(2 * PI * hz / sr).toFloat(); g[k] = LOUD[k] * (0.8f + 0.4f * rnd.nextFloat()) * sqrt(WIDTH[k] / sr) * NORM }
+    }
+    private companion object {
+        /** From recordings of real breaths: strongest near 1.9 kHz, 4 dB less at 500 Hz and 4 kHz. [NORM]: a level of 1 at full strength */
+        val HZ = floatArrayOf(520f, 1900f, 3800f); val WIDTH = floatArrayOf(350f, 700f, 1800f); val LOUD = floatArrayOf(0.5f, 1f, 0.6f); const val NORM = 3f
     }
 }
 

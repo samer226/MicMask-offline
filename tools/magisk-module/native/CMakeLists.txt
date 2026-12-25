@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_compile_options(-Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections)
 add_link_options(-Wl,--gc-sections -Wl,-z,max-page-size=16384)
-set(MM_ZYG_VERSION "5" CACHE STRING "Version of the Zygisk part (the app reads it through MICMASK_ZYGISK); build.sh replaces it with the versionCode of module.prop, must be = MicInjector.MODULE_BUILD")
+set(MM_ZYG_VERSION "6" CACHE STRING "Version of the Zygisk part (the app reads it through MICMASK_ZYGISK); build.sh sets it to module.prop's versionCode, must equal MicInjector.MODULE_BUILD")
 set(THIRD ${CMAKE_CURRENT_SOURCE_DIR}/third_party)
 set(SH ${THIRD}/shadowhook-v2.0.1/shadowhook/src/main/cpp)
 if(NOT EXISTS ${THIRD}/zygisk.hpp OR NOT EXISTS ${SH}/shadowhook.c)
@@ -32,7 +32,7 @@ target_link_options(micmask_loader PRIVATE -Wl,--exclude-libs,ALL)
 target_link_libraries(micmask_loader log dl)
 
 # lib/arm64-v8a/libmicmask_zyg.so
-add_library(micmask_zyg SHARED backend.cpp opensl.cpp)
+add_library(micmask_zyg SHARED backend.cpp opensl.cpp shhost.cpp)
 target_include_directories(micmask_zyg PRIVATE ${THIRD})
 target_compile_options(micmask_zyg PRIVATE -fvisibility=hidden -fvisibility-inlines-hidden)
 # When ShadowHook hooks the linker it dlopens libshadowhook_nothing.so: the wrapper in backend.cpp loads it by the descriptor inside the module

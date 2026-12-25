@@ -5,6 +5,12 @@ package com.taocrypt.micmask.inject
  * The log text is assembled by InjectorService; this file only does the decisions and numbers.
  */
 object TargetOpenRules {
+    /** Hidden UIDs retain the old compatibility fallback; known system clients are not app targets. */
+    fun countRecording(uid: Int, all: Boolean, targets: IntArray, caller: Int, self: Int,
+                       recorder: Int, telephony: Boolean): Boolean =
+        uid != self && uid != recorder && !(uid == caller && uid >= 0) && !telephony &&
+            (uid < 0 || (uid >= 10000 && (all || uid in targets)))
+
     // ---- A1: target mic opened and immediately muted -> go straight to mute handling, don't wait for the per-second count to reach 2 s
     /** If the local capture is muted by the system within this time after the target opens the mic (capture count 0 -> >=1), it counts as "muted on open" */
     const val SIL_FAST_WINDOW_MS = 2000L

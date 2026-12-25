@@ -167,11 +167,11 @@ internal fun SpecExpander(vm: MainViewModel, values: List<Float>, mode: Int, tit
 
 /**
  * Emoji buttons for emotion (one), speaking style (one) and conditions (several), each with an intensity slider.
- * They are layers on top of the sliders: the sliders keep their values, and clearing a layer restores the voice.
+ * They are layers on top of the sliders: the sliders keep their values, and clearing a layer restores the voice. [ai]: only the conditions an AI voice can have.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel) {
+internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel, ai: Boolean = false) {
     val primary = MiuixTheme.colorScheme.primary
     val summary = MiuixTheme.colorScheme.onSurfaceVariantSummary
     @Composable fun Head(help: String, list: List<Expr>) = Row(Modifier.padding(top = 10.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -199,19 +199,23 @@ internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel) {
     }
     Card(Modifier.fillMaxWidth().padding(Pad).animateContentSize()) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-            Head("情绪", Expression.EMOTIONS)
-            Grid(Expression.EMOTIONS, { it == sel.emo }) { k -> vm.setExpr(sel.copy(emo = if (k == sel.emo) "" else k)) }
-            if (sel.emo.isNotEmpty()) { About(listOf(sel.emo)); Amount(sel.emoAmt) { vm.setExpr(sel.copy(emoAmt = it)) } }
-            Head("说话风格", Expression.STYLES)
-            Grid(Expression.STYLES, { it == sel.style }) { k -> vm.setExpr(sel.copy(style = if (k == sel.style) "" else k)) }
-            if (sel.style.isNotEmpty()) { About(listOf(sel.style)); Amount(sel.styleAmt) { vm.setExpr(sel.copy(styleAmt = it)) } }
-            Head("身体状况（可多选）", Expression.CONDITIONS)
-            Grid(Expression.CONDITIONS, { it in sel.cond }) { k -> vm.setExpr(sel.copy(cond = if (k in sel.cond) sel.cond - k else sel.cond + k)) }
-            if (sel.cond.isNotEmpty()) { About(sel.cond); Amount(sel.condAmt) { vm.setExpr(sel.copy(condAmt = it)) } }
+            if (!ai) {
+                Head("情绪", Expression.EMOTIONS)
+                Grid(Expression.EMOTIONS, { it == sel.emo }) { k -> vm.setExpr(sel.copy(emo = if (k == sel.emo) "" else k)) }
+                if (sel.emo.isNotEmpty()) { About(listOf(sel.emo)); Amount(sel.emoAmt) { vm.setExpr(sel.copy(emoAmt = it)) } }
+                Head("说话风格", Expression.STYLES)
+                Grid(Expression.STYLES, { it == sel.style }) { k -> vm.setExpr(sel.copy(style = if (k == sel.style) "" else k)) }
+                if (sel.style.isNotEmpty()) { About(listOf(sel.style)); Amount(sel.styleAmt) { vm.setExpr(sel.copy(styleAmt = it)) } }
+            }
+            val conditions = if (ai) Expression.AI_CONDITIONS else Expression.CONDITIONS; val chosen = conditions.map { it.key }.filter { it in sel.cond }
+            Head("身体状况（可多选）", conditions)
+            Grid(conditions, { it in sel.cond }) { k -> vm.setExpr(sel.copy(cond = if (k in sel.cond) sel.cond - k else sel.cond + k)) }
+            if (chosen.isNotEmpty()) { About(chosen); Amount(sel.condAmt) { vm.setExpr(sel.copy(condAmt = it)) } }
             Spacer(Modifier.height(8.dp))
-            Text(tr("点一下选择，再点一下取消；强度 100% 为标准，最高 150%。效果叠加在下面的滑块之上（滑块数值不变），会改变语调、语尾、重音、音量起伏、气息、力度、音色等；语速和停顿只对录音变声生效。"),
+            if (ai) Text(tr("这几项改变的是说话方式，不是音色，所以 AI 声音也能用。普通变声里选的也是同一份。"), fontSize = 12.sp, color = summary)
+            else Text(tr("点一下选择，再点一下取消；强度 100% 为标准，最高 150%。效果叠加在下面的滑块之上（滑块数值不变），会改变语调、语尾、重音、音量起伏、气息、力度、音色等；语速和停顿只对录音变声生效。"),
                 fontSize = 12.sp, color = summary)
-            if (sel.active) Text(tr("全部清除"), Modifier.padding(top = 8.dp).clickable { vm.setExpr(ExprSel()) }, fontSize = 14.sp, color = primary)
+            if (!ai && sel.active) Text(tr("全部清除"), Modifier.padding(top = 8.dp).clickable { vm.setExpr(ExprSel()) }, fontSize = 14.sp, color = primary)
         }
     }
 }

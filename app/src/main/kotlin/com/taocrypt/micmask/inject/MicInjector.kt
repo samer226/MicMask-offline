@@ -490,9 +490,9 @@ object MicInjector {
     fun zygiskVersion(): String? = runCatching { android.system.Os.getenv("MICMASK_ZYGISK") }.getOrNull()?.takeIf { it.isNotBlank() }
     /**
      * round11: the module build number matching this app version (= module.prop versionCode = MICMASK_ZYGISK set by the loader).
-     * From 2.1.4 it is 4 (anti-boot-loop rescue + boot diagnostics + hard rejection of critical processes), from 2.1.4-alpha.9 5 (in-process feeding filters app clones by "package@user", targets_fmt=2); MM_MODULE_BUILD in micmask_shm.h is the build number in the shared-memory stats header, whose layout did not change and is still 3, used only for logs.
+     * 4 since 2.1.4 (start-up rescue + start-up diagnosis + key processes always refused), 5 since 2.1.4-alpha.9 (in-process feeding filters app clones by "package@user", targets_fmt=2), 6: ByteDance apps don't start the built-in ShadowHook, JNI is hooked instead and the app's own copy borrowed (bytedance/android-inline-hook#109). MM_MODULE_BUILD in micmask_shm.h is the build number in the shared memory header; the layout is unchanged, so it stays 3 and only appears in the log.
      */
-    const val MODULE_BUILD = 5
+    const val MODULE_BUILD = 6
     /**
      * round11: the module on the phone does not match the app version (mostly the module was not re-flashed after upgrading the app) → returns a hint for the user; matching / module not installed → null.
      * Basis: MICMASK_ZYGISK set by the loader (the Zygisk part actually loaded), and module_code written by post-fs-data (old modules lack this line). It does not change after boot, computed once and cached.
@@ -859,6 +859,7 @@ object MicInjector {
 
     /** Setting "Stop injection": first make the current one clean itself up and exit, then clear all injection processes (including stuck ones) */
     fun forceKillAll(app: Context): String {
+        livePollOwner.set(null)
         liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         if (b != null && b !is InjectorService) exitInjector(b, "forced stop by the user")
@@ -1044,6 +1045,9 @@ object MicInjector {
     @Volatile var liveOn = false
         private set
 
+    // Each poll owns its lifetime even when a new session sets liveOn again.
+    private val livePollOwner = java.util.concurrent.atomic.AtomicReference<Any?>()
+
     /** Start live voice changing: real mic → pitch change → continuous injection into [targetPkg] (comma-separated for several). [status] is the callback for running-state text. */
     fun startLive(ctx: Context, targetPkg: String, semis: Float, source: Int, external: Boolean = false, primeMs: Int = 100, rvcInShell: Boolean = false, speech: Boolean = false, status: (String) -> Unit) {
         val app = ctx.applicationContext
@@ -1096,55 +1100,60 @@ object MicInjector {
                 }
                 recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; slowNow = false; leakNow = false; bleepBad = false; cableGone = false; appNow = ""
                 latReset()
+                val poll = Any()
+                livePollOwner.set(poll)
                 liveOn = true
                 mutePref(app).edit().putBoolean("live", true).apply()
                 var lastBench = ""
+                // The summary callback is taken once at the start: benchReporter stamps it with this session (a late summary of an old one isn't written); without one, the global onBench
+                val reportBench = benchReporter?.invoke() ?: onBench
                 setPhase(Phase.LIVE, tr("实时变声中"))
                 var held = false
-                while (liveOn) {
+                while (liveOn && livePollOwner.get() === poll) {
                     keepMuted(app)
                     val s = status()
+                    if (livePollOwner.get() !== poll) break
                     val kv = s.split("|").mapNotNull { p -> p.split("=", limit = 2).takeIf { it.size == 2 } }
                         .associate { it[0] to it[1] }
                     if (kv["phase"] == "HOLD") {
                         if (!held) { held = true; L.w("MicInjector voice changing failed, the injection process sends silence until stopped"); main.post { onHold?.invoke() } }
-                        perfLine = ""; perfDetail = ""; anonNow = null; leakNow = false
+                        perfLine = ""; perfDetail = ""; anonNow = null; aiSt = null; leakNow = false
                         main.post { status(tr("变声出错，现在只发送静音，对方听不到你的真实声音。按「停止」归还麦克风。") + kv["err"].orEmpty().let { if (it.isEmpty()) "" else "\n" + tr(it) }) }
                         Thread.sleep(300); continue
                     }
                     if (kv["phase"] != "LIVE") {
                         // stopLive() clears liveOn before disarming, so still-true here = it stopped without the user (error, shell died)
                         if (liveOn) { L.w("MicInjector voice changing stopped unexpectedly"); main.post { onUnexpectedStop?.invoke() } }
-                        liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null; speechState = ""; speechSeq = 0
+                        liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null; aiSt = null; speechState = ""; speechSeq = 0
                         if (appNow.isNotEmpty()) { appNow = ""; main.post { onTargetApp?.invoke("") } }
                         val e = kv["err"].orEmpty()
-                        main.post { status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
+                        main.post { if (livePollOwner.get() === poll) status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
                         setPhase(if (e.isNotEmpty()) Phase.ERROR else Phase.IDLE, if (e.isNotEmpty()) e else tr("实时变声已停止"))
                         break
                     }
                     engGen = kv["gen"]?.toIntOrNull() ?: -1
                     engState = kv["eng"].orEmpty()
-                    anonNow = kv["anon"]?.toFloatOrNull()
+                    anonNow = kv["anon"]?.toFloatOrNull(); aiSt = kv["aist"]?.toFloatOrNull()
                     speechState = kv["sp"].orEmpty(); speechLang = kv["spL"].orEmpty(); speechText = kv["spT"].orEmpty(); speechSeq = kv["spN"]?.toIntOrNull() ?: 0
                     noteCorrupt(engState)
                     // round7 R1: the injection process reports that inference loading is stuck (engineLock has made no progress for 30 s) → hand over to the UI to restart the injection process automatically (triggered once per voice-changing session)
                     // Speaker echo risk (judged by the shell, at most once per voice-changing session) → UI dialog / Toast ("don't show again" is managed by the UI)
                     val leak = kv["leak"] == "1"
-                    if (leak && !leakNow) { L.w("MicInjector injection process reports a real-voice leak"); main.post { onLeak?.invoke() } }
+                    if (leak && !leakNow) { L.w("MicInjector injection process reports a real-voice leak"); main.post { if (livePollOwner.get() === poll) onLeak?.invoke() } }
                     leakNow = leak
-                    (kv["cable"] == "unplugged").let { if (it != cableGone) main.post { onCable?.invoke(it) }; cableGone = it }
-                    (kv["bleep"] == "error").let { if (it && !bleepBad) main.post { onBleepError?.invoke() }; bleepBad = it }
+                    (kv["cable"] == "unplugged").let { if (it != cableGone) main.post { if (livePollOwner.get() === poll) onCable?.invoke(it) }; cableGone = it }
+                    (kv["bleep"] == "error").let { if (it && !bleepBad) main.post { if (livePollOwner.get() === poll) onBleepError?.invoke() }; bleepBad = it }
                     val app = kv["app"].orEmpty()
-                    if (app != appNow) { appNow = app; main.post { onTargetApp?.invoke(app) } }
-                    if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { onEchoRisk?.invoke() } }
-                    if (kv["stuck"] == "1" && !stuckFired) { stuckFired = true; L.w("MicInjector injection process reports inference loading stuck, restarting the injection process automatically"); main.post { onEngineStuck?.invoke() } }
+                    if (app != appNow) { appNow = app; main.post { if (livePollOwner.get() === poll) onTargetApp?.invoke(app) } }
+                    if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { if (livePollOwner.get() === poll) onEchoRisk?.invoke() } }
+                    if (kv["stuck"] == "1" && !stuckFired) { stuckFired = true; L.w("MicInjector injection process reports inference loading stuck, restarting the injection process automatically"); main.post { if (livePollOwner.get() === poll) onEngineStuck?.invoke() } }
                     benchNow = kv["bench"].orEmpty(); procNow = kv["proc"].orEmpty()
                     kv["recPath"]?.takeIf { it.isNotEmpty() }?.let { recPathNow = it }
                     kv["under"]?.toLongOrNull()?.let { underNow = it }
-                    kv["bench"]?.takeIf { it.isNotEmpty() && it != lastBench }?.let { b -> lastBench = b; onBench?.invoke(b) }
+                    kv["bench"]?.takeIf { it.isNotEmpty() && it != lastBench }?.let { b -> lastBench = b; reportBench?.invoke(b) }
                     perfOf(kv)
-                    (";slow:1" in kv["perf"].orEmpty()).let { if (it && !slowNow) { L.w("MicInjector injection process reports that the AI voice is too slow for this phone"); main.post { onTooSlow?.invoke() } }; slowNow = it }
-                    main.post { status((modeLabel ?: if (external) tr("AI 变声") else tr("普通变声")) + (if (kv["sink"] == "shm") tr(" · 进程内供音") else "") + tr(" · 麦电平 {0} · 目标在录={1} · 缓冲 {2} ms · 断流 {3}", kv["live"], kv["recs"], (kv["outBuf"]?.toIntOrNull() ?: 0) / 48, kv["under"]) + (kv["eng"]?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: statusExtra?.invoke()?.let { " · $it" } ?: "") +
+                    (";slow:1" in kv["perf"].orEmpty()).let { if (it && !slowNow) { L.w("MicInjector injection process reports that the AI voice is too slow for this phone"); main.post { if (livePollOwner.get() === poll) onTooSlow?.invoke() } }; slowNow = it }
+                    main.post { if (livePollOwner.get() === poll) status((modeLabel ?: if (external) tr("AI 变声") else tr("普通变声")) + (if (kv["sink"] == "shm") tr(" · 进程内供音") else "") + tr(" · 麦电平 {0} · 目标在录={1} · 缓冲 {2} ms · 断流 {3}", kv["live"], kv["recs"], (kv["outBuf"]?.toIntOrNull() ?: 0) / 48, kv["under"]) + (kv["eng"]?.takeIf { it.isNotEmpty() }?.let { " · $it" } ?: statusExtra?.invoke()?.let { " · $it" } ?: "") +
                         // Original shell-side micHint text (for i18n_check): tr("没有收到麦克风数据，正在重建录音") tr("麦克风被系统静音，采集到的是纯静音") tr("目标应用在录音，但采集到的一直是纯静音") tr("麦克风被系统静音") tr("通话占用了降噪录音，已自动改用原始麦克风") tr("麦克风只录到静音，正在换录音方式") tr("麦克风只录到静音：请检查系统的麦克风权限/隐私开关，或在设置里换录音方式")
                         // alpha.18 source-switch hints: tr("目标被系统静音，已切换方案：原始麦克风 + 无障碍登记") tr("目标被系统静音，已切换方案：无障碍录音") tr("目标被系统静音，已切换方案：未处理录音 + 无障碍登记") tr("目标被系统静音，已切换方案：原始麦克风") tr("目标仍被系统静音：已试过的录音方式都无法解除") tr("本机录音被路由进注入通道，已改用原始麦克风")
                         // round11(alpha.23): tr("蓝牙耳机麦没有声音，正在重建") tr("蓝牙耳机麦没有声音（系统没建立通话链路），已改用手机麦")
@@ -1293,6 +1302,7 @@ object MicInjector {
      * Blocking call, not on the main thread.
      */
     fun recycleStuck(app: Context, why: String) {
+        livePollOwner.set(null)
         liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         binder = null
@@ -1384,6 +1394,8 @@ object MicInjector {
     @Volatile var statusExtra: (() -> String)? = null
     /** Benchmark summary reported by the engine after live voice changing starts (recorded once per voice, shown on the status line) */
     @Volatile var onBench: ((String) -> Unit)? = null
+    /** Called once per start of live voice changing (linkRx included), returns the speed test summary callback of that session; takes precedence over [onBench] */
+    @Volatile var benchReporter: (() -> (String) -> Unit)? = null
     /** Engine generation in the injection service's latest status (-1 = old service does not report), engine state, benchmark summary; used when hot-switching voice to wait for the new voice to really take effect */
     @Volatile var engGen = -1
     @Volatile var engState = ""
@@ -1392,6 +1404,8 @@ object MicInjector {
     @Volatile var procNow = ""
     /** Basic mode anonymity meter (voiceprint similarity of output vs. mic), null until measured */
     @Volatile var anonNow: Float? = null
+    /** How high the AI voice usually is (semitones re 100 Hz), null = no AI voice or not heard yet */
+    @Volatile var aiSt: Float? = null
     /** Speech mode, from the injection process's status: state (loading / listening / speaking / error:…) and the latest sentence */
     @Volatile var speechState = ""; @Volatile var speechSeq = 0; @Volatile var speechLang = ""; @Volatile var speechText = ""
 
@@ -1698,7 +1712,7 @@ object MicInjector {
     /** The voice settings to start with. Sent before the audio runs: a new injection process has none, and would pass on the real voice until the first [setFx] */
     @Volatile var startFx: (() -> FloatArray)? = null
 
-    /** Voice pack: hand a 48k mono s16le file to the injection process to mix into the microphone channel. [how] = [Said.LOOP], [Said.VOICE], [Said.NOISE]. Returns the sample count, -1 on failure */
+    /** Voice pack: hand a 48k mono s16le file to the injection process to mix into the microphone channel. [how] = [Said.LOOP], [Said.VOICE], [Said.NOISE], [Said.WOMAN]. Returns the sample count, -1 on failure */
     fun playSfx(f: File, gain: Float, how: Int): Int = runCatching {
         ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
             call(InjectorService.TX_SFX_PLAY, { d -> d.writeFileDescriptor(pfd.fileDescriptor); d.writeFloat(gain); d.writeInt(how) }) { it.readInt() }
@@ -1706,6 +1720,16 @@ object MicInjector {
     }.getOrDefault(-1)
 
     fun stopSfx() { runCatching { call(InjectorService.TX_SFX_STOP) { } } }
+
+    /**
+     * Controls for the sound playing in the injection process: op 0 = state only / 1 = jump to sample arg / 2 = volume (thousandths) / 3 = repeat.
+     * Returns [position, length, repeat], length 0 = nothing playing; null if the service is too old for this call or not connected.
+     */
+    fun sfxCtl(op: Int, arg: Int = 0): IntArray? = runCatching {
+        call(InjectorService.TX_SFX_CTL, { it.writeInt(op); it.writeInt(arg) }) { p ->
+            if (p.dataAvail() >= 16 && p.readInt() == InjectorService.SFX_CTL_MAGIC) intArrayOf(p.readInt(), p.readInt(), p.readInt()) else null
+        }
+    }.getOrNull()
 
     /** Talk first, send later: records the plain microphone in the injection process, [secs] at most. False = no session */
     fun takeStart(secs: Int) = liveOn && runCatching { call(InjectorService.TX_TAKE, { it.writeInt(1); it.writeInt(secs) }) { it.readInt() == 1 } }.getOrDefault(false)
@@ -1802,6 +1826,7 @@ object MicInjector {
      * Internal switches (restarting voice changing after settings change, Link, etc.) do not pass [app] and keep the current process, avoiding reloading the models every time.
      */
     fun stopLive(app: Context? = null) {
+        livePollOwner.set(null)
         liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)

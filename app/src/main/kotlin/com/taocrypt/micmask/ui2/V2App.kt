@@ -30,6 +30,7 @@ import com.taocrypt.micmask.inject.FxChain
 import com.taocrypt.micmask.inject.FxSpec
 import com.taocrypt.micmask.inject.Looper
 import com.taocrypt.micmask.inject.OutFilter
+import com.taocrypt.micmask.inject.Expression
 import com.taocrypt.micmask.inject.VoicePreset
 import com.taocrypt.micmask.inject.VoicePresets
 import android.app.Activity
@@ -1642,6 +1643,13 @@ private fun LazyListScope.aiPage(vm: MainViewModel, st: UiState, open: (String) 
         }
     }
     item(key = "ai_privacy") { AiPrivacyCard(vm, st) }
+    item(key = "ai_cond") {
+        var folded by rememberFold("ai_cond", true)
+        Column {
+            FoldTitle("ai_cond", tr("口吃和咬舌"), Expression.AI_CONDITIONS.filter { it.key in st.expr.cond }.joinToString(" · ") { tr(it.key) }, folded, "口吃和咬舌") { folded = it }
+            if (!folded) ExpressionCard(vm, st.expr, ai = true)
+        }
+    }
     item { HelpTitle("本地音色") }
     if (st.liveVoices.isEmpty()) item {
         Card(Modifier.fillMaxWidth().padding(PagePad)) {
@@ -2621,7 +2629,7 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 Text(tr("送麦时循环"), Modifier.weight(1f), fontSize = 14.sp)
                 top.yukonga.miuix.kmp.basic.Switch(checked = st.sfxLoop, onCheckedChange = { vm.setSfxLoop(it) })
             }
-            // Also play through the speaker while sending sound (separate switches for sound packs and local audio)
+            // Play out loud while sending: one switch for the sound packs and local audio pages, like "Repeat while sending"
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HelpIcon("送麦时外放", Modifier.offset(x = (-8).dp))
                 Text(tr("送麦时外放"), Modifier.weight(1f), fontSize = 14.sp)
@@ -2964,6 +2972,12 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             var aecOn by remember { mutableStateOf(vm.aecMode() != 0) }
             SwitchPreference(checked = aecOn, onCheckedChange = { aecOn = it; vm.setAecMode(if (it) 1 else 0) }, title = tr("回声消除"), help = "回声消除",
                 summary = if (aecOn) tr("实验功能，已开：消除耳返/录制预览外放进麦克风的回声；通话录音源的系统回声消除确实生效时、或耳返关闭时自动旁路。消不掉 QQ 等应用外放出来的对方声音，外放请戴耳机") else tr("实验功能，默认关闭。外放耳返时可打开试试"))
+            var cr by remember { mutableStateOf(vm.callRecycle()) }
+            SwitchPreference(checked = cr, onCheckedChange = { cr = it; vm.setCallRecycle(it) }, title = tr("通话接管"), help = "通话接管",
+                summary = tr("通话开始后对方无声时，自动重新接管"))
+            var rc by remember { mutableStateOf(vm.recCompat()) }
+            SwitchPreference(checked = rc, onCheckedChange = { rc = it; vm.setRecCompat(it) }, title = tr("兼容录音"), help = "兼容录音",
+                summary = tr("录音失败时自动启用，打开则始终使用"))
             SwitchPreference(checked = st.liveMonitor, onCheckedChange = { vm.requestLiveMonitor(it) }, title = tr("实时耳返"), help = "实时耳返",
                 summary = tr("变声后的声音送到耳机"))
             // Monitor volume (0-100 %, 1 % steps, default 100 %): shown only while the monitor is on, and left alone by "restore defaults". Sent about every 100 ms while dragging, and once more on release
@@ -2972,17 +2986,11 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                     ControlHead("耳返音量", "${(mv * 100).roundToInt()}%", Modifier.padding(top = 6.dp))
                     Slider(value = mv, onValueChange = { mv = (it * 100).roundToInt() / 100f; vm.setMonVolume(mv) }, valueRange = 0f..1f,
-                        onValueChangeFinished = { vm.commitMonVolume() })
+                        onValueChangeFinished = { vm.commitMonVolume(mv) })
                 }
             }
             SwitchPreference(checked = st.liveMuted, onCheckedChange = { if (it != st.liveMuted) vm.togglePanicMute() }, title = tr("紧急静音"), help = "紧急静音",
                 summary = tr("关掉手机麦克风，只发送静音。对所有应用有效，包括电话，直到你关掉；悬浮窗也有「静音」按钮"))
-            var cr by remember { mutableStateOf(vm.callRecycle()) }
-            SwitchPreference(checked = cr, onCheckedChange = { cr = it; vm.setCallRecycle(it) }, title = tr("通话接管"), help = "通话接管",
-                summary = tr("通话开始后对方无声时，自动重新接管"))
-            var rc by remember { mutableStateOf(vm.recCompat()) }
-            SwitchPreference(checked = rc, onCheckedChange = { rc = it; vm.setRecCompat(it) }, title = tr("兼容录音"), help = "兼容录音",
-                summary = tr("录音失败时自动启用，打开则始终使用"))
             SwitchPreference(checked = st.liveFloat, onCheckedChange = { vm.setLiveFloat(it) }, title = tr("悬浮窗开关"), help = "悬浮窗开关",
                 summary = tr("单击展开 · 双击打开 App · 长按关闭"))
             if (st.liveFloat) FloatLookSettings()
@@ -3423,11 +3431,15 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                 items(list, key = { it.key }) { a ->
                     val on = isOn(a)
                     val denied = zyg && com.taocrypt.micmask.inject.ZygDeny.isCritical(a.pkg)
+                    // Module build 6: apps that bring their own ShadowHook (ByteDance) are loaded in a compatible way
+                    val byteApp = zyg && com.taocrypt.micmask.inject.ByteFamily.isByteFamily(a.pkg)
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         if (a.icon != null) Image(a.icon, null, Modifier.size(40.dp)) else Spacer(Modifier.size(40.dp))
                         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-                            Text(appRowLabel(a) + (if (a.system) tr(" · 系统") else "") + (if (zyg && a.game) tr(" · 游戏（反作弊风险）") else ""), fontWeight = FontWeight.Medium)
+                            Text(appRowLabel(a) + (if (a.system) tr(" · 系统") else "") + (if (zyg && a.game) tr(" · 游戏（反作弊风险）") else "") +
+                                (if (byteApp) tr(" · 字节系（兼容加载）") else ""), fontWeight = FontWeight.Medium)
                             if (denied) Text(tr("系统关键应用，模块不会加载，请取消勾选"), fontSize = 11.sp, color = Color(0xFFE53935))
+                            if (byteApp && !denied) Text(tr("模块用兼容方式加载，若仍卡在开屏，请取消勾选"), fontSize = 11.sp, color = Summary)
                             Text("${a.pkg} · ${fmt.format(java.util.Date(a.installed))}", fontSize = 11.sp, color = Summary, maxLines = 1)
                         }
                         Checkbox(state = ToggleableState(on), onClick = cb@{
@@ -3437,7 +3449,8 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                             if (zyg) {
                                 vm.setZygTargets(sel)
                                 // Game: in-process audio supply loads code into its process, anti-cheat may detect it
-                                if (!on && a.game) android.widget.Toast.makeText(ctx, tr("{0} 是游戏：进程内供音会把代码加载进游戏进程，可能被反作弊检测，请自行斟酌", a.label), android.widget.Toast.LENGTH_LONG).show()
+                                if (!on && byteApp) android.widget.Toast.makeText(ctx, tr("{0} 是字节系应用：模块会用兼容方式加载（启动时不挂钩，等它自带的同类组件就绪后再接入）。若仍卡在开屏，请取消勾选、强行停止它，并关掉进程内供音改用默认注入", a.label), android.widget.Toast.LENGTH_LONG).show()
+                                else if (!on && a.game) android.widget.Toast.makeText(ctx, tr("{0} 是游戏：进程内供音会把代码加载进游戏进程，可能被反作弊检测，请自行斟酌", a.label), android.widget.Toast.LENGTH_LONG).show()
                                 else if (!on) vm.toast(tr("已加入；若该应用正在运行，需重启它才生效"))
                             } else vm.setWhitelist(sel)
                         })
@@ -3625,7 +3638,7 @@ private fun BweSettings(vm: MainViewModel) {
             com.taocrypt.micmask.BweSr.rtDelayMs(com.taocrypt.micmask.BweSr.Engine.entries.getOrElse(eng) { com.taocrypt.micmask.BweSr.Engine.AUTO }, com.taocrypt.micmask.BweSr.Prec.entries.getOrElse(prec) { com.taocrypt.micmask.BweSr.Prec.AUTO })))
     if (on) {
         // Engine / precision use the same group of buttons as the other options under "Advanced" (SchedChips), not a drop-down; the wording stays
-        ControlHead("高频补全:引擎", modifier = Modifier.padding(top = 10.dp))
+        ControlHead("sr:引擎", modifier = Modifier.padding(top = 10.dp))
         SchedChips(listOf(0 to tr("自动"), 1 to "LavaSR", 2 to "NovaSR"), eng) { if (it != eng) vm.setBweEngine(it) }
         Text(when (eng) {
                 1 -> tr("只用 LavaSR，手机跟不上时改为普通重采样")
