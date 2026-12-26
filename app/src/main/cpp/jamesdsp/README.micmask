@@ -1,0 +1,16 @@
+libjamesdsp (core library of the JamesDSP audio effects engine): copy bundled with MicMask
+
+Source
+- Upstream author: James Fung (james34602), JamesDSPManager / libjamesdsp
+- Taken from JDSP4Linux (https://github.com/Audio4Linux/JDSP4Linux), commit 3b92457078f4b3943393b392d9f321dfda2424f8, directory
+  libjamesdsp/subtree/Main/libjamesdsp/jni/jamesdsp/jdsp/ (subtree from https://github.com/ThePBone/JamesDSPManager branch extensions),
+  jni/jamesdsp/cpthread.h (jdsp_header.h includes it as ../cpthread.h), and libjamesdsp/EELStdOutExtension.c/.h (JDSP4Linux, Tim Schneeberger).
+- Upstream files are not modified; only added are jni_jamesdsp.c (JNI wrapper written by MicMask, interface idea based on libjamesdsp-wrapper of RootlessJamesDSP)
+  and PrintfStdOutExtension.h (replacement header written by MicMask: on Android, logs go straight to liblog).
+
+License
+- LICENSE in this directory is the original GPL-2.0 text shipped by upstream. Upstream file headers do not specify a version; under section 9 of GPL-2.0, 'if no version number is specified, you may choose any version',
+  MicMask releases the whole program under GPL-3.0 (same as the main license of this repository).
+- Some files carry their own license headers (e.g. Effects/reverb.c comes from sndfilter, MIT; eel2 comes from Cockos WDL/EEL2, a zlib-like license;
+  libsamplerate, dr_wav/dr_mp3/dr_flac, Mersenne Twister etc. have their own licenses); each file header is authoritative, and all are compatible with GPL-3.0. All copyright headers are kept as they are.
+- Compiled as a separate libmicmask_jdsp.so (see ../CMakeLists.txt), loaded only when the 'JamesDSP engine' is enabled on the sound card page.

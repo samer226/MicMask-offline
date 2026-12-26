@@ -6,7 +6,9 @@ Reports keys missing from en.json (must be 0), extra keys, and entries with inco
 
 Besides tr("…") literals, it also collects the "data-type" Chinese keys that are only passed to tr() at run time:
 voice / scene preset names (VoicePreset / cardPresets), effect knob names (FxCtl), TTS mood names (RefFeatureStore.LABELS),
-notification channel names (CH_NAME), and the keys listed by hand in DYNAMIC.
+notification channel names (CH_NAME), titles of the module cards (ModCard), notes on the kX plugins (note / SKIP_NOTE / DEFAULTS_NOTE),
+why importing a skin failed (SkinError("…")), and the keys listed by hand in DYNAMIC.
+Names of the kX plugins' parameters (Chinese literals in kx/KxPlugins.kt) are collected by the rule the UI uses: numbers and $it / ${…} become {0}{1}… in turn (see KxUi.template).
 """
 import json, os, re, sys
 
@@ -19,7 +21,7 @@ TR = re.compile(r'(?<![\w.])tr\(\s*' + LIT)
 DATA = [
     re.compile(r'\bVoicePreset\(\s*' + LIT),
     re.compile(r'\bFxCtl\(\s*' + LIT),
-    re.compile(r'\bSpec\(\s*F\.\w+\s*,\s*' + LIT),               # FxSpec labels
+    re.compile(r'\bSpec\(\s*F\.\w+(?:\s*\+\s*\w+)*\s*,\s*' + LIT),               # FxSpec labels
     re.compile(r'\bExpr\(\s*' + LIT),                              # emotion / style / condition names
     re.compile(r'^\s*' + LIT + r'\s+to\s+fx\(', re.M),               # cardPresets
     re.compile(r'\bCH_NAME\s*=\s*' + LIT),
@@ -27,7 +29,24 @@ DATA = [
     re.compile(r'\b(?:ControlHead|HelpIcon|HelpTitle|SectionHead|LabeledSlider|HzSlider|Head)\(\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
     re.compile(r'\bhelp\s*=\s*"(?:[a-z]+:)?((?:[^"\\\n]|\\.)*)"'),
     re.compile(r'\b(?:specSection|SpecExpander)\([^"\n]*' + LIT),
+    re.compile(r'\bModCard\(\s*' + LIT),                             # titles of the module cards (tr inside ModCard)
+    re.compile(r'\boverride val note\s*=\s*' + LIT),                 # notes on the kX plugins (kx/KxPlugins.kt, shown with tr(note))
+    re.compile(r'\b(?:SKIP_NOTE|DEFAULTS_NOTE|VARIANT_NOTE)\s*=\s*' + LIT),
+    re.compile(r'\bSkinError\(\s*' + LIT),                           # why importing a skin failed (shown with tr(key, *args))
+    re.compile(r'\bMkxError\(\s*' + LIT),                            # why importing a preset package failed
 ]
+KX_PLUGINS = os.path.join(SRC, 'com/taocrypt/micmask/kx/KxPlugins.kt')
+KX_INTERP = re.compile(r'\$\{[^}]*\}|\$[A-Za-z_]\w*|\d+')
+
+
+def kx_template(lit):
+    n = [0]
+    def rep(_m):
+        k = n[0]; n[0] += 1
+        return '{%d}' % k
+    return KX_INTERP.sub(rep, lit)
+# files whose Chinese texts are all shown with tr() at run time (JamesDSP import report, room names, icon / colour names, plugin types)
+ALL_TEXTS = {'JdspPresetImport.kt', 'JamesDsp.kt', 'SkinIcons.kt', 'SkinPalette.kt', 'KxSearch.kt'}
 LABELS = re.compile(r'val LABELS\s*=\s*mapOf\((.*?)\n\s*\)|val [A-Z]+_NAMES\s*=\s*listOf\(([^\n]*)\)', re.S)   # _NAMES: shown with tr(list[i])
 DYNAMIC = ['模拟麦克风', '自定义',  # special value of fxPreset; displayed with tr(st.fxPreset)
            # OutFilter.PROFILES, shown with tr(list[i])
@@ -67,9 +86,21 @@ def collect():
                     k = unescape(m.group(1))
                     if HAN.search(k):
                         keys.setdefault(k, rel)
+            if fn in ALL_TEXTS:
+                for m in re.finditer(LIT, re.sub(r'//[^\n]*|/\*.*?\*/', '', src, flags=re.S)):
+                    if HAN.search(m.group(1)):
+                        keys.setdefault(unescape(m.group(1)), rel)
             for m in LABELS.finditer(src):
                 for v in re.findall(r'to\s+' + LIT, m.group(1)) if m.group(1) else filter(HAN.search, re.findall(LIT, m.group(2))):
                     keys.setdefault(unescape(v), rel)
+    if os.path.exists(KX_PLUGINS):
+        src = open(KX_PLUGINS, encoding='utf-8').read()
+        src = re.sub(r'//[^\n]*', '', src)  # quotes in comments don't count
+        src = '\n'.join(l for l in src.split('\n') if 'note' not in l)  # the notes are collected as they are (see DATA)
+        for m in re.finditer(LIT, src):
+            lit = m.group(1)
+            if HAN.search(lit):
+                keys.setdefault(kx_template(unescape(lit)), 'app/src/main/kotlin/com/taocrypt/micmask/kx/KxPlugins.kt (kX parameter)')
     for k in DYNAMIC:
         keys.setdefault(k, '(dynamic)')
     return keys

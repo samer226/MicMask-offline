@@ -249,18 +249,7 @@ object MicInjector {
             if (service != null && service !is InjectorService && !buildRestarted) {
                 val theirs = runCatching { buildIdOf(service) }.getOrNull()
                 if (theirs != InjectorService.BUILD_ID) {
-                    buildRestarted = true
-                    binder = null
-                    L.w("MicInjector injection process has another version (process: ${theirs ?: "old, didn't say"}, app: ${InjectorService.BUILD_ID}): asking the old one to leave and starting again")
-                    val app = appCtx
-                    Thread {
-                        exitInjector(service, "the injection process has another version than the app")
-                        if (app != null) {
-                            if (!rootMode) runCatching { Shizuku.unbindUserService(args(app), conn, true) }
-                            sweepInjectors(app, "injection process version mismatch")
-                            main.post { selfLaunched = false; setPhase(Phase.CONNECTING, tr("正在启动注入服务…")); if (rootMode) startRoot(app) else startConnect(app) }
-                        }
-                    }.start()
+                    restartStale(service, "injection process has another version (process: ${theirs ?: "old, didn't say"}, app: ${InjectorService.BUILD_ID})")
                     return
                 }
             }
@@ -779,6 +768,25 @@ object MicInjector {
     /** Whether this app process has already restarted the injection process because of a different build id (only once) */
     @Volatile private var buildRestarted = false
 
+    /**
+     * Makes an old injection process clean up and leave, then starts it again in the current mode (used when BUILD_ID differs, and when the mixer's answer has the wrong magic).
+     * At most once per app process ([buildRestarted]), so it can't loop.
+     */
+    private fun restartStale(service: IBinder, why: String) {
+        buildRestarted = true
+        binder = null
+        L.w("MicInjector $why: asking the old one to leave and starting again")
+        val app = appCtx
+        Thread {
+            exitInjector(service, "the injection process has another version than the app")
+            if (app != null) {
+                if (!rootMode) runCatching { Shizuku.unbindUserService(args(app), conn, true) }
+                sweepInjectors(app, "injection process version mismatch")
+                main.post { selfLaunched = false; setPhase(Phase.CONNECTING, tr("正在启动注入服务…")); if (rootMode) startRoot(app) else startConnect(app) }
+            }
+        }.start()
+    }
+
     /** Build id reported by the injection process (TX_GUARD op 5); an old one doesn't know op 5 → null */
     private fun buildIdOf(b: IBinder): String? {
         val d = Parcel.obtain(); val r = Parcel.obtain()
@@ -823,7 +831,8 @@ object MicInjector {
                 go.countDown()
             }
             go.await(2, java.util.concurrent.TimeUnit.SECONDS)
-            if (run) sweepInjectors(app, "checking for leftovers when the app starts") else L.i("startup check of injection processes: already connecting to the injection service, leaving cleanup to the connection flow")
+            if (run) { sweepInjectors(app, "checking for leftovers when the app starts"); runCatching { restoreFocusLeftovers() }.onFailure { L.w("audio focus guard: restoring at app start failed: ${it.message}") } }
+            else L.i("startup check of injection processes: already connecting to the injection service, leaving cleanup to the connection flow")
         }.start()
     }
 
@@ -860,7 +869,7 @@ object MicInjector {
     /** Setting "Stop injection": first make the current one clean itself up and exit, then clear all injection processes (including stuck ones) */
     fun forceKillAll(app: Context): String {
         livePollOwner.set(null)
-        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
+        liveOn = false; perfLine = ""; perfDetail = ""; clearFxAutoOff(); kxSig = 0; mixSig = 0; speechState = ""; speechSeq = 0
         val b = binder
         if (b != null && b !is InjectorService) exitInjector(b, "forced stop by the user")
         else if (b is InjectorService) runCatching { call(InjectorService.TX_DISARM) { } }
@@ -1124,7 +1133,7 @@ object MicInjector {
                     if (kv["phase"] != "LIVE") {
                         // stopLive() clears liveOn before disarming, so still-true here = it stopped without the user (error, shell died)
                         if (liveOn) { L.w("MicInjector voice changing stopped unexpectedly"); main.post { onUnexpectedStop?.invoke() } }
-                        liveOn = false; perfLine = ""; perfDetail = ""; anonNow = null; aiSt = null; speechState = ""; speechSeq = 0
+                        liveOn = false; perfLine = ""; perfDetail = ""; clearFxAutoOff(); kxSig = 0; mixSig = 0; anonNow = null; aiSt = null; speechState = ""; speechSeq = 0
                         if (appNow.isNotEmpty()) { appNow = ""; main.post { onTargetApp?.invoke("") } }
                         val e = kv["err"].orEmpty()
                         main.post { if (livePollOwner.get() === poll) status(if (e.isNotEmpty()) tr("已停止：{0}", e) else tr("已停止")) }
@@ -1132,6 +1141,7 @@ object MicInjector {
                         break
                     }
                     engGen = kv["gen"]?.toIntOrNull() ?: -1
+                    (kv["fxoff"]?.toIntOrNull() ?: 0).let { fo -> if (fo != fxAutoOff) { fxAutoOff = fo; main.post { onFxAutoOff?.invoke(fo) } } }
                     engState = kv["eng"].orEmpty()
                     anonNow = kv["anon"]?.toFloatOrNull(); aiSt = kv["aist"]?.toFloatOrNull()
                     speechState = kv["sp"].orEmpty(); speechLang = kv["spL"].orEmpty(); speechText = kv["spT"].orEmpty(); speechSeq = kv["spN"]?.toIntOrNull() ?: 0
@@ -1187,6 +1197,10 @@ object MicInjector {
     @Volatile var onHold: (() -> Unit)? = null
     @Volatile private var leakNow = false
     @Volatile private var appNow = ""
+    /** Modules the injection process bypassed because they took too long (OverrunGuard.BIT_*, 0 = none); a change calls [onFxAutoOff] on the main thread */
+    @Volatile var fxAutoOff = 0; private set
+    @Volatile var onFxAutoOff: ((Int) -> Unit)? = null
+    private fun clearFxAutoOff() { if (fxAutoOff != 0) { fxAutoOff = 0; main.post { onFxAutoOff?.invoke(0) } } }
 
     // ------------------------------------------------------------ memory of the shell lacking audio routing permission (alpha.32)
 
@@ -1303,7 +1317,7 @@ object MicInjector {
      */
     fun recycleStuck(app: Context, why: String) {
         livePollOwner.set(null)
-        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
+        liveOn = false; perfLine = ""; perfDetail = ""; clearFxAutoOff(); kxSig = 0; mixSig = 0; speechState = ""; speechSeq = 0
         val b = binder
         binder = null
         if (b != null && b !is InjectorService) exitInjector(b, why) else if (b is InjectorService) runCatching { val d = Parcel.obtain(); val r = Parcel.obtain(); try { b.transact(InjectorService.TX_DISARM, d, r, 0) } finally { d.recycle(); r.recycle() } }
@@ -1605,6 +1619,9 @@ object MicInjector {
     @Volatile var tuneFormantAlgo = 0
     @Volatile var tunePl = false
     @Volatile var tuneDnIn = false
+    /** Input denoise algorithm: 0 = AI denoise GTCRN (default) 1 = light (TorchGate spectral gate); keep original 0..100 (%, GTCRN only) */
+    @Volatile var tuneDnAlgo = 0
+    @Volatile var tuneDnDry = 25
     @Volatile var tuneDnOut = false
     /** Input microphone 0=auto (use the headset mic if there is one) 1=device mic 2=headset mic (USB/wired) */
     @Volatile var tuneMic = 0
@@ -1631,7 +1648,9 @@ object MicInjector {
     @Volatile var tuneBwe = 0
     /** Refinement steps of cloned voices: 0 automatic, 1–3 fixed; a change while running is sent by [pushTune] */
     @Volatile var tuneMv2Steps = 0
-    private fun writeTune(d: android.os.Parcel, tier: Int = tuneTier, voc: Int = tuneVoc, feat: Int = tuneFeat, syn: Int = tuneSyn) { d.writeInt(tier); d.writeFloat(tuneGate); d.writeInt(feat); d.writeInt(syn); d.writeInt(if (tunePin) 1 else 0); d.writeFloat(tuneIdx); d.writeInt(voc); d.writeFloat(tuneRms); d.writeFloat(tuneFormant); d.writeInt(if (tunePl) 1 else 0); d.writeInt(if (tuneDnIn) 1 else 0); d.writeInt(if (tuneDnOut) 1 else 0); d.writeInt(tuneMic)
+    /** Input noise reduction still takes one int in the settings: 0 = off, 1 = light (what an old shell does for anything but 0), 2 + percent of the original kept = GTCRN */
+    private fun dnInCode(): Int = if (!tuneDnIn) 0 else if (tuneDnAlgo == 1) 1 else 2 + tuneDnDry.coerceIn(0, 100)
+    private fun writeTune(d: android.os.Parcel, tier: Int = tuneTier, voc: Int = tuneVoc, feat: Int = tuneFeat, syn: Int = tuneSyn) { d.writeInt(tier); d.writeFloat(tuneGate); d.writeInt(feat); d.writeInt(syn); d.writeInt(if (tunePin) 1 else 0); d.writeFloat(tuneIdx); d.writeInt(voc); d.writeFloat(tuneRms); d.writeFloat(tuneFormant); d.writeInt(if (tunePl) 1 else 0); d.writeInt(dnInCode()); d.writeInt(if (tuneDnOut) 1 else 0); d.writeInt(tuneMic)
         // Voiceprint gate (appended at the end; an old shell stops reading at tuneMic, compatible)
         val e = tuneVpEmb
         d.writeInt(if (tuneVpOn) 1 else 0); d.writeFloat(tuneVpThr); d.writeInt(e?.size ?: 0); e?.forEach { d.writeFloat(it) }
@@ -1703,11 +1722,144 @@ object MicInjector {
     }
 
     /** postFx: after-211 AI post-processing source (0 none / 1 Basic voice / 2 sound card), -1 = not AI mode; appended after the parameters, the injection process only uses it for logging */
-    fun setFx(a: FloatArray, postFx: Int = -1) {
+    fun setFx(a: FloatArray, postFx: Int = -1, jdsp: JdspCfg? = null) {
         if (!liveOn) return
-        runCatching { putFx(a, postFx) }
+        runCatching { putFx(a, postFx, jdsp) }
     }
-    private fun putFx(a: FloatArray, postFx: Int) = call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx) }) { }
+    private fun putFx(a: FloatArray, postFx: Int, jdsp: JdspCfg? = null) = call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx); (jdsp ?: JdspCfg()).write(d) }) { }
+
+    /** Signature of the kX rack last loaded into the injection process (0 after a restart or stop, the next sendFx loads it again) */
+    @Volatile var kxSig = 0
+    /** kX rack: op 1 load (data = image, null / empty = unload), 2 parameter commands, 3 switch (data[0]). Returns the int the injection process answers, -1 on failure */
+    fun kx(op: Int, data: IntArray?): Int {
+        if (!liveOn) return -1
+        return runCatching { call(InjectorService.TX_KX, { d -> d.writeInt(op); if (op == 3) d.writeInt(data?.getOrNull(0) ?: 0) else { val a = data ?: IntArray(0); d.writeInt(a.size); a.forEach { d.writeInt(it) } } }) { r -> r.readInt() } }.getOrDefault(-1)
+    }
+    /** Levels for the floating mixer: peak into and out of the kX rack, load % (time of the last block / 10 ms); null when it isn't running or the injection process is old */
+    fun kxMeter(): FloatArray? = if (!liveOn || kxSig == 0) null else runCatching { call(InjectorService.TX_KX, { d -> d.writeInt(4) }) { r ->
+        val on = r.readInt(); val ns = r.readLong(); r.readLong(); r.readInt(); val a = r.readFloat(); val b = r.readFloat()
+        // [3] average load % over 1 s, [4] peak %, [5] bypassed because it took too long (1/0), [6..10] parts of the delay in ms (capture block, microphone backlog, AI block (about, -1 none), output buffer, capture hardware (about)); -1 from an old injection process
+        val ext = FloatArray(8) { -1f }
+        if (r.dataAvail() >= 12) { ext[0] = r.readFloat(); ext[1] = r.readFloat(); ext[2] = r.readInt().toFloat() }
+        val lat = FloatArray(5) { -1f }
+        for (i in 0 until 5) if (r.dataAvail() >= 4) lat[i] = r.readInt().toFloat()
+        if (on == 0) floatArrayOf(0f, 0f, 0f, 0f, 0f, ext[2]) + lat else floatArrayOf(a, b, ns / 100_000f, ext[0], ext[1], ext[2]) + lat } }.getOrNull()
+    /**
+     * Parts of the delay for the mixer's info line (ms: capture block, microphone backlog, AI block (about, -1 none), output buffer, capture hardware (about)).
+     * Same source as the floating kX mixer, but works without a kX rack; null when voice changing is off or the injection process is old.
+     */
+    fun chainLatency(): FloatArray? = if (!liveOn) null else runCatching { call(InjectorService.TX_KX, { d -> d.writeInt(4) }) { r ->
+        r.readInt(); r.readLong(); r.readLong(); r.readInt(); r.readFloat(); r.readFloat()
+        if (r.dataAvail() >= 12) { r.readFloat(); r.readFloat(); r.readInt() } else return@call null
+        val lat = FloatArray(5) { -1f }
+        for (i in 0 until 5) if (r.dataAvail() >= 4) lat[i] = r.readInt().toFloat()
+        lat } }.getOrNull()
+    fun kxStat(): LongArray? = if (!liveOn) null else runCatching { call(InjectorService.TX_KX, { d -> d.writeInt(4) }) { r -> longArrayOf(r.readInt().toLong(), r.readLong(), r.readLong(), r.readInt().toLong()) } }.getOrNull()
+
+    // ---- mixer / backing track (TX_MIX) ----
+    /** Mixer and backing track were sent to this injection session (0 after a stop or restart, the next sendFx sends everything again) */
+    @Volatile var mixSig = 0
+    private fun mixOk(r: Parcel) = r.dataAvail() >= 4 && r.readInt() == InjectorService.MIX_MAGIC
+    /** Mixer parameters (ConsoleMix.P_*); false = the injection process is too old */
+    fun mixSet(p: FloatArray): Boolean = liveOn && runCatching { call(InjectorService.TX_MIX, { d -> d.writeInt(1); d.writeInt(p.size); p.forEach { d.writeFloat(it) } }) { mixOk(it) } }.getOrDefault(false)
+    /** Why the last [mixMeter] was null ([MIX_OK] / [MIX_CONN] / [MIX_FAIL] / [MIX_OLD]): connecting, reading failed or really an old version */
+    @Volatile var lastMixErr = MIX_OK; private set
+    const val MIX_OK = 0
+    /** Voice changing not started, binder not connected yet, or the injection process died (DeadObject) */
+    const val MIX_CONN = 1
+    /** Any other exception of transact or of reading the answer */
+    const val MIX_FAIL = 2
+    /** An answer with the wrong magic = the injection process doesn't know TX_MIX op 2 (old version) */
+    const val MIX_OLD = 3
+    @Volatile private var mixWarnAt = 0L
+
+    /** Levels and state of the backing track; when null, [lastMixErr] says why */
+    fun mixMeter(): MixMeter? {
+        if (!liveOn) { lastMixErr = MIX_CONN; return null }
+        val b = binder
+        if (b == null || phase == Phase.CONNECTING) { lastMixErr = MIX_CONN; return null }
+        var old = false
+        val res = runCatching { call(InjectorService.TX_MIX, { d -> d.writeInt(2) }) { r ->
+            if (!mixOk(r)) { old = true; return@call null }
+            val m = FloatArray(5) { r.readFloat() }
+            MixMeter(m, r.readInt(), r.readInt(), r.readInt() == 1, r.readInt(), r.readInt(), r.readInt() == 1, r.readInt(), r.readInt() == 1, r.readString().orEmpty(),
+                if (r.dataAvail() >= 4) r.readInt() else -1,
+                if (r.dataAvail() >= 4) r.readInt() else AccCapPath.NONE, if (r.dataAvail() >= 4) r.readInt() else AccCapMode.AUTO)
+        } }
+        val e = res.exceptionOrNull()
+        when {
+            e != null -> {
+                lastMixErr = if (e is android.os.DeadObjectException || binder == null) MIX_CONN else MIX_FAIL
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (now - mixWarnAt >= 10_000L) { mixWarnAt = now; L.w("MicInjector reading the mixer failed (${if (lastMixErr == MIX_CONN) "connecting to the injection service" else "exception"}): ${e.javaClass.simpleName}: ${e.message}") }
+            }
+            old -> {
+                lastMixErr = MIX_OLD
+                // same as for a different BUILD_ID: only once per app process, so it can't loop
+                if (!buildRestarted && b !is InjectorService && binder === b) restartStale(b, "wrong magic in the mixer's answer (the injection process doesn't know TX_MIX, old version)")
+            }
+            else -> lastMixErr = MIX_OK
+        }
+        return res.getOrNull()
+    }
+    /** Imported backing track: 48k mono s16le file (null = unload); returns the number of samples, -1 on failure */
+    fun accLoad(f: File?): Int = if (!liveOn) -1 else runCatching {
+        if (f == null) call(InjectorService.TX_MIX, { d -> d.writeInt(3); d.writeInt(0) }) { if (mixOk(it)) it.readInt() else -1 }
+        else ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            call(InjectorService.TX_MIX, { d -> d.writeInt(3); d.writeFileDescriptor(pfd.fileDescriptor) }) { if (mixOk(it)) it.readInt() else -1 }
+        }
+    }.getOrDefault(-1)
+    /** Backing track: 0 unload, 1 play, 2 pause, 3 jump (v = ms), 4 loop (v > 0.5), 5 volume */
+    fun accCtl(cmd: Int, v: Float = 0f): Boolean = liveOn && runCatching { call(InjectorService.TX_MIX, { d -> d.writeInt(4); d.writeInt(cmd); d.writeFloat(v) }) { mixOk(it) } }.getOrDefault(false)
+    /** Source of the backing track: 0 off, 1 captured ([uids] empty = all media; [mode] = AccCapMode), 2 imported. Returns null = worked, otherwise the reason */
+    fun accSource(src: Int, uids: IntArray = IntArray(0), mode: Int = AccCapMode.AUTO): String? = if (!liveOn) tr("没在变声") else runCatching {
+        call(InjectorService.TX_MIX, { d -> d.writeInt(5); d.writeInt(src); if (src == 1) { d.writeInt(uids.size); uids.forEach { d.writeInt(it) }; d.writeInt(mode) } }) { r ->
+            if (!mixOk(r)) tr("注入服务版本过旧，请在 设置 → 其他 点「停止注入」后重新开始") else if (r.readInt() == 1) null else r.readString() ?: "?"
+        }
+    }.getOrElse { it.message ?: it.javaClass.simpleName }
+
+    /** "Keep the backing track playing" (TX_MIX op 9); returns how many apps the injection process has changed, -1 with an old one or when voice changing is off */
+    fun focusGuard(on: Boolean): Int = if (!liveOn) -1 else runCatching {
+        call(InjectorService.TX_MIX, { d -> d.writeInt(9); d.writeInt(if (on) 1 else 0) }) { r -> if (mixOk(r) && r.dataAvail() >= 4) r.readInt() else -1 }
+    }.getOrDefault(-1)
+
+    /** Experiment: turn off the system's noise reduction / echo cancellation in the other app's recording (TX_MIX op 10); false with an old injection process or when voice changing is off */
+    fun preprocOff(on: Boolean): Boolean = liveOn && runCatching {
+        call(InjectorService.TX_MIX, { d -> d.writeInt(10); d.writeInt(if (on) 1 else 0) }) { r -> mixOk(r) }
+    }.getOrDefault(false)
+
+    /**
+     * At app start, after the injection processes were cleaned up: puts back the TAKE_AUDIO_FOCUS values an injection process left behind when it was killed, then deletes the record.
+     */
+    private fun restoreFocusLeftovers() {
+        if (privMode) return
+        val path = "/data/local/tmp/micmask-models/" + FocusRules.FILE
+        val txt = shell("cat $path 2>/dev/null")
+        if (txt.isBlank() || txt.startsWith("ERR")) return
+        val l = FocusLedger.parse(txt)
+        if (l.isEmpty()) { shell("rm -f $path"); return }
+        for ((pkg, m) in l) { val r = shell(FocusRules.setCmd(pkg, m)); L.i("audio focus guard: at app start, $pkg ${FocusRules.OP} back to $m${if (r.isNotEmpty()) " ($r)" else ""}") }
+        shell("rm -f $path")
+    }
+
+    /** Recording with the backing track in the floating window: start ([withMic] = also the raw microphone). Returns (estimated delay of the backing track in ms, its source), null when voice changing is off or the injection process is old */
+    fun accRecStart(maxMs: Long, withMic: Boolean): Pair<Int, Int>? = if (!liveOn) null else runCatching {
+        call(InjectorService.TX_MIX, { d -> d.writeInt(6); d.writeInt(maxMs.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()); d.writeInt(if (withMic) 1 else 0) }) { r ->
+            if (!mixOk(r) || r.dataAvail() < 12 || r.readInt() != 1) null else r.readInt() to r.readInt()
+        }
+    }.getOrNull()
+    /** One piece of the backing track (as long as the microphone part, aligned to the sample); [on] = false: the injection process has stopped it ([stopReason] see AccRecTap.STOP_*) */
+    class AccRecChunk(val on: Boolean, val stopReason: Int, val delayMs: Int, val mic: ShortArray?, val acc: ShortArray)
+    fun accRecPull(max: Int): AccRecChunk? = if (!liveOn) null else runCatching {
+        call(InjectorService.TX_MIX, { d -> d.writeInt(7); d.writeInt(max) }) { r ->
+            if (!mixOk(r) || r.dataAvail() < 16) return@call null
+            val on = r.readInt() == 1; val why = r.readInt(); val dms = r.readInt(); val hasMic = r.readInt() == 1
+            fun sh(b: ByteArray?): ShortArray { val x = b ?: ByteArray(0); return ShortArray(x.size / 2) { i -> ((x[2 * i].toInt() and 0xff) or (x[2 * i + 1].toInt() shl 8)).toShort() } }
+            val mic = if (hasMic) sh(r.createByteArray()) else null
+            AccRecChunk(on, why, dms, mic, sh(r.createByteArray()))
+        }
+    }.getOrNull()
+    fun accRecStop() { if (liveOn) runCatching { call(InjectorService.TX_MIX, { d -> d.writeInt(8) }) { } } }
 
     /** The voice settings to start with. Sent before the audio runs: a new injection process has none, and would pass on the real voice until the first [setFx] */
     @Volatile var startFx: (() -> FloatArray)? = null
@@ -1827,7 +1979,7 @@ object MicInjector {
      */
     fun stopLive(app: Context? = null) {
         livePollOwner.set(null)
-        liveOn = false; perfLine = ""; perfDetail = ""; speechState = ""; speechSeq = 0
+        liveOn = false; perfLine = ""; perfDetail = ""; clearFxAutoOff(); kxSig = 0; mixSig = 0; speechState = ""; speechSeq = 0
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)
         setPhase(Phase.IDLE, tr("实时变声已停止，真麦克风已还原"))

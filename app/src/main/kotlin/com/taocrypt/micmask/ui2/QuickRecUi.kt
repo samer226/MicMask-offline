@@ -20,7 +20,13 @@ import com.taocrypt.micmask.MainViewModel
 import com.taocrypt.micmask.QuickRec
 import com.taocrypt.micmask.QuickRecService
 import com.taocrypt.micmask.tr
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Switch
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.window.WindowDialog
 
@@ -53,7 +59,8 @@ internal fun QuickRecButton(vm: MainViewModel, target: String, modifier: Modifie
     }
     fun pick(src: Int) {
         choose = false
-        if (src == 0 && live) { vm.toast(tr("正在实时变声，麦克风被占用；可以停止变声后再录，或改录其他 App 的声音")); return }
+        // test15: when "Mix in backing track" is on and available, the mic is recorded via the injected process instead (does not fight the injection for the mic)
+        if (src == 0 && live && !(QuickRec.mixPref(ctx) && QuickRec.mixBlock(0) == null)) { vm.toast(tr("正在实时变声，麦克风被占用；可以停止变声后再录，或改录其他 App 的声音")); return }
         pendingSrc = src
         // Recording other apps needs RECORD_AUDIO as well
         if (vm.hasMicPermission()) go(src) else perm.launch(android.Manifest.permission.RECORD_AUDIO)
@@ -66,6 +73,16 @@ internal fun QuickRecButton(vm: MainViewModel, target: String, modifier: Modifie
         summary = tr("弹出一个可拖动的小窗，切到别的 App 也能录；录完点「完成」自动回到这里。录其他 App 的声音需要同意「屏幕录制」授权（只取声音，不录画面），部分 App 禁止被录制，会录到静音。"),
         onDismissRequest = { choose = false }) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // test15: Mix in backing track (off by default): available when the injected process is changing voice and the mixer backing source is capture / import, otherwise grayed out with the reason
+            var mix by remember { mutableStateOf(QuickRec.mixPref(ctx)) }
+            val why = QuickRec.mixBlock(0)
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("混入伴奏"), fontSize = 15.sp, color = if (why == null) MiuixTheme.colorScheme.onSurface else MiuixTheme.colorScheme.disabledOnSecondaryVariant)
+                    Text(why ?: tr("按调音台伴奏音量把伴奏混进录音"), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+                }
+                Switch(checked = mix && why == null, onCheckedChange = { mix = it; QuickRec.setMixPref(ctx, it) }, enabled = why == null)
+            }
             TextButton(tr("录麦克风"), onClick = { pick(0) }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
             TextButton(tr("录其他 App 正在播放的声音"), onClick = { pick(1) }, modifier = Modifier.fillMaxWidth())
             TextButton(tr("取消"), onClick = { choose = false }, modifier = Modifier.fillMaxWidth())

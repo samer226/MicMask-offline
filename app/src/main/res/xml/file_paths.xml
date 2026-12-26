@@ -6,6 +6,10 @@
     <cache-path name="logshare" path="logshare/" />
     <!-- Voice export sharing (AI Voice Changing › Voice › Export) -->
     <cache-path name="voiceshare" path="voiceshare/" />
+    <!-- Sharing .mkxs skins (sound card › kX rack › skins › share), kX racks and preset packages -->
+    <cache-path name="skinshare" path="skinshare/" />
+    <cache-path name="kxshare" path="kxshare/" />
+    <cache-path name="presetshare" path="presetshare/" />
     <!-- File voice-changing result sharing -->
     <external-files-path name="output" path="output/" />
     <files-path name="output_int" path="output/" />

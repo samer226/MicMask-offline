@@ -61,6 +61,8 @@ data class UiState(
 
     val error: String? = null,
     val toast: String? = null,
+    /** test19: import from file failed (a file was chosen but is invalid) → dialog (title, reason), handled the same as kX import; null = not shown */
+    val importFail: Pair<String, String>? = null,
 
     // ---------------------------------------------------------------- Recording
     val recording: Boolean = false,
@@ -258,7 +260,7 @@ data class UiState(
     val fxPreset: String = "原声",
     /** Strength the built-in voices are applied at: 0 Light, 1 Medium, 2 Strong */
     val presetLevel: Int = 1,
-    /** mode → the preset that was selected before the sliders were moved ("自定义"), so the changes can be saved back to it */
+    /** mode → the preset that was selected before the sliders were moved ("Custom"), so the changes can be saved back to it */
     val fxBase: Map<Int, String> = emptyMap(),
     /** Emotion / style / condition layers on top of the basic-mode sliders */
     val expr: com.taocrypt.micmask.inject.ExprSel = com.taocrypt.micmask.inject.ExprSel(),
@@ -341,6 +343,51 @@ data class UiState(
     val liveFloat: Boolean = false,
     val fxCard: List<Float> = com.taocrypt.micmask.inject.FxChain.neutral().toList(),
     val fxCardPreset: String = "原声",
+    /** Optional JamesDSP engine settings at the end of the sound card */
+    val jdsp: com.taocrypt.micmask.inject.JdspCfg = com.taocrypt.micmask.inject.JdspCfg(),
+    /** Bits of the modules bypassed automatically for timeout, as reported by the injection process (inject.OverrunGuard.BIT_*); 0 = none */
+    val fxAutoOff: Int = 0,
+    /** Item-by-item result of the latest JamesDSP preset import (shown on the sound card page, cleared by tapping "Got it") */
+    val jdspImport: List<JdspPresetImport.Item>? = null,
+    /** feat/kx-rack: sound card "kX Rack" master switch, the saved racks, the current rack's id and its per-plugin result, the one-time result list after import */
+    val kxOn: Boolean = false,
+    val kxRacks: List<com.taocrypt.micmask.kx.KxStore.Entry> = emptyList(),
+    val kxCur: String = "",
+    val kxItems: List<com.taocrypt.micmask.kx.KxStore.Item> = emptyList(),
+    val kxJustImported: Boolean = false,
+    /** kX rack total gain estimate (dB, NaN = not computed) and 'gain too high'; kxRev +1 on every parameter change (the floating mixer redraws from it) */
+    val kxGainDb: Float = Float.NaN,
+    val kxGainHigh: Boolean = false,
+    val kxRev: Int = 0,
+    /** The current rack is an old save (no import copy: "Restore imported" restores to the values at first load by this version) */
+    val kxLegacyOrig: Boolean = false,
+    /** kX floating mixer switch; .mkxs skin list, current skin id (empty = built-in default), low power (animated background shows only the first frame) */
+    val kxMixer: Boolean = false,
+    val skins: List<com.taocrypt.micmask.skin.SkinStore.Info> = emptyList(),
+    val skinCur: String = "",
+    val skinLowPower: Boolean = false,
+    /** test12: ids pinned to the top in the rack / skin lists (the lists are already sorted by pin + manual order) */
+    val kxRackPins: Set<String> = emptySet(),
+    val skinPins: Set<String> = emptySet(),
+    /** test13 mixer (ConsoleMix.P_*) and backing track: source 0 off / 1 capture / 2 import; imported file display name, duration; decode progress (-1 = not decoding); loop, volume; capture target package (empty = all media) */
+    val mix: List<Float> = com.taocrypt.micmask.inject.ConsoleMix.defaults().toList(),
+    val accSrc: Int = 0,
+    /** test19: "Keep backing track from being interrupted" (Prefs acc_focus_guard, off by default): while capturing the backing track, stop the target app that opens the mic from taking audio focus */
+    val accFocusGuard: Boolean = false,
+    /** test19: experiment 'turn off the system noise reduction / echo cancellation of the other app's recording' (Prefs acc_preproc_off, off by default) */
+    val accPreprocOff: Boolean = false,
+    val accName: String = "",
+    val accLenMs: Int = 0,
+    val accDecoding: Float = -1f,
+    val accLoop: Boolean = false,
+    /** test14: imported backing track playlist, current track id, loop mode (AccLoop); accName / accLenMs / accLoop are derived from the current track and mode */
+    val accItems: List<AccItem> = emptyList(),
+    val accCur: String = "",
+    val accLoopMode: Int = AccLoop.ONE,
+    /** test14: the mixer floating window is open */
+    val consoleFloat: Boolean = false,
+    val accVol: Float = 1f,
+    val accCapPkgs: List<String> = emptyList(),
     /** after-211: source of the post effects for live AI voice changing (AiPostFx.NONE/NORMAL/CARD) and the last source the floating window switch returns to */
     val aiPostFx: Int = 0,
     val aiPostFxLast: Int = 1,
@@ -501,6 +548,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         com.taocrypt.micmask.inject.MicInjector.onLeak = { alarm(tr("警告：对方应用正在直接听你的真实声音（没被变声）。先别说话，点「静音」或重新开始变声")) }
         com.taocrypt.micmask.inject.MicInjector.onBleepError = { alarm(tr("屏蔽词出错，现在只发送静音。关掉「屏蔽词」或重新开始变声")) }
         com.taocrypt.micmask.inject.MicInjector.onTooSlow = { onTooSlow() }
+        // The injection process bypassed a heavy module that was too slow (RNNoise / 15-band EQ / JamesDSP / AI input noise reduction): shown beside that module
+        com.taocrypt.micmask.inject.MicInjector.onFxAutoOff = { bits -> _state.value = _state.value.copy(fxAutoOff = bits) }
         com.taocrypt.micmask.inject.MicInjector.onEchoRisk = {
             if (prefs.getBoolean("echo_hint_off", false)) L.i("UI speaker echo prompt: 'do not show again' is set, not shown")
             else {
@@ -579,10 +628,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(toast = null)
             } }
         }
-        _state.value = _state.value.copy(liveAec = ctx.getSharedPreferences("live", 0).getBoolean("aec", true), liveBench = "")
+        _state.value = _state.value.copy(liveAec = ctx.getSharedPreferences("live", 0).getBoolean("aec", true), liveBench = "", accFocusGuard = prefs.getBoolean("acc_focus_guard", false), accPreprocOff = prefs.getBoolean("acc_preproc_off", false))
         refreshVoices()
         migrateRoutingOnce()
         runCatching { restoreLiveFloat() }
+        runCatching { restoreKxMixer() }
         // The old standalone floating ball (FloatingPlayService) has been merged into the voice changing floating window: close it if it is still on after an upgrade
         runCatching { if (FloatingPlayService.running) FloatingPlayService.toggle(ctx, false) }
 
@@ -1073,6 +1123,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toast(msg: String) { _state.value = _state.value.copy(toast = msg) }
+    /** test19: import failure dialog (shared by all 'import from file' entry points: rack, skin, preset, JamesDSP preset, script, backing track, sound effect) */
+    fun importFailed(title: String, reason: String) { _state.value = _state.value.copy(importFail = title to reason) }
+    fun dismissImportFail() { _state.value = _state.value.copy(importFail = null) }
 
     /** Unconditional stop (for the floating window/notification): ignores state, always sends DISARM */
     fun stopAll() {
@@ -1565,7 +1618,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             repeat(waits) { if (inj.liveOn) { kotlinx.coroutines.delay(600); sendFx(); sendMeterModel(); return@launch }; kotlinx.coroutines.delay(250) }
         }
         if (_state.value.liveMonitor) viewModelScope.launch {
-            repeat(waits) { if (inj.liveOn) { kotlinx.coroutines.delay(800); inj.setMonitor(true); return@launch }; kotlinx.coroutines.delay(250) }
+            repeat(waits) { if (inj.liveOn) { kotlinx.coroutines.delay(800); if (_state.value.liveMonitor) inj.setMonitor(true); return@launch }; kotlinx.coroutines.delay(250) }
         }
     }
 
@@ -1573,13 +1626,10 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun liveTarget(): String = _state.value.qqInjectTarget.ifBlank { ctx.packageName }
 
 
-    // ---------------- Custom presets: stored as prefs JSON; shared as a text share code ----------------
-    private fun loadUserPresets(mode: Int): List<UserPreset> = runCatching {
-        val a = org.json.JSONArray(prefs.getString("user_presets_$mode", "[]"))
-        (0 until a.length()).map { UserPreset.fromJson(a.getJSONObject(it)) }
-    }.getOrDefault(emptyList())
+    // ---------------- Custom presets: stored as prefs JSON; shared as a text share code or a .mvscp package ----------------
+    private fun loadUserPresets(mode: Int): List<UserPreset> = UserPreset.listFromJson(prefs.getString("user_presets_$mode", "[]"))
     private fun saveUserPresets(mode: Int, l: List<UserPreset>) {
-        prefs.edit().putString("user_presets_$mode", org.json.JSONArray(l.map { it.toJson() }).toString()).apply()
+        prefs.edit().putString("user_presets_$mode", UserPreset.listToJson(l)).apply()
         _state.value = _state.value.copy(userPresets = _state.value.userPresets + (mode to l))
     }
     /** On a name clash a version number is appended automatically: name → name (2) → name (3)…, existing presets are not overwritten */
@@ -1591,21 +1641,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         while ("$base ($n)" in taken) n++
         return "$base ($n)"
     }
-    /** The settings of the page as they are now, as a preset called [name] */
+    /** The settings of the page as they are now, as a preset called [name]; without the kX rack and the scripts ([wholePreset]) */
     fun currentPreset(mode: Int, name: String, st: UiState = _state.value) =
-        if (mode == 2) UserPreset(name, 2, 0f, st.fxCard) else UserPreset(name, 1, st.pitchSemis, st.fx, st.pitchGain, st.expr.encode())
+        if (mode == 2) UserPreset(name, 2, 0f, st.fxCard, card = CardExtra(jdsp = st.jdsp.toJson(), kxOn = st.kxOn && st.kxCur.isNotEmpty(), mix = st.mix))
+        else UserPreset(name, 1, st.pitchSemis, st.fx, st.pitchGain, st.expr.encode())
+    /** [currentPreset] with everything that has to be saved (reads the kX rack) */
+    private fun wholePreset(mode: Int, name: String) = currentPreset(mode, name).let { p -> if (mode != 2) p else p.copy(card = runCatching { captureCard() }.onFailure { L.e("saving a preset: reading the sound card's modules failed", it) }.getOrNull()) }
     /** New profile from [start] (null = the current settings), selected right away so the sliders adjust it */
     fun createPreset(mode: Int, name: String, start: UserPreset?) {
-        val p = (start ?: currentPreset(mode, "")).copy(name = uniquePresetName(mode, name.trim().ifEmpty { tr("我的预设") }))
+        val p = (start ?: wholePreset(mode, "")).copy(name = uniquePresetName(mode, name.trim().ifEmpty { tr("我的预设") }))
         saveUserPresets(mode, _state.value.userPresets[mode].orEmpty() + p)
-        applyUserPreset(p)
+        if (start == null) applyFxPreset(mode, p.name, p.fx.toFloatArray()) else applyUserPreset(p)
         toast(tr("已保存「{0}」", p.name))
     }
     /** Overwrite the ★ preset [name] with the current settings */
     fun updateUserPreset(mode: Int, name: String) {
-        val p = currentPreset(mode, name)
+        val p = wholePreset(mode, name)
         saveUserPresets(mode, _state.value.userPresets[mode].orEmpty().map { if (it.name == name) p else it })
-        applyUserPreset(p)
+        applyFxPreset(mode, name, p.fx.toFloatArray())
         toast(tr("已保存「{0}」", name))
     }
     fun deleteUserPreset(mode: Int, name: String) = saveUserPresets(mode, _state.value.userPresets[mode].orEmpty().filter { it.name != name })
@@ -1619,24 +1672,193 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if ((if (mode == 2) st.fxCardPreset else st.fxPreset) == old) applyFxPreset(mode, nm, (if (mode == 2) st.fxCard else st.fx).toFloatArray())
         if (mode == 1) st.appVoices.filterValues { it == old }.keys.forEach { setAppVoice(it, nm) }
     }
-    fun applyUserPreset(p: UserPreset) {
+    fun applyUserPreset(p: UserPreset) { applyUserPreset(p, null) }
+    /** [ext]: external files carried in .mvscp (old .mkx) (path in package → content); null = local preset / text code */
+    private fun applyUserPreset(p: UserPreset, ext: Map<String, ByteArray>?) {
         if (p.mode == 1) setPitchSemis(p.semis)
         p.gain?.let { setGain(1, it) }
         p.expr?.let { setExpr(com.taocrypt.micmask.inject.ExprSel.decode(it)) }
+        if (p.mode == 2) {
+            // First restore the module card backup, then write the parameters (fx decides the module switches), then JamesDSP and kX (kX runs on a background thread, it reads and writes rack files)
+            val card = p.card ?: CardExtra.DEFAULT
+            prefs.edit().apply { prefs.all.keys.filter { it.startsWith("fxmod_") }.forEach { remove(it) }; card.modBak.forEach { (k, v) -> putString(k, v) } }.apply()
+            applyFxPreset(p.mode, p.name, p.fx.toFloatArray())
+            // test13: old presets have no mixer → leave it unchanged; test20: the echo effect is the mixer's own setting and does not change with presets
+            card.mix?.let { setMixAll(com.taocrypt.micmask.inject.ConsoleMix.keepEcho(it.toFloatArray(), _state.value.mix.toFloatArray()).toList()) }
+            Thread {
+                val missing = ArrayList<String>()
+                runCatching { applyCardJdsp(card, ext, missing) }.onFailure { L.e("Apply preset: JamesDSP failed", it) }
+                runCatching { applyCardKx(card, ext, missing) }.onFailure { L.e("Apply preset: kX failed", it); kxMixerOff() }
+                if (missing.isNotEmpty()) _state.value = _state.value.copy(toast = tr("缺少外部文件 {0}，已关闭该模块", missing.joinToString("、")))
+            }.start()
+            return
+        }
         applyFxPreset(p.mode, p.name, p.fx.toFloatArray())
     }
-    fun sharePreset(p: UserPreset) {
-        val code = p.toShareCode()
-        val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(android.content.Intent.EXTRA_TEXT, tr("【{0}预设·{1}】复制整段后在 App 里点「导入」\n{2}", if (p.mode == 2) tr("声卡场景") else tr("声线"), p.name, code))
-        ctx.startActivity(android.content.Intent.createChooser(i, tr("分享预设")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    private fun kxMixerOff() { kxStore.on = false; _state.value = _state.value.copy(kxOn = false); runCatching { syncKx() }; android.os.Handler(android.os.Looper.getMainLooper()).post { kxMixerFollow(false, false) } }
+
+    // ———— test12: preset v2 (docs/preset-spec.md) ————
+    private val presetExtDir get() = java.io.File(ctx.filesDir, "presets/ext").apply { mkdirs() }
+    private val liveprogDir get() = java.io.File(ctx.filesDir, "jdsp/liveprog").apply { mkdirs() }
+
+    /** Record the current sound card extra state: module backup, JamesDSP (including the Liveprog text), kX switch and current rack (the rack JSON is stored by sha256 in the private dir, so it can be applied even if the rack was deleted) */
+    private fun captureCard(): CardExtra {
+        val st = _state.value
+        val bak = prefs.all.filter { (k, v) -> k.startsWith("fxmod_") && v is String }.mapValues { it.value as String }
+        val jdsp = st.jdsp.toJson()
+        val files = ArrayList<ExtFile>()
+        if (st.jdsp.liveOn && st.jdsp.live.isNotBlank()) {
+            val b = st.jdsp.live.toByteArray()
+            files += ExtFile(CardExtra.KIND_LIVE, "liveprog/" + PresetMkx.safeName(st.jdsp.liveName.ifBlank { "liveprog.eel" }), st.jdsp.liveName.ifBlank { "liveprog.eel" }, PresetMkx.sha256(b), b.size.toLong())
+        }
+        var ref: KxRef? = null
+        val cur = kxStore.current
+        val rj = if (cur.isEmpty()) null else synchronized(kxLock) { kxEditRack(cur)?.toJson() }
+        if (rj != null) {
+            val b = rj.toByteArray(); val sha = PresetMkx.sha256(b)
+            java.io.File(presetExtDir, "$sha.kxrack").takeIf { !it.isFile }?.writeBytes(b)
+            val name = st.kxRacks.firstOrNull { it.id == cur }?.name ?: "kX"
+            val path = "kx/" + PresetMkx.safeName(name) + com.taocrypt.micmask.kx.KxStore.RACK_EXT
+            ref = KxRef(name, KxRef.rackSig(rj), path, KxRef.stateOf(rj), com.taocrypt.micmask.kx.KxPins.format(com.taocrypt.micmask.kx.KxPins.get(prefs, cur)))
+            files += ExtFile(CardExtra.KIND_KX, path, name + com.taocrypt.micmask.kx.KxStore.RACK_EXT, sha, b.size.toLong())
+        }
+        return CardExtra(bak, jdsp, kxStore.on && cur.isNotEmpty(), ref, files, st.mix)
+    }
+
+    /** JamesDSP: v1 preset (no jdsp) = turn JamesDSP off, other parameters untouched; if the Liveprog text is missing, find a local copy by sha256, turn Liveprog off if not found */
+    private fun applyCardJdsp(card: CardExtra, ext: Map<String, ByteArray>?, missing: MutableList<String>) {
+        var j = card.jdsp ?: run { setJdsp(_state.value.jdsp.copy(on = false)); return }
+        val lf = card.files.firstOrNull { it.kind == CardExtra.KIND_LIVE }
+        if (CardExtra.liveOn(j) && CardExtra.liveText(j).isBlank()) {
+            val text = lf?.let { f -> resolveLive(f, ext) }
+            j = if (text != null) CardExtra.patchLive(j, true, text, null) else { missing += (lf?.name ?: CardExtra.liveName(j).ifBlank { "Liveprog" }); CardExtra.patchLive(j, false, null, null) }
+        } else if (lf != null && ext?.get(lf.path) != null) saveLiveCopy(lf.name, ext.getValue(lf.path))
+        setJdsp(com.taocrypt.micmask.inject.JdspCfg.fromJson(j))
+    }
+    /** Find the Liveprog text: carried in the package (unpacked to private dir jdsp/liveprog/, same names get (2)) → same sha256 in the current JamesDSP → same sha256 in the private dir */
+    private fun resolveLive(f: ExtFile, ext: Map<String, ByteArray>?): String? {
+        ext?.get(f.path)?.let { b -> saveLiveCopy(f.name, b); return String(b, Charsets.UTF_8) }
+        val curLive = _state.value.jdsp.live
+        if (curLive.isNotBlank() && PresetMkx.sha256(curLive.toByteArray()) == f.sha256) return curLive
+        liveprogDir.listFiles()?.firstOrNull { it.isFile && it.length() == f.size && PresetMkx.sha256(it.readBytes()) == f.sha256 }?.let { return it.readText() }
+        return null
+    }
+    private fun saveLiveCopy(name: String, b: ByteArray) {
+        val d = liveprogDir; val sha = PresetMkx.sha256(b)
+        if (d.listFiles()?.any { it.isFile && it.length() == b.size.toLong() && PresetMkx.sha256(it.readBytes()) == sha } == true) return
+        val base = PresetMkx.safeName(name.ifBlank { "liveprog.eel" })
+        val stem = base.substringBeforeLast('.'); val ext = base.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
+        var n = base; var k = 2; while (java.io.File(d, n).exists()) n = "$stem ($k)$ext".also { k++ }
+        java.io.File(d, n).writeBytes(b)
+    }
+
+    /**
+     * kX: v1 preset / no rack reference = turn kX off. With a reference: if a local rack has the same structure ([KxRef.sig]) select it; otherwise import the one in the package or the local copy stored by sha256 as a new rack
+     * (same names get (2)); if neither exists = missing external file, turn kX off. After selecting, write back plugin parameters, bypass and pin to home, then turn kX on / off per the preset (the floating mixer follows).
+     */
+    private fun applyCardKx(card: CardExtra, ext: Map<String, ByteArray>?, missing: MutableList<String>) {
+        val ref = card.kx
+        if (ref == null) { if (kxStore.on) kxMixerOff(); return }
+        val f = card.files.firstOrNull { it.kind == CardExtra.KIND_KX && it.path == ref.file } ?: card.files.firstOrNull { it.kind == CardExtra.KIND_KX }
+        var id = kxStore.list().firstOrNull { e -> runCatching { kxStore.rackJson(e.id)?.let { KxRef.rackSig(it) } == ref.sig }.getOrDefault(false) }?.id
+        if (id == null) {
+            val bytes = f?.let { ff -> ext?.get(ff.path) ?: java.io.File(presetExtDir, ff.sha256 + ".kxrack").takeIf { it.isFile }?.readBytes()?.takeIf { PresetMkx.sha256(it) == ff.sha256 } }
+            if (bytes != null) {
+                id = kxStore.importJson(bytes, ref.name)
+                if (ext != null) java.io.File(presetExtDir, PresetMkx.sha256(bytes) + ".kxrack").takeIf { !it.isFile }?.writeBytes(bytes)
+            }
+        }
+        if (id == null) { missing += (f?.name ?: (ref.name + com.taocrypt.micmask.kx.KxStore.RACK_EXT)); kxMixerOff(); kxRefresh(); return }
+        synchronized(kxLock) {
+            kxStore.current = id
+            val r = kxEditRack(id)
+            if (r != null) {
+                for (s0 in ref.state) { val sl = r.slot(s0.pgm) ?: continue
+                    s0.params.copyInto(sl.params, 0, 0, minOf(s0.params.size, sl.params.size))
+                    if (sl.status != com.taocrypt.micmask.kx.KxRack.SKIP) sl.mode = s0.mode }
+                kxStore.save(id, r)
+                kxLive = null; kxLoadedId = ""
+            }
+            com.taocrypt.micmask.kx.KxPins.put(prefs, id, com.taocrypt.micmask.kx.KxPins.parse(ref.pins))
+        }
+        kxStore.on = card.kxOn
+        kxRefresh()
+        _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1)
+        runCatching { syncKx() }
+        android.os.Handler(android.os.Looper.getMainLooper()).post { kxMixerFollow(card.kxOn, ask = card.kxOn) }
+    }
+
+    /** Share preset: [pack] = false text code (system share of text); true packs .mvscp (preset.json + files/, shared via FileProvider) */
+    fun sharePreset(p: UserPreset, pack: Boolean = false) {
+        if (!pack || p.card?.hasExternal != true) {
+            val code = p.toShareCode()
+            val i = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(android.content.Intent.EXTRA_TEXT, tr("【{0}预设·{1}】复制整段后在 App 里点「导入」\n{2}", if (p.mode == 2) tr("声卡场景") else tr("声线"), p.name, code))
+            ctx.startActivity(android.content.Intent.createChooser(i, tr("分享预设")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            return
+        }
+        Thread {
+            runCatching {
+                val card = p.card
+                val files = LinkedHashMap<String, ByteArray>()
+                for (f in card.files) when (f.kind) {
+                    CardExtra.KIND_LIVE -> CardExtra.liveText(card.jdsp).takeIf { it.isNotEmpty() }?.toByteArray()?.let { files[f.path] = it }
+                    CardExtra.KIND_KX -> java.io.File(presetExtDir, f.sha256 + ".kxrack").takeIf { it.isFile }?.readBytes()?.let { files[f.path] = it }
+                }
+                val lost = card.files.filter { it.path !in files }
+                if (lost.isNotEmpty()) L.w("Pack preset: not found on this device ${lost.joinToString { it.name }}, written as a text reference")
+                // When packing, the Liveprog text in jdsp is carried by files/ instead
+                val bytes = PresetMkx.pack(p.copy(card = card.copy(jdsp = card.jdsp?.let { j -> if (files.keys.any { it.startsWith("liveprog/") }) CardExtra.stripLive(j) else j })), files)
+                val d = java.io.File(ctx.cacheDir, "presetshare").apply { deleteRecursively(); mkdirs() }
+                val out = java.io.File(d, PresetMkx.safeName(p.name) + PresetMkx.EXT).apply { writeBytes(bytes) }
+                shareFiles(listOf(out), PresetMkx.MIME)
+            }.onFailure { L.e("Packing preset failed", it); _state.value = _state.value.copy(error = tr("分享失败：{0}", it.message)) }
+        }.start()
     }
     /** Import from the clipboard; returns the mode imported into (-1 on failure) */
     fun importPresetFromClipboard(): Int {
         val cm = ctx.getSystemService(android.content.ClipboardManager::class.java)
         val text = cm?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(ctx)?.toString().orEmpty()
+        return importPresetText(text, tr("剪贴板里没有预设分享码"))
+    }
+    /** 'Import from file': files starting with zip are imported as .mvscp / old .mkx preset packages (by content, not suffix), others are read as text files containing a share code */
+    fun importPresetFromUri(u: android.net.Uri) {
+        Thread {
+            val bytes = runCatching { ctx.contentResolver.openInputStream(u)!!.use { ins ->
+                val bo = java.io.ByteArrayOutputStream(); val buf = ByteArray(8192)
+                while (true) { val n = ins.read(buf); if (n < 0) break; bo.write(buf, 0, n); require(bo.size() <= PresetMkx.MAX_PACKAGE) { "too large" } }
+                bo.toByteArray() } }.getOrNull()
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                when {
+                    bytes == null -> importFailed(tr("导入预设失败"), tr("读取文件失败"))
+                    PresetMkx.isZip(bytes) -> importPresetMkx(bytes)
+                    else -> importPresetText(String(bytes, Charsets.UTF_8), tr("文件里没有预设分享码"), asDialog = true)
+                }
+            }
+        }.start()
+    }
+    /** .mvscp / .mkx: verify the whole package (size / zip slip / sha256, see PresetMkx.unpack), then import as preset; external files are unpacked to the private dir and rebound on apply */
+    private fun importPresetMkx(bytes: ByteArray) {
+        val u = runCatching { PresetMkx.unpack(bytes) }.getOrElse { e ->
+            L.w("Importing preset package failed: ${e.message}")
+            importFailed(tr("导入预设失败"), tr("导入预设包失败：{0}", (e as? PresetMkx.MkxError)?.let { tr(it.key, *it.args) } ?: tr("预设包格式不对")))
+            return
+        }
+        val p = u.preset.copy(name = uniquePresetName(u.preset.mode, u.preset.name))
+        // Locally saved presets must be applicable again: store the carried rack copy by sha256 in the private dir; inline the Liveprog text back into jdsp
+        var card = p.card
+        if (card != null) {
+            u.files.forEach { (path, b) -> card!!.files.firstOrNull { it.path == path && it.kind == CardExtra.KIND_KX }?.let { java.io.File(presetExtDir, it.sha256 + ".kxrack").takeIf { f -> !f.isFile }?.writeBytes(b) } }
+            card.files.firstOrNull { it.kind == CardExtra.KIND_LIVE }?.let { lf -> u.files[lf.path]?.let { b -> card = card!!.copy(jdsp = card!!.jdsp?.let { j -> CardExtra.patchLive(j, CardExtra.liveOn(j), String(b, Charsets.UTF_8), null) }) } }
+        }
+        val p2 = p.copy(card = card)
+        saveUserPresets(p2.mode, _state.value.userPresets[p2.mode].orEmpty() + p2)
+        applyUserPreset(p2, u.files)
+        _state.value = _state.value.copy(toast = tr("已导入「{0}」到{1}", p2.name, if (p2.mode == 2) tr("声卡") else tr("普通变声")))
+    }
+    private fun importPresetText(text: String, none: String, asDialog: Boolean = false): Int {
         val p0 = UserPreset.fromShareCode(text)
-        if (p0 == null) { _state.value = _state.value.copy(toast = tr("剪贴板里没有预设分享码")); return -1 }
+        if (p0 == null) { if (asDialog) importFailed(tr("导入预设失败"), none) else _state.value = _state.value.copy(toast = none); return -1 }
         val p = p0.copy(name = uniquePresetName(p0.mode, p0.name))
         saveUserPresets(p.mode, _state.value.userPresets[p.mode].orEmpty() + p)
         applyUserPreset(p)
@@ -1645,10 +1867,25 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     }
 
 
+    /**
+     * test17: the built-in effect preset "Blowout" is renamed to "Mic Blast" (same parameters). If old settings have "Blowout" selected (and the user has no custom preset of the same name), only the preset name changes to "Mic Blast",
+     * the saved parameters stay as they are, still take effect and are still highlighted in the UI.
+     */
+    private fun migrateRenamedPresets() {
+        val renamed = mapOf("炸房" to "炸麦")
+        for ((mode, nameKey) in listOf(2 to "fx_card_preset", 1 to "fx_preset")) {
+            val n = prefs.getString(nameKey, null) ?: continue
+            val to = renamed[n] ?: continue
+            if (loadUserPresets(mode).any { it.name == n }) continue
+            prefs.edit().putString(nameKey, to).apply()
+            L.i("Effect preset '$n' renamed to '$to' ($nameKey)")
+        }
+    }
     private fun loadFx(key: String): List<Float> {
         val raw = prefs.getString(key, null) ?: return FxChain.neutral().toList()
-        // Older versions saved fewer values: keep them and fill the new ones with defaults
-        return FxChain.pad(raw.split(',').mapNotNull { it.toFloatOrNull() }).toList()
+        val a = raw.split(',').mapNotNull { it.toFloatOrNull() }
+        // Older versions saved fewer values: keep them and fill the new ones with defaults. 48 = a backup from the original app since 3.0, which has them in another order
+        return FxChain.pad(if (a.size == 48) FxChain.fromOriginal(a) else a).toList()
     }
     /** The effect parameters to use for the current mode: AI uses "post effects" (default none = neutral), pitch uses the voice parameters, sound card uses the rack parameters */
     fun activeFx(st: UiState = _state.value): FloatArray = when (st.liveMode) {
@@ -1694,8 +1931,673 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** One at a time, and push to talk always as it is now: a slider's settings that arrive late must not open the microphone again */
     private fun sendFx(st: UiState = _state.value) = synchronized(fxOrder) {
-        com.taocrypt.micmask.inject.MicInjector.setFx(activeFx(st.copy(ptt = _state.value.ptt)), if (st.liveMode == 0) st.aiPostFx else -1) }
+        com.taocrypt.micmask.inject.MicInjector.setFx(activeFx(st.copy(ptt = _state.value.ptt)), if (st.liveMode == 0) st.aiPostFx else -1,
+            if (st.liveMode == 2 || (st.liveMode == 0 && st.aiPostFx == AiPostFx.CARD)) st.jdsp else null)
+        syncKx(st); syncMix(st)
+    }
     private val fxOrder = Any()
+    // ------------------------------------------------------------------ test13: mixer / backing track
+    private val accDir get() = java.io.File(ctx.filesDir, "acc").apply { mkdirs() }
+    /** test14: decoded file of the current track (empty list / lost file = a path that does not exist) */
+    private val accFile get() = accFileOf(_state.value.accCur)
+    private fun accFileOf(id: String) = java.io.File(accDir, if (id.isEmpty()) "none.pcm" else "$id.pcm")
+    private fun initMix() {
+        val raw = prefs.getString("mix_cfg", null)?.split(',')?.mapNotNull { it.toFloatOrNull() }?.toFloatArray()
+        // test14: the old version had only one track current.pcm → migrate it to the first track of the list
+        val legacy = java.io.File(accDir, "current.pcm")
+        if (legacy.isFile && prefs.getString("acc_list", null) == null) {
+            val id = AccList.newId(System.currentTimeMillis(), 0)
+            if (legacy.renameTo(java.io.File(accDir, "$id.pcm"))) prefs.edit().putString("acc_list", AccList.encode(listOf(AccItem(id, prefs.getString("acc_name", "").orEmpty().ifEmpty { "1" }, prefs.getInt("acc_len_ms", 0)))))
+                .putString("acc_cur", id).putInt("acc_loop_mode", if (prefs.getBoolean("acc_loop", false)) AccLoop.REPEAT_ONE else AccLoop.ONE).apply()
+        }
+        val items = AccList.decode(prefs.getString("acc_list", null)).filter { accFileOf(it.id).isFile }
+        val cur = prefs.getString("acc_cur", "").orEmpty().takeIf { c -> items.any { it.id == c } } ?: items.firstOrNull()?.id.orEmpty()
+        val mode = AccLoop.clamp(prefs.getInt("acc_loop_mode", AccLoop.ONE))
+        _state.value = _state.value.copy(mix = migrateEcho(raw).toList(), accSrc = prefs.getInt("acc_src", 0).coerceIn(0, 2),
+            accVol = prefs.getFloat("acc_vol", 1f),
+            accCapPkgs = prefs.getString("acc_cap_pkgs", "").orEmpty().split(',').filter { it.isNotBlank() })
+        setAccList(items, cur, mode, persist = false)
+        _state.value = _state.value.copy(consoleFloat = ConsoleFloatService.running || (prefs.getBoolean("cm_float", false) && canFloat()))
+        if (prefs.getBoolean("cm_float", false) && canFloat() && !ConsoleFloatService.running && !CrashGuard.safeMode) ConsoleFloatService.toggle(ctx, true)
+    }
+    /**
+     * test20: the echo effect moves from the FxChain echo to a separate unit, old settings migrated once: test19 echo effect on (a page's echo = the value test19 wrote by amount) → new unit on, same amount,
+     * that page's FxChain echo is restored (test19 kept no record from before turning it on → wet / feedback set to 0); the amount moves from cm_echo_amt into the mixer parameters. Echo the user adjusted is untouched.
+     */
+    private fun migrateEcho(raw: FloatArray?): FloatArray {
+        val CM = com.taocrypt.micmask.inject.ConsoleMix
+        val m = CM.pad(raw)
+        // test20: default of sound effects to ear monitor -60 (off) → 0 dB; if the old setting is still -60 (never changed) migrate to 0, values the user changed are kept (done only once)
+        if (!prefs.getBoolean("mix_sfxmon20", false)) {
+            val i = CM.idx(CM.CH_SFX, CM.O_MON)
+            if (raw != null && raw.size > i && m[i] <= CM.OFF_DB) { m[i] = 0f; L.i("Mixer migration (test20): effects to ear monitor -60 dB (old default) → 0 dB") }
+            prefs.edit().putString("mix_cfg", m.joinToString(",")).putBoolean("mix_sfxmon20", true).apply()
+        }
+        if (prefs.getBoolean(ConsoleEcho.MIG_KEY, false)) return m
+        val st = _state.value
+        val g = ConsoleEcho.migrate(prefs.getFloat(ConsoleEcho.AMT_KEY, ConsoleEcho.DEFAULT), st.fx, st.fxCard)
+        m[CM.P_ECHO_AMT] = g.amt; m[CM.P_ECHO_ON] = if (g.echoOn) 1f else 0f
+        val e = prefs.edit().putString("mix_cfg", m.joinToString(",")).putBoolean(ConsoleEcho.MIG_KEY, true)
+        g.fx?.let { e.putString("fx", it.joinToString(",")); _state.value = _state.value.copy(fx = it) }
+        g.fxCard?.let { e.putString("fx_card", it.joinToString(",")); _state.value = _state.value.copy(fxCard = it) }
+        e.apply()
+        L.i("Echo effect migration (test20): ${if (g.echoOn) "the old echo was on → new echo on, amount ${ConsoleEcho.pct(g.amt)}%" else "the old echo was off"}" +
+            (if (g.fx != null) "; restored the echo of the Basic voice page" else "") + (if (g.fxCard != null) "; restored the echo of the sound card page" else ""))
+        if (g.fx != null) pushIfActive(1)
+        if (g.fxCard != null) pushIfActive(2)
+        return m
+    }
+    /** Update the list state (and derive accName / accLenMs / accLoop); [persist] writes Prefs */
+    private fun setAccList(items: List<AccItem>, cur: String, mode: Int, persist: Boolean = true) {
+        val c = items.firstOrNull { it.id == cur }
+        _state.value = _state.value.copy(accItems = items, accCur = c?.id.orEmpty(), accLoopMode = mode,
+            accName = c?.name.orEmpty(), accLenMs = c?.lenMs ?: 0, accLoop = mode == AccLoop.REPEAT_ONE)
+        if (persist) prefs.edit().putString("acc_list", AccList.encode(items)).putString("acc_cur", c?.id.orEmpty()).putInt("acc_loop_mode", mode).apply()
+    }
+    private val mixExec = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "mix-ui").apply { isDaemon = true } }
+    /** Capture target uid (main user space) */
+    private fun accCapUids(pkgs: List<String>): IntArray = pkgs.mapNotNull { runCatching { ctx.packageManager.getApplicationInfo(it, 0).uid }.getOrNull() }.toIntArray()
+    /** At injection session start (sendFx) send everything once: parameters, imported backing track, source; afterwards each item is sent separately */
+    private fun syncMix(st: UiState = _state.value) {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (!inj.liveOn || inj.mixSig != 0) return
+        inj.mixSig = 1
+        mixExec.execute {
+            runCatching {
+                // test16: voice change starting → first stop the in-app local preview (so both don't sound at once); if playing, the injection process continues from the same position
+                val handPos = AccPreview.handoff(accFile.path)
+                if (!inj.mixSet(st.mix.toFloatArray())) { L.w("Mixer: not supported by the injection process (old version), skipped"); return@runCatching }
+                if (accFile.isFile) { inj.accLoad(accFile); inj.accCtl(4, if (st.accLoopMode == AccLoop.REPEAT_ONE) 1f else 0f); inj.accCtl(5, st.accVol)
+                    if (handPos != null && st.accSrc == 2) { inj.accCtl(3, handPos.toFloat()); inj.accCtl(1); accWasPlaying = true; L.i("Backing preview → injection process continues playing (${handPos}ms)") } }
+                if (st.accSrc != 0) inj.accSource(st.accSrc, accCapUids(st.accCapPkgs), accCapMode())?.let { e -> L.w("Sending backing source failed: $e"); _state.value = _state.value.copy(toast = tr("伴奏抓取失败：{0}", e)) }
+                // test19: the switch state is sent every time voice change starts (the injection process applies it only with backing source = capture)
+                inj.focusGuard(_state.value.accFocusGuard)
+                inj.preprocOff(_state.value.accPreprocOff)
+            }.onFailure { L.w("Sending mixer settings failed: ${it.message}") }
+        }
+    }
+    fun setMix(i: Int, v: Float) {
+        val m = _state.value.mix.toMutableList(); if (i !in m.indices || m[i] == v) return
+        m[i] = v; setMixAll(m)
+    }
+    /** test20: the current SpeakerSfx is doing 'play aloud while sending to mic when voice change is on and ear monitor is off' (gain follows the mixer's effects ear monitor gain) */
+    @Volatile private var sfxLocalMon = false
+    fun setMixAll(m: List<Float>) {
+        val a = com.taocrypt.micmask.inject.ConsoleMix.pad(m.toFloatArray())
+        _state.value = _state.value.copy(mix = a.toList())
+        if (sfxLocalMon && _state.value.sfxPlaying != null) SpeakerSfx.setSfxGain(SfxMonitorRule.localGain(_state.value.sfxGain, true, com.taocrypt.micmask.inject.ConsoleMix.SfxMon.gain(a)))
+        prefs.edit().putString("mix_cfg", a.joinToString(",")).apply()
+        mixExec.execute { runCatching { com.taocrypt.micmask.inject.MicInjector.mixSet(a) } }
+    }
+    /** Mixer "Reset to defaults": the echo effect (switch / amount / position / also in ear monitor) stays unchanged (test20, judgment) */
+    fun resetMix() = setMixAll(com.taocrypt.micmask.inject.ConsoleMix.keepEcho(com.taocrypt.micmask.inject.ConsoleMix.defaults(), _state.value.mix.toFloatArray()).toList())
+    fun mixMeter(): com.taocrypt.micmask.inject.MixMeter? = com.taocrypt.micmask.inject.MicInjector.mixMeter()
+    fun setAccSrc(src: Int) {
+        _state.value = _state.value.copy(accSrc = src); prefs.edit().putInt("acc_src", src).apply()
+        L.i("UI backing source → $src")
+        if (src != 2) { AccPreview.unload(); accWasPlaying = false }
+        pushAccSrc()
+    }
+    private fun pushAccSrc() {
+        val st = _state.value
+        mixExec.execute {
+            val inj = com.taocrypt.micmask.inject.MicInjector
+            if (!inj.liveOn) return@execute
+            inj.accSource(st.accSrc, accCapUids(st.accCapPkgs), accCapMode())?.let { e -> _state.value = _state.value.copy(toast = tr("伴奏抓取失败：{0}", e)) }
+        }
+    }
+    /** test19: "Keep backing track from being interrupted" on / off (synced between Settings → voice change settings and the mixer backing area); sent at once during voice change */
+    fun setAccFocusGuard(on: Boolean) {
+        if (on == _state.value.accFocusGuard) return
+        _state.value = _state.value.copy(accFocusGuard = on); prefs.edit().putBoolean("acc_focus_guard", on).apply()
+        L.i("UI keep backing track from being interrupted → ${if (on) "on" else "off"}")
+        mixExec.execute { val inj = com.taocrypt.micmask.inject.MicInjector; if (inj.liveOn) inj.focusGuard(on) }
+    }
+    fun setAccPreprocOff(on: Boolean) {
+        if (on == _state.value.accPreprocOff) return
+        _state.value = _state.value.copy(accPreprocOff = on); prefs.edit().putBoolean("acc_preproc_off", on).apply()
+        L.i("UI turn off the other app's recording noise reduction / echo cancellation (experimental) → ${if (on) "on" else "off"}")
+        mixExec.execute { val inj = com.taocrypt.micmask.inject.MicInjector; if (inj.liveOn) inj.preprocOff(on) }
+    }
+    /** test14: backing capture method (AccCapMode: 0 auto / 1 scrcpy way / 2 Quve way) */
+    fun accCapMode(): Int = com.taocrypt.micmask.inject.AccCapMode.clamp(prefs.getInt("acc_cap_mode", 0))
+    fun setAccCapMode(m: Int) {
+        val v = com.taocrypt.micmask.inject.AccCapMode.clamp(m)
+        if (v == accCapMode()) return
+        prefs.edit().putInt("acc_cap_mode", v).apply()
+        L.i("UI backing capture method → ${when (v) { 1 -> "scrcpy"; 2 -> "quve"; else -> "auto" }}")
+        if (_state.value.accSrc == 1) pushAccSrc()
+    }
+    fun setAccCapPkgs(pkgs: List<String>) {
+        _state.value = _state.value.copy(accCapPkgs = pkgs); prefs.edit().putString("acc_cap_pkgs", pkgs.joinToString(",")).apply()
+        if (_state.value.accSrc == 1) pushAccSrc()
+    }
+    /** test14: import backing tracks (multi-select): decode each to 48k mono s16le and append to the list; if the list was empty, select the first and (while injecting) load it */
+    fun importAcc(u: android.net.Uri) = importAccs(listOf(u))
+    fun importAccs(uris: List<android.net.Uri>) {
+        if (uris.isEmpty() || _state.value.accDecoding >= 0f) return
+        _state.value = _state.value.copy(accDecoding = 0f)
+        Thread {
+            val added = ArrayList<AccItem>(); val failed = ArrayList<String>()
+            uris.forEachIndexed { k, u ->
+                val name = runCatching { AudioIo.displayName(ctx, u) }.getOrNull() ?: u.lastPathSegment.orEmpty()
+                runCatching {
+                    var last = 0L
+                    val id = AccList.newId(System.currentTimeMillis(), k)
+                    val tmp = java.io.File(accDir, "decoding.pcm")
+                    val r = AccDecode.decode(ctx, u, tmp) { f -> val now = android.os.SystemClock.uptimeMillis(); if (now - last > 200) { last = now; _state.value = _state.value.copy(accDecoding = (k + f) / uris.size) } }
+                    val dst = accFileOf(id); dst.delete()
+                    if (!tmp.renameTo(dst)) throw IllegalStateException("rename")
+                    val ms = (r.samples * 1000 / AccDecode.SR).toInt()
+                    val it = AccItem(id, name, ms)
+                    added += it
+                    val st = _state.value
+                    setAccList(st.accItems + it, st.accCur.ifEmpty { id }, st.accLoopMode)
+                    L.i("Backing import: $name ${ms}ms (${k + 1}/${uris.size})")
+                }.onFailure { e -> failed += name; L.w("Backing import failed ($name): ${e.message}") }
+            }
+            val st = _state.value
+            val allFail = failed.isNotEmpty() && added.isEmpty()
+            _state.value = st.copy(accDecoding = -1f, toast = when {
+                allFail -> null
+                failed.isNotEmpty() -> tr("已导入 {0} 首，{1} 首失败", added.size, failed.size)
+                added.size == 1 -> tr("已导入伴奏「{0}」", added[0].name)
+                else -> tr("已导入 {0} 首伴奏", added.size)
+            })
+            // test19: all failed = the chosen files are invalid → dialog (same as other 'import from file')
+            if (allFail) importFailed(tr("导入伴奏失败"), tr("伴奏导入失败：{0}", failed.joinToString("、")))
+            // There was no current track (empty list) → load the newly selected first one into the injection process
+            if (added.isNotEmpty() && added.any { it.id == st.accCur } && st.accItems.size == added.size) accLoadCur(play = false)
+        }.start()
+    }
+    /** Hand the current track to the injection process ([play] = start playing after load) */
+    private fun accLoadCur(play: Boolean) {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        val f = accFile; val st = _state.value
+        if (!inj.liveOn) {
+            // test16: voice change off → in-app local preview (load only if already previewing or asked to play; only mmap, done synchronously)
+            if (!f.isFile) { AccPreview.unload(); return }
+            if (play || AccPreview.loaded) {
+                if (AccPreview.load(f)) { AccPreview.vol = st.accVol; AccPreview.looping = st.accLoopMode == AccLoop.REPEAT_ONE; if (play) AccPreview.play() }
+            }
+            return
+        }
+        mixExec.execute {
+            if (f.isFile) { inj.accLoad(f); inj.accCtl(4, if (st.accLoopMode == AccLoop.REPEAT_ONE) 1f else 0f); inj.accCtl(5, st.accVol); if (play) inj.accCtl(1) }
+            else inj.accLoad(null)
+        }
+    }
+    /** Switch to a track in the list; [play] null = keep the previous play / pause state */
+    fun selectAcc(id: String, play: Boolean? = null) {
+        val st = _state.value
+        if (st.accItems.none { it.id == id }) return
+        val wasPlaying = accWasPlaying
+        setAccList(st.accItems, id, st.accLoopMode)
+        L.i("Backing switched → ${st.accItems.first { it.id == id }.name}")
+        accLoadCur(play ?: wasPlaying)
+    }
+    /** Previous / next track (wraps around) */
+    fun stepAcc(dir: Int) { val st = _state.value; AccList.step(st.accItems, st.accCur, dir)?.let { selectAcc(it) } }
+    fun removeAcc(id: String) {
+        val st = _state.value
+        val next = AccList.afterRemove(st.accItems, st.accCur, id)
+        val items = st.accItems.filter { it.id != id }
+        accFileOf(id).delete()
+        val curChanged = next != st.accCur
+        setAccList(items, next, st.accLoopMode)
+        if (curChanged) accLoadCur(play = false)
+    }
+    fun clearAcc() {
+        mixExec.execute { com.taocrypt.micmask.inject.MicInjector.accLoad(null); AccPreview.unload() }
+        _state.value.accItems.forEach { accFileOf(it.id).delete() }
+        prefs.edit().remove("acc_name").remove("acc_len_ms").apply()
+        setAccList(emptyList(), "", _state.value.accLoopMode)
+    }
+    /** Loop mode: stop when finished → repeat one → repeat list */
+    fun setAccLoopMode(m: Int) {
+        val v = AccLoop.clamp(m); val st = _state.value
+        setAccList(st.accItems, st.accCur, v)
+        AccPreview.looping = v == AccLoop.REPEAT_ONE
+        mixExec.execute { com.taocrypt.micmask.inject.MicInjector.accCtl(4, if (v == AccLoop.REPEAT_ONE) 1f else 0f) }
+    }
+    /** Playback control: 0 unload 1 play 2 pause 3 seek (ms) 4 loop 5 volume */
+    fun accCtl(cmd: Int, v: Float = 0f) {
+        when (cmd) {
+            4 -> { setAccLoopMode(if (v > 0.5f) AccLoop.REPEAT_ONE else AccLoop.ONE); return }
+            5 -> { _state.value = _state.value.copy(accVol = v); prefs.edit().putFloat("acc_vol", v).apply() }
+            1 -> accWasPlaying = true
+            2 -> accWasPlaying = false
+        }
+        // test16: when voice change is off (injection process not running), imported backing plays as a local preview in the app; during voice change it still goes to the injection process
+        if (!com.taocrypt.micmask.inject.MicInjector.liveOn) {
+            if (cmd == 5) AccPreview.vol = v
+            if (_state.value.accSrc == 2) accPreviewCtl(cmd, v)   // done synchronously (only mmap, fast), so the list watcher thread sees the state at once
+            return
+        }
+        mixExec.execute { com.taocrypt.micmask.inject.MicInjector.accCtl(cmd, v) }
+    }
+    private fun accPreviewCtl(cmd: Int, v: Float) {
+        val st = _state.value; val f = accFile
+        if (cmd == 0) { AccPreview.unload(); return }
+        if (cmd == 2) { AccPreview.pause(); return }
+        if (cmd != 1 && cmd != 3) return
+        if (!f.isFile || !AccPreview.load(f)) { if (cmd == 1) { accWasPlaying = false; _state.value = _state.value.copy(toast = tr("伴奏预览播放失败")) }; return }
+        AccPreview.vol = st.accVol; AccPreview.looping = st.accLoopMode == AccLoop.REPEAT_ONE
+        if (cmd == 3) AccPreview.seekMs(v.toInt()) else { AccPreview.play(); L.i("Backing local preview playing: ${st.accName}") }
+    }
+    /** test16: backing playback state shown on the mixer card / floating window: during voice change from the injection process level reply [mt], otherwise from the in-app local preview (null if not loaded) */
+    fun accPlay(mt: com.taocrypt.micmask.inject.MixMeter?): AccPlay? =
+        if (com.taocrypt.micmask.inject.MicInjector.liveOn) mt?.let { AccPlay(it.playing, it.posMs, it.lenMs) } else AccPreview.state()
+    /** test14: 'play next when finished' for repeat list: while imported backing plays, check the level reply every 400 ms; on natural end switch to the next track and play */
+    @Volatile private var accWasPlaying = false
+    private val accWatch = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "acc-list").apply { isDaemon = true } }.apply {
+        scheduleWithFixedDelay({
+            runCatching {
+                val st = _state.value
+                val inj = com.taocrypt.micmask.inject.MicInjector
+                if (st.accSrc != 2 || st.accItems.isEmpty()) { accWasPlaying = false; return@runCatching }
+                if (!accWasPlaying) return@runCatching
+                // test16: when voice change is off look at the in-app local preview
+                val mt = (if (inj.liveOn) inj.mixMeter()?.let { AccPlay(it.playing, it.posMs, it.lenMs) } else AccPreview.state()) ?: run { if (!inj.liveOn) accWasPlaying = false; return@runCatching }
+                if (AccList.endedNaturally(accWasPlaying, mt.playing, mt.posMs, mt.lenMs)) {
+                    accWasPlaying = false
+                    AccList.afterEnd(st.accItems, st.accCur, st.accLoopMode)?.let { id -> selectAcc(id, play = true); accWasPlaying = true }
+                } else if (!mt.playing && mt.lenMs > 0) accWasPlaying = false
+            }
+        }, 1000L, 400L, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    // ------------------------------------------------------------------ kX rack (feat/kx-rack)
+    private val kxStore by lazy { com.taocrypt.micmask.kx.KxStore(ctx) }
+    private val kxLock = Any()
+    /** The rack running in the injection process: 0 = none */
+    private fun kxWanted(st: UiState) = st.kxOn && st.kxCur.isNotEmpty() && (st.liveMode == 2 || (st.liveMode == 0 && st.aiPostFx == AiPostFx.CARD))
+    /** Editable copy of the current rack (the floating mixer edits this) and its runtime differ; both accessed only inside kxLock */
+    private var kxEdit: com.taocrypt.micmask.kx.KxRack? = null
+    private var kxEditId = ""
+    private var kxLive: com.taocrypt.micmask.kx.KxLive? = null
+    /** Which rack is running in the injection process (same origin as kxLive); when injection restarts, MicInjector.kxSig is zeroed and it counts as none */
+    private var kxLoadedId = ""
+    private val kxExec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r -> Thread(r, "kx-ui").apply { isDaemon = true } }
+    private var kxSaveF: java.util.concurrent.ScheduledFuture<*>? = null
+
+    private fun kxEditRack(id: String): com.taocrypt.micmask.kx.KxRack? {
+        if (id.isEmpty()) return null
+        if (kxEditId != id || kxEdit == null) { kxEdit = kxStore.load(id); kxEditId = id; kxLive = null; kxLoadedId = "" }
+        return kxEdit
+    }
+    /** Sync the current rack to the injection process (only takes effect in sound card mode or with the sound card applied after AI; if the same rack is loaded only the switch changes, parameters go by diff commands). Callable from any non-main thread */
+    private fun syncKx(st: UiState = _state.value) { synchronized(kxLock) {
+        val inj = com.taocrypt.micmask.inject.MicInjector
+        if (!inj.liveOn) return
+        if (!kxWanted(st)) { if (inj.kxSig != 0) { inj.kx(1, null); inj.kxSig = 0; kxLoadedId = "" }; return }
+        val rack = kxEditRack(st.kxCur) ?: return
+        if (inj.kxSig != 0 && kxLoadedId == st.kxCur && kxLive != null) return
+        val live = runCatching { com.taocrypt.micmask.kx.KxLive(rack) }.getOrNull() ?: return
+        val img = live.compiled.image
+        val ok = inj.kx(1, img) == 1
+        if (ok) {
+            inj.kx(3, intArrayOf(1)); inj.kxSig = com.taocrypt.micmask.kx.KxStore.sig(img); kxLive = live; kxLoadedId = st.kxCur
+            L.i("UI kX rack: loaded (${img.size} words, ${rack.slots.size} plugins)")
+        } else L.w("UI kX rack: the injection process failed to load it")
+    } }
+
+    /** The floating mixer reads the current rack (same object; change parameters via [setKxParam] / [setKxMode]) */
+    fun kxRack(): com.taocrypt.micmask.kx.KxRack? = synchronized(kxLock) { kxEditRack(_state.value.kxCur) }
+
+    /** Change one plugin parameter: diff command sent to the injection process at once; saving and gain estimate are debounced */
+    fun setKxParam(pgm: Int, idx: Int, v: Int) = kxEdit { live, rack -> if (live != null) live.setParam(pgm, idx, v) else { rack.slot(pgm)?.params?.let { if (idx in it.indices) it[idx] = v }; IntArray(0) } }
+    /** Plugin run mode: 0 run / 1 bypass / 2 mute */
+    fun setKxMode(pgm: Int, mode: Int) = kxEdit { live, rack -> if (live != null) live.setMode(pgm, mode) else { rack.slot(pgm)?.takeIf { it.status != com.taocrypt.micmask.kx.KxRack.SKIP }?.mode = mode; IntArray(0) } }
+    /**
+     * Restore parameters: [defaults] = false restores imported values, true restores plugin defaults (kX source default parameters / microcode initial values; plugins with no source stay);
+     * [pgm] = null whole rack. While running only diff commands are sent (no full reload).
+     */
+    fun restoreKx(pgm: Int?, defaults: Boolean) = kxEdit(toast = if (defaults) tr("已恢复插件默认值") else tr("已恢复导入值")) { live, rack ->
+        if (live != null) { if (defaults) live.restoreDefaults(pgm) else live.restoreImported(pgm) }
+        else {
+            for (s in rack.slots) { if (pgm != null && s.pgm != pgm) continue
+                (if (defaults) s.defaults else s.orig)?.let { t -> t.copyInto(s.params, 0, 0, minOf(t.size, s.params.size)) } }
+            IntArray(0)
+        }
+    }
+    private fun kxEdit(toast: String? = null, f: (com.taocrypt.micmask.kx.KxLive?, com.taocrypt.micmask.kx.KxRack) -> IntArray) {
+        kxExec.execute {
+            runCatching {
+                val inj = com.taocrypt.micmask.inject.MicInjector
+                var kxItemsNew: List<com.taocrypt.micmask.kx.KxStore.Item>? = null
+                synchronized(kxLock) {
+                    val id = _state.value.kxCur
+                    val rack = kxEditRack(id) ?: return@execute
+                    val live = if (inj.liveOn && inj.kxSig != 0 && kxLoadedId == id) kxLive else null
+                    val cmds = f(live, rack)
+                    if (live == null) kxLive = null   // not running: next syncKx loads the whole rack with the new parameters
+                    if (cmds.isNotEmpty()) inj.kx(2, cmds)
+                    kxItemsNew = kxStore.items(rack)
+                }
+                _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1, kxItems = kxItemsNew ?: _state.value.kxItems, toast = toast ?: _state.value.toast)
+                kxSaveF?.cancel(false)
+                kxSaveF = kxExec.schedule({ runCatching { kxSaveAndGain() }.onFailure { L.e("kX rack: saving parameters failed", it) } }, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }.onFailure { L.e("kX rack: changing parameter failed", it) }
+        }
+    }
+    private fun kxSaveAndGain() {
+        val (id, img) = synchronized(kxLock) {
+            val r = kxEdit ?: return
+            kxStore.save(kxEditId, r)
+            kxEditId to runCatching { r.compile().image }.getOrNull()
+        }
+        kxGain(id, img)
+    }
+    /** Rack total gain estimate (reference engine runs a test signal offline), result written to state for the kX card / floating mixer hint */
+    private fun kxGain(id: String, img: IntArray?) {
+        val g = img?.let { runCatching { com.taocrypt.micmask.kx.KxUi.estimateGain(it) }.getOrNull() }
+        if (_state.value.kxCur != id) return
+        _state.value = _state.value.copy(kxGainDb = g?.db?.toFloat() ?: Float.NaN, kxGainHigh = g?.high == true)
+        if (g?.high == true) L.i("UI kX rack: estimated total gain ${"%.1f".format(g.db)} dB, clipping ${"%.1f".format(g.clip * 100)}%, shown on the kX card")
+    }
+    /** Switch to the previous / next rack (floating mixer) */
+    fun stepKx(d: Int) {
+        val l = _state.value.kxRacks; if (l.isEmpty()) return
+        val i = l.indexOfFirst { it.id == _state.value.kxCur }
+        selectKx(l[((if (i < 0) 0 else i) + d).mod(l.size)].id)
+    }
+
+    // ———— test12: manual order and pinning of the rack / skin lists (ListArrange, stored in Prefs kx_rack_order / kx_rack_pins, skin_order / skin_pins) ————
+    private fun <T> arranged(key: String, l: List<T>, id: (T) -> String): Pair<List<T>, List<String>> {
+        val pins = ListArrange.decode(prefs.getString(key + "_pins", null))
+        val ord = ListArrange.arrange(l.map(id), ListArrange.decode(prefs.getString(key + "_order", null)), pins)
+        val by = l.associateBy(id)
+        return ord.mapNotNull { by[it] } to pins.filter { it in by }
+    }
+    private fun saveArr(key: String, r: Pair<List<String>, List<String>>) {
+        prefs.edit().putString(key + "_order", ListArrange.encode(r.first)).putString(key + "_pins", ListArrange.encode(r.second)).apply()
+    }
+    fun moveKxRack(from: Int, to: Int) { val l = _state.value.kxRacks.map { it.id }; saveArr("kx_rack", ListArrange.move(l, l.filter { it in _state.value.kxRackPins }, from, to)); Thread { kxRefresh() }.start() }
+    fun pinKxRack(id: String) { val l = _state.value.kxRacks.map { it.id }; saveArr("kx_rack", ListArrange.togglePin(l, l.filter { it in _state.value.kxRackPins }, id)); Thread { kxRefresh() }.start() }
+    fun moveSkin(from: Int, to: Int) { val l = _state.value.skins.map { it.id }; saveArr("skin", ListArrange.move(l, l.filter { it in _state.value.skinPins }, from, to)); Thread { skinRefresh() }.start() }
+    fun pinSkin(id: String) { val l = _state.value.skins.map { it.id }; saveArr("skin", ListArrange.togglePin(l, l.filter { it in _state.value.skinPins }, id)); Thread { skinRefresh() }.start() }
+    fun deleteKxMany(ids: Collection<String>) {
+        Thread {
+            synchronized(kxLock) { if (kxEditId in ids) { kxEdit = null; kxEditId = ""; kxLive = null; kxLoadedId = "" } }
+            ids.forEach { kxStore.delete(it) }; kxRefresh(); runCatching { syncKx() }
+        }.start()
+    }
+    /** Rack export: each saved as <name>.kxrack (the saved JSON itself, with current parameters, bypass and import copy), can be imported back through 'Import .kx' */
+    fun shareKxRacks(ids: Collection<String>) {
+        Thread {
+            runCatching {
+                val files = kxStore.exportFiles(ids.toList(), java.io.File(ctx.cacheDir, "kxshare"))
+                shareFiles(files, "application/json")
+            }.onFailure { L.e("Exporting rack failed", it); _state.value = _state.value.copy(error = tr("分享失败：{0}", it.message)) }
+        }.start()
+    }
+    private fun shareFiles(files: List<java.io.File>, mime: String) {
+        if (files.isEmpty()) return
+        val uris = ArrayList(files.map { androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", it) })
+        val i = if (uris.size == 1) android.content.Intent(android.content.Intent.ACTION_SEND).putExtra(android.content.Intent.EXTRA_STREAM, uris[0]).putExtra(android.content.Intent.EXTRA_TITLE, files[0].name)
+            else android.content.Intent(android.content.Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(android.content.Intent.EXTRA_STREAM, uris)
+        i.type = mime; i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        i.clipData = android.content.ClipData.newRawUri(files[0].name, uris[0]).also { c -> uris.drop(1).forEach { c.addItem(android.content.ClipData.Item(it)) } }
+        ctx.startActivity(android.content.Intent.createChooser(i, tr("分享")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    }
+    fun deleteSkins(ids: Collection<String>) { Thread { ids.forEach { if (it != com.taocrypt.micmask.skin.SkinStore.DEFAULT_ID) skinStore.delete(it) }; skinRefresh() }.start() }
+    fun shareSkins(ids: Collection<String>) {
+        Thread {
+            runCatching { shareFiles(skinStore.shareFiles(ids.toList()), com.taocrypt.micmask.skin.SkinStore.SHARE_MIME) }
+                .onFailure { L.e("Sharing skin failed", it); _state.value = _state.value.copy(error = tr("分享失败：{0}", it.message)) }
+        }.start()
+    }
+    /** Skin rename: change name in the manifest, repack and save under the same id (full package check), the active skin does not change */
+    fun renameSkin(id: String, name: String) {
+        val n = name.trim().take(64); if (n.isEmpty() || id == com.taocrypt.micmask.skin.SkinStore.DEFAULT_ID) return
+        Thread {
+            runCatching {
+                val cur = skinStore.current
+                val d = com.taocrypt.micmask.skin.SkinDoc.fromPackage(skinStore.packageBytes(id) ?: return@runCatching)
+                d.name = n
+                skinStore.import(d.build().first)
+                skinStore.current = cur
+                skinRefresh()
+            }.onFailure { e -> L.e("Skin rename failed", e); _state.value = _state.value.copy(toast = (e as? com.taocrypt.micmask.skin.SkinError)?.let { tr(it.key, *it.args) } ?: tr("保存皮肤失败")) }
+        }.start()
+    }
+
+    private fun kxRefresh(justImported: Boolean = false) {
+        val (list, kxPins) = arranged("kx_rack", kxStore.list()) { it.id }
+        var cur = kxStore.current
+        if (list.none { it.id == cur }) { cur = list.firstOrNull()?.id.orEmpty(); kxStore.current = cur }
+        val loaded = synchronized(kxLock) { kxEditRack(cur) }
+        val items = loaded?.let { kxStore.items(it) } ?: emptyList()
+        _state.value = _state.value.copy(kxOn = kxStore.on, kxRacks = list, kxRackPins = kxPins.toSet(), kxCur = cur, kxItems = items, kxLegacyOrig = loaded?.legacyOrig == true, kxJustImported = justImported, kxGainDb = Float.NaN, kxGainHigh = false)
+        if (cur.isNotEmpty()) kxExec.execute { runCatching { kxGain(cur, synchronized(kxLock) { kxEditRack(cur)?.let { r -> runCatching { r.compile().image }.getOrNull() } }) } }
+    }
+    fun initKx() { Thread { runCatching { kxRefresh() }.onFailure { L.e("kX rack: reading saved racks failed", it) }
+        // test23: after app restart kX is on but the floating window did not appear: once the rack list is read (kxCur known), restore it once per the kX master switch (not repeated if already shown)
+        android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { ensureKxMixer("启动") } } }.start() }
+    /** kX master switch on, overlay permission granted, but no floating window: open it (after reading racks at startup / on return to foreground). Safe to call repeatedly: show does not add again if the service has added the window */
+    private fun ensureKxMixer(why: String) {
+        if (CrashGuard.safeMode || !kxStore.on || KxMixerService.running || !canFloat()) return
+        L.i("kX rack floating window: not shown at $why, restoring per the kX master switch (current rack=${kxStore.current.ifEmpty { "none" }})")
+        kxMixerFollow(true, ask = false)
+    }
+    /**
+     * test12: the kX master switch also controls the floating mixer: on = start KxMixerService (without overlay permission open the grant page; on return [refreshLiveFloat] opens it),
+     * off = close the mixer too. Minimize on the floating window only collapses to a side block and does not go through here.
+     */
+    fun setKxOn(on: Boolean) {
+        kxStore.on = on; _state.value = _state.value.copy(kxOn = on)
+        Thread { runCatching { syncKx() } }.start()
+        kxMixerFollow(on, ask = true)
+    }
+    @Volatile private var kmWaitPerm = false
+    private fun kxMixerFollow(on: Boolean, ask: Boolean) {
+        if (!on) { kmWaitPerm = false; if (KxMixerService.running) KxMixerService.toggle(ctx, false); _state.value = _state.value.copy(kxMixer = false); return }
+        if (CrashGuard.safeMode) return
+        if (canFloat()) { kmWaitPerm = false; if (!KxMixerService.running) KxMixerService.toggle(ctx, true); _state.value = _state.value.copy(kxMixer = true) }
+        else if (ask) { kmWaitPerm = true; _state.value = _state.value.copy(toast = tr("kX机架悬浮窗需要「显示在其他应用上层」权限，授权后自动打开")); requestFloatPermission() }
+    }
+    fun selectKx(id: String) {
+        Thread { kxStore.current = id; kxRefresh(); runCatching { syncKx() } }.start()
+    }
+    fun deleteKx(id: String) {
+        Thread { synchronized(kxLock) { if (kxEditId == id) { kxEdit = null; kxEditId = ""; kxLive = null; kxLoadedId = "" } }; kxStore.delete(id); kxRefresh(); runCatching { syncKx() } }.start()
+    }
+    /** test13: rack item menu "Copy": for the current rack the in-memory edit copy is authoritative */
+    fun copyKxRack(id: String) {
+        Thread {
+            runCatching {
+                val r = synchronized(kxLock) { if (kxEditId == id && kxEdit != null) kxEdit!! else kxStore.load(id) } ?: return@runCatching
+                kxStore.copy(r, tr("{0}（副本）", r.name).take(48))
+                kxRefresh()
+                _state.value = _state.value.copy(toast = tr("已复制"))
+            }.onFailure { L.e("kX rack: copy failed", it) }
+        }.start()
+    }
+    /** test13: rack item menu "Restore all imported": if it is not the current rack, make it current first */
+    fun restoreKxRack(id: String) {
+        if (id == _state.value.kxCur) { restoreKx(null, false); return }
+        Thread { kxStore.current = id; kxRefresh(); runCatching { syncKx() }; restoreKx(null, false) }.start()
+    }
+    /** Rack rename (the display name is stored in that rack's JSON; for the rack being edited change the in-memory copy and save) */
+    fun renameKx(id: String, name: String) {
+        val n = name.trim().take(48); if (n.isEmpty() || id.isEmpty()) return
+        Thread {
+            runCatching {
+                synchronized(kxLock) {
+                    val r = if (kxEditId == id && kxEdit != null) kxEdit!! else kxStore.load(id) ?: return@runCatching
+                    r.name = n; kxStore.save(id, r)
+                }
+                kxRefresh()
+            }.onFailure { L.e("kX rack: rename failed", it) }
+        }.start()
+    }
+    /** Sound card page "Pin to home": pin = true pins to the first empty slot (returns false if full), false unpins; kxRev +1 makes the floating mixer reread */
+    fun setKxPin(pgm: Int, idx: Int, pin: Boolean): Boolean {
+        val id = _state.value.kxCur; if (id.isEmpty()) return false
+        val p = com.taocrypt.micmask.kx.KxPins.get(prefs, id)
+        val at = com.taocrypt.micmask.kx.KxPins.indexOf(p, pgm, idx)
+        if (pin) {
+            if (at >= 0) return true
+            val free = com.taocrypt.micmask.kx.KxPins.firstFree(p); if (free < 0) return false
+            p[free] = pgm to idx
+        } else { if (at < 0) return true; p[at] = null }
+        com.taocrypt.micmask.kx.KxPins.put(prefs, id, p)
+        _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1)
+        return true
+    }
+    fun kxPins(): Array<Pair<Int, Int>?> = com.taocrypt.micmask.kx.KxPins.get(prefs, _state.value.kxCur)
+    /** Sound card page status line: kX level / load / latency of the injection process (binder call, not on the main thread) */
+    fun kxMeter(): FloatArray? = com.taocrypt.micmask.inject.MicInjector.kxMeter()
+    fun clearKxImport() { _state.value = _state.value.copy(kxJustImported = false) }
+    /** Import a kX 'save settings' file (.kx): saved as a new rack and made current, result list shown in the kX rack card */
+    fun importKx(u: android.net.Uri) {
+        Thread {
+            runCatching {
+                val name = runCatching { ctx.contentResolver.query(u, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c -> if (c.moveToFirst()) c.getString(0) else null } }.getOrNull()
+                    ?: u.lastPathSegment.orEmpty()
+                val bytes = ctx.contentResolver.openInputStream(u)!!.use { s ->
+                    val b = java.io.ByteArrayOutputStream(); val buf = ByteArray(16384); var t = 0
+                    while (true) { val n = s.read(buf); if (n < 0) break; t += n; require(t <= com.taocrypt.micmask.kx.KxFile.MAX_BYTES) { "too large" }; b.write(buf, 0, n) }
+                    b.toByteArray()
+                }
+                if (com.taocrypt.micmask.kx.KxStore.looksLikeRackJson(bytes)) kxStore.importJson(bytes, name) else kxStore.import(bytes, name)
+            }.onSuccess {
+                kxRefresh(justImported = true)
+                val c = _state.value.kxItems.groupingBy { it.status }.eachCount()
+                L.i("UI import kX rack: supported ${c[0] ?: 0}, approximate ${c[1] ?: 0}, skipped ${c[2] ?: 0}")
+                runCatching { syncKx() }
+            }.onFailure { e ->
+                L.e("Importing kX rack failed", e)
+                importFailed(tr("导入机架失败"), tr("不是可识别的 kX 设置文件（需要 kX 调音台「保存设置」导出的 .kx）"))
+            }
+        }.start()
+    }
+    // ———— kX floating mixer and .mkxs skins ————
+    private val skinStore by lazy { com.taocrypt.micmask.skin.SkinStore(ctx) }
+    /** Since test12 the floating mixer follows the kX master switch (the old separate switch km_on is only cleared on first start, then ignored); kept for long-press on the floating ball = turn kX off */
+    fun setKxMixer(on: Boolean) = setKxOn(on)
+    /** test14: the mixer's separate floating window (ConsoleFloatService), stored in cm_float; without overlay permission open the grant page, on return it opens automatically */
+    @Volatile private var cmWaitPerm = false
+    fun setConsoleFloat(on: Boolean) {
+        prefs.edit().putBoolean("cm_float", on).apply()
+        if (!on) { cmWaitPerm = false; if (ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, false); _state.value = _state.value.copy(consoleFloat = false); return }
+        if (CrashGuard.safeMode) return
+        if (canFloat()) { cmWaitPerm = false; if (!ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, true); _state.value = _state.value.copy(consoleFloat = true) }
+        else { cmWaitPerm = true; _state.value = _state.value.copy(toast = tr("悬浮调音台需要「显示在其他应用上层」权限，授权后自动打开")); requestFloatPermission() }
+    }
+    private fun restoreKxMixer() {
+        if (CrashGuard.safeMode) return
+        if (prefs.contains("km_on")) prefs.edit().remove("km_on").apply()
+        if (kxStore.on && kxStore.current.isNotEmpty()) kxMixerFollow(true, ask = false)
+        L.i("kX rack floating window: startup restore kX=${kxStore.on} rack=${kxStore.current.ifEmpty { "none" }} permission=${canFloat()} shown=${KxMixerService.running}")
+    }
+    private fun skinRefresh() {
+        val (l, sp) = arranged("skin", runCatching { skinStore.list() }.getOrDefault(emptyList())) { it.id }
+        var cur = skinStore.current
+        if (cur.isNotEmpty() && l.none { it.id == cur }) { cur = ""; skinStore.current = "" }
+        _state.value = _state.value.copy(skins = l, skinPins = sp.toSet(), skinCur = cur, skinLowPower = skinStore.lowPower)
+    }
+    fun initSkins() { Thread { runCatching { skinRefresh() } }.start() }
+    /** Import .mkxs: full package check (size / entries / paths / images / video / fonts / scripts), on failure reject the whole package and show why */
+    fun importSkin(u: android.net.Uri) {
+        Thread {
+            runCatching {
+                val bytes = ctx.contentResolver.openInputStream(u)!!.use { s ->
+                    val b = java.io.ByteArrayOutputStream(); val buf = ByteArray(65536); var t = 0L
+                    while (true) { val n = s.read(buf); if (n < 0) break; t += n
+                        if (t > com.taocrypt.micmask.skin.SkinPackage.MAX_PACKAGE) throw com.taocrypt.micmask.skin.SkinError("皮肤包过大（上限 {0} MB）", com.taocrypt.micmask.skin.SkinPackage.MAX_PACKAGE shr 20)
+                        b.write(buf, 0, n) }
+                    b.toByteArray()
+                }
+                skinStore.import(bytes)
+            }.onSuccess { id ->
+                L.i("UI import skin: $id"); skinRefresh()
+                _state.value = _state.value.copy(toast = tr("皮肤已导入并启用"))
+            }.onFailure { e ->
+                L.w("Importing skin failed: ${e.message}")
+                val msg = (e as? com.taocrypt.micmask.skin.SkinError)?.let { tr(it.key, *it.args) } ?: tr("不是有效的 .mkxs 皮肤包")
+                importFailed(tr("导入皮肤失败"), msg)
+            }
+        }.start()
+    }
+    // ———— In-app skin editor ————
+    /** For the editor: the skin's original package ([id] empty = built-in default) */
+    fun skinBytes(id: String): ByteArray? = runCatching { skinStore.packageBytes(id) }.getOrNull()
+    fun skinIds(): Set<String> = runCatching { skinStore.ids() }.getOrDefault(emptySet())
+    /** Save the editor's output: same full package check as import, saved as a skin and enabled. Returns error text (null = success) */
+    fun saveEditedSkin(bytes: ByteArray): String? = runCatching { skinStore.import(bytes) }.fold(
+        onSuccess = { id -> L.i("UI skin editor: saved $id (${bytes.size} bytes)"); skinRefresh(); null },
+        onFailure = { e -> (e as? com.taocrypt.micmask.skin.SkinError)?.let { tr(it.key, *it.args) } ?: (e.message ?: tr("保存皮肤失败")) })
+    fun selectSkin(id: String) { Thread { skinStore.current = if (id == com.taocrypt.micmask.skin.SkinStore.DEFAULT_ID) "" else id; skinRefresh() }.start() }
+    fun deleteSkin(id: String) { Thread { skinStore.delete(id); skinRefresh() }.start() }
+    fun setSkinLowPower(v: Boolean) { skinStore.lowPower = v; _state.value = _state.value.copy(skinLowPower = v) }
+    /** Share the skin's original package (file name .mkxs, MIME application/zip) */
+    fun shareSkin(id: String) {
+        Thread {
+            runCatching {
+                val f = skinStore.shareFile(id) ?: return@Thread
+                val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.files", f)
+                val i = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+                    type = com.taocrypt.micmask.skin.SkinStore.SHARE_MIME
+                    putExtra(android.content.Intent.EXTRA_STREAM, uri); putExtra(android.content.Intent.EXTRA_TITLE, f.name)
+                    addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                ctx.startActivity(android.content.Intent.createChooser(i, tr("分享")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }.onFailure { L.e("Sharing skin failed", it); _state.value = _state.value.copy(error = tr("分享失败：{0}", it.message)) }
+        }.start()
+    }
+
+    /** Sound card JamesDSP settings (saved and sent at once) */
+    fun setJdsp(c: com.taocrypt.micmask.inject.JdspCfg) {
+        _state.value = _state.value.copy(jdsp = c); prefs.edit().putString("jdsp_card", c.toJson()).apply()
+        pushIfActive(2)
+    }
+    /** Sound card module card master switch: off = return these parameters to neutral (record current values first); on = restore the recorded values, or defaults if none */
+    fun setFxModule(idxs: IntArray, on: Boolean, defaults: Map<Int, Float>) {
+        val n = FxChain.neutral(); val l = _state.value.fxCard.toMutableList(); val key = "fxmod_" + idxs.first()
+        if (!on) {
+            prefs.edit().putString(key, idxs.joinToString(",") { l[it].toString() }).apply()
+            idxs.forEach { l[it] = n[it] }
+        } else {
+            val bak = prefs.getString(key, null)?.split(',')?.mapNotNull { it.toFloatOrNull() }
+            if (bak != null && bak.size == idxs.size && idxs.indices.any { kotlin.math.abs(bak[it] - n[idxs[it]]) > 1e-3f }) idxs.forEachIndexed { k, i -> l[i] = bak[k] }
+            else defaults.forEach { (i, v) -> l[i] = v }
+        }
+        _state.value = _state.value.copy(fxCard = l, fxCardPreset = "自定义"); prefs.edit().putString("fx_card", l.joinToString(",")).putString("fx_card_preset", "自定义").apply()
+        pushIfActive(2)
+    }
+    /** Import a RootlessJamesDSP preset tar: mapped to sound card parameters and the JamesDSP engine, result list shown on the sound card page */
+    fun importJdspPreset(u: android.net.Uri) {
+        Thread {
+            val r = runCatching {
+                val bytes = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() }
+                require(bytes.size < 32 shl 20) { "too large" }
+                JdspPresetImport.parse(bytes, _state.value.fxCard.toFloatArray(), _state.value.jdsp)
+            }
+            r.onSuccess { res ->
+                val l = res.fx.toList()
+                _state.value = _state.value.copy(fxCard = l, fxCardPreset = "自定义", jdsp = res.jdsp, jdspImport = res.items)
+                prefs.edit().putString("fx_card", l.joinToString(",")).putString("fx_card_preset", "自定义").putString("jdsp_card", res.jdsp.toJson()).apply()
+                L.i("UI import JamesDSP preset: " + res.items.joinToString("；") { "${it.label}=${it.status}" })
+                runCatching { pushIfActive(2) }
+            }.onFailure { e ->
+                L.e("Importing JamesDSP preset failed", e)
+                importFailed(tr("导入预设失败"), tr("不是可识别的 JamesDSP 预设（需要 RootlessJamesDSP 导出的 .tar）"))
+            }
+        }.start()
+    }
+    fun clearJdspImport() { _state.value = _state.value.copy(jdspImport = null) }
+    /** Load a liveprog (EEL2) script text */
+    fun loadLiveprog(u: android.net.Uri) {
+        Thread {
+            runCatching {
+                val txt = ctx.contentResolver.openInputStream(u)!!.use { it.readBytes() }.also { require(it.size < 1 shl 20) }.toString(Charsets.UTF_8)
+                val name = u.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':').orEmpty()
+                setJdsp(_state.value.jdsp.copy(on = true, liveOn = true, live = txt, liveName = name))
+            }.onFailure { importFailed(tr("导入脚本失败"), tr("读取脚本失败")) }
+        }.start()
+    }
     /** after-211: AI post effects. See AiPostFx for src; takes effect immediately while voice changing (only setFx, no model reload) */
     fun setAiPostFx(src: Int) {
         val v = AiPostFx.sanitize(src)
@@ -2044,12 +2946,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun initFx() {
         current = this
         vcfgEnsure()
+        migrateRenamedPresets()
         _state.value = _state.value.copy(voiceTab = prefs.getInt("voice_tab", 0), speakVoice = prefs.getString("speak_voice", "").orEmpty(), speakSpeed = prefs.getFloat("speak_speed", 1f), speakSid = prefs.getInt("speak_sid", 0), exprVoice = prefs.getString("expr_voice", "f") ?: "f", exprFollow = prefs.getBoolean("expr_follow", true), speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs(), sounds = SoundBoard.list(ctx), sfxTab = prefs.getInt("sfx_tab", 0), gridLayout = prefs.getBoolean("grid_layout", true),
             sfxGain = prefs.getFloat("sfx_gain", 0.8f), sfxLoop = prefs.getBoolean("sfx_loop", false),
             sfxMonFx = sfxMonInit(), sfxMonLocal = sfxMonInit(), fx = loadFx("fx"), fxPreset = prefs.getString("fx_preset", "原声") ?: "原声",
             presetLevel = prefs.getInt("preset_level", 1).coerceIn(0, 2),
             expr = com.taocrypt.micmask.inject.ExprSel.decode(prefs.getString("expr", null)),
             fxCard = loadFx("fx_card"), fxCardPreset = prefs.getString("fx_card_preset", "原声") ?: "原声",
+            jdsp = com.taocrypt.micmask.inject.JdspCfg.fromJson(prefs.getString("jdsp_card", null)),
             aiPostFx = AiPostFx.sanitize(prefs.getInt(AiPostFx.KEY, AiPostFx.NONE)), aiPostFxLast = AiPostFx.sanitizeLast(prefs.getInt(AiPostFx.KEY_LAST, AiPostFx.NORMAL)),
             userPresets = mapOf(1 to loadUserPresets(1), 2 to loadUserPresets(2)),
             pitchSemis = prefs.getFloat("pitch_semis", 0f), aiSemis = prefs.getFloat("ai_semis", 0f),
@@ -2065,6 +2969,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             aiF0Map = prefs.getFloat("ai_f0map", 0f), aiF0Tgt = prefs.getFloat("ai_f0tgt", 165f), aiF0Spread = prefs.getFloat("ai_f0spread", 2.5f), liveMode = prefs.getInt("live_mode", 0),
             aiTier = prefs.getInt("ai_tier", 0), aiLater = prefs.getBoolean("ai_later", false), aiGate = migrateGate(),
             aiFeatTh = prefs.getInt("ai_feat_th", 3), aiSynTh = prefs.getInt("ai_syn_th", 4), showLatNum = prefs.getBoolean(KEY_SHOW_LAT_NUM, true))
+        initKx()
+        initMix()
+        initSkins()
         syncTune()
         com.taocrypt.micmask.inject.MicInjector.monVol = monVolume()
     }
@@ -2089,7 +2996,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         inj.tuneAdpf = aiAdpfTight()
         inj.tuneSched = com.taocrypt.micmask.RvcSched.pack(aiSchedMode(), aiBacklog(), aiNpuGrey())
         inj.tuneVoc = aiTuneVoc()
-        inj.tuneRms = aiRms(); inj.tuneFormant = aiFormant(); inj.tuneFormantAlgo = aiFormantAlgo(); inj.tunePl = aiPhaseLock(); inj.tuneDnIn = aiDnIn(); inj.tuneDnOut = aiDnOut()
+        inj.tuneRms = aiRms(); inj.tuneFormant = aiFormant(); inj.tuneFormantAlgo = aiFormantAlgo(); inj.tunePl = aiPhaseLock(); inj.tuneDnIn = aiDnIn(); inj.tuneDnAlgo = aiDnAlgo(); inj.tuneDnDry = aiDnDry(); inj.tuneDnOut = aiDnOut()
         inj.tuneMic = aiMic()
         inj.tuneBtLazy = btLazy()
         inj.tuneFirstSpeechGuard = aiFirstSpeechGuard()
@@ -2346,6 +3253,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun aiDnIn(): Boolean = prefs.getBoolean("ai_dn_in", false)
     fun aiDnOut(): Boolean = prefs.getBoolean("ai_dn_out", false)
     fun setAiDnIn(v: Boolean) { prefs.edit().putBoolean("ai_dn_in", v).apply(); com.taocrypt.micmask.inject.MicInjector.tuneDnIn = v; commitAiTune() }
+    /** Input noise reduction algorithm: 0 = AI noise reduction (GTCRN, default) 1 = light (spectral gate); keep original % (GTCRN, default 25). Takes effect at once */
+    fun aiDnAlgo(): Int = prefs.getInt("ai_dn_algo", 0).coerceIn(0, 1)
+    fun aiDnDry(): Int = prefs.getInt("ai_dn_dry", 25).coerceIn(0, 100)
+    fun setAiDnAlgo(v: Int) { prefs.edit().putInt("ai_dn_algo", v).apply(); com.taocrypt.micmask.inject.MicInjector.tuneDnAlgo = v; commitAiTune() }
+    fun setAiDnDry(v: Int) { prefs.edit().putInt("ai_dn_dry", v).apply(); com.taocrypt.micmask.inject.MicInjector.tuneDnDry = v }
     fun setAiDnOut(v: Boolean) { prefs.edit().putBoolean("ai_dn_out", v).apply(); com.taocrypt.micmask.inject.MicInjector.tuneDnOut = v; commitAiTune() }
     /** Loudness follow / formant: no reload, commitAiTune pushes them to the running engine after release; phase locking reloads the synthesizer */
     fun setAiRms(v: Float) { prefs.edit().putFloat("ai_rms", v).apply(); vcfgTouch(); com.taocrypt.micmask.inject.MicInjector.tuneRms = v; clipEngine?.rmsFollow = v }
@@ -3043,8 +3955,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         // First-sentence buffer guard (PR #9, experimental): key cleared = off
         prefs.edit().remove("ai_first_speech_guard").apply(); com.taocrypt.micmask.inject.MicInjector.tuneFirstSpeechGuard = false
         setAiPin(true); setAiMic(0); setIndexCap(IndexConvert.CAP_DEFAULT); setAiAutoSetup(true); setAiMv2Steps(0)
-        prefs.edit().putBoolean("ai_dn_in", false).putBoolean("ai_dn_out", false).apply()
+        prefs.edit().putBoolean("ai_dn_in", false).putBoolean("ai_dn_out", false).remove("ai_dn_algo").remove("ai_dn_dry").apply()
         com.taocrypt.micmask.inject.MicInjector.tuneDnIn = false; com.taocrypt.micmask.inject.MicInjector.tuneDnOut = false
+        com.taocrypt.micmask.inject.MicInjector.tuneDnAlgo = 0; com.taocrypt.micmask.inject.MicInjector.tuneDnDry = 25
         // High-frequency restoration (experimental features, MeanVC2): off, engine and precision back to "automatic"; models on the phone stay. Switch / engine are sent at once by bwePush, the precision applies from the next start
         BweSr.setOn(ctx, false); BweSr.setEngine(ctx, BweSr.Engine.AUTO); BweSr.setPrec(ctx, BweSr.Prec.AUTO); bweGen.intValue++; bwePush()
         // The current voice's voice parameters (pure logic see VoiceCfg.resetStore)
@@ -3279,7 +4192,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (uris.isEmpty() || _state.value.sfxBusy.isNotEmpty()) return
         val ok0 = if (fx) uris.filter { SoundBoard.isMim3(ctx, it) } else uris
         val skipped = uris.size - ok0.size
-        if (ok0.isEmpty()) { _state.value = _state.value.copy(toast = tr("音效包只支持 .mim3 文件")); return }
+        if (ok0.isEmpty()) { importFailed(tr("导入音效包失败"), tr("音效包只支持 .mim3 文件")); return }
         viewModelScope.launch {
             var ok = 0; var fail = ""
             ok0.forEachIndexed { i, u ->
@@ -3287,6 +4200,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 kotlinx.coroutines.withContext(Dispatchers.IO) { runCatching { if (fx) SoundBoard.importMim3Uri(ctx, u).size else { SoundBoard.importUri(ctx, u, SoundBoard.PACK_LOCAL); 1 } } }
                     .onSuccess { ok += it }.onFailure { L.e("Material import failed", it); fail = it.message ?: tr("未知错误") }
             }
+            if (ok == 0 && fail.isNotEmpty()) { _state.value = _state.value.copy(sfxBusy = "", sounds = SoundBoard.list(ctx)); importFailed(if (fx) tr("导入音效包失败") else tr("导入本地音频失败"), tr("失败：{0}", fail)); return@launch }
             _state.value = _state.value.copy(sfxBusy = "", sounds = SoundBoard.list(ctx),
                 toast = tr("已导入 {0} 个", ok) + (if (skipped > 0) tr("，跳过 {0} 个非 .mim3", skipped) else "") + if (fail.isNotEmpty()) tr("，失败：{0}", fail) else "")
         }
@@ -3488,7 +4402,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(sfxGain = v); prefs.edit().putFloat("sfx_gain", v).apply()
         // Works on what is playing at once, on both copies: the one sent into the microphone and the one played out loud
         if (_state.value.sfxPlaying != null) {
-            SpeakerSfx.setGain(v)
+            // The 'play aloud while sending to mic' copy during voice change with ear monitor off is also multiplied by the mixer's effects ear monitor gain (feat/kx-rack test20), same as setMixAll
+            SpeakerSfx.setGain(if (sfxLocalMon) SfxMonitorRule.localGain(v, true, com.taocrypt.micmask.inject.ConsoleMix.SfxMon.gain(_state.value.mix.toFloatArray())) else v)
             val inj = com.taocrypt.micmask.inject.MicInjector
             if (inj.liveOn && !_state.value.sfxViaSpeaker) viewModelScope.launch(Dispatchers.IO) { inj.sfxCtl(2, (v * 1000).toInt()) }
         }
@@ -3548,6 +4463,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.sfxPlaying == id) { stopSound(); return }
         val s = _state.value.sounds.firstOrNull { it.id == id } ?: SoundBoard.find(ctx, id) ?: return
         sfxJob?.cancel()
+        sfxLocalMon = false
         _state.value = _state.value.copy(sfxPlaying = id, sfxViaSpeaker = true, toast = tr("外放：{0}", SoundBoard.label(s)))
         sfxJob = viewModelScope.launch {
             val n = opened(s) { x -> withContext(Dispatchers.IO) { SpeakerSfx.playSfx(x.file, _state.value.sfxGain, _state.value.sfxLoop, outFor(s)) } }
@@ -3560,6 +4476,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.sfxPlaying == id) { stopSound(); return }
         val s = _state.value.sounds.firstOrNull { it.id == id } ?: SoundBoard.find(ctx, id) ?: return
         sfxJob?.cancel()
+        sfxLocalMon = false
         sfxJob = viewModelScope.launch { opened(s) { x -> val st = _state.value
             // talk first, send later: there is no live voice changer to go through, the expression is converted like a sentence
             if (!st.sendLater || !st.exprFollow || !SoundBoard.isExpr(s.pack) || notForAi(s)) play(x, st.sfxLoop)
@@ -3594,14 +4511,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val how = (if (loop) Said.LOOP else 0) or (if (SoundBoard.isExpr(s.pack) && _state.value.exprFollow) Said.VOICE else 0) or (if (notForAi(s)) Said.NOISE else 0) or (if (exprVoice(s) == "f") Said.WOMAN else 0)
         val n = kotlinx.coroutines.withContext(Dispatchers.IO) { inj.playSfx(s.file, gain, how) }
         if (n <= 0) { _state.value = _state.value.copy(sfxPlaying = null, toast = tr("播放失败")); return }
-        // Also play out loud while sending audio: play another copy of the same material in the App via the media stream (USAGE_MEDIA, volume follows the media volume, goes to the current output) for the user to hear.
-        // Unrelated to the injection path (AudioPolicy injection and the in-process audio supply module are the same). Since alpha.58 the ear monitor takes only the voice and has no effects,
-        // so it plays out loud as usual even when the ear monitor is on (alpha.4 fix: previously it was skipped when the ear monitor was on, and neither the ear monitor nor the speaker played the effect).
+        // Also play out loud while sending audio: with the ear return on, the mixer's ear bus already has it. Otherwise the app plays another copy via the media stream
+        // (USAGE_MEDIA, volume follows the media volume, goes to the current output) × the mixer's ear gain for effects.
         val mon = if (SoundBoard.isFx(s)) _state.value.sfxMonFx else _state.value.sfxMonLocal
         val earMon = _state.value.liveMonitor; val injLive = inj.liveOn
-        if (SfxMonitorRule.playLocal(mon, earMon, injLive))
-            kotlinx.coroutines.withContext(Dispatchers.IO) { SpeakerSfx.playSfx(s.file, _state.value.sfxGain, loop, outFor(s)) }
-        L.i("Send to mic ${s.name}: play-out-loud-while-sending=${if (mon) "on" else "off"} ear monitor=${if (earMon) "on" else "off"} (the ear monitor has no effects) → local effect path: ${SfxMonitorRule.localPath(mon, earMon, injLive)}")
+        val mixMon = com.taocrypt.micmask.inject.ConsoleMix.SfxMon.gain(_state.value.mix.toFloatArray())
+        val local = SfxMonitorRule.playLocal(mon, earMon, injLive); sfxLocalMon = local && injLive
+        if (local) kotlinx.coroutines.withContext(Dispatchers.IO) { SpeakerSfx.playSfx(s.file, SfxMonitorRule.localGain(_state.value.sfxGain, injLive, mixMon), loop, outFor(s)) }
+        L.i("Send to mic ${s.name}: play-out-loud-while-sending=${if (mon) "on" else "off"} ear monitor=${if (earMon) "on" else "off"} the mixer's ear gain for effects=${"%.2f".format(mixMon)} → local effect path: ${SfxMonitorRule.localPath(mon, earMon, injLive)}")
         awaitSfxEnd(id, true, n, loop)
     }
     /** Recordings are stored without the output filter; without the injection process it is applied here */
@@ -3621,7 +4538,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             L.i("UI restore floating window")
         }
     }
-    fun refreshLiveFloat() { _state.value = _state.value.copy(liveFloat = LiveFloatService.running) }
+    fun refreshLiveFloat() {
+        // test12: overlay permission missing when the kX master switch is turned on → open the floating mixer automatically on return from the grant page
+        if (kmWaitPerm && kxStore.on && canFloat()) kxMixerFollow(true, ask = false)
+        else runCatching { ensureKxMixer("back in the foreground") }
+        if (cmWaitPerm && canFloat()) setConsoleFloat(true)
+        _state.value = _state.value.copy(liveFloat = LiveFloatService.running, kxMixer = KxMixerService.running)
+    }
 
     /** Panic mute: the target apps get silence right away and the phone's microphone goes off; stays on across restarts until tapped again */
     fun togglePanicMute() {
@@ -5409,12 +6332,22 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         fun nameOf(u: Uri) = (runCatching { AudioIo.displayName(ctx, u) }.getOrNull() ?: u.lastPathSegment ?: "").lowercase()
         val names = uris.associateWith { nameOf(it) }
         fun ext(u: Uri) = names[u]!!.substringAfterLast('.', "").substringBefore('?')
-        val mim3 = uris.filter { ext(it) == "mim3" || SoundBoard.isMim3(ctx, it) }
-        val models = (uris - mim3.toSet()).filter { ext(it) in SHARE_MODEL_EXT }
-        val audio = (uris - mim3.toSet() - models.toSet()).filter { u ->
+        // test12: preset package → import preset (.mvscp since test13, old .mkx still accepted); .mkxs → skin; .kx / .kxrack → kX rack
+        val mkx = uris.filter { PresetMkx.isPackageExt(ext(it)) }
+        val skins = uris.filter { ext(it) == "mkxs" }
+        val racks = uris.filter { ext(it) == "kx" || ext(it) == "kxrack" }
+        // test19: .mmcs = mixer skin (.mkxs is still the kX skin)
+        val cskins = uris.filter { ext(it) == "mmcs" }
+        val own = (mkx + skins + racks + cskins).toSet()
+        mkx.forEach { importPresetFromUri(it) }; skins.forEach { importSkin(it) }; racks.forEach { importKx(it) }
+        cskins.forEach { u -> ConsoleSkins.import(ctx, u, names[u]) { err -> _state.value = _state.value.copy(toast = if (err == null) tr("皮肤已导入并启用") else tr("导入皮肤失败：{0}", err)) } }
+        if (own.size == uris.size) return null
+        val mim3 = (uris - own).filter { ext(it) == "mim3" || SoundBoard.isMim3(ctx, it) }
+        val models = (uris - own - mim3.toSet()).filter { ext(it) in SHARE_MODEL_EXT }
+        val audio = (uris - own - mim3.toSet() - models.toSet()).filter { u ->
             ext(u) in SHARE_AUDIO_EXT || (ext(u) !in SHARE_KNOWN_OTHER && runCatching { ctx.contentResolver.getType(u) }.getOrNull()?.startsWith("audio/") == true)
         }
-        val unknown = uris - mim3.toSet() - models.toSet() - audio.toSet()
+        val unknown = uris - own - mim3.toSet() - models.toSet() - audio.toSet()
         L.i("Share import: effect packs ${mim3.size}, models ${models.size}, audio ${audio.size}, unrecognized ${unknown.size} (${names.values.joinToString().take(200)})")
         if (unknown.isNotEmpty()) toast(tr("无法识别：{0}。支持 .mim3 音效包、模型文件（zip / pth / onnx / index）和常见音频（mp3 / wav / m4a / ogg / flac 等）",
             unknown.joinToString(", ") { names[it]!!.ifEmpty { it.lastPathSegment ?: "?" } }.take(120)))
@@ -6003,6 +6936,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     override fun onCleared() {
         if (current === this) current = null
+        AccPreview.unload()
         bench.sessionChanged()
         threadTune.cancel()
         super.onCleared()

@@ -39,6 +39,7 @@ object MaskFinder {
             i += n
             onBlock(shaper.formantHz, i.toFloat() / dry.size)
         }
+        fx.release()
         return out
     }
 

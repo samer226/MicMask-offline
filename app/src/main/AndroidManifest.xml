@@ -94,6 +94,24 @@
                 <data android:mimeType="application/octet-stream" />
                 <data android:mimeType="application/zip" />
             </intent-filter>
+            <!-- test12: recognize by suffix .mvscp preset packages (renamed in test13, old .mkx still accepted) / .mkxs skins / .mmcs mixer skins (test19) / .kxrack racks (file managers often give MIME */* or octet-stream) -->
+            <intent-filter android:label="@string/share_label">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+                <data android:host="*" />
+                <data android:mimeType="*/*" />
+                <data android:pathPattern=".*\\.mvscp" />
+                <data android:pathPattern=".*\\..*\\.mvscp" />
+                <data android:pathPattern=".*\\.mkx" />
+                <data android:pathPattern=".*\\..*\\.mkx" />
+                <data android:pathPattern=".*\\.mkxs" />
+                <data android:pathPattern=".*\\.mmcs" />
+                <data android:pathPattern=".*\\..*\\.mmcs" />
+                <data android:pathPattern=".*\\.kxrack" />
+            </intent-filter>
         </activity>
 
         <!-- Crash prompt / export logs / safe mode: a separate lightweight process that does not initialize the engine, injection or plugins (it can open even if the main process crashes at startup) -->
@@ -104,6 +122,17 @@
             android:excludeFromRecents="true"
             android:taskAffinity="com.taocrypt.micmask.crash"
             android:theme="@style/Theme.MicMask.Crash" />
+        <!-- Search box of the floating mixer (transparent dialog, a task of its own, not in recents, ends when left) -->
+        <activity
+            android:name=".KxSearchInputActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity="com.taocrypt.micmask.kxinput"
+            android:launchMode="singleInstance"
+            android:configChanges="orientation|screenSize|keyboardHidden|keyboard|uiMode|screenLayout|smallestScreenSize"
+            android:windowSoftInputMode="stateAlwaysVisible|adjustPan"
+            android:theme="@style/Theme.MicMask.KxInput" />
         <!-- QQ voice relay: watches QQ entering the recording state and automatically plays the synthesized voice through the speaker -->
         <!-- File voice changing: a foreground service shows segmented progress and can be cancelled -->
         <service
@@ -176,6 +205,14 @@
             android:name=".LiveFloatService"
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
+        <!-- Floating mixer of the kX rack (.mkxs skins) -->
+        <service
+            android:name=".KxMixerService"
+            android:exported="false" />
+        <!-- The mixer's own floating window -->
+        <service
+            android:name=".ConsoleFloatService"
+            android:exported="false" />
         <!-- Quick recorder in a floating window (shared by voice cloning, sound packs, local audio and file voice change): records the microphone, or another app through MediaProjection -->
         <service
             android:name=".QuickRecService"

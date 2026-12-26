@@ -250,7 +250,7 @@ class AlkoveFocus(private val dir: File) {
         val why = when {
             !enabled -> "switched off"
             fail != null -> fail
-            loadErr != null -> "模型加载失败：$loadErr"
+            loadErr != null -> "couldn't load the model: $loadErr"
             m == null -> if (loading) "loading the model" else "model not loaded"
             level == LV_BYPASS -> "this phone is too slow, bypassed for now"
             yieldToGate -> "on speaker and too slow, using the voiceprint gate instead"

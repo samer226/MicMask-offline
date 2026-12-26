@@ -1,0 +1,2 @@
+RNNoise v0.1.1 (https://github.com/xiph/rnnoise , tag v0.1.1), BSD-3-Clause, see COPYING in the same directory.
+Source unchanged; rnn_reader.c (reads external models, not needed) and the training scripts removed. MicMask uses it for input Noise Reduction in the virtual sound card / normal voice changing (jni_rnnoise.c).

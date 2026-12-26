@@ -2,7 +2,7 @@ package com.taocrypt.micmask.speech
 
 /**
  * Speech mode: what the recogniser heard is cleaned before the synthetic voice says it.
- * Fillers (um, uh, äh, euh, 嗯 …) go when [fillers] is on; the user's own "old = new" lines replace words
+ * Fillers (um, uh, äh, euh, mm …) go when [fillers] is on; the user's own "old = new" lines replace words
  * (whole words, any case, for letters; plain text for CJK, which has no spaces). "old =" deletes the word.
  */
 object SpeechFilter {

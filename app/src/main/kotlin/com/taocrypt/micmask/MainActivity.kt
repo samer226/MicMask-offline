@@ -16,6 +16,10 @@ import androidx.core.animation.doOnEnd
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** test19: 'go import' in the empty state of the mixing console overlay's "SFX" page → open the sound pack page (the sound pack section) */
+        const val EXTRA_OPEN_SFX = "open_sfx"
+    }
 
     private var vmRef: MainViewModel? = null
 
@@ -93,6 +97,12 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleIntent(i: android.content.Intent?) {
+        if (i?.getBooleanExtra(EXTRA_OPEN_SFX, false) == true) {
+            i.removeExtra(EXTRA_OPEN_SFX)
+            vmRef?.setSfxTab(0) ?: Prefs.main(applicationContext).edit().putInt("sfx_tab", 0).apply()
+            com.taocrypt.micmask.ui2.PageJump.go(2)
+            L.i("floating mixer: opening the sound pack page to import")
+        }
         // Coming in from QQ/WeChat/file manager "Share" or "Open with" (borrowed from mobile-rvc): hand off to the UI to route by file extension
         val uris = when (i?.action) {
             android.content.Intent.ACTION_SEND -> listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(i, android.content.Intent.EXTRA_STREAM, android.net.Uri::class.java))

@@ -5,6 +5,7 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import ai.onnxruntime.TensorInfo
 import android.content.Context
+import com.taocrypt.micmask.inject.OverrunGuard
 import micmask.core.Fcpe
 import micmask.core.FcpeMel
 import com.taocrypt.micmask.OrtLoad.closeOwned
@@ -49,13 +50,34 @@ class LiveRvc(private val open0: (String) -> Any?) {
     /** Extra delay introduced by the envelope algorithm (ms, bypassed = 0), reported by perf() to the app for the "about X latency" figure */
     @Volatile private var fenvLatMs = 0
     private var fenvLogged = false
-    /** Input/output noise reduction (TorchGate-style spectral gating, alpha.7); takes effect immediately */
+    /** Automatic bypass of the GTCRN input noise reduction when it takes too long (timed by the capture thread, see [OverrunGuard]); cleared when input noise reduction is switched on again or set back to GTCRN */
+    val gtGuard = OverrunGuard.gtcrn()
+    /** Input/output noise reduction; takes effect immediately. [denoiseAlgo] is the input's algorithm, the output uses TorchGate-style spectral gating (alpha.7) */
     @Volatile var denoiseIn = false
+        set(v) { if (v && !field) gtGuard.rearm(); field = v }
+    /** Input noise reduction algorithm: [DN_GTCRN] (default, 2.1.4-alpha.15: GTCRN streaming denoise on the capture thread, see [LiveInputDenoise]) / [DN_LIGHT] (light: TorchGate spectral gate, feature thread) */
+    @Volatile var denoiseAlgo = DN_GTCRN
+        set(v) { if (v == DN_GTCRN && field != DN_GTCRN) gtGuard.rearm(); field = v }
+    /** Fraction 0..1 of the original that GTCRN mixes back (default [DN_DRY_DEFAULT]): keeps fricatives, less 'watery' sound */
+    @Volatile var denoiseDry = DN_DRY_DEFAULT
+    /** GTCRN model loading / inference has failed: this engine switches to the light algorithm */
+    @Volatile private var gtFailed = false
+    private val gtIn = LiveInputDenoise { micmask.core.GtcrnOrt(env, micmask.core.GtcrnStream.readModel()) }
+    private var gtNs = 0L
     @Volatile var denoiseOut = false
     private val tgIn = TorchGate(SR)
     private val tgOut = TorchGate(SR)
     /** Input window after noise reduction (read and written only on the feature thread), same length and alignment as history */
     private val dnHist = FloatArray(WIN48)
+    /** Input segment / output segment of [denoiseWindow] (reused by the feature thread) */
+    private var dnSeg = FloatArray(0)
+    private var dnSegOut = FloatArray(0)
+    /** Work buffer of the formant PSOLA (reused by the synthesis thread, only grows) */
+    private var psSrc = FloatArray(0)
+    private var psAcc = FloatArray(0)
+    private var psWs = FloatArray(0)
+    /** Tail that [emit] keeps for the next block's crossfade (reused by the synthesis thread) */
+    private var tailBuf = FloatArray(0)
     private var dnFresh = true
     /** Number of samples history advanced since the last commit (written by the capture thread, taken away on commit) */
     private var sinceSub = 0
@@ -159,6 +181,10 @@ class LiveRvc(private val open0: (String) -> Any?) {
         /** Formant algorithm (formantAlgo): 0 = PSOLA (default), 1 = true-envelope warp (experimental) */
         const val FORMANT_PSOLA = 0
         const val FORMANT_ENV = 1
+        const val DN_GTCRN = 0
+        const val DN_LIGHT = 1
+        const val DN_DRY_DEFAULT = 0.25f
+        fun denoiseLabel(algo: Int, dry: Float) = if (algo == DN_LIGHT) "light (spectral gate)" else "GTCRN (${Math.round(dry * 100)}% of the original kept)"
         fun formantAlgoLabel(a: Int) = if (a == FORMANT_ENV) "envelope (experimental)" else "PSOLA"
         /** Log name of the MeanVC2 high-frequency restoration value that is sent (TX_LIVE_TUNE) */
         fun bweModeLabel(m: Int) = when (m) { 0 -> "off"; 1 -> "automatic"; 2 -> "LavaSR"; 3 -> "NovaSR"; else -> "not sent (older app version)" }
@@ -1553,7 +1579,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val cut = if (autoCut && LEN == 35) 5 else cutFor(tier, LEN)
         if (cut > 0 && CUT == 0 && netG != null) { CUT = cut; L.i("live short-step tier: restoring step ${BLOCK * 10}ms"); onConfig?.invoke(BLOCK * 10) }
         lastFcpeEnd = 0L; streamFcpe.reset()
-        history.clear(); fresh = 0; sinceSub = 0; pulledTotal = 0; dnFresh = true; tgIn.reset(); tgOut.reset(); prevTail = null; fenv.reset(); fenvLatMs = 0; synchronized(stFenv) { stFenv.clear() }; dropped = 0; gated = 0; blkSeq = 0; synchronized(this) { wWork.clear(); wFeat.clear(); wSyn.clear(); wLag.clear(); stFeat.clear(); stSyn.clear(); stLag.clear(); stPre.clear(); stDec.clear(); nBlocks = 0; nOver = 0
+        history.clear(); gtIn.reset(); fresh = 0; sinceSub = 0; pulledTotal = 0; dnFresh = true; tgIn.reset(); tgOut.reset(); prevTail = null; fenv.reset(); fenvLatMs = 0; synchronized(stFenv) { stFenv.clear() }; dropped = 0; gated = 0; blkSeq = 0; synchronized(this) { wWork.clear(); wFeat.clear(); wSyn.clear(); wLag.clear(); stFeat.clear(); stSyn.clear(); stLag.clear(); stPre.clear(); stDec.clear(); nBlocks = 0; nOver = 0
             stQueue.clear(); stWait.clear(); stLagIn.clear(); stCapDrops = 0; stCapMs = 0; capDrops = 0; capDroppedSamples = 0
             stSilMs = 0; silenceTrimmedSamples = 0; admitDrops = 0; wAdm.clear(); twDrop0 = 0; twGated0 = 0 }
         runStartNs = System.nanoTime()
@@ -2107,6 +2133,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
         awaitStoppedWork()
         val stopMs = ms(t1)
         val t2 = System.nanoTime()
+        runCatching { gtIn.close() }
         synExec.measure { hint.close(); phLocal.get()?.second?.close(); phLocal.remove() }
         spk.close()
         runCatching { hubert?.closeOwned() }; runCatching { f0?.s?.closeOwned() }; runCatching { voc?.close() }
@@ -2174,8 +2201,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
             val got = if (fc != null && raw.isNotEmpty() && (fc.enabled || fc.pending())) fc.process(raw) else raw
             if (pullMs > 30) L.w("live slow pull: ${pullMs}ms")
             if (tp - pumpStatT > 5_000_000_000L) {
-                if (pumpStatT != 0L) L.m("live pull/5s count=$pulls samples=${pullSamples * 1000 / SR}ms max gap=${pullGapMax}ms in-flight=${blockOrder.pending}")
-                pumpStatT = tp; pulls = 0; pullSamples = 0; pullGapMax = 0
+                if (pumpStatT != 0L) L.m("live pull/5s count=$pulls samples=${pullSamples * 1000 / SR}ms max gap=${pullGapMax}ms in-flight=${blockOrder.pending}" +
+                    if (gtIn.active || gtNs > 0) " GTCRN on the capture thread=${gtNs / 1_000_000}ms/5s frames=${gtIn.frames} not finite=${gtIn.badFrames}" else "")
+                pumpStatT = tp; pulls = 0; pullSamples = 0; pullGapMax = 0; gtNs = 0
             }
             if (raw.isEmpty()) { try { Thread.sleep(15) } catch (_: InterruptedException) { return }; continue }
             if (got.isEmpty()) continue   // focus: samples are still in the processing thread / Alkove's 16 ms hop
@@ -2189,6 +2217,18 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 val step = collecting
                 val take = minOf(step - fresh, got.size - pos)
                 history.append(got, pos, take)
+                // Input denoise GTCRN: fed in step with the history window (when off only the sample count is kept), inference hop by hop on this capture thread
+                // Automatic timeout bypass: over budget several times in a row → switch to the light algorithm this time (same fallback as load / inference failure), sound does not stop
+                if (gtGuard.rearmIfAsked()) L.i("Input denoise GTCRN: timeout bypass cleared, enabled again")
+                val useGt = denoiseIn && denoiseAlgo == DN_GTCRN && !gtFailed && !gtGuard.bypassed
+                if (useGt || gtIn.active) {
+                    val tg0 = System.nanoTime()
+                    try { gtIn.append(got, pos, take, useGt, denoiseDry) }
+                    catch (e: Throwable) { gtFailed = true; runCatching { gtIn.close() }; L.e("Input denoise GTCRN failed, using the light algorithm this time", e) }
+                    val el = System.nanoTime() - tg0
+                    gtNs += el
+                    if (useGt && gtGuard.feed(el, take * 1_000_000_000L / SR)) L.w("Input denoise GTCRN too slow, bypassed automatically (using the light algorithm this time): ${gtGuard.describeTrip()}")
+                } else gtIn.append(got, pos, take, false, 0f)
                 pos += take; fresh += take; sinceSub += take; pulledTotal += take
                 if (fresh < step) break
                 fresh = 0
@@ -2277,8 +2317,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
                     }
                 }
                 val win = history.snapshot()
+                val dnSnap = if (gtIn.active) gtIn.snapshot() else null
                 val adv = sinceSub; sinceSub = 0
-                submit(block, win, id, readyNs, adv, voiceEnd - (got.size - pos), pulledTotal, qMs)
+                submit(block, win, id, readyNs, adv, voiceEnd - (got.size - pos), pulledTotal, qMs, dnSnap)
             }
         }
     }
@@ -2326,16 +2367,19 @@ class LiveRvc(private val open0: (String) -> Any?) {
     }
 
     /** [vpEnd] = the end position of this block in the voiceprint gate buffer (SpeakerGate.mark) */
-    private fun submit(block: RvcBlockOrder.Block, win48raw: FloatArray, id: Long, tAvail: Long, adv: Int, vpEnd: Long, inEnd: Long, inQueueMs: Long = 0L) {
+    private fun submit(block: RvcBlockOrder.Block, win48raw: FloatArray, id: Long, tAvail: Long, adv: Int, vpEnd: Long, inEnd: Long, inQueueMs: Long = 0L,
+                       dnSnap: LiveInputDenoise.Snap? = null) {
         val blockMs = block.samples * 1000 / SR
         val sh = semis
         featExec.execute {
+            var snapLeft = dnSnap
             try {
                 val serialBlock = serial
                 val t0 = System.nanoTime()
                 val waitFeat = (t0 - tAvail) / 1_000_000
                 val trace = L.enabled
-                val cleanInput = denoiseIn
+                // GTCRN: the capture thread already cleaned this part (dnSnap), it is laid over the 16 kHz window after decimation; light (or when GTCRN failed) uses TorchGate as before
+                val cleanInput = denoiseIn && dnSnap == null && (denoiseAlgo == DN_LIGHT || gtFailed || gtGuard.bypassed)
                 // The gate judges with the original voice (noise reduction would also push soft voices down); inference uses the noise-reduced window. When turned off then on again, the noise spectrum is relearned from scratch
                 val win48 = if (cleanInput) runCatching { denoiseWindow(win48raw, adv) }.getOrElse { L.e("input noise reduction failed", it); denoiseIn = false; win48raw }
                             else { if (!dnFresh) { dnFresh = true; tgIn.reset() }; win48raw }
@@ -2361,6 +2405,8 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 if (spk.active) spk.begin(vpEnd, decision != RvcSpeechGate.Decision.TAIL, threshold)
                 val beforeResample = if (trace) System.nanoTime() else 0L
                 val a16 = decimator.process(win48, adv)
+                val dnTag = if (!trace) "" else if (dnSnap != null) "gtcrn(${dnSnap.from}..${dnSnap.to}/${LiveInputDenoise.WIN16})" else if (cleanInput) "light" else "off"
+                snapLeft?.let { gtIn.overlay(a16, it); snapLeft = null }
                 val tH = System.nanoTime()
                 val pr = protect
                 val keepRaw = index != null && indexRate > 0.01f && pr < 0.5f
@@ -2419,7 +2465,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                             var pk = 0f; for (v in y) pk = maxOf(pk, kotlin.math.abs(v))
                             L.m("live block #$id in=${"%.0f".format(db)}dB wait=${waitFeat}ms resample=${(tH - t0) / 1_000_000} hubert=${(tR - tH) / 1_000_000}${if (idxMs > 0) "(retrieval $idxMs)" else ""} rmvpe=${(tE - tR) / 1_000_000}$f0Tag features=${featMs}${if (nProt >= 0) " protect=$nProt" else ""} " +
                                 "queue=${(t1 - tQ) / 1_000_000} synthesis=$lastSynMs$vocTag push=${(t3 - t2) / 1_000_000} ready-to-push=${lag}ms voiced frames=$voiced/$T peak=${"%.2f".format(pk)} in-flight=${blockOrder.pending} blockMs=$blockMs gate=${if (warm) "WARM" else decision} " +
-                                "inputDenoiseUs=$inputDenoiseUs decimateUs=${(tH - beforeResample) / 1000} synthModelUs=${(afterModel - t1) / 1000} synthTailUs=${(t2 - afterModel) / 1000} outputDenoiseUs=$outputDenoiseUs$tailLevels")
+                                "inputDenoise=$dnTag inputDenoiseUs=$inputDenoiseUs decimateUs=${(tH - beforeResample) / 1000} synthModelUs=${(afterModel - t1) / 1000} synthTailUs=${(t2 - afterModel) / 1000} outputDenoiseUs=$outputDenoiseUs$tailLevels")
                         }
                         // Feature and synthesis are pipelined across threads, so throughput only depends on whether the slower stage exceeds the block length; end-to-end is just latency, only warn beyond 2x block length. At most one per 5 s
                         val slow = if (serialBlock) featMs + lastSynMs else maxOf(featMs, lastSynMs)
@@ -2456,7 +2502,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 inferGap(id, "features", blockMs)
                 profileFault("features failed: ${t.message}")
                 emitSilence(block, tAvail)
-            }
+            } finally { gtIn.recycle(snapLeft) }
         }
     }
 
@@ -2472,7 +2518,9 @@ class LiveRvc(private val open0: (String) -> Any?) {
         val n = y.size; val fr = n / UPP; val o = T - fr
         if (formantAlgo != FORMANT_ENV && kotlin.math.abs(fm) >= 0.05f && o >= 0) {
             val r = Math.pow(2.0, fm / 12.0)
-            val src = y.copyOf(); val acc = FloatArray(n); val ws = FloatArray(n)
+            if (psSrc.size < n) { psSrc = FloatArray(n); psAcc = FloatArray(n); psWs = FloatArray(n) }
+            val src = psSrc; val acc = psAcc; val ws = psWs
+            System.arraycopy(y, 0, src, 0, n); java.util.Arrays.fill(acc, 0, n, 0f); java.util.Arrays.fill(ws, 0, n, 0f)
             var m = 0.0
             while (m < n) {
                 val f = pitchf[o + minOf(fr - 1, (m / UPP).toInt())]
@@ -2481,7 +2529,7 @@ class LiveRvc(private val open0: (String) -> Any?) {
                 for (k in -h..h) {
                     val t = c + k; if (t < 0 || t >= n) continue
                     val sp = c + k * r; val i0 = Math.floor(sp).toInt(); val fr2 = (sp - i0).toFloat()
-                    val a = src.getOrElse(i0) { 0f }; val b = src.getOrElse(i0 + 1) { 0f }
+                    val a = if (i0 in 0 until n) src[i0] else 0f; val b = if (i0 + 1 in 0 until n) src[i0 + 1] else 0f
                     val w = (0.5 + 0.5 * cos(PI * k / (h + 1))).toFloat()
                     acc[t] += (a + (b - a) * fr2) * w; ws[t] += w
                 }
@@ -2542,7 +2590,11 @@ class LiveRvc(private val open0: (String) -> Any?) {
             }
             out[i] = (v * 32767f).toInt().coerceIn(-32768, 32767).toShort()
         }
-        prevTail = y.copyOfRange(samples, y.size)
+        // The tail reuses the same buffer: the start of this block has finished reading the previous tail (the crossfade above), so overwrite it here
+        val tl = y.size - samples
+        if (tailBuf.size != tl) tailBuf = FloatArray(tl)
+        System.arraycopy(y, samples, tailBuf, 0, tl)
+        prevTail = tailBuf
         io?.push(out)
         return out
     }

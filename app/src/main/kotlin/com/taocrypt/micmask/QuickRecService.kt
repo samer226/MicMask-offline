@@ -171,6 +171,10 @@ class QuickRecService : Service() {
     private var silentLogged = false
     private var th: Thread? = null
     private var out: File? = null
+    /** test15: this floating-window recording mixes in the backing track (when the switch is on, the injection process is changing voice and a backing source is available); the mic source then takes the raw mic via the injection process (the app's mic is occupied by injection) */
+    private var mixAcc by mutableStateOf(false)
+    /** Backing return stream interrupted (voice change stopped / the injection process closed the tap) */
+    @Volatile private var mixLost = false
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -182,6 +186,7 @@ class QuickRecService : Service() {
         target = intent?.getStringExtra(EXTRA_TARGET) ?: ""
         src = intent?.getIntExtra(EXTRA_SRC, 0) ?: 0
         if (src == 1 && Build.VERSION.SDK_INT < 29) src = 0
+        mixAcc = QuickRec.mixPref(this) && QuickRec.mixBlock(src) == null
         try { startFg() } catch (t: Throwable) {
             L.e("quick recorder: starting the foreground service failed", t); Toast.makeText(this, tr("快捷录音启动失败：{0}", t.message ?: ""), Toast.LENGTH_LONG).show(); stopSelf(); return START_NOT_STICKY
         }
@@ -287,7 +292,7 @@ class QuickRecService : Service() {
                         Box(Modifier.size(8.dp).alpha(a).clip(CircleShape).background(recRed))
                         Spacer(Modifier.width(6.dp))
                     }
-                    Text(if (src == 1) tr("录其他 App 的声音") else tr("录麦克风"), Modifier.weight(1f), fontSize = 13.sp, color = summary, maxLines = 1)
+                    Text((if (src == 1) tr("录其他 App 的声音") else tr("录麦克风")) + (if (mixAcc) " · " + tr("混入伴奏") else ""), Modifier.weight(1f), fontSize = 13.sp, color = summary, maxLines = 1)
                     IconButton(onClick = { close(false) }, minWidth = 36.dp, minHeight = 36.dp) {
                         Icon(Icons.Outlined.Close, tr("关闭"), Modifier.size(18.dp), tint = summary)
                     }
@@ -397,8 +402,20 @@ class QuickRecService : Service() {
 
     private fun startRec() {
         if (recording) return
-        val rec = runCatching { openRecord() }.getOrElse { L.e("quick recorder: creating the AudioRecord failed", it); hintText = tr("录音启动失败：{0}", it.message ?: ""); hintWarn = true; return }
-        if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); hintText = tr("录音启动失败：麦克风可能被占用"); hintWarn = true; return }
+        // With the backing track: check again that voice changing still runs and there is a source (it may have stopped since the window opened)
+        if (mixAcc && QuickRec.mixBlock(src) != null) {
+            if (src == 0) { hintText = QuickRec.mixBlock(src) ?: ""; hintWarn = true; return }
+            mixAcc = false
+        }
+        // Backing track + microphone: no AudioRecord of the app, both come from the same block of the injection process (so they are aligned)
+        val viaInj = mixAcc && src == 0
+        val rec: AudioRecord? = if (viaInj) { recCh = 1; null } else {
+            val r = runCatching { openRecord() }.getOrElse { L.e("quick recorder: creating the AudioRecord failed", it); hintText = tr("录音启动失败：{0}", it.message ?: ""); hintWarn = true; return }
+            if (r.state != AudioRecord.STATE_INITIALIZED) { r.release(); hintText = tr("录音启动失败：麦克风可能被占用"); hintWarn = true; return }
+            r
+        }
+        val mix = mixAcc
+        mixLost = false
         val dir = File(cacheDir, "quickrec").apply { mkdirs(); listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 86_400_000L) it.delete() } }
         val f = File(dir, tr("快捷录音") + " " + java.text.SimpleDateFormat("MMdd-HHmmss", java.util.Locale.ROOT).format(java.util.Date()) + ".wav")
         out = f; recMs = 0; peak = 0; silentMs = 0; silentLogged = false; recording = true
@@ -408,39 +425,71 @@ class QuickRecService : Service() {
         hintText = if (src == 1) tr("正在录其他 App 的声音…") else tr("正在录麦克风…")
         th = Thread({
             var bytes = 0L
+            val inj = com.taocrypt.micmask.inject.MicInjector
             try {
+                if (mix) {
+                    val r = inj.accRecStart(MAX_MS + 15_000L, viaInj)
+                    if (r == null) { mixLost = true; L.w("Quick record: the injection process does not support / refused returning the backing track (old version or voice change stopped)") }
+                    else L.i("Quick record: mix in backing track on (${if (viaInj) "real microphone + backing track through the injection process" else "backing track through the injection process"}, backing source ${r.second}, estimated delay ${r.first}ms, inferred)")
+                }
+                if (mix && viaInj && mixLost) return@Thread
                 RandomAccessFile(f, "rw").use { raf ->
                     raf.setLength(0); raf.write(ByteArray(44))
                     // Reads 20 ms at a time; in stereo buf is interleaved by frame (L R L R…) and mixed to mono before writing
-                    val buf = ShortArray(SR / 50 * ch); val bb = ByteArray(SR / 50 * 2)
-                    rec.startRecording()
+                    val blk = if (viaInj) SR / 5 else SR / 50
+                    val buf = ShortArray(SR / 50 * ch); val mono = ShortArray(blk); val bb = ByteArray(blk * 2)
+                    // Sound of other apps + backing track: the backing track arrives at its own pace, so it goes through a small FIFO
+                    val fifo = if (mix && !viaInj) com.taocrypt.micmask.inject.ShortRing(SR) else null
+                    val accB = ShortArray(SR / 50)
+                    var idleMs = 0L
+                    rec?.startRecording()
                     while (recording && recMs < MAX_MS) {
-                        val got = rec.read(buf, 0, buf.size)
-                        if (got <= 0) { if (got < 0) { L.w("quick recorder: read=$got"); break }; continue }
-                        val n = got / ch
-                        if (n == 0) continue
-                        var pk = 0
-                        for (i in 0 until n) {
-                            val s = if (ch == 2) {
-                                val l = buf[2 * i].toInt(); val r = buf[2 * i + 1].toInt()
-                                val al = abs(l); val ar = abs(r); if (al > pk) pk = al; if (ar > pk) pk = ar
-                                (l + r) shr 1
-                            } else buf[i].toInt().also { val a = abs(it); if (a > pk) pk = a }
-                            bb[2 * i] = (s and 0xff).toByte(); bb[2 * i + 1] = ((s shr 8) and 0xff).toByte()
+                        var n: Int
+                        var pk: Int
+                        if (viaInj) {
+                            val c = inj.accRecPull(blk)
+                            if (c == null || (!c.on && c.acc.isEmpty())) { mixLost = true; L.w("quick recorder: the backing track stopped coming (${c?.stopReason ?: "binder"})"); break }
+                            n = c.acc.size
+                            if (n == 0) { idleMs += 20; if (idleMs > 2000) { mixLost = true; L.w("quick recorder: no sound from the injection process for 2 s, stopping"); break }; Thread.sleep(20); continue }
+                            idleMs = 0
+                            pk = com.taocrypt.micmask.inject.AccRecMix.mix(c.mic ?: ShortArray(n), c.acc, n, mono, n)
+                        } else {
+                            val r = rec!!
+                            val got = r.read(buf, 0, buf.size)
+                            if (got <= 0) { if (got < 0) { L.w("quick recorder: read=$got"); break }; continue }
+                            n = got / ch
+                            if (n == 0) continue
+                            for (i in 0 until n) mono[i] = if (ch == 2) ((buf[2 * i].toInt() + buf[2 * i + 1].toInt()) shr 1).toShort() else buf[i]
+                            if (fifo != null && !mixLost) {
+                                val c = inj.accRecPull(SR / 10)
+                                if (c == null || !c.on) { mixLost = true; L.w("quick recorder: the backing track stopped coming, recording goes on without it") }
+                                else if (c.acc.isNotEmpty()) fifo.write(c.acc, 0, c.acc.size)
+                            }
+                            val k = if (fifo != null) fifo.read(accB, 0, minOf(n, fifo.size())) else 0
+                            pk = com.taocrypt.micmask.inject.AccRecMix.mix(mono, if (k > 0) accB else null, k, mono, n)
+                            // Peak and silence are still judged by what was recorded (the backing track doesn't count as "something was recorded")
+                            if (ch == 2) { pk = 0; for (i in 0 until n * 2) { val a = abs(buf[i].toInt()); if (a > pk) pk = a } }
+                            else if (k > 0) { pk = 0; for (i in 0 until n) { val a = abs(buf[i].toInt()); if (a > pk) pk = a } }
                         }
+                        for (i in 0 until n) { val v = mono[i].toInt(); bb[2 * i] = (v and 0xff).toByte(); bb[2 * i + 1] = ((v shr 8) and 0xff).toByte() }
                         raf.write(bb, 0, n * 2); bytes += n * 2
                         if (pk > peak) peak = pk
                         silentMs = if (pk < 4) silentMs + n * 1000L / SR else 0
                         recMs = bytes / 2 * 1000 / SR
+                        if (viaInj) Thread.sleep(20)
                     }
                     wavHeader(raf, bytes)
                 }
             } catch (t: Throwable) { L.e("quick recorder: error in the recording thread", t) }
-            finally { runCatching { rec.stop() }; rec.release() }
+            finally {
+                rec?.let { runCatching { it.stop() }; it.release() }
+                if (mix) runCatching { inj.accRecStop() }
+            }
             if (recMs >= MAX_MS) h.post { if (recording) stopRec() }
+            else if (mix && viaInj && mixLost) h.post { if (recording) { stopRec(); hintText = tr("变声已停止，伴奏回传中断，录音已停止"); hintWarn = true } }
         }, "quickrec").apply { start() }
         tick()
-        L.i("quick recorder: recording → ${f.name} (${if (src == 1) "the sound of other apps" else "the microphone"}, ${SR / 1000}k ${if (ch == 2) "stereo→mono" else "mono"})")
+        L.i("quick recorder: recording → ${f.name} (${if (src == 1) "the sound of other apps" else "the microphone"}, ${SR / 1000}k ${if (ch == 2) "stereo→mono" else "mono"}${if (mix) ", with the backing track" else ""})")
         if (src == 1) L.i("quick recorder: playing at the start: $playingAtStart")
     }
 
@@ -548,6 +597,24 @@ object QuickRec {
     /** Intent for the screen recording permission (only used to get a MediaProjection for the sound) */
     fun captureIntent(ctx: Context): Intent = (ctx.getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager).createScreenCaptureIntent()
     val playbackSupported get() = Build.VERSION.SDK_INT >= 29
+
+    /** test15: floating-window recording "Mix in backing track" switch (off by default) */
+    private const val PREF_MIX = "qrec_mix_acc"
+    fun mixPref(ctx: Context): Boolean = Prefs.main(ctx).getBoolean(PREF_MIX, false)
+    fun setMixPref(ctx: Context, on: Boolean) { Prefs.main(ctx).edit().putBoolean(PREF_MIX, on).apply() }
+    /**
+     * Whether mixing in the backing track is possible now: null = yes, otherwise the reason (shown when greyed out). The backing track exists only in the injection process's live voice change: it must be on, with the mixer backing source set to capture or import.
+     * When [src] = 1 (record another app's sound) and the backing source is capture, the recording already contains this playback; mixing it in would duplicate it, so don't.
+     */
+    fun mixBlock(src: Int = 0): String? {
+        val st = MainViewModel.current?.state?.value
+        return when {
+            st == null || !st.liveOn || !com.taocrypt.micmask.inject.MicInjector.liveOn -> tr("需要先开始变声（伴奏在注入进程里）")
+            st.accSrc == 0 -> tr("调音台伴奏来源为「关」：在声卡页调音台选抓取或导入")
+            src == 1 && st.accSrc == 1 -> tr("伴奏来自抓取播放，录其他 App 的声音时已包含，不再混入")
+            else -> null
+        }
+    }
 }
 
 /** Host for lifecycle / saved state / ViewModelStore of the ComposeView in a Service: driven by creating and destroying the floating window */

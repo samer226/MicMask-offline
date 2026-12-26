@@ -66,6 +66,9 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.scale
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
@@ -442,6 +445,8 @@ fun V2App(vm: MainViewModel) {
                 TextButton(tr("知道了"), onClick = { vm.shizukuMissing.value = false }, modifier = Modifier.fillMaxWidth().padding(top = 12.dp), colors = ButtonDefaults.textButtonColorsPrimary())
             }
         }
+        // "Import from file" got a file that can't be used: one dialog says why
+        st.importFail?.let { (t, r) -> ImportFailDialog(t, r) { vm.dismissImportFail() } }
         if (st.monSpeakerAsk) {
             WindowDialog(show = true, title = tr("外放时打开耳返？"), onDismissRequest = { vm.monSpeakerDone(false) }) {
                 Text(tr("现在没有戴耳机。耳返会从扬声器放出变声后的声音，再被麦克风收进去，容易啸叫或产生回音，对方也会听到。建议先戴耳机。"), fontSize = 14.sp)
@@ -947,6 +952,17 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
     val mine = st.userPresets[mode].orEmpty()
     var saving by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<com.taocrypt.micmask.UserPreset?>(null) }
+    var shareAsk by remember { mutableStateOf<com.taocrypt.micmask.UserPreset?>(null) }
+    // test11: "Import" has two ways: share code from clipboard / file (text containing a share code)
+    var importing by remember { mutableStateOf(false) }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importPresetFromUri(u) }
+    if (importing) WindowDialog(show = true, title = tr("导入预设"), onDismissRequest = { importing = false }) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(tr("从剪贴板导入"), onClick = { importing = false; vm.importPresetFromClipboard() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+            TextButton(tr("从文件导入（.mvscp）"), onClick = { importing = false; filePicker.launch(arrayOf("text/plain", "application/zip", "application/octet-stream", "*/*")) }, modifier = Modifier.fillMaxWidth())
+            TextButton(tr("取消"), onClick = { importing = false }, modifier = Modifier.fillMaxWidth())
+        }
+    }
     val primary = MiuixTheme.colorScheme.primary
     @Composable fun Chip(text: String, sel: Boolean, accent: Boolean = false, onLong: (() -> Unit)? = null, onClick: () -> Unit) {
         val bg by animateColorAsState(if (sel) primary else MiuixTheme.colorScheme.secondaryContainer, label = "chip")
@@ -960,7 +976,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
         builtins.forEachIndexed { i, n -> add(Tile(tr(n), selected == n, sub = subs?.getOrNull(i)?.takeIf { it.isNotEmpty() }) { onBuiltin(i) }) }
         mine.forEach { p -> add(Tile("★ " + p.name, selected == p.name, onLong = { menu = p }) { vm.applyUserPreset(p) }) }
         add(Tile(tr("＋ 新建配置"), false, accent = true) { saving = true })
-        add(Tile(tr("导入"), false, accent = true) { vm.importPresetFromClipboard() })
+        add(Tile(tr("导入"), false, accent = true) { importing = true })
     }
     TileGroup(entries, st.gridLayout)
     if (about != null) Text("${tr(selected)}: $about", Modifier.padding(horizontal = 24.dp, vertical = 4.dp), fontSize = 12.sp, color = Summary)
@@ -990,6 +1006,26 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
             }
         }
     }
+    // test12: before sharing a preset that references external files (kX rack, Liveprog script) ask: pack into .mvscp, or send only the text code
+    shareAsk?.let { p ->
+        var pack by remember(p) { mutableStateOf(true) }
+        val names = p.card?.files.orEmpty().joinToString("、") { it.name }
+        WindowDialog(show = true, title = tr("分享预设"), summary = tr("这个预设引用了外部文件：{0}", names), onDismissRequest = { shareAsk = null }) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(tr("打包外部文件"), fontSize = 15.sp)
+                        Text(if (pack) tr("生成 .mvscp 预设包（含外部文件与校验），对方导入即可用") else tr("只发文本分享码；对方没有这些文件时，导入后对应模块会被关闭"), fontSize = 12.sp, color = Summary)
+                    }
+                    Switch(checked = pack, onCheckedChange = { pack = it })
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(tr("取消"), onClick = { shareAsk = null }, modifier = Modifier.weight(1f))
+                    TextButton(tr("分享"), onClick = { vm.sharePreset(p, pack); shareAsk = null }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+                }
+            }
+        }
+    }
     menu?.let { p ->
         var text by remember(p) { mutableStateOf(p.name) }
         WindowDialog(show = true, title = p.name, onDismissRequest = { menu = null }) {
@@ -998,7 +1034,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
                 Spacer(Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(tr("删除"), onClick = { vm.deleteUserPreset(mode, p.name); menu = null }, modifier = Modifier.weight(1f))
-                    TextButton(tr("分享"), onClick = { vm.sharePreset(p); menu = null }, modifier = Modifier.weight(1f))
+                    TextButton(tr("分享"), onClick = { if (p.card?.hasExternal == true) shareAsk = p else vm.sharePreset(p); menu = null }, modifier = Modifier.weight(1f))
                     TextButton(tr("保存"), onClick = { vm.renameUserPreset(mode, p.name, text); menu = null }, modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.textButtonColorsPrimary())
                 }
@@ -1164,7 +1200,37 @@ private fun AiAdvanced(vm: MainViewModel, st: UiState) {
     }
     var dnIn by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiDnIn()) }
     SwitchPreference(checked = dnIn, onCheckedChange = { dnIn = it; vm.setAiDnIn(it) }, title = tr("输入降噪"), help = "输入降噪",
-        summary = tr("送进模型前先压掉持续的底噪（风扇、电流声），免得被模型「唱」出来。改用无障碍录音后系统降噪不生效时尤其有用。实验功能，默认关"))
+        summary = tr("送进模型前先降噪，免得把风扇、电流声、键盘声也「唱」出来。改用无障碍录音后系统降噪不生效时尤其有用。默认关"))
+    if (dnIn) {
+        ControlHead("降噪方式", modifier = Modifier.padding(top = 6.dp))
+        var dnAlgo by remember(vm.aiResetGen.intValue) { mutableIntStateOf(vm.aiDnAlgo()) }
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(0 to tr("AI 降噪"), 1 to tr("轻量")).forEach { (v, t) ->
+                val on = dnAlgo == v
+                Box(Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(10.dp))
+                    .background(if (on) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.secondaryContainer)
+                    .clickable { dnAlgo = v; vm.setAiDnAlgo(v) }, contentAlignment = Alignment.Center) {
+                    Text(t, fontSize = 13.sp, maxLines = 1,
+                        color = if (on) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryContainer)
+                }
+            }
+        }
+        if (dnAlgo == 0 && st.fxAutoOff and com.taocrypt.micmask.inject.OverrunGuard.BIT_GTCRN != 0)
+            AutoOffHint(tr("AI 降噪已因超时自动关闭：本机处理不过来，本次改用轻量降噪，声音不断。关掉再打开输入降噪可重试。"))
+        if (dnAlgo == 0) {
+            var dry by remember(vm.aiResetGen.intValue) { mutableIntStateOf(vm.aiDnDry()) }
+            ControlHead("保留原声", "$dry%", Modifier.padding(top = 10.dp))
+            Slider(value = dry.toFloat(), onValueChange = { dry = (it / 5).roundToInt() * 5; vm.setAiDnDry(dry) }, valueRange = 0f..60f, steps = 11,
+                onValueChangeFinished = { vm.commitAiTune() })
+            Text(tr("AI 降噪（GTCRN 模型）对风扇、电流嗡、键盘声都有效，在录音线程上算，不占变声的算力。保留原声越多，s / sh 等擦音和气声保得越完整，底噪也留得越多；多人说话的背景里建议不低于 20%。默认 25%"),
+                fontSize = 12.sp, color = Summary)
+            Text(tr("额外延迟 0 ms：每块末尾约 {0}–{1} ms 还没降噪完的部分直接用原声补上并淡入衔接，不等它", com.taocrypt.micmask.LiveInputDenoise.RAW_TAIL_MIN_MS, com.taocrypt.micmask.LiveInputDenoise.RAW_TAIL_MIN_MS + 16),
+                fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 4.dp))
+        } else {
+            Text(tr("轻量：原来的谱门限降噪，只对持续的底噪（风扇、电流声）有效，不加延迟，在变声的特征线程上算"),
+                fontSize = 12.sp, color = Summary, modifier = Modifier.padding(top = 6.dp))
+        }
+    }
     var dnOut by remember(vm.aiResetGen.intValue) { mutableStateOf(vm.aiDnOut()) }
     SwitchPreference(checked = dnOut, onCheckedChange = { dnOut = it; vm.setAiDnOut(it) }, title = tr("输出降噪"), help = "输出降噪",
         summary = tr("对变声后的声音再降一次噪，去掉合成出来的嘶声。可能让声音略发闷。实验功能，默认关"))
@@ -1984,6 +2050,8 @@ private class FxCtl(val label: String, val idx: Int, val min: Float, val max: Fl
         "Hz" -> if (v <= 25f) tr("关") else "${v.roundToInt()}Hz"
         "ms" -> "${v.roundToInt()}ms"
         "gate" -> if (v <= -79f) tr("关") else "${v.roundToInt()}dB"
+        "hum" -> when (v.roundToInt()) { 1 -> "50Hz"; 2 -> "60Hz"; else -> tr("关") }
+        "off0" -> if (v <= 0.005f) tr("关") else "${(norm(v) * 100).roundToInt()}"
         else -> "${(norm(v) * 100).roundToInt()}"
     }
 }
@@ -2005,6 +2073,12 @@ private val ctlHigh = FxCtl("高", FxChain.P_HIGH, -12f, 12f, "dB")
 private val ctlOut = FxCtl("总输出", FxChain.P_OUT, -12f, 12f, "dB")
 private val ctlPre = FxCtl("爆音", FxChain.P_PREAMP, 0f, 36f, "dB")
 private val ctlCrush = FxCtl("全损", FxChain.P_CRUSH, 0f, 1f)
+private val ctlDenoise = FxCtl("降噪", FxChain.P_RN, 0f, 1f, "off0")
+private val ctlHum = FxCtl("去嗡", FxChain.P_DEHUM, 0f, 2f, "hum")
+private val ctlTube = FxCtl("电子管", FxChain.P_TUBE, 0f, 1f)
+private val ctlBass = FxCtl("动态低音", FxChain.P_BASS, 0f, 1f)
+private val ctlLimTh = FxCtl("限幅", FxChain.P_LIM_TH, -24f, -0.5f, "dB")
+private val ctlLimRel = FxCtl("释放", FxChain.P_LIM_REL, 10f, 500f, "ms")
 
 internal fun fx(vararg kv: Pair<Int, Float>): FloatArray = FxChain.neutral().also { a -> kv.forEach { (k, v) -> a[k] = v } }
 
@@ -2019,12 +2093,24 @@ internal fun shieldText(p: VoicePreset, level: Int): String = p.shields[level.co
 
 internal val cardPresets = listOf(
     "原声" to fx(),
-    "KTV" to fx(FxChain.P_REVERB to 0.45f, FxChain.P_ROOM to 0.65f, FxChain.P_ECHO to 0.18f, FxChain.P_ECHO_MS to 180f, FxChain.P_COMP to 0.35f, FxChain.P_HIGH to 2f),
-    "唱歌" to fx(FxChain.P_REVERB to 0.35f, FxChain.P_ROOM to 0.55f, FxChain.P_CHORUS to 0.25f, FxChain.P_COMP to 0.45f, FxChain.P_HIGH to 3f, FxChain.P_LOWCUT to 90f),
-    "喊麦" to fx(FxChain.P_ECHO to 0.45f, FxChain.P_ECHO_MS to 320f, FxChain.P_ECHO_FB to 0.45f, FxChain.P_DRIVE to 0.3f, FxChain.P_COMP to 0.7f, FxChain.P_MID to 4f, FxChain.P_REVERB to 0.2f),
-    "炸房" to fx(FxChain.P_GATE to -80f, FxChain.P_LOWCUT to 260f, FxChain.P_LOW to 12f, FxChain.P_MID to 12f, FxChain.P_HIGH to 12f, FxChain.P_DRIVE to 0.603f, FxChain.P_COMP to 0.401f, FxChain.P_CHORUS to 0f, FxChain.P_ECHO to 0f, FxChain.P_ECHO_MS to 250f, FxChain.P_ECHO_FB to 0.85f, FxChain.P_REVERB to 0f, FxChain.P_ROOM to 0.5f, FxChain.P_OUT to 12f, FxChain.P_DUCK to 0.798f, FxChain.P_CRUSH to 1f, FxChain.P_PREAMP to 36f),
-    "主播" to fx(FxChain.P_GATE to -50f, FxChain.P_LOWCUT to 80f, FxChain.P_COMP to 0.5f, FxChain.P_LOW to 2f, FxChain.P_HIGH to 2f, FxChain.P_REVERB to 0.08f),
-    "大厅" to fx(FxChain.P_REVERB to 0.6f, FxChain.P_ROOM to 1f),
+    // KTV (space): reverb + echo stay dominant, only light denoise added; the old 'treble +2' moves to 15-band 6.3k/10k/16k, old three-band back to 0
+    "KTV" to fx(FxChain.P_REVERB to 0.45f, FxChain.P_ROOM to 0.65f, FxChain.P_ECHO to 0.18f, FxChain.P_ECHO_MS to 180f, FxChain.P_COMP to 0.35f,
+        FxChain.P_RN to 0.3f, FxChain.P_EQ0 + 12 to 2f, FxChain.P_EQ0 + 13 to 2f, FxChain.P_EQ0 + 14 to 1.5f),
+    // Singing (voice + space): reverb / chorus / compression unchanged, add light denoise and light de-ess (treble boost tends to hiss), no AGC (keep singing dynamics); 'treble +3' moved to 15-band
+    "唱歌" to fx(FxChain.P_REVERB to 0.35f, FxChain.P_ROOM to 0.55f, FxChain.P_CHORUS to 0.25f, FxChain.P_COMP to 0.45f, FxChain.P_LOWCUT to 90f,
+        FxChain.P_RN to 0.3f, FxChain.P_DES_AMT to 0.3f, FxChain.P_EQ0 + 12 to 3f, FxChain.P_EQ0 + 13 to 3f, FxChain.P_EQ0 + 14 to 2f),
+    // Shout (speech): long echo + exciter + heavy compression unchanged; add denoise and low cut (when shouting, compression raises the noise floor too), de-ess, AGC, soft clip; 'mid +4' moved to three 1–2.5 kHz bands
+    "喊麦" to fx(FxChain.P_ECHO to 0.45f, FxChain.P_ECHO_MS to 320f, FxChain.P_ECHO_FB to 0.45f, FxChain.P_DRIVE to 0.3f, FxChain.P_COMP to 0.7f, FxChain.P_REVERB to 0.2f,
+        FxChain.P_RN to 0.4f, FxChain.P_LOWCUT to 100f, FxChain.P_DES_AMT to 0.4f, FxChain.P_AGC to 1f, FxChain.P_SOFTCLIP to 0.4f,
+        FxChain.P_EQ0 + 8 to 2f, FxChain.P_EQ0 + 9 to 4f, FxChain.P_EQ0 + 10 to 2f),
+    // Mic Blast (special effect, renamed from "Blowout" in test17, same parameters): deliberate mic blast + full destruction + maxed three-band is its style, kept as is; no denoise / AGC (they would squash the distortion back to normal)
+    "炸麦" to fx(FxChain.P_GATE to -80f, FxChain.P_LOWCUT to 260f, FxChain.P_LOW to 12f, FxChain.P_MID to 12f, FxChain.P_HIGH to 12f, FxChain.P_DRIVE to 0.603f, FxChain.P_COMP to 0.401f, FxChain.P_CHORUS to 0f, FxChain.P_ECHO to 0f, FxChain.P_ECHO_MS to 250f, FxChain.P_ECHO_FB to 0.85f, FxChain.P_REVERB to 0f, FxChain.P_ROOM to 0.5f, FxChain.P_OUT to 12f, FxChain.P_DUCK to 0.798f, FxChain.P_CRUSH to 1f, FxChain.P_PREAMP to 36f),
+    // Streamer (speech + noise floor): gate / low cut / slight reverb unchanged; add denoise, gate VAD and sidechain high-pass, de-ess, AGC, soft clip (compression 0.5→0.4); 'bass/treble +2' moved to 15-band: 100/160 Hz body, 250 Hz de-mud, 4k clarity, 6.3k/10k air
+    "主播" to fx(FxChain.P_GATE to -50f, FxChain.P_LOWCUT to 80f, FxChain.P_COMP to 0.4f, FxChain.P_REVERB to 0.08f,
+        FxChain.P_RN to 0.5f, FxChain.P_GATE_VAD to 0.5f, FxChain.P_GATE_HP to 100f, FxChain.P_DES_AMT to 0.4f, FxChain.P_AGC to 1f, FxChain.P_SOFTCLIP to 0.3f,
+        FxChain.P_EQ0 + 3 to 2f, FxChain.P_EQ0 + 4 to 1f, FxChain.P_EQ0 + 5 to -1f, FxChain.P_EQ0 + 11 to 1f, FxChain.P_EQ0 + 12 to 2f, FxChain.P_EQ0 + 13 to 2f),
+    // Hall (space): big reverb unchanged, only light denoise added (reverb stretches the noise floor too)
+    "大厅" to fx(FxChain.P_REVERB to 0.6f, FxChain.P_ROOM to 1f, FxChain.P_RN to 0.3f),
 )
 
 @Composable
@@ -2438,33 +2524,654 @@ private fun KnobRow(vm: MainViewModel, st: UiState, ctls: List<FxCtl>) {
     }
 }
 
+private val ctlDesAmt = FxCtl("去齿音", FxChain.P_DES_AMT, 0f, 1f, "off0")
+private val ctlDesTh = FxCtl("齿音阈值", FxChain.P_DES_TH, -50f, 0f, "dB")
+private val ctlDesF = FxCtl("齿音频率", FxChain.P_DES_F, 3000f, 10000f, "Hz")
+private val ctlAgcTgt = FxCtl("目标电平", FxChain.P_AGC_TGT, -30f, -6f, "dB")
+private val ctlAgcMax = FxCtl("最大增益", FxChain.P_AGC_MAX, 0f, 30f, "dB")
+private val ctlAgcSpd = FxCtl("调整速度", FxChain.P_AGC_SPD, 0f, 1f)
+private val ctlGateHp = FxCtl("门侧链高通", FxChain.P_GATE_HP, 20f, 500f, "Hz")
+private val ctlGateVad = FxCtl("门语音阈值", FxChain.P_GATE_VAD, 0f, 1f, "off0")
+private val ctlSoftClip = FxCtl("软削波", FxChain.P_SOFTCLIP, 0f, 1f, "off0")
+private val ctlOutWide = FxCtl("输出增益", FxChain.P_OUT, -24f, 24f, "dB")
+
+/** One module card: which parameters count as 'in use', return to neutral when off, restore the last values when on again (defaults if none) */
+private class FxModule(val title: String, val idxs: IntArray, val defaults: Map<Int, Float>)
+private val modClean = FxModule("清理", intArrayOf(FxChain.P_RN, FxChain.P_DEHUM, FxChain.P_GATE, FxChain.P_GATE_HP, FxChain.P_GATE_VAD), mapOf(FxChain.P_RN to 0.7f))
+private val modEq = FxModule("均衡", intArrayOf(FxChain.P_LOWCUT, FxChain.P_LOW, FxChain.P_MID, FxChain.P_HIGH) + IntArray(FxChain.EQ_N) { FxChain.P_EQ0 + it }, mapOf(FxChain.P_LOWCUT to 80f))
+private val modDyn = FxModule("动态", intArrayOf(FxChain.P_COMP, FxChain.P_AGC, FxChain.P_AGC_TGT, FxChain.P_AGC_MAX, FxChain.P_AGC_SPD, FxChain.P_DES_AMT, FxChain.P_DES_TH, FxChain.P_DES_F), mapOf(FxChain.P_COMP to 0.35f))
+private val modTone = FxModule("音色", intArrayOf(FxChain.P_DRIVE, FxChain.P_TUBE, FxChain.P_BASS, FxChain.P_DUCK, FxChain.P_PREAMP, FxChain.P_CRUSH), mapOf(FxChain.P_TUBE to 0.3f))
+private val modSpace = FxModule("空间", intArrayOf(FxChain.P_CHORUS, FxChain.P_ECHO, FxChain.P_ECHO_MS, FxChain.P_ECHO_FB, FxChain.P_REVERB, FxChain.P_ROOM), mapOf(FxChain.P_REVERB to 0.25f))
+private val modOut = FxModule("输出", intArrayOf(FxChain.P_OUT, FxChain.P_SOFTCLIP, FxChain.P_LIM_TH, FxChain.P_LIM_REL), mapOf(FxChain.P_SOFTCLIP to 0.3f))
+/** Items that only set parameters and make no sound by themselves do not count as 'in use' */
+private val PARAM_ONLY = setOf(FxChain.P_ECHO_MS, FxChain.P_ECHO_FB, FxChain.P_ROOM, FxChain.P_LIM_TH, FxChain.P_LIM_REL, FxChain.P_DES_TH, FxChain.P_DES_F,
+    FxChain.P_AGC_TGT, FxChain.P_AGC_MAX, FxChain.P_AGC_SPD, FxChain.P_GATE_HP, FxChain.P_GATE_VAD)
+private fun FxModule.isOn(p: List<Float>): Boolean { val n = FxChain.neutral(); return idxs.any { it !in PARAM_ONLY && kotlin.math.abs(p[it] - n[it]) > 1e-3f } }
+
 @Composable
-private fun SoundCardRack(vm: MainViewModel, st: UiState) {
-    Column {
-        SectionHead("场景预设", vm, st) { cardPresets.map { (n, v) -> presetHelp(n, CARD_ABOUT[n].orEmpty(), v) } }
-        PresetBar(vm, st, 2, cardPresets.map { it.first }, CARD_ABOUT[st.fxCardPreset]) { i -> vm.applyFxPreset(2, cardPresets[i].first, cardPresets[i].second) }
-        SmallTitle(tr("空间"))
-        Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                KnobRow(vm, st, listOf(ctlReverb, ctlRoom, ctlChorus))
-                KnobRow(vm, st, listOf(ctlEcho, ctlEchoMs, ctlEchoFb))
+private fun ModCard(title: String, help: String, latency: String, on: Boolean, onToggle: (Boolean) -> Unit, autoOff: Boolean = false, menu: List<Pair<String, () -> Unit>> = emptyList(), content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    var open by rememberSaveable(title) { mutableStateOf(on) }
+    Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 10.dp).animateContentSize()) {
+        Column(Modifier.padding(vertical = 12.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(start = 16.dp, end = ModHeadEnd), verticalAlignment = Alignment.CenterVertically) {
+                ModHeadTitle((if (open) "▾ " else "▸ ") + tr(title), help, menu)
+                LatencyChip(latency)
+                top.yukonga.miuix.kmp.basic.Switch(checked = on, onCheckedChange = { onToggle(it); if (it) open = true })
             }
+            if (on && autoOff) AutoOffHint(tr("已因超时自动关闭：本机处理不过来，为保证声音不断已跳过此模块。关掉再打开此卡可重试。"))
+            if (open) Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) { content() }
         }
-        SmallTitle(tr("动态"))
-        Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            Column(Modifier.padding(vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                KnobRow(vm, st, listOf(ctlComp, ctlDrive, ctlSub, ctlPre))
-                KnobRow(vm, st, listOf(ctlGate, ctlLowCut, ctlCrush))
+    }
+}
+
+/**
+ * test11: "Advanced (JamesDSP)" card rearranged, same structure as the kX rack card:
+ * title bar (fold ▸/▾ + '+N ms' chip + ⋯ menu: import preset from file / reset to defaults + master switch) → one status line (number of enabled sub-effects, applies to send) →
+ * sub-effects grouped by kind and foldable: space / reverb, bass / tone, limiter / output, "script" (Liveprog). Each group title has a switch and enabled count (limiter is always on, no switch),
+ * parameters inside a group are all 'name + value + slider'. By default only enabled groups are expanded, fold state stored in Prefs jdsp_grp_<group>. Card fold stored in jdsp_card_open.
+ */
+@Composable
+private fun JdspCard(vm: MainViewModel, st: UiState, onImport: () -> Unit, onEel: () -> Unit) {
+    val j = st.jdsp
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pf = remember { com.taocrypt.micmask.Prefs.main(ctx) }
+    var open by remember { mutableStateOf(pf.getBoolean("jdsp_card_open", j.on)) }
+    val setOpen = { v: Boolean -> open = v; pf.edit().putBoolean("jdsp_card_open", v).apply() }
+    val autoOff = st.fxAutoOff and com.taocrypt.micmask.inject.OverrunGuard.BIT_JDSP != 0
+    val subs = listOf(j.reverbOn, j.bassOn, j.tubeOn, j.liveOn)
+    Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 10.dp).animateContentSize()) {
+        Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { setOpen(!open) }.padding(start = 16.dp, end = ModHeadEnd), verticalAlignment = Alignment.CenterVertically) {
+                // test13: title → ⋯ → flexible space → latency chip → master switch (same on all module cards); test14: title fills first then ellipsizes, no longer truncated by the flexible space taking half
+                ModHeadTitle((if (open) "▾ " else "▸ ") + tr("高级（JamesDSP）"), help = "高级（JamesDSP）",
+                    menu = listOf(tr("从文件导入预设") to onImport, tr("恢复默认") to { vm.setJdsp(com.taocrypt.micmask.inject.JdspCfg(on = j.on)) }))
+                LatencyChip(if (j.on) tr("约 +0 ms") else tr("0 ms"))
+                Switch(checked = j.on, onCheckedChange = { vm.setJdsp(j.copy(on = it)); if (it) setOpen(true) })
             }
+            val status = listOf(tr("已启用 {0} / {1} 个子效果", subs.count { it }, subs.size), tr("作用于发送（对方能听到）")).joinToString(" · ")
+            Text(status, Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary, maxLines = 2)
+            if (j.on && autoOff) AutoOffHint(tr("已因超时自动关闭：本机处理不过来，为保证声音不断已跳过此模块。关掉再打开此卡可重试。"))
+            if (!com.taocrypt.micmask.inject.JamesDsp.available) Text(tr("本机加载 JamesDSP 引擎失败，此卡不生效。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+            if (!open) return@Column
+            JdspGroup("space", tr("空间 / 混响"), listOf(j.reverbOn), { vm.setJdsp(j.copy(reverbOn = it)) }) {
+                Text(tr("混响（progenitor）") + " · " + tr(com.taocrypt.micmask.inject.JdspCfg.REVERB_PRESETS.getOrElse(j.reverbPreset) { "默认" }), fontSize = 13.sp, color = Summary)
+                // test13: smaller option chips, highlighted when selected, wrapped lines (no more horizontal scroll / overflow)
+                ChipGrid(com.taocrypt.micmask.inject.JdspCfg.REVERB_PRESETS.map { tr(it) }, j.reverbPreset) { i -> vm.setJdsp(j.copy(reverbPreset = i, reverbOn = true)) }
+            }
+            JdspGroup("tone", tr("低音 / 音色"), listOf(j.bassOn, j.tubeOn), { vm.setJdsp(j.copy(bassOn = it, tubeOn = it)) }) {
+                JdspSwitchRow(tr("动态低音"), j.bassOn) { vm.setJdsp(j.copy(bassOn = it)) }
+                JdspSlider(tr("低音增益"), j.bassGain, 0f, 15f, fmtDb(j.bassGain), j.bassOn) { vm.setJdsp(j.copy(bassGain = it)) }
+                JdspSwitchRow(tr("电子管"), j.tubeOn) { vm.setJdsp(j.copy(tubeOn = it)) }
+                JdspSlider(tr("电子管驱动"), j.tubeDb, -3f, 12f, fmtDb(j.tubeDb), j.tubeOn) { vm.setJdsp(j.copy(tubeDb = it)) }
+            }
+            JdspGroup("lim", tr("限幅 / 输出"), emptyList(), null) {
+                JdspSlider(tr("限幅"), j.limTh, -12f, 0f, fmtDb(j.limTh), true) { vm.setJdsp(j.copy(limTh = it)) }
+                JdspSlider(tr("释放"), j.limRel, 1f, 300f, "${j.limRel.roundToInt()} ms", true) { vm.setJdsp(j.copy(limRel = it)) }
+            }
+            JdspGroup("live", tr("脚本（Liveprog）"), listOf(j.liveOn), { if (j.live.isNotBlank()) vm.setJdsp(j.copy(liveOn = it)) else if (it) onEel() }) {
+                // test13: settings row style (same component as the skin editor's background image row): title "script" + current file name, small outlined "Choose" on the right, plus an × to clear when chosen
+                SetRow(tr("脚本"), if (j.live.isBlank()) tr("未选择") else j.liveName.ifEmpty { tr("脚本") }) {
+                    SmallBtn(tr("选择"), outline = true, onClick = onEel)
+                    if (j.live.isNotBlank()) SmallBtn("×") { vm.setJdsp(j.copy(live = "", liveName = "", liveOn = false)) }
+                }
+                Text(tr("liveprog 是 EEL2 脚本（@init / @sample），部分立体声脚本在单声道下效果会不同。"), fontSize = 12.sp, color = Summary)
+            }
+            Text(tr("JamesDSP 引擎接在声卡链末端：单声道复制成立体声处理后取左声道。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
         }
-        SmallTitle(tr("均衡 / 总线"))
-        Card(Modifier.fillMaxWidth().padding(PagePad)) {
-            Row(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-                listOf(ctlLow, ctlMid, ctlHigh, ctlOut).forEach { c ->
-                    Fader(tr(c.label), c.norm(st.fxCard[c.idx]), text = c.show(st.fxCard[c.idx]), reset = c.norm(FxChain.neutral()[c.idx]), help = FxSpec.ALL[c.idx].label) { vm.setFx(2, c.idx, c.denorm(it)) }
+    }
+}
+
+/** One group of the JamesDSP card: title (▸/▾ + name + enabled count + group switch); empty [ons] = always on, no switch. Enabled groups expanded by default, stored in jdsp_grp_<key> */
+@Composable
+private fun JdspGroup(key: String, title: String, ons: List<Boolean>, onToggle: ((Boolean) -> Unit)?, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pf = remember { com.taocrypt.micmask.Prefs.main(ctx) }
+    val anyOn = ons.isEmpty() || ons.any { it }
+    var open by remember { mutableStateOf(if (pf.contains("jdsp_grp_$key")) pf.getBoolean("jdsp_grp_$key", false) else (ons.isNotEmpty() && anyOn)) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f))) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open; pf.edit().putBoolean("jdsp_grp_$key", open).apply() }.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text((if (open) "▾ " else "▸ ") + title, Modifier.weight(1f), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(if (ons.isEmpty()) tr("常开") else "${ons.count { it }}/${ons.size}", fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 8.dp))
+            if (onToggle != null) Switch(checked = ons.any { it }, onCheckedChange = { onToggle(it); if (it && !open) { open = true; pf.edit().putBoolean("jdsp_grp_$key", true).apply() } }, modifier = Modifier.scale(0.85f))
+        }
+        if (open) Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) { content() }
+    }
+}
+
+@Composable
+private fun JdspSwitchRow(label: String, on: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(label, Modifier.weight(1f), fontSize = 13.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        Switch(checked = on, onCheckedChange = onChange, modifier = Modifier.scale(0.78f))
+    }
+}
+
+@Composable
+private fun JdspSlider(label: String, v: Float, min: Float, max: Float, text: String, enabled: Boolean, onChange: (Float) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), fontSize = 13.sp, color = if (enabled) MiuixTheme.colorScheme.onSurface else Summary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Text(text, fontSize = 12.sp, color = Summary, maxLines = 1)
+        }
+        // test19: use the same small slider ThinSlider as the mixer (backing volume / ducking) (24 dp high, 3 dp track, 6 dp thumb), value range and continuous drag unchanged
+        val span = (max - min).takeIf { it > 0f } ?: 1f
+        ThinSlider(value = (v.coerceIn(min, max) - min) / span, onValueChange = { onChange((min + it * span).coerceIn(min, max)) }, enabled = enabled)
+    }
+}
+
+/** test11: small latency chip at the right of module card title bars (uniform '+N ms' style, no longer its own line) */
+@Composable
+internal fun LatencyChip(text: String) {
+    val t = text.trim().let { if (it.firstOrNull()?.isDigit() == true) "+$it" else it }
+    Box(Modifier.padding(start = 6.dp, end = 4.dp).background(MiuixTheme.colorScheme.secondaryContainer, RoundedCornerShape(10.dp)).padding(horizontal = 8.dp, vertical = 2.dp)) {
+        Text(t, fontSize = 11.sp, color = Summary, maxLines = 1)
+    }
+}
+
+/** test14: shared height of the plugin page search box and sort button */
+private val KX_SEARCH_H = 36.dp
+
+/** test14: compact search box (single line, no floating label, placeholder when empty), same background color and corners as the sort button */
+@Composable
+private fun CompactSearchField(value: String, onChange: (String) -> Unit, hint: String, modifier: Modifier = Modifier) {
+    val cs = MiuixTheme.colorScheme
+    androidx.compose.foundation.text.BasicTextField(value = value, onValueChange = onChange, singleLine = true,
+        textStyle = androidx.compose.ui.text.TextStyle(fontSize = 14.sp, color = cs.onSurface),
+        cursorBrush = androidx.compose.ui.graphics.SolidColor(cs.primary),
+        modifier = modifier.height(KX_SEARCH_H).clip(RoundedCornerShape(8.dp)).background(cs.secondaryContainer).padding(horizontal = 10.dp),
+        decorationBox = { inner ->
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.CenterStart) {
+                if (value.isEmpty()) Text(hint, fontSize = 14.sp, color = cs.onSurfaceVariantSummary, maxLines = 1)
+                inner()
+            }
+        })
+}
+
+/** test14: right padding of module card title bars (was 16 dp, looked empty right of the switch, tightened) */
+internal val ModHeadEnd = 8.dp
+
+/**
+ * test14: module card title + ⋯: the outer box fills the remaining title bar width, the title shows in full first and ellipsizes only if it does not fit (before, title weight(fill=false) split the remaining width with the flexible space,
+ * and "Advanced (JamesDSP)" was cut inside the parentheses); ⋯ follows the title.
+ */
+@Composable
+internal fun androidx.compose.foundation.layout.RowScope.ModHeadTitle(text: String, help: String, menu: List<Pair<String, () -> Unit>> = emptyList()) {
+    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        Text(text, Modifier.weight(1f, fill = false), fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        HelpIcon(help, title = text.drop(2))
+        if (menu.isNotEmpty()) MoreMenu(menu)
+    }
+}
+
+/**
+ * Title bar '⋯' menu (small). test13: popup anchored directly below the ⋯ button (left aligned with it, moved inward near the screen edge), width fits content (widest item) rather than full width / screen center; tap outside to close.
+ */
+@Composable
+private fun MoreMenu(items: List<Pair<String, () -> Unit>>) {
+    var show by remember { mutableStateOf(false) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    Box {
+        Box(Modifier.padding(start = 2.dp).clip(RoundedCornerShape(10.dp)).clickable { show = true }.padding(horizontal = 6.dp, vertical = 4.dp)) {
+            Text("⋯", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        }
+        if (show) {
+            val gap = with(density) { 4.dp.roundToPx() }
+            val pos = remember(gap) { AnchorBelow(gap) }
+            androidx.compose.ui.window.Popup(popupPositionProvider = pos, onDismissRequest = { show = false },
+                properties = androidx.compose.ui.window.PopupProperties(focusable = true)) {
+                Column(Modifier.width(androidx.compose.foundation.layout.IntrinsicSize.Max).widthIn(min = 120.dp, max = 260.dp)
+                    .shadow(6.dp, RoundedCornerShape(12.dp)).clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.surfaceContainer).padding(vertical = 4.dp)) {
+                    items.forEach { (label, run) ->
+                        Text(label, Modifier.fillMaxWidth().clickable { show = false; run() }.padding(horizontal = 16.dp, vertical = 10.dp), fontSize = 14.sp, maxLines = 1)
+                    }
                 }
             }
         }
+    }
+}
+
+/** Popup placed directly below the anchor, left edges aligned; shift left if past the window's right edge, place above the anchor if no room below */
+private class AnchorBelow(private val gap: Int) : androidx.compose.ui.window.PopupPositionProvider {
+    override fun calculatePosition(anchorBounds: androidx.compose.ui.unit.IntRect, windowSize: androidx.compose.ui.unit.IntSize,
+                                   layoutDirection: androidx.compose.ui.unit.LayoutDirection, popupContentSize: androidx.compose.ui.unit.IntSize): androidx.compose.ui.unit.IntOffset {
+        val x = anchorBounds.left.coerceAtMost(windowSize.width - popupContentSize.width - gap).coerceAtLeast(gap)
+        val below = anchorBounds.bottom + gap
+        val y = if (below + popupContentSize.height <= windowSize.height) below else (anchorBounds.top - gap - popupContentSize.height).coerceAtLeast(0)
+        return androidx.compose.ui.unit.IntOffset(x, y)
+    }
+}
+
+/**
+ * feat/kx-rack: sound card "kX Rack" card (rearranged in test10).
+ * Top: master switch, current rack name (marquee) + previous / next rack, one status line (load / latency, polls the injection process about every 1 s), one merged dismissible hint bar;
+ * Segmented tabs below: "Rack" (list / import / rename / delete / restore), "Plugins" (per-plugin status and parameter sliders, pin to home), "Appearance" (floating mixer and skins).
+ */
+@Composable
+private fun KxRackCard(vm: MainViewModel, st: UiState) {
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importKx(u) }
+    val pick = { picker.launch(arrayOf("application/octet-stream", "text/plain", "*/*")) }
+    val has = st.kxCur.isNotEmpty()
+    val on = st.kxOn && has
+    val autoOff = st.fxAutoOff and com.taocrypt.micmask.inject.OverrunGuard.BIT_KX != 0
+    // test11: whole-card collapse (same as other module cards: tap the title bar to toggle; master switch and one status line still show when collapsed), stored in Prefs kx_card_open
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var open by remember { mutableStateOf(com.taocrypt.micmask.Prefs.main(ctx).getBoolean("kx_card_open", true)) }
+    val setOpen = { v: Boolean -> open = v; com.taocrypt.micmask.Prefs.main(ctx).edit().putBoolean("kx_card_open", v).apply() }
+    // test13: when kX is turned on, explain that the floating mixer follows the master switch (formerly a note line on the "Appearance" page); "Don't remind me again" can be ticked (Prefs kx_mixer_tip_off; cleared by "Reset to defaults" in the floating window settings)
+    var mixerTip by remember { mutableStateOf(false) }
+    if (mixerTip) {
+        var never by remember { mutableStateOf(false) }
+        WindowDialog(show = true, title = tr("kX机架悬浮窗"), summary = tr("打开 kX 即显示 kX机架悬浮窗；「最小化」收成侧边方块，关掉 kX 一并关闭。"), onDismissRequest = { mixerTip = false }) {
+            Column {
+                Row(Modifier.fillMaxWidth().clickable { never = !never }.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(state = ToggleableState(never), onClick = { never = !never })
+                    Text(tr("不再提醒"), fontSize = 14.sp, modifier = Modifier.padding(start = 8.dp))
+                }
+                TextButton(tr("知道了"), onClick = { if (never) com.taocrypt.micmask.Prefs.main(ctx).edit().putBoolean("kx_mixer_tip_off", true).apply(); mixerTip = false },
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp), colors = ButtonDefaults.textButtonColorsPrimary())
+            }
+        }
+    }
+    Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 10.dp).animateContentSize()) {
+        Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().clickable { setOpen(!open) }.padding(start = 16.dp, end = ModHeadEnd), verticalAlignment = Alignment.CenterVertically) {
+                ModHeadTitle((if (open) "▾ " else "▸ ") + tr("kX 机架"), help = "kX 机架")
+                LatencyChip(tr("0 ms"))
+                Switch(checked = on, onCheckedChange = {
+                    if (it && !has) pick() else vm.setKxOn(it); if (it) setOpen(true)
+                    if (it && !com.taocrypt.micmask.Prefs.main(ctx).getBoolean("kx_mixer_tip_off", false)) mixerTip = true
+                })
+            }
+            if (!open) { KxStatusLine(vm, st, on); return@Column }
+            // current rack name (test11: previous / next buttons on both sides removed; switch by tapping on the "Rack" page)
+            Box(Modifier.fillMaxWidth().padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
+                val cur = st.kxRacks.firstOrNull { it.id == st.kxCur }
+                if (cur != null) MarqueeText(cur.name, Modifier.fillMaxWidth(), fontSize = 15.sp, key = "kxcur:" + cur.id)
+                else Text(tr("还没有导入机架"), fontSize = 14.sp, color = Summary)
+            }
+            KxStatusLine(vm, st, on)
+            KxHintStrip(st, has, autoOff)
+            var tab by rememberSaveable { mutableIntStateOf(0) }
+            KxTabs(listOf(tr("机架"), tr("插件"), tr("外观")), tab) { tab = it; vm.clearKxImport() }
+            when (tab) {
+                0 -> KxRackTab(vm, st, pick) { tab = 1 }
+                1 -> KxPluginTab(vm, st)
+                else -> KxMixerRow(vm, st)
+            }
+        }
+    }
+}
+
+/** One status line: while running, shows 1 s average load and end-to-end latency; when not running, shows plugin support */
+@Composable
+private fun KxStatusLine(vm: MainViewModel, st: UiState, on: Boolean) {
+    var meter by remember { mutableStateOf<FloatArray?>(null) }
+    LaunchedEffect(on, st.kxCur) {
+        meter = null
+        while (on) {
+            meter = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { vm.kxMeter() }.getOrNull() }
+            kotlinx.coroutines.delay(1000)
+        }
+    }
+    val c = IntArray(3); st.kxItems.forEach { if (it.status in 0..2) c[it.status]++ }
+    val counts = tr("已支持 {0} · 近似 {1} · 跳过 {2}", c[0], c[1], c[2])
+    val m = meter
+    val text = when {
+        st.kxCur.isEmpty() -> tr("导入 kX 调音台「保存设置」导出的 .kx 后可用")
+        !on -> tr("已关闭") + " · " + counts
+        m == null -> tr("等待注入（开始实时变声或声卡模式后运行）") + " · " + counts
+        else -> {
+            val load = (m.getOrNull(3)?.takeIf { it >= 0f } ?: m.getOrNull(2) ?: 0f).toInt()
+            val parts = arrayListOf(tr("负载 {0}%", load))
+            if (m.size >= 11 && m[6] >= 0f) {
+                val total = m[6] + maxOf(0f, m[7]) + maxOf(0f, m[8]) + maxOf(0f, m[9]) + maxOf(0f, m[10])
+                parts += tr("延迟 {0}{1} ms", if (m[8] > 0f || m[10] > 0f) tr("约 ") else "", total.toInt())
+            }
+            if ((m.getOrNull(5) ?: 0f) >= 1f) parts += tr("已被超时旁路")
+            tr("运行中") + " · " + parts.joinToString(" · ")
+        }
+    }
+    Text(text, Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+}
+
+/** Several formerly scattered notices merged into one, dismissible; reappears when the content changes (rack switched / new warning) */
+@Composable
+private fun KxHintStrip(st: UiState, has: Boolean, autoOff: Boolean) {
+    val msgs = ArrayList<String>()
+    if (!com.taocrypt.micmask.kx.KxNative.available) msgs += tr("本机加载 kX 解释器失败，此卡不生效。")
+    if (st.kxOn && has && autoOff) msgs += tr("已因超时自动关闭：本机处理不过来，为保证声音不断已跳过此模块。关掉再打开此卡可重试。")
+    if (st.kxJustImported) msgs += tr("已导入并设为当前机架。")
+    if (has && st.kxGainHigh) msgs += tr("这套机架总增益估计偏高（约 {0} dB），可能爆音；可在「插件」里调低输出 / 增益类参数。", (if (st.kxGainDb >= 0) "+" else "") + "%.1f".format(st.kxGainDb))
+    if (has) st.kxItems.filter { it.tail == com.taocrypt.micmask.kx.KxUi.TAIL_ECHO }.map { it.name }.distinct().takeIf { it.isNotEmpty() }?.let { echo ->
+        msgs += tr("这套里有回声插件 {0}（延迟 + 反馈）：只旁路混响仍会听到一串逐渐变小的重复尾巴，要去掉请一并旁路它。", echo.joinToString("、"))
+    }
+    if (msgs.isEmpty()) return
+    val sig = msgs.joinToString("\n")
+    var closed by rememberSaveable { mutableStateOf("") }
+    if (closed == sig) return
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).background(MiuixTheme.colorScheme.secondaryContainer, RoundedCornerShape(10.dp)).padding(start = 10.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.Top) {
+        Text("⚠ " + msgs.joinToString("\n• ", prefix = if (msgs.size > 1) "• " else ""), Modifier.weight(1f), fontSize = 12.sp, color = MiuixTheme.colorScheme.onSecondaryContainer)
+        Text("✕", Modifier.clickable { closed = sig }.padding(horizontal = 10.dp, vertical = 2.dp), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSecondaryContainer)
+    }
+}
+
+/** Segmented tabs */
+@Composable
+private fun KxTabs(labels: List<String>, sel: Int, onSel: (Int) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).background(MiuixTheme.colorScheme.secondaryContainer, RoundedCornerShape(11.dp)).padding(2.dp)) {
+        labels.forEachIndexed { i, l ->
+            val s = i == sel
+            Box(Modifier.weight(1f).clip(RoundedCornerShape(9.dp)).background(if (s) MiuixTheme.colorScheme.primary else Color.Transparent).clickable { onSel(i) }.padding(vertical = 5.dp),
+                contentAlignment = Alignment.Center) {
+                Text(l, fontSize = 13.sp, color = if (s) MiuixTheme.colorScheme.onPrimary else MiuixTheme.colorScheme.onSecondaryContainer)
+            }
+        }
+    }
+}
+
+/**
+ * "Rack" page: saved racks ([ManagedList]) + notes. test13: "Import rack" moved to a small button at the right of the list title bar; "Restore all imported" moved into the item menu,
+ * rack cards whose parameters were edited (differ from imported values) get a small "Changed" tag; double-tapping a rack card = make it current and switch to the "Plugins" page.
+ */
+@Composable
+private fun KxRackTab(vm: MainViewModel, st: UiState, pick: () -> Unit, openPlugins: () -> Unit) {
+    val has = st.kxCur.isNotEmpty()
+    if (st.kxRacks.isNotEmpty()) KxRackList(vm, st, pick, openPlugins)
+    else Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("机架 (.kx/.kxrack)"), Modifier.weight(1f), fontSize = 13.sp, color = Summary)
+        MiniBtn(tr("导入机架"), primary = true, onClick = pick)
+    }
+    if (has && st.kxLegacyOrig) Text(tr("这套是旧版本保存的，没有导入时的参数副本：「恢复导入值」恢复到本版首次载入它时的参数。重新导入 .kx 可得到真正的导入值。"),
+        Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+    Text(tr("运行 kX 驱动的 FX8010 插件微码（逐样本处理，0 延迟），接在上面的声卡效果之后、JamesDSP 之前。导入 kX 调音台「保存设置」导出的 .kx；近似 = 能运行但部分参数按推断换算或硬件相关项不适用；跳过 = 找不到该插件的微码，按直通旁路。"),
+        Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+}
+
+/**
+ * Rack list (shared [ManagedList] since test12): card / list layouts (Prefs kx_rack_layout), collapses when long (current item always visible),
+ * drag to reorder and pin to top (kx_rack_order / kx_rack_pins), long-press multi-select for batch delete / export and share (.kxrack), item menu Copy / Restore all imported / Rename / Share / Delete.
+ */
+@Composable
+private fun KxRackList(vm: MainViewModel, st: UiState, pick: () -> Unit, openPlugins: () -> Unit) {
+    fun stat(e: com.taocrypt.micmask.kx.KxStore.Entry): String {
+        val n = e.counts.sum()
+        return tr("{0} 个插件", n) + (if (e.counts.getOrElse(1) { 0 } > 0) " · " + tr("近似 {0}", e.counts[1]) else "") + (if (e.counts.getOrElse(2) { 0 } > 0) " · " + tr("跳过 {0}", e.counts[2]) else "")
+    }
+    // for the current rack, the in-memory edit copy is authoritative (so the tag shows right after a parameter edit, before it is saved)
+    fun changed(e: com.taocrypt.micmask.kx.KxStore.Entry) = if (e.id == st.kxCur) st.kxItems.any { !it.imported } else e.changed
+    ManagedList(tr("机架 (.kx/.kxrack)"), "kx_rack_layout", st.kxRacks.map { MItem(it.id, it.name, stat(it), tag = if (changed(it)) tr("已改") else null) }, st.kxCur, st.kxRackPins,
+        onSelect = { vm.selectKx(it) }, onMove = { a, b -> vm.moveKxRack(a, b) }, onPin = { vm.pinKxRack(it) },
+        onRename = { id, n -> vm.renameKx(id, n) }, onDelete = { vm.deleteKxMany(it) }, onShare = { vm.shareKxRacks(it) },
+        headerActions = listOf(tr("导入机架") to pick),
+        menuActs = { e ->
+            val entry = st.kxRacks.firstOrNull { it.id == e.id }
+            listOf(MAct(tr("复制")) { vm.copyKxRack(e.id) },
+                MAct(tr("恢复"), entry != null && changed(entry)) { vm.restoreKxRack(e.id) })
+        },
+        onOpen = { e -> if (e.id != st.kxCur) vm.selectKx(e.id); openPlugins() })
+}
+
+/** "Plugins" page: per-plugin status, parameter sliders when expanded (switches for on/off ones), pin to home, restore imported values / plugin defaults */
+@Composable
+private fun KxPluginTab(vm: MainViewModel, st: UiState) {
+    if (st.kxCur.isEmpty()) { Text(tr("还没有导入机架"), Modifier.padding(horizontal = 18.dp), fontSize = 13.sp, color = Summary); return }
+    val rack = remember(st.kxCur, st.kxRev, st.kxItems) { vm.kxRack() }
+    var pinRev by remember { mutableIntStateOf(0) }
+    val pins = remember(st.kxCur, st.kxRev, pinRev) { vm.kxPins() }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val pf = remember { com.taocrypt.micmask.Prefs.main(ctx) }
+    var showAll by rememberSaveable(st.kxCur) { mutableStateOf(true) }
+    // test11: collapsible search row + sort at the right of the input box (shares KxSort / KxSearch and km_sort_<id> with the floating mixer) + single "Expand all / Collapse all" toggle
+    var q by rememberSaveable(st.kxCur) { mutableStateOf("") }
+    var searchOpen by remember { mutableStateOf(pf.getBoolean("kx_tab_search_open", true)) }
+    var sort by remember(st.kxCur) { mutableIntStateOf(com.taocrypt.micmask.kx.KxSort.get(pf, st.kxCur)) }
+    val sortName = when (sort) { com.taocrypt.micmask.kx.KxSort.ASC -> tr("名称正序"); com.taocrypt.micmask.kx.KxSort.DESC -> tr("名称倒序"); else -> tr("默认顺序") }
+    val base = if (showAll) st.kxItems else st.kxItems.filter { it.status != com.taocrypt.micmask.kx.KxRack.OK || !it.imported }
+    val list = com.taocrypt.micmask.kx.KxSort.view(base, q, sort, com.taocrypt.micmask.kx.KxSort.collator(), { it.name }) { it2, k ->
+        rack?.slot(it2.pgm)?.let { sl -> com.taocrypt.micmask.kx.KxSearch.matches(sl, k) { t -> tr(t) } } ?: it2.name.lowercase().contains(k.lowercase()) }
+    val pinned = pins.count { it != null }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(tr("首页旋钮已固定 {0} / {1}", pinned, com.taocrypt.micmask.kx.KxPins.N), Modifier.weight(1f), fontSize = 12.sp, color = Summary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        // test13: filters changed to small chips (selected = show only approximate / skipped / edited ones)
+        TinyChip(tr("只看近似/跳过/改过"), !showAll) { showAll = !showAll }
+    }
+    val cycleSort = { sort = com.taocrypt.micmask.kx.KxSort.next(sort); com.taocrypt.micmask.kx.KxSort.put(pf, st.kxCur, sort) }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.clip(RoundedCornerShape(8.dp)).clickable { searchOpen = !searchOpen; pf.edit().putBoolean("kx_tab_search_open", searchOpen).apply(); if (!searchOpen) q = "" }.padding(6.dp)) {
+            Text(if (searchOpen) "▾" else "▸", fontSize = 14.sp)
+        }
+        // test14: search box changed to a compact style, same height as the sort button on the right (KX_SEARCH_H)
+        if (searchOpen) CompactSearchField(q, { q = it.take(40).replace("\n", "") }, tr("搜索名称/拼音"), Modifier.weight(1f))
+        else Text(tr("搜索插件") + " · " + tr("排序：{0}", sortName), Modifier.weight(1f).clickable { searchOpen = true; pf.edit().putBoolean("kx_tab_search_open", true).apply() }.padding(vertical = 6.dp),
+            fontSize = 13.sp, color = Summary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+        // test15: sort button on the in-app plugin page has a primary-color background + white icon; test16: icon changed to 90% white, bold removed
+        Box(Modifier.padding(start = 6.dp).height(KX_SEARCH_H).widthIn(min = KX_SEARCH_H).clip(RoundedCornerShape(8.dp)).background(MiuixTheme.colorScheme.primary).clickable { cycleSort() }.padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center) {
+            Text(when (sort) { com.taocrypt.micmask.kx.KxSort.ASC -> "A↓"; com.taocrypt.micmask.kx.KxSort.DESC -> "Z↓"; else -> "≡" }, fontSize = 13.sp,
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.9f))
+        }
+    }
+    var open by remember(st.kxCur) { mutableStateOf(setOf<Int>()) }
+    val foldable = list.filter { it.hasParams }.map { it.pgm }
+    val collapseNext = foldable.isNotEmpty() && foldable.all { it in open }
+    if (foldable.isNotEmpty()) Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(if (q.isBlank()) tr("{0} 个插件", list.size) else tr("匹配 {0} 个", list.size), Modifier.weight(1f).padding(start = 4.dp), fontSize = 12.sp, color = Summary)
+        // test13: "Expand all / Collapse all" changed to a small icon toggle button
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(MiuixTheme.colorScheme.secondaryContainer).clickable { open = if (collapseNext) emptySet() else foldable.toSet() },
+            contentAlignment = Alignment.Center) {
+            FoldGlyph(collapseNext, MiuixTheme.colorScheme.onSecondaryContainer, Modifier.size(14.dp))
+        }
+    }
+    if (list.isEmpty() && q.isNotBlank()) Text(tr("没有匹配「{0}」的插件", q), Modifier.padding(horizontal = 18.dp), fontSize = 13.sp, color = Summary)
+    Column(Modifier.padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        list.forEach { it2 ->
+            val isOpen = it2.pgm in open && it2.hasParams
+            val slot = rack?.slot(it2.pgm)
+            val nParams = slot?.paramDefs?.count { it.max > it.min && it.name != "保留" } ?: 0
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(MiuixTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)).padding(horizontal = 10.dp, vertical = 6.dp)) {
+                Row(Modifier.fillMaxWidth().clickable(enabled = it2.hasParams) { open = if (isOpen) open - it2.pgm else open + it2.pgm }, verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (!it2.hasParams) "  " else if (isOpen) "▾" else "▸", fontSize = 13.sp, modifier = Modifier.padding(end = 6.dp))
+                    Column(Modifier.weight(1f)) {
+                        MarqueeText(it2.name, Modifier.fillMaxWidth(), fontSize = 14.sp, key = "kxi:" + st.kxCur + ":" + it2.pgm)
+                        val tags = listOfNotNull(
+                            when (it2.tail) { com.taocrypt.micmask.kx.KxUi.TAIL_REVERB -> tr("混响"); com.taocrypt.micmask.kx.KxUi.TAIL_ECHO -> tr("回声"); else -> null },
+                            when (it2.status) { com.taocrypt.micmask.kx.KxRack.APPROX -> tr("近似"); com.taocrypt.micmask.kx.KxRack.SKIP -> tr("跳过"); else -> null },
+                            if (nParams > 0) tr("{0} 个参数", nParams) else null,
+                            if (!it2.imported) tr("已改") else null)
+                        if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 11.sp, color = Summary, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                    }
+                    if (slot != null && it2.status != com.taocrypt.micmask.kx.KxRack.SKIP) {
+                        var run by remember(slot, st.kxRev) { mutableStateOf(slot.mode == 0) }
+                        Switch(checked = run, onCheckedChange = { r -> run = r; vm.setKxMode(it2.pgm, if (r) 0 else 1) })
+                    }
+                }
+                if (it2.note.isNotEmpty() && it2.status != com.taocrypt.micmask.kx.KxRack.OK) Text(tr(it2.note), fontSize = 12.sp, color = Summary)
+                if (isOpen) {
+                    slot?.paramDefs?.forEachIndexed { i, p ->
+                        if (p.max <= p.min || p.name == "保留" || i !in slot.params.indices) return@forEachIndexed
+                        KxParamRow(vm, slot, i, p, pins) { pinRev++ }
+                    }
+                    Row(Modifier.padding(start = 12.dp, top = 4.dp, bottom = 2.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MiniBtn(tr("恢复导入值"), enabled = !it2.imported) { vm.restoreKx(it2.pgm, false) }
+                        MiniBtn(if (it2.hasDefaults) tr("恢复插件默认值") else tr("无插件默认值"), enabled = it2.hasDefaults && !it2.atDefault) { vm.restoreKx(it2.pgm, true) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One kX parameter: name + current value + thin slider (small switch for on/off ones) + pin to home / unpin.
+ * test13: secondary controls are smaller and lighter than the first-level controls of the plugin row: thin slider [ThinSlider], smaller switch, 12 / 11 sp text; tap the value to type it on the number keypad (in display units, limited to the parameter range).
+ */
+@Composable
+private fun KxParamRow(vm: MainViewModel, slot: com.taocrypt.micmask.kx.KxSlot, i: Int, p: com.taocrypt.micmask.kx.KxP, pins: Array<Pair<Int, Int>?>, onPin: () -> Unit) {
+    val ui = com.taocrypt.micmask.kx.KxUi
+    var v by remember(slot, i, slot.params[i]) { mutableIntStateOf(slot.params[i]) }
+    val sw = ui.isSwitch(p)
+    val at = com.taocrypt.micmask.kx.KxPins.indexOf(pins, slot.pgm, i)
+    val canPin = com.taocrypt.micmask.kx.KxPins.pinnable(slot, i)
+    var typing by remember { mutableStateOf(false) }
+    val label = ui.label(p.name) { t, a -> tr(t, *a) }
+    if (typing) {
+        val spec = ui.inputSpec(p)
+        NumberInputDialog(label, spec.unit.ifEmpty { tr("原始值") }, ui.toInput(p, v), spec.min, spec.max, spec.step, onDismiss = { typing = false }) { x ->
+            val nv = ui.fromInput(p, x); if (nv != v) { v = nv; vm.setKxParam(slot.pgm, i, nv) }
+        }
+    }
+    Column(Modifier.fillMaxWidth().padding(start = 12.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.weight(1f), fontSize = 12.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            if (sw) Text(if (v != 0) tr("开") else tr("关"), fontSize = 11.sp, color = Summary)
+            else Text(ui.value(p, v), Modifier.clip(RoundedCornerShape(6.dp)).background(MiuixTheme.colorScheme.secondaryContainer).clickable { typing = true }
+                .padding(horizontal = 6.dp, vertical = 1.dp), fontSize = 11.sp, color = MiuixTheme.colorScheme.onSecondaryContainer, maxLines = 1)
+            if (canPin) Text(if (at >= 0) tr("已固定 {0}", at + 1) else tr("固定到首页"),
+                Modifier.clickable {
+                    if (!vm.setKxPin(slot.pgm, i, at < 0)) vm.toast(tr("首页 {0} 个旋钮都已固定，先取消一个", com.taocrypt.micmask.kx.KxPins.N))
+                    onPin()
+                }.padding(start = 8.dp, top = 2.dp, bottom = 2.dp), fontSize = 11.sp,
+                color = if (at >= 0) MiuixTheme.colorScheme.primary else Summary)
+            if (sw) Switch(checked = v != 0, onCheckedChange = { b -> v = if (b) 1 else 0; vm.setKxParam(slot.pgm, i, v) },
+                modifier = Modifier.padding(start = 4.dp).scale(0.72f))
+        }
+        if (!sw) ThinSlider(ui.toPos(p, v), { f -> val nv = ui.fromPos(p, f); if (nv != v) { v = nv; vm.setKxParam(slot.pgm, i, nv) } })
+    }
+}
+
+/** test13: small filter chip (one size smaller than a secondary button; primary-color background when selected) */
+@Composable
+private fun TinyChip(t: String, on: Boolean, onClick: () -> Unit) {
+    val cs = MiuixTheme.colorScheme
+    Text(t, Modifier.padding(start = 6.dp).clip(RoundedCornerShape(10.dp)).background(if (on) cs.primary else cs.secondaryContainer).clickable(onClick = onClick)
+        .padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 11.sp, maxLines = 1, color = if (on) cs.onPrimary else cs.onSecondaryContainer)
+}
+
+/** Expand all / collapse all icon: [collapse] = true draws "Collapse" (two up chevrons), otherwise "Expand" (two down chevrons) */
+@Composable
+private fun FoldGlyph(collapse: Boolean, tint: Color, modifier: Modifier) {
+    androidx.compose.foundation.Canvas(modifier) {
+        val w = size.width; val h = size.height; val sw = w * 0.13f
+        fun chev(y: Float) {
+            val dy = if (collapse) -h * 0.18f else h * 0.18f
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w * 0.15f, y - dy / 2), androidx.compose.ui.geometry.Offset(w * 0.5f, y + dy / 2), strokeWidth = sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(tint, androidx.compose.ui.geometry.Offset(w * 0.85f, y - dy / 2), androidx.compose.ui.geometry.Offset(w * 0.5f, y + dy / 2), strokeWidth = sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+        chev(h * 0.32f); chev(h * 0.68f)
+    }
+}
+
+/**
+ * "Appearance" page of the kX card: .mkxs skin management (test12: the floating mixer no longer has its own switch; it follows the kX master switch).
+ * The skin list uses the shared [ManagedList]: card = thumbnail preview + name + author + in use; list = compact single line; drag to reorder / pin / multi-select batch delete and share / rename.
+ */
+@Composable
+private fun KxMixerRow(vm: MainViewModel, st: UiState) {
+    val skinPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importSkin(u) }
+    val curId = st.skinCur.ifEmpty { com.taocrypt.micmask.skin.SkinStore.DEFAULT_ID }
+    // making skins in the app (test13): "Import skin" and "New" at the right of the title bar; edit / copy in the item menu; double-tap a card = edit (built-in default = copy, then edit)
+    var editor by remember { mutableStateOf<Pair<String?, Boolean>?>(null) }
+    ManagedList(tr("皮肤 (.mkxs)"), "skin_layout",
+        st.skins.map { k -> MItem(k.id, if (k.builtin) tr("默认") else k.name, k.author.ifBlank { tr("未署名") }, fixed = k.builtin) }, curId, st.skinPins,
+        onSelect = { vm.selectSkin(it) }, onMove = { a, b -> vm.moveSkin(a, b) }, onPin = { vm.pinSkin(it) },
+        onRename = { id, n -> vm.renameSkin(id, n) }, onDelete = { vm.deleteSkins(it) }, onShare = { vm.shareSkins(it) },
+        thumb = { e, m -> SkinThumb(vm, e.id, st.skins.firstOrNull { it.id == e.id }?.let { it.name + "|" + it.author + "|" + st.skins.size }, m) },
+        headerActions = listOf(tr("导入皮肤") to { skinPicker.launch(com.taocrypt.micmask.skin.SkinStore.PICK_MIME) }, tr("新建") to { editor = null to false }),
+        menuActs = { e -> listOf(MAct(tr("编辑"), !e.fixed) { editor = e.id to true }, MAct(tr("复制")) { editor = e.id to false }) },
+        onOpen = { e -> editor = if (e.fixed) e.id to false else e.id to true },
+        fixedNote = tr("内置默认皮肤不能改名或删除"))
+    editor?.let { (from, inPlace) -> SkinEditorDialog(vm, from, inPlace) { editor = null } }
+    Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(tr("低功耗：动态背景改静态首帧"), fontSize = 13.sp)
+            Text(tr("皮肤里的 GIF / 动态 WebP / APNG / MP4 背景只显示第一帧。"), fontSize = 11.sp, color = Summary)
+        }
+        Switch(checked = st.skinLowPower, onCheckedChange = { vm.setSkinLowPower(it) }, modifier = Modifier.scale(0.85f))
+    }
+}
+
+/** Timeout auto-bypass notice (the injected process reports that a module processed too slowly and was skipped automatically) */
+@Composable
+private fun AutoOffHint(text: String) {
+    Text("⚠ " + text, Modifier.padding(horizontal = 16.dp).padding(top = 6.dp), fontSize = 12.sp, color = MiuixTheme.colorScheme.primary)
+}
+
+private fun fmtDb(v: Float) = "${if (v > 0) "+" else ""}${"%.1f".format(v)}dB"
+
+
+@Composable
+private fun SoundCardRack(vm: MainViewModel, st: UiState) {
+    val p = st.fxCard; val j = st.jdsp
+    val presetPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.importJdspPreset(u) }
+    val eelPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) vm.loadLiveprog(u) }
+    Column {
+        SectionHead("场景预设", vm, st) { cardPresets.map { (n, v) -> presetHelp(n, CARD_ABOUT[n].orEmpty(), v) } }
+        PresetBar(vm, st, 2, cardPresets.map { it.first }, CARD_ABOUT[st.fxCardPreset]) { i -> vm.applyFxPreset(2, cardPresets[i].first, cardPresets[i].second) }
+        st.jdspImport?.let { items ->
+            Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 10.dp)) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(tr("预设导入结果"), fontWeight = FontWeight.SemiBold)
+                    if (items.isEmpty()) Text(tr("预设里没有已启用、可导入的项"), fontSize = 13.sp, color = Summary)
+                    items.forEach { it2 ->
+                        val s = when (it2.status) { com.taocrypt.micmask.JdspPresetImport.OK -> tr("已导入"); com.taocrypt.micmask.JdspPresetImport.APPROX -> tr("近似"); else -> tr("跳过") }
+                        Text("$s · ${tr(it2.label)}" + if (it2.note.isNotEmpty()) "（${tr(it2.note)}）" else "", fontSize = 13.sp)
+                    }
+                    TextButton(tr("知道了"), onClick = { vm.clearJdspImport() })
+                }
+            }
+        }
+        ModCard(modClean.title, help = "card:清理", if (p[FxChain.P_RN] > 0f) tr("+10 ms") else tr("0 ms"), modClean.isOn(p), { vm.setFxModule(modClean.idxs, it, modClean.defaults) },
+            autoOff = st.fxAutoOff and com.taocrypt.micmask.inject.OverrunGuard.BIT_RNNOISE != 0) {
+            KnobRow(vm, st, listOf(ctlDenoise, ctlHum, ctlGate))
+            KnobRow(vm, st, listOf(ctlGateHp, ctlGateVad))
+            Text(tr("降噪去掉电流声、风扇声等底噪（多 10 ms 延迟）；去嗡专消 50/60 Hz 交流嗡声；噪声门侧链高通让嗡声 / 风噪不再误开门，语音阈值要求 RNNoise 判定为人声才开门。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+        }
+        ModCard(modEq.title, help = "card:均衡", tr("0 ms"), modEq.isOn(p), { vm.setFxModule(modEq.idxs, it, modEq.defaults) },
+            autoOff = st.fxAutoOff and com.taocrypt.micmask.inject.OverrunGuard.BIT_EQ15 != 0) {
+            KnobRow(vm, st, listOf(ctlLowCut, ctlLow, ctlMid, ctlHigh))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                for (k in 0 until FxChain.EQ_N) {
+                    val f = FxChain.EQ_F[k]; val idx = FxChain.P_EQ0 + k; val v = p[idx]
+                    val lb = if (f >= 1000f) "${if (f % 1000f == 0f) (f / 1000f).roundToInt().toString() else "%.1f".format(f / 1000f)}k" else f.roundToInt().toString()
+                    Fader(lb, ((v + 12f) / 24f).coerceIn(0f, 1f), text = "${if (v > 0) "+" else ""}${v.roundToInt()}", reset = 0.5f, help = null) { vm.setFx(2, idx, -12f + 24f * it) }
+                }
+            }
+            Text(tr("15 段均衡：25 Hz – 16 kHz，每段 ±12 dB（与 JamesDSP 的 15 段频点相同）。左右滑动查看全部频段。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+        }
+        ModCard(modDyn.title, help = "card:动态", tr("0 ms"), modDyn.isOn(p), { vm.setFxModule(modDyn.idxs, it, modDyn.defaults) }) {
+            KnobRow(vm, st, listOf(ctlComp, ctlDesAmt, ctlDesTh, ctlDesF))
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(tr("自动增益（AGC）"), Modifier.weight(1f), fontSize = 14.sp)
+                HelpIcon("自动增益（AGC）")
+                top.yukonga.miuix.kmp.basic.Switch(checked = p[FxChain.P_AGC] > 0.5f, onCheckedChange = { vm.setFx(2, FxChain.P_AGC, if (it) 1f else 0f) })
+            }
+            if (p[FxChain.P_AGC] > 0.5f) KnobRow(vm, st, listOf(ctlAgcTgt, ctlAgcMax, ctlAgcSpd))
+            Text(tr("AGC 只在你说话时调整音量，不说话时保持不动，不会把底噪慢慢拉上来；去齿音只压高频段的「嘶」声。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+        }
+        ModCard(modTone.title, help = "card:音色", tr("0 ms"), modTone.isOn(p), { vm.setFxModule(modTone.idxs, it, modTone.defaults) }) {
+            KnobRow(vm, st, listOf(ctlDrive, ctlTube, ctlBass))
+            KnobRow(vm, st, listOf(ctlPre, ctlCrush, ctlSub))
+        }
+        ModCard(modSpace.title, help = "card:空间", tr("0 ms"), modSpace.isOn(p), { vm.setFxModule(modSpace.idxs, it, modSpace.defaults) }) {
+            KnobRow(vm, st, listOf(ctlReverb, ctlRoom, ctlChorus))
+            KnobRow(vm, st, listOf(ctlEcho, ctlEchoMs, ctlEchoFb))
+            Text(tr("合唱 / 回声 / 混响为单声道，对方能听到；立体声类效果（声场展宽、交叉馈送）仅耳返，麦克风是单声道，这里不提供。"), Modifier.padding(horizontal = 18.dp), fontSize = 12.sp, color = Summary)
+        }
+        ModCard(modOut.title, help = "card:输出", tr("0 ms"), modOut.isOn(p), { vm.setFxModule(modOut.idxs, it, modOut.defaults) }) {
+            // test11: four knobs in one row, four equal columns; on narrow screens shrink the knobs instead of wrapping, labels / values stay on one line without overflow
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                listOf(ctlOutWide, ctlSoftClip, ctlLimTh, ctlLimRel).forEach { c ->
+                    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.weight(1f), contentAlignment = Alignment.TopCenter) {
+                        val ks = minOf(56.dp, maxWidth - 8.dp).coerceAtLeast(32.dp)
+                        Knob(tr(c.label), c.norm(st.fxCard[c.idx]), size = ks, text = c.show(st.fxCard[c.idx]), reset = c.norm(FxChain.neutral()[c.idx]), oneLine = true, help = FxSpec.ALL[c.idx].label) { vm.setFx(2, c.idx, c.denorm(it)) }
+                    }
+                }
+            }
+        }
+        ConsoleCard(vm, st)
+        KxRackCard(vm, st)
+        JdspCard(vm, st, onImport = { presetPicker.launch(arrayOf("application/x-tar", "application/octet-stream", "*/*")) }, onEel = { eelPicker.launch(arrayOf("*/*")) })
         HelpTitle("精细调节")
         Card(Modifier.fillMaxWidth().padding(PagePad).animateContentSize()) {
             var open by rememberSaveable { mutableStateOf(false) }
@@ -2474,7 +3181,7 @@ private fun SoundCardRack(vm: MainViewModel, st: UiState) {
                 if (open) cardFineSpecs.forEach { SpecSlider(vm, st.fxCard, 2, FxSpec.ALL[it]) }
             }
         }
-        Text(tr("双击旋钮或推子复位。耳返开关在设置里，外放会啸叫，请戴耳机。"), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = Summary)
+        Text(tr("未启用的模块默认收起，点标题展开。双击旋钮或推子复位。耳返开关在设置里，外放会啸叫，请戴耳机。"), Modifier.padding(horizontal = 24.dp, vertical = 8.dp), fontSize = 12.sp, color = Summary)
     }
 }
 
@@ -2644,7 +3351,7 @@ private fun SfxHeader(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
                 Text(tr("送麦时外放"), Modifier.weight(1f), fontSize = 14.sp)
                 top.yukonga.miuix.kmp.basic.Switch(checked = if (fx) st.sfxMonFx else st.sfxMonLocal, onCheckedChange = { vm.setSfxMonitor(fx, it) })
             }
-            Text(tr("送给对方的同时在本机播放（扬声器或当前耳机），音量跟随媒体音量。外放可能被麦克风收进去，建议戴耳机。"), fontSize = 12.sp, color = Summary)
+            Text(tr("送给对方的同时在本机播放（扬声器或当前耳机），音量跟随媒体音量。外放可能被麦克风收进去，建议戴耳机。变声中本机听到的音效受调音台控制：耳返开时从耳返出声，音量 = 音效送耳返 × 耳返推子；拉到 0 或静音就听不到。"), fontSize = 12.sp, color = Summary)
             if (fx && !phrases && !expr) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(tr("制作音效包"), onClick = { open("mim3") }, enabled = st.sfxBusy.isEmpty(), modifier = Modifier.weight(1f))
                 TextButton(if (st.sfxBusy.isNotEmpty()) st.sfxBusy else tr("导入音效包"), onClick = { fxPicker.launch(arrayOf("*/*")) },
@@ -2790,7 +3497,7 @@ private fun FloatLookSettings() {
         Text(tr("恢复默认"), Modifier.clip(RoundedCornerShape(8.dp)).clickable {
             // Written in one go so the floating window rebuilds only once; window width and height are restored too
             sp.edit().remove("lf_ball_dp").remove("lf_ball_alpha").remove("lf_panel_scale").remove("lf_panel_alpha")
-                .remove("lf_autohide").remove("lf_panel_w").remove("lf_panel_h").apply()
+                .remove("lf_autohide").remove("lf_panel_w").remove("lf_panel_h").remove("kx_mixer_tip_off").remove("cm_float_tip_off").apply()
             ball = 45f; ballA = 0.9f; scale = 0.85f; panelA = 1f; ah = true
         }.padding(vertical = 4.dp), fontSize = 14.sp, color = MiuixTheme.colorScheme.primary)
     }
@@ -2976,6 +3683,15 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 TextButton(tr("知道了"), onClick = { btHint = false; vm.setBtMicHintSeen() }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     colors = ButtonDefaults.textButtonColorsPrimary())
             }
+            // How "Mixer → Backing → Capture" picks up the sound of other apps
+            var capMode by remember { mutableIntStateOf(vm.accCapMode()) }
+            WindowDropdownPreference(items = listOf(tr("自动"), tr("scrcpy"), tr("Quve")), selectedIndex = capMode, title = tr("抓取方式"), help = "抓取方式",
+                summary = when (capMode) {
+                    1 -> tr("照常外放，部分 App 抓不到")
+                    2 -> tr("能抓更多 App，原声略延迟")
+                    else -> tr("自动：先试上次成功的方式，失败或 3 秒全静音则换另一种")
+                },
+                onSelectedIndexChange = { capMode = it; vm.setAccCapMode(it) })
             SwitchPreference(checked = st.liveAec, onCheckedChange = { if (it != st.liveAec) vm.toggleLiveAecAnywhere() }, title = tr("降噪模式"), help = "降噪模式",
                 summary = (if (st.liveAec) tr("已开：回声消除 + 降噪") else tr("已关：原始麦克风，音质优先")) + if (st.liveOn) tr("（切换会重启变声）") else "")
             var aecOn by remember { mutableStateOf(vm.aecMode() != 0) }
@@ -3250,7 +3966,7 @@ private fun ThemePage(ui: UiPrefs) {
 
 /** Realistic knob: drag up and down to adjust the value, 270 degree travel */
 @Composable
-fun Knob(label: String, value: Float, size: Dp = 64.dp, text: String? = null, reset: Float? = null, help: String, onChange: (Float) -> Unit) {
+fun Knob(label: String, value: Float, size: Dp = 64.dp, text: String? = null, reset: Float? = null, oneLine: Boolean = false, help: String, onChange: (Float) -> Unit) {
     val track = MiuixTheme.colorScheme.secondaryContainer
     val accent = MiuixTheme.colorScheme.primary
     val body = MiuixTheme.colorScheme.surfaceContainerHigh
@@ -3272,15 +3988,16 @@ fun Knob(label: String, value: Float, size: Dp = 64.dp, text: String? = null, re
             drawLine(accent, center + Offset(cos(a), sin(a)) * (r * 0.25f), center + Offset(cos(a), sin(a)) * (r * 0.6f),
                 strokeWidth = sw * 0.7f, cap = StrokeCap.Round)
         }
-        Text(label, fontSize = 12.sp)
-        Text(text ?: "${(value * 100).roundToInt()}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
+        val ov = if (oneLine) androidx.compose.ui.text.style.TextOverflow.Ellipsis else androidx.compose.ui.text.style.TextOverflow.Clip
+        Text(label, fontSize = 12.sp, maxLines = if (oneLine) 1 else Int.MAX_VALUE, overflow = ov, softWrap = !oneLine, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Text(text ?: "${(value * 100).roundToInt()}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary, maxLines = if (oneLine) 1 else Int.MAX_VALUE, overflow = ov, softWrap = !oneLine)
         HelpIcon(help, title = label)
     }
 }
 
 /** Tuning fader: vertical drag */
 @Composable
-fun Fader(label: String, value: Float, text: String? = null, reset: Float? = null, help: String, onChange: (Float) -> Unit) {
+fun Fader(label: String, value: Float, text: String? = null, reset: Float? = null, help: String?, onChange: (Float) -> Unit) {
     val track = MiuixTheme.colorScheme.secondaryContainer
     val accent = MiuixTheme.colorScheme.primary
     val cap = MiuixTheme.colorScheme.onSurface
@@ -3302,7 +4019,7 @@ fun Fader(label: String, value: Float, text: String? = null, reset: Float? = nul
         }
         Text(label, fontSize = 12.sp)
         Text(text ?: "${(value * 100).roundToInt()}", fontSize = 11.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary)
-        HelpIcon(help, title = label)
+        if (help != null) HelpIcon(help, title = label)
     }
 }
 

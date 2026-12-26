@@ -14,16 +14,16 @@ android {
         applicationId = "com.taocrypt.micmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 210
-        versionName = "2.1.4"
+        versionCode = 211
+        versionName = "3.0.0"
         // Beacon backend (announcements / anonymous stats / feedback): always empty in this offline build → SDK stays off,
         // even if CI provides secrets
         buildConfigField("String", "BEACON_URL", "\"\"")
         buildConfigField("String", "BEACON_APP_ID", "\"\"")
         buildConfigField("String", "BEACON_KEY", "\"\"")
-        // Compared with the injection process, so that an older one still running after an update is restarted
+        // Compared with the injection process, so that an older one still running after an update is restarted (local builds carry their build time)
         fun env(k: String) = (System.getenv(k) ?: "").replace("\\", "").replace("\"", "")
-        buildConfigField("String", "BUILD_STAMP", "\"${env("GITHUB_SHA").take(12).ifEmpty { "local" }}-${env("GITHUB_RUN_ID")}\"")
+        buildConfigField("String", "BUILD_STAMP", "\"${env("GITHUB_SHA").take(12).ifEmpty { "local" + System.currentTimeMillis() / 1000 }}-${env("GITHUB_RUN_ID")}\"")
         ndk {
             // Produce arm64-v8a only (ONNX Runtime and the native vocoder libmicmask_vocoder.so)
             abiFilters += listOf("arm64-v8a")

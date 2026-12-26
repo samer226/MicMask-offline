@@ -4,6 +4,37 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [3.0.0] - 2026-12-26
+
+New in this fork:
+
+- The original's 3.0.0 is merged (its list is below). Left out, as always: everything that needs the internet, here the link to the original's download site for skins.
+- Every new knob, card and switch has a "?" with a plain explanation. All new menu texts are in English, French and Arabic; the explanations and the manual are still in English only.
+- Presets of the original app can be opened here and the other way round, although this build has far more settings: a preset carries both.
+- "Voice echo" is the English name of the mixer's echo unit; the original calls it "Reverb", which it isn't.
+- The manual explains the sound card, the mixer, backing music, the kX Rack and JamesDSP.
+
+From the original:
+
+MicMask 3.0 major upgrade: virtual sound card mode. It puts a whole sound card (kX rack, mixer, backing track, Sound Pack) into an Android phone, sending singing, shouting and fun straight into the microphone of QQ, WeChat, games and other apps.
+
+**Virtual sound card**
+
+- kX rack: import kX settings (.kx) and run the kX plugin chain on the phone in real time; thin sliders and number input on the plugin page, restore imported values / plugin defaults; kX rack floating window to tune parameters at any time, with skin support (.mkxs, background can be an image, GIF, animated WebP / APNG, or MP4)
+- Mixer: three channels for voice / SFX / backing track, two buses for send (what the other side hears) and monitor (this device); quick switches (virtual sound card, monitor, Noise Reduction, ducking) with mode, chain latency and backing track delay info; the mixer floating window has Main / Backing track / SFX pages and its position can be locked; mixer skins (.mmcs), several built in, and new ones can be created
+- Backing track: import local files or capture the backing track another app is playing, with automatic alignment and manual fine tuning; "Keep backing track from being interrupted" keeps it going and resumes automatically when a recording app takes over; explanation and confirmation before capturing
+- Talk-over ducking: automatically lowers the backing track while you speak (only for send and monitor)
+- Reverb: separate echo unit with adjustable amount and position, keeps the tail when turned off; long-press Reverb / ducking in the floating window for detailed settings
+- Sound Pack: "SFX" page of the mixer floating window, card / list views, can be auditioned locally
+
+**Other**
+
+- The "Blowout" preset is renamed "Mic Blast" (old selections migrate automatically)
+- Cancelling the selection in any "Import from file" under Advanced now shows the same notice; the three groups of sliders under Advanced are now small
+- System preprocessing diagnostics, with an experimental option to turn off echo cancellation / Noise Reduction of the other side's recording session
+- Fixed: kX rack skin list thumbnails not refreshing after pinning to top; fixed the kX rack floating window not appearing after restarting the app
+- The mixer card expands automatically after its switch is turned on, consistent with other modules
+
 ## [2.1.4] - 2026-12-25
 
 New in this fork:
@@ -408,7 +439,7 @@ First stable release after 2.1.0, including all changes of test builds 2.1.1-alp
 - The "Advanced parameters" log line adds unvoiced protection and pitch algorithm; fixed the vocoder showing as "?" on this line when "HuBERT uses NPU" is on
 - Share import: when audio is shared from WeChat / QQ / a file manager to "Import to MicMask", the dialog gains "Import local audio" (multi-select; copied to the app's private directory first and then decoded, named after the original file; SILK voice messages, empty files, etc. give a reason)
 - Floating window: when all sound effect packs are off, the whole "Sound effect packs" bar in the control window is hidden, no longer leaving the title and the "Enable in app" placeholder; turning on any pack shows it again
-- Feedback: the About page, Feedback page, and official site gain the Tencent channel "MicMask唯一" (channel number MicMask001); you can join the channel when the QQ group is full
+- Feedback: the About page, Feedback page, and official site gain the Tencent channel "MicMask Weiyi" (channel number MicMask001); you can join the channel when the QQ group is full
 - Injection process abnormal-exit diagnostics: after the injection process crashes / is killed by the system or Shizuku, on the next launch or when the app connects, or when exporting logs, its shell-side logcat (tombstone, lmkd kills, etc.), stdout/stderr tail, and uncaught Java exceptions are automatically imported into the app log; when the injection service disconnects unexpectedly, the last call and the system logs before and after the disconnect are recorded, to help diagnose "voice changing suddenly stops during a call"
 - Statistics basis: the channel is unified as android (formerly github); the system field carries the platform name (basic statistics `Android`, full statistics `Android <version>`), distinguishing it from the PC version and the official site statistics
 - Official site: anonymous visit statistics added (channel web, only recording page opens and download button clicks, no cookies, no personal information collected, not counted when the browser has "Do Not Track" on), with the Privacy section updated accordingly
@@ -1040,7 +1071,7 @@ The first stable release of MicMask. Native real-time AI voice changing on Andro
 - File Voice Changing: export WAV / M4A (system AAC encoder, 128 kbps) to "Music/MicMask", or share directly
 
 ## [2.0-alpha.76] - 2026-11-23
-- Fix: after switching between two voices of exactly the same size (such as 花火 and 辉姬), the shell still used the previous voice's model; file contents are now additionally sampled and compared
+- Fix: after switching between two voices of exactly the same size (such as Huahuo and Huiji), the shell still used the previous voice's model; file contents are now additionally sampled and compared
 - Switching voice reloads only the synthesizer; HuBERT/RMVPE stay in memory, so switching is faster and peak memory is lower
 - Automatic tier downgrade now picks a tier with a larger block length based on model metadata/measured block length, no longer relying on the _b50 file name
 - The benchmark cache key now includes the model modification time, so a different voice of the same size is re-benchmarked
@@ -1055,7 +1086,7 @@ The first stable release of MicMask. Native real-time AI voice changing on Andro
 - Support real-time voice changing with RVC v1 voices: the base model hubert adds a 256-dim output from layer 9 + final_proj (the 768-dim output used by v2 is unchanged)
 - v1/v2 is determined from ONNX metadata (written by the converter); old models are determined by input shape, no longer by file name
 - When downloading a voice, if the base model and the repository version differ in size it is updated automatically
-- Model repository adds KIKI and 东雪莲 (RVC v1 streaming versions)
+- Model repository adds KIKI and Dongxuelian (RVC v1 streaming versions)
 
 ## [2.0-alpha.73] - 2026-11-20
 

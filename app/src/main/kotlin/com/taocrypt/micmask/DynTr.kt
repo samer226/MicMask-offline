@@ -4,7 +4,7 @@ package com.taocrypt.micmask
  * Translates Chinese text that was put together outside the UI (the Shizuku shell process, exception messages, joined
  * status lines), where no single en.json key matches the whole string. Order:
  *  1. exact key;
- *  2. a templated key ("已导入 {0} 个模型文件") matching the whole text; captured arguments are translated recursively;
+ *  2. a templated key ("Imported {0} model files") matching the whole text; captured arguments are translated recursively;
  *  3. split on separators (newline, " · ", "；", "，", "：") and translate the parts that can be translated.
  * Untranslatable text is returned unchanged. Pure (no Android), results cached.
  */

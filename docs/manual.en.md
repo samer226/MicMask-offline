@@ -1,7 +1,7 @@
 # MicMask User Manual
 <!-- manual-rev: 2026120195 -->
 
-> This manual is written for MicMask 2.1.4-alpha.15.
+> This manual is written for MicMask 3.0.0.
 >
 > **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
 
@@ -272,7 +272,7 @@ Every group is folded; tap its title to open it (the title shows how many values
 
 - **Good for**: singing and live streaming, adding reverb, EQ, compression and other effects without changing whose voice it is.
 - **Needs**: Shizuku / ROOT mode (not available in Normal Mode); headphones recommended.
-- **How**: pick a scene preset, adjust the knobs and faders as needed → tap "Start". Double-tap a knob or fader to reset it.
+- **How**: pick a scene preset, adjust the knobs and faders as needed → tap "Start". It also has a mixer, backing music and effect racks, see [Virtual sound card in detail](#virtual-sound-card-in-detail).
 - **Common problems**: howling with the monitor on → wear headphones, or turn the monitor off.
 
 ---
@@ -438,7 +438,7 @@ Each item is explained below.
 
 **Unvoiced protection**: 0–0.5, default 0.33, 0.5 is off. With the index on, unpitched onsets, consonants and breaths use fewer index features and keep more of the original features, reducing blurry articulation and breaths being "sung" with a pitch; smaller means stronger protection. No effect when the index ratio is 0. It applies when you release the slider, without reloading. File conversion's "Unvoiced protection" is a separate setting; the two don't affect each other.
 
-**Input noise reduction / output noise reduction** (experimental, both off by default): input noise reduction suppresses steady background noise (fans, electrical hum) before it reaches the model, so the model doesn't "sing" it; this is especially useful when recording via accessibility and system noise reduction doesn't apply. Output noise reduction runs noise reduction again on the changed voice to remove synthesized hiss, which may make the sound slightly muffled. Both can be toggled during voice changing. These two are different from "Noise Reduction mode" in "Settings → Voice settings" (system echo cancellation + noise suppression).
+**Input noise reduction / output noise reduction** (experimental, both off by default): input noise reduction suppresses steady background noise (fans, electrical hum) before it reaches the model, so the model doesn't "sing" it; this is especially useful when recording via accessibility and system noise reduction doesn't apply. Its method is either "AI denoise", a small neural network that also removes keyboard and street noise without extra delay, or "Lightweight", which only removes steady noise and needs less computing power. "Keep original" leaves part of the untouched sound in, so breath and soft "s" sounds stay complete. If the phone is too slow for AI denoise, the app goes back to Lightweight by itself. Output noise reduction runs noise reduction again on the changed voice to remove synthesized hiss, which may make the sound slightly muffled. Both can be toggled during voice changing. These two are different from "Noise Reduction mode" in "Settings → Voice settings" (system echo cancellation + noise suppression).
 
 **Index entry limit (on import)**: the maximum number of retrieval vectors kept when importing a `.index`: 10k (default) / 30k / all. More sounds more like the target voice but uses more memory (v2 is about 30 MB per 10k); "all" is limited automatically by this phone's memory. It only affects later imports; re-import the `.index` for a change to take effect; the import-complete message shows how many were actually kept.
 
@@ -698,9 +698,40 @@ Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-lat
 
 These parameters only apply to Basic Voice mode and don't affect the sound card. When the AI Voice page's "Post effect" is set to "Basic Voice", the AI output also gets this page's voice character (not the pitch).
 
-### Virtual sound card
+### Virtual sound card in detail
 
-Location: bottom bar **Voice** → switch to **Virtual Sound Card** at the top. **Needs Shizuku mode**. Provides scene presets and knobs and faders for space, dynamics, EQ / bus and more; good for singing and live streaming. Double-tap a knob or fader to reset it. The monitor switch is in settings; through the speaker it howls, so wear headphones. When the AI Voice page's "Post effect" is set to "Virtual Sound Card", the AI output also gets these parameters. This build adds a fine-controls card with the effects' sub-settings (EQ frequencies and Q, gate release, compressor attack/release, chorus rate/depth, reverb pre-delay/tone, sub-bass frequency).
+Location: bottom bar **Voice** → **Virtual Sound Card** at the top. **Not available in Normal Mode.** It keeps your own voice and adds studio effects, a mixer and music: good for singing and live streaming. Wear headphones; without them the monitor howls and the microphone picks up the music a second time.
+
+Pick a scene preset first, it sets all effects at once, then adjust what you like. If "Post effect" on the AI Voice page is "Virtual Sound Card", the AI voice goes through the same effects.
+
+**Effect modules.** Each module is a card. Tap its title to open it. The switch turns it on or off and remembers your values, and the small label shows the delay it adds. Double-tap a knob or fader to reset it; every knob has a "?".
+
+| Module | What is in it |
+|---|---|
+| Cleanup | Noise Reduction (a small neural network that also removes keyboard and street noise, +10 ms), De-hum (50 or 60 Hz), noise gate. "Gate SC HPF" makes the gate ignore hum and wind, "Gate voice thr" opens it only for speech |
+| EQ | Low cut, three broad knobs and 15 narrow bands from 25 Hz to 16 kHz |
+| Dynamics | Compressor, de-esser for sharp "s" sounds, auto gain that keeps your loudness the same |
+| Tone | Exciter, Tube, Dyn bass, sub bass and two effects that overload the sound on purpose |
+| Space | Reverb, chorus, echo |
+| Output | Output gain, soft clip and the limiter, which is always on |
+| Fine tuning | The sub-settings of these effects, such as attack and release times (this build) |
+
+If the phone is too slow for a module, the app skips it so the sound doesn't break up, and the card says so. Switch it off and on again to retry.
+
+**Mixer.** Three channels (Voice, SFX, Backing) go to two outputs: **Send** is what the other side hears, **Monitor** is what you hear on your headphones. "Channel", "To Send" and "To Monitor" choose what the three faders adjust. M mutes a channel, a double tap on a fader sets it to 0 dB. The mixer works with the AI and Basic voice too. The switch on the card opens it as a floating window with three pages: main, backing track and sound effects.
+
+- **Backing**: music under your voice. "Capture playback" takes the sound of other apps, after you agreed to a notice; "Import file" plays songs from your phone, one or several, with repeat. The app delays the music for the other side so that it fits your changed voice. If you still sound early or late, move "Alignment trim".
+  - **Capture method**: "scrcpy" lets the music play on as usual but can't capture some apps. "Quve" reaches more apps, with a slight delay on your own speaker. "Auto" takes what worked last time and changes after a failure or 3 seconds of silence. Some apps forbid capturing; then nothing helps.
+  - **Keep backing track from being interrupted**: many music apps pause as soon as a call opens the microphone. This stops the call app from asking for sole use of the sound; the setting is put back when you stop.
+- **Talk-over ducking**: turns the music down by 3 to 30 dB while you talk.
+- **Voice echo**: repeats your voice like in a valley. It is separate from the echo of the effect modules. "Position" decides whether the effects after it change the echo too; with "After mix", music and sound effects echo as well.
+- **Quick recording** in the floating window can record your changed voice together with the backing track.
+
+**kX Rack.** Runs the effect plugins of the [kX Project](https://github.com/kxproject/kx-audio-driver), a driver for old Sound Blaster cards. In the kX mixer on a computer choose "Save Settings", copy the .kx file to the phone and import it. "Plugins" lists every plugin with its settings and says whether it runs exactly ("supported"), with small differences ("approximate") or not at all ("skipped"). While the rack is on, it has its own floating window; pin the controls you need most to its home page. "Appearance" changes the look of that window: import skins (.mkxs) or make your own.
+
+**Advanced (JamesDSP).** A second set of effects from the [JamesDSP](https://github.com/james34602/JamesDSPManager) project: reverb with 19 rooms, bass, tube sound, limiter and scripts (Liveprog). The ⋯ menu imports a preset of the JamesDSP app and then lists what could be taken over.
+
+**Presets** save all of this: effects, mixer, kX Rack and JamesDSP. Share one as a file (.mvscp) with its rack and script, or as a share code without them.
 
 ---
 
@@ -1123,7 +1154,7 @@ Normal Mode can only play the changed voice through the speaker, and the target 
 
 1. Use a backup repository: add or switch in "Settings → Model repository"; addresses are available in the QQ group or Tencent channel.
 2. Try another network, for example mobile data (many users report it's faster).
-3. Go to the "Material sharing" board of the Tencent channel, search #基础模型 (base models) to download the two base models, then download the voice models you need, and import them in the app.
+3. Go to the "Material sharing" board of the Tencent channel, search # base models to download the two base models, then download the voice models you need, and import them in the app.
 
 ### Stuck at boot or boot loop, module disabled itself
 

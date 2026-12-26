@@ -34,6 +34,8 @@ object SpeakerSfx {
     }
 
     fun stopSfx() { sfx = null }
+    /** test20: change gain during playback (play-aloud while sending follows the console's SFX monitor gain in real time) */
+    fun setSfxGain(g: Float) { sfxGain = g }
 
     /** Cover recordings through the speaker until [done], then up to the next natural pause. Blocking */
     fun cover(clips: List<com.taocrypt.micmask.inject.Clip>, filter: FloatArray, done: () -> Boolean) {

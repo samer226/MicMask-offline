@@ -207,7 +207,17 @@ object FxSpec {
             Spec(F.P_NASAL_STD, "统一鼻音程度（隐藏鼻音习惯）", 0f, 1f, 0f, "%", G_PRIVACY), Spec(F.P_SOFT_STD, "统一“m”“n”“l”“r”“z”力度（隐藏浊辅音习惯）", 0f, 1f, 0f, "%", G_PRIVACY),
             Spec(F.P_STUTTER, "口吃", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_LISP, "咬舌", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_SLUSH, "漏风", 0f, 1f, 0f, "%", G_HIDDEN),
             Spec(F.P_SPEED, "实时语速", 0.8f, 1.2f, 1f, "x", G_HIDDEN), Spec(F.P_AIR, "自动换气", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_AIR_DB, "换气音量", -36f, -18f, -24f, "dB", G_HIDDEN)))
-        .sortedBy { it.idx }
+        .plus(cardSpecs()).sortedBy { it.idx }
+
+    /** The sound card's modules, in the order of [F.P_CARD] */
+    private fun cardSpecs() = listOf(Spec(F.P_RN, "降噪", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_DEHUM, "去嗡", 0f, 2f, 0f, "onoff", G_HIDDEN),
+        Spec(F.P_TUBE, "电子管", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_BASS, "动态低音", 0f, 1f, 0f, "%", G_HIDDEN),
+        Spec(F.P_LIM_TH, "限幅", -24f, -0.5f, -1f, "dB", G_HIDDEN), Spec(F.P_LIM_REL, "释放", 10f, 500f, 80f, "ms", G_HIDDEN),
+        Spec(F.P_DES_AMT, "去齿音", 0f, 1f, 0f, "%", G_HIDDEN), Spec(F.P_DES_TH, "齿音阈值", -50f, 0f, -30f, "dB", G_HIDDEN), Spec(F.P_DES_F, "齿音频率", 3000f, 10000f, 6000f, "Hz", G_HIDDEN),
+        Spec(F.P_AGC, "自动增益（AGC）", 0f, 1f, 0f, "onoff", G_HIDDEN), Spec(F.P_AGC_TGT, "目标电平", -30f, -6f, -18f, "dB", G_HIDDEN),
+        Spec(F.P_AGC_MAX, "最大增益", 0f, 30f, 12f, "dB", G_HIDDEN), Spec(F.P_AGC_SPD, "调整速度", 0f, 1f, 0.5f, "%", G_HIDDEN),
+        Spec(F.P_GATE_HP, "门侧链高通", 20f, 500f, 20f, "lowcut", G_HIDDEN), Spec(F.P_GATE_VAD, "门语音阈值", 0f, 1f, 0f, "%", G_HIDDEN)) +
+        List(F.EQ_N) { Spec(F.P_EQ0 + it, "15 段均衡", -12f, 12f, 0f, "dB", G_HIDDEN) } + Spec(F.P_SOFTCLIP, "软削波", 0f, 1f, 0f, "%", G_HIDDEN)
 
     /** Same order as [FlowCfg.toArray] */
     private fun flowSpecs() = listOf(0f to 1f to 0f, 0.2f to 5f to 1.5f, 0f to 3f to 0f, -40f to -6f to -20f, 0.5f to 10f to 2f, 1f to 60f to 10f, 0f to 5000f to 600f)

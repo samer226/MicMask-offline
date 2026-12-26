@@ -6,11 +6,11 @@ package com.taocrypt.micmask
  *
  * Duplicate-detection rules (case-insensitive; only letters / digits / Han characters are counted, whitespace and punctuation are not):
  * 1. **Effective character count** >= 20: only characters satisfying [Character.isLetterOrDigit] are counted (Han characters, Latin letters, digits); spaces, punctuation and emoji are not.
- * 2. **Adjacent repeats are collapsed**: the same character repeated >= 3 times in a row ("啊啊啊啊"), or the same 2-10 character segment repeated >= 2 times in a row ("卡顿卡顿卡顿", "没声音没声音")
- *    counts only once. Reduplicated words such as "谢谢", "看看", "QQ" (a single character twice in a row) count normally and are not penalized.
- * 3. **Separated repeated segments**: after collapsing, a segment of >= 4 characters that has already appeared in full earlier ("变声没声音，真的，变声没声音") counts as just 1 character in total.
- *    Recurrences of 3 characters or fewer ("变声", "语音" appearing repeatedly) are normal wording and count normally.
- * 4. **Too few distinct characters**: fewer than [MIN_DISTINCT] distinct characters after deduplication (things like "一二一二……") is judged as padding.
+ * 2. **Adjacent repeats are collapsed**: the same character repeated >= 3 times in a row ("a a a a"), or the same 2-10 character segment repeated >= 2 times in a row ("ka dun ka dun ka dun", "mei sheng yin mei sheng yin")
+ *    counts only once. Reduplicated words such as "xie xie", "kan kan", "QQ" (a single character twice in a row) count normally and are not penalized.
+ * 3. **Separated repeated segments**: after collapsing, a segment of >= 4 characters that has already appeared in full earlier ("bian sheng mei sheng yin, zhen de, bian sheng mei sheng yin") counts as just 1 character in total.
+ *    Recurrences of 3 characters or fewer ("bian sheng", "yu yin" appearing repeatedly) are normal wording and count normally.
+ * 4. **Too few distinct characters**: fewer than [MIN_DISTINCT] distinct characters after deduplication (things like 'yi er yi er……' (one two one two)) is judged as padding.
  * The "effective content" after rules 2 and 3 must still be >= 20 to pass.
  */
 object LogExportCheck {

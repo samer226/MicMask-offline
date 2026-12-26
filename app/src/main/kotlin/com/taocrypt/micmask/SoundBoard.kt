@@ -119,7 +119,7 @@ object SoundBoard {
      * .mim3 = zip: manifest.json in the root + audio files (mostly mp3, ogg/m4a/wav/flac also accepted).
      * manifest.json example:
      * {"format":"mim3","version":1,"group":"Streamer favorites","author":"Someone","description":"…","created":"2026-11-19",
-     *  "sounds":[{"file":"大笑.mp3","name":"大笑"}]}
+     *  "sounds":[{"file":"Laughing.mp3","name":"Laughing"}]}
      * group decides the group after import; when sounds is omitted, the audio file names in the zip are imported.
      * Backward compatible: a .mim3 that is not a zip is imported as a single mp3 into the "效果包" group.
      */
@@ -213,7 +213,7 @@ object SoundBoard {
             .put("description", desc.trim()).put("created", java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()))
             .put("app", "MicMask " + BuildConfig.VERSION_NAME).put("sounds", arr)
         val name = writeMim3(ctx, g, m, entries.map { (fn, u) -> fn to { z: java.io.OutputStream -> ctx.contentResolver.openInputStream(u)!!.use { it.copyTo(z) }; Unit } })
-        L.i("mim3 打包 分组=$g 作者=$author 共 ${entries.size} 个 → 下载/MicMask/$name")
+        L.i("mim3 pack group=$g author=$author total ${entries.size} → Downloads/MicMask/$name")
         return tr("下载/MicMask/{0}", name)
     }
 
@@ -265,7 +265,7 @@ object SoundBoard {
             .put("created", java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US).format(java.util.Date()))
             .put("app", "MicMask " + BuildConfig.VERSION_NAME).put("sounds", arr)
         val name = writeMim3(ctx, safe(g), m, entries)
-        L.i("mim3 导出 分组=$group 共 ${entries.size} 个 → 下载/MicMask/$name")
+        L.i("mim3 export group=$group total ${entries.size} → Downloads/MicMask/$name")
         return tr("下载/MicMask/{0}", name)
     }
 
@@ -386,8 +386,8 @@ object SoundBoard {
                 if (!src.renameTo(dst)) return null to tr("改名失败")
                 runCatching {
                     val m = File(dst, META); if (m.exists()) { val o = org.json.JSONObject(m.readText()); o.put("group", c.name); m.writeText(o.toString()) }
-                }.onFailure { L.w("分组改名：更新 $META 失败 ${it.message}") }
-                L.i("音效分组改名 $from → ${c.name}")
+                }.onFailure { L.w("group rename: failed to update $META ${it.message}") }
+                L.i("sound group renamed $from → ${c.name}")
                 c.name to null
             }
         }

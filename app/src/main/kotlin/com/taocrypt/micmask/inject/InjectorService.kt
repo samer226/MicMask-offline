@@ -64,7 +64,7 @@ class InjectorService : Binder {
     private val outF = OutFilter(SR)
     /** The microphone's own settings, before any voice change */
     private val inF = MicStage(SR)
-    /** The same filter for ear return / recording preview, which take the voice without the sound effects */
+    /** The same filter for ear return / recording preview, which have a mix of their own ([ConsoleMix]) */
     private val monF = OutFilter(SR); private val monF32 = FloatArray(SR / 100)
     /** ... and for the comfort noise around a loaded recording ([loop]) */
     private val padF = OutFilter(SR)
@@ -77,16 +77,6 @@ class InjectorService : Binder {
     @Volatile private var flowCfg = FlowCfg(); private var flowNow: FlowCfg? = null
     /** Basic and speech mode: when the voice changer failed lately */
     private val stumbles = ArrayDeque<Long>()
-    /** [missing], [ready] see [Cover.process]. Only used in the liveLoop thread */
-    private fun flow(buf: FloatArray, n: Int, missing: Boolean, ready: Boolean) {
-        flowCfg.let { c -> if (c !== flowNow) { flowNow = c; rhythm.set(c.rhythm, c.maxDelay, c.speed, c.stutter, c.air, c.airDb); talk.set(c.talk, c.talkDb, c.talkEvery, c.talkLongest); cover.after = c.coverAfter.toInt() } }
-        rhythm.process(buf, n)
-        val off = micOff
-        if (off) { voiceTap(buf, n); java.util.Arrays.fill(buf, 0, n, 0f) }   // the ear return keeps the voice, recordings still go out
-        talk.process(buf, n); cover.process(buf, n, missing && !off, ready)
-        if (!off) voiceTap(buf, n)
-        mixSfx(buf, n)
-    }
     /** The voice changer threw an exception: silence instead of the voice, a cover recording if there is one, and a fresh start. False = it keeps failing */
     private fun stumble(e: Exception): Boolean {
         val now = System.nanoTime(); stumbles.addLast(now); while (now - stumbles.first() > 10_000_000_000L) stumbles.removeFirst()
@@ -95,6 +85,11 @@ class InjectorService : Binder {
         if (cover.after > 0 && !cover.active) cover.request()
         return stumbles.size <= 3
     }
+    /** Optional JamesDSP at the end of the sound card (its native library isn't loaded while it is off) */
+    private val jds = JdspStage(SR)
+    /** Sound card: kX rack (FX8010 interpreter, sample by sample, no delay; after FxChain, before JamesDSP) */
+    private val kxs = com.taocrypt.micmask.kx.KxStage()
+    private var jdsLast: JdspCfg? = null
     @Volatile private var fxLast: FloatArray? = null
     /** Only phrases and sounds go out, the voice (changed or not) does not */
     @Volatile private var micOff = false
@@ -116,17 +111,495 @@ class InjectorService : Binder {
      *  shortcut: voice focus and the voiceprint gate would take it for somebody else inside the AI, so with them it is always the recording; tell the engine which samples are ours if that is missed */
     private fun sayable(how: Int) = how and Said.VOICE != 0 && running && !micOff && speech == null &&
         (!liveExternal || how and Said.NOISE == 0 && !focus.enabled && (!liveRvcHere || engineState == "运行" && engine?.spk?.active != true))
-    /** Voice-pack mixing: layered after the effect chain (music / sound effects are not affected by voice effects), soft limiter prevents clipping */
-    private fun mixSfx(buf: FloatArray, n: Int) {
-        val a = sfx ?: return
+    /** Voice pack / TTS channel: read this block (volume applied, -1..1); false = nothing playing. [console] mixes it with a soft limiter; voice effects don't touch it */
+    private fun sfxRead(dst: FloatArray, n: Int): Boolean {
+        val a = sfx ?: return false
         var p = sfxPos
         sfxSeek.let { k -> if (k >= 0) { sfxSeek = -1; p = k } }
         val g = sfxGain / 32768f
-        for (i in 0 until n) {
+        var i = 0
+        while (i < n) {
             if (p >= a.size) { if (sfxLoop) p = 0 else { sfx = null; break } }
-            buf[i] = softSum(buf[i] + a[p++] * g)
+            dst[i++] = a[p++] * g
         }
+        while (i < n) dst[i++] = 0f
         sfxPos = p
+        return true
+    }
+
+    // ---- test13: mixer (three channels voice / sound pack·TTS / backing, two buses send / ear monitor) and backing track ----
+    private val console = ConsoleMix(SR)
+    private val accPlayer = AccPlayer(SR)
+    private val sfxF = FloatArray(SR / 100)
+    private val accIn = FloatArray(SR / 100)
+    private val monBus = FloatArray(SR / 100)
+    /** The voice for the ear return while [micOff] keeps it from going out */
+    private val heard = FloatArray(SR / 100)
+    /** Backing source: 0 off, 1 capture (AudioPolicy loopback), 2 imported file */
+    @Volatile private var accSrc = 0
+    @Volatile private var accCap: AccSource? = null
+    /** test14: fallback state machine of the backing capture method (new on every op 5); [accCapPrefer] = the path that last actually captured sound in this process */
+    @Volatile private var accSw: AccCapSwitch? = null
+    @Volatile private var accCapPrefer = AccCapPath.NONE
+    private var accCapArgs: Pair<IntArray, IntArray>? = null
+    private val accCapLock = Any()
+    /** Samples queued in the ear monitor AudioTrack (written by the tap; used for backing alignment), -1 = ear monitor off */
+    @Volatile private var monQueuedS = -1
+    @Volatile private var accCtlThread: Thread? = null
+    /** test15: return tap for floating-window recording 'mix in backing track' (TX_MIX op 6/7/8); [accRecDelayS] = backing delay estimated by the control thread (samples, inferred) */
+    private val accTap = AccRecTap(SR)
+    @Volatile private var accRecDelayS = 0
+    private var lastAccOn = false
+    /** Recording with the backing track (floating window): [mic] = the raw microphone of this block, the app changes the recording afterwards */
+    private fun accTapWrite(mic: ShortArray, n: Int) {
+        val t = accTap
+        if (!t.on) return
+        t.write(mic, accIn, lastAccOn, console.accRecGain(), accRecDelayS, n, android.os.SystemClock.uptimeMillis())
+    }
+    /** Backing delay estimate (ms): capture block + mic backlog + capture hardware (time for the voice to reach the main loop) + ear monitor queue for imported backing (time for backing to reach the headphones). Excludes output hardware latency (unknown, inferred) */
+    private fun accRecDelayMs(parts: IntArray): Int {
+        var ms = 0
+        for (i in intArrayOf(0, 1, 4)) if (i < parts.size && parts[i] > 0) ms += parts[i]
+        val mq = monQueuedS
+        if (accSrc == 2 && mq > 0) ms += mq * 1000 / SR
+        return ms
+    }
+
+    /**
+     * Everything after the voice changer: [buf] = the changed voice of this block. FxChain → loops → rhythm → kX (the backing track on its FX bus if wanted) → JamesDSP → recordings instead of the
+     * voice ([talk], [cover]) → mixed with sounds and backing track into what goes out (written back to [buf], output filter last) and the ear return. The echo unit sits at one of its places, see [EchoRack].
+     * [mic] = the raw microphone of this block, [score] = compare it with the voice for [anon]; [missing], [ready] see [Cover.process]. Only used in the liveLoop thread
+     */
+    private fun finish(buf: FloatArray, mic: ShortArray, n: Int, missing: Boolean, ready: Boolean, score: Boolean) {
+        flowCfg.let { c -> if (c !== flowNow) { flowNow = c; rhythm.set(c.rhythm, c.maxDelay, c.speed, c.stutter, c.air, c.airDb); talk.set(c.talk, c.talkDb, c.talkEvery, c.talkLongest); cover.after = c.coverAfter.toInt() } }
+        val src = accSrc
+        val accOn = when (src) { 2 -> accPlayer.read(accIn, n); 1 -> accCap?.read(accIn, n) == true; else -> false }
+        lastAccOn = accOn
+        console.accPrepare(accIn, accOn, src == 1, n)
+        try {
+            fx.process(buf, n); if (score) anon.feed(mic, buf, n)
+            loop.process(buf, n); rhythm.process(buf, n)   // before the backing track joins in the rack: speed and stutter must not stretch it
+            console.echoStage(EchoRack.POS_FX, buf, n)
+            kxs.process(buf, n, if (console.kxAcc && console.accSendLive) console.accSend else null)
+            console.echoStage(EchoRack.POS_KX, buf, n)
+            jds.process(buf, n)
+            console.echoStage(EchoRack.POS_JDSP, buf, n)
+        } catch (t: Exception) { if (!stumble(t)) throw t; java.util.Arrays.fill(buf, 0, n, 0f) }
+        val off = micOff
+        if (off) { System.arraycopy(buf, 0, heard, 0, n); java.util.Arrays.fill(buf, 0, n, 0f) }   // the ear return keeps the voice, recordings still go out
+        talk.process(buf, n); cover.process(buf, n, missing && !off, ready)
+        console.mix(buf, sfxF, sfxRead(sfxF, n), monBus, n, if (off) heard else buf)
+        voiceTap(monBus, n)
+        outF.process(buf, n)
+        accTapWrite(mic, n)
+    }
+
+    private fun mixTransact(data: Parcel, reply: Parcel?) {
+        val op = data.readInt()
+        reply?.writeNoException(); reply?.writeInt(MIX_MAGIC)
+        when (op) {
+            1 -> { val n = data.readInt().coerceIn(0, 64); val a = FloatArray(n) { data.readFloat() }; console.set(a) }
+            2 -> {
+                for (v in console.meters) reply?.writeFloat(v)
+                reply?.writeInt(console.appliedDelay * 1000 / SR); reply?.writeInt(accSrc)
+                reply?.writeInt(if (accPlayer.playing) 1 else 0); reply?.writeInt((accPlayer.position.toLong() * 1000 / SR).toInt()); reply?.writeInt((accPlayer.length.toLong() * 1000 / SR).toInt())
+                reply?.writeInt(if (accPlayer.looping) 1 else 0)
+                val c = accCap
+                val lastErr = accCapLastErr
+                reply?.writeInt(c?.status ?: if (accSrc == 1 && lastErr.isNotEmpty()) AccCapture.ST_FAIL else AccCapture.ST_IDLE)
+                reply?.writeInt(if (c?.renderKept != false) 1 else 0); reply?.writeString(c?.note ?: lastErr)
+                reply?.writeInt(monQueuedS.let { if (it < 0) -1 else it * 1000 / SR })
+                reply?.writeInt(c?.path ?: AccCapPath.NONE); reply?.writeInt(accSw?.mode ?: AccCapMode.AUTO)
+            }
+            3 -> {
+                val pfd = runCatching { data.readFileDescriptor() }.getOrNull()
+                if (pfd == null) { accPlayer.load(null); reply?.writeInt(0); slog('I', "Backing track: unloaded"); return }
+                val n = runCatching {
+                    pfd.use { f ->
+                        FileInputStream(f.fileDescriptor).use { s ->
+                            val ch = s.channel; val size = ch.size().coerceAtMost(Int.MAX_VALUE.toLong() / 2 * 2)
+                            val mb = ch.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, size).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+                            val sb = mb.asShortBuffer(); accPlayer.load(sb); sb.limit()
+                        }
+                    }
+                }.onFailure { slog('W', "Backing track: mapping failed", it) }.getOrDefault(-1)
+                if (n >= 0) slog('I', "Backing track: loaded ${n.toLong() * 1000 / SR}ms")
+                reply?.writeInt(n)
+            }
+            4 -> {
+                val cmd = data.readInt(); val v = data.readFloat()
+                when (cmd) {
+                    0 -> accPlayer.load(null)
+                    1 -> accPlayer.play()
+                    2 -> accPlayer.pause()
+                    3 -> accPlayer.seek((v * SR / 1000f).toInt())
+                    4 -> accPlayer.looping = v > 0.5f
+                    5 -> accPlayer.vol = v.coerceIn(0f, 2f)
+                }
+                reply?.writeInt(if (accPlayer.playing) 1 else 0)
+            }
+            5 -> {
+                val src = data.readInt().coerceIn(0, 2)
+                val inc = if (src == 1) IntArray(data.readInt().coerceIn(0, 64)) { data.readInt() } else IntArray(0)
+                // test14: a 'backing capture method' may follow at the end (old app omits it → auto)
+                val mode = if (src == 1 && data.dataAvail() >= 4) AccCapMode.clamp(data.readInt()) else AccCapMode.AUTO
+                var err: String? = null
+                if (src == 1) {
+                    val c = shellCtx ?: ctx; val m = am
+                    if (c == null || m == null) err = "no context"
+                    else {
+                        val ex = accExcludeUids(listOf(Process.myUid(), ShellAudioRecord.REC_UID, callerUid), targetUids.toList())
+                        err = accCapBegin(c, m, inc, ex, mode)
+                    }
+                } else synchronized(accCapLock) { accCap?.stop(); accCap = null; accSw = null; console.capMonForce = false }
+                if (src != accSrc) slog('I', "Backing track source → ${when (src) { 1 -> "capture"; 2 -> "file"; else -> "off" }}")
+                accSrc = if (src == 1 && err != null) 0 else src
+                // test19: capturing backing → start preprocessing diagnostics (which system effects are attached to the target's recording session)
+                if (accSrc == 1) { ppForce = true; ppEnsure() }
+                accCtlEnsure()
+                reply?.writeInt(if (err == null) 1 else 0); reply?.writeString(err)
+            }
+            // test15: mix backing into floating-window recording. 6 = open maxMs(int) withMic(int) → ok(int) delayMs(int) accSrc(int);
+            // 7 = pull max(int) → on(int) stopReason(int) delayMs(int) withMic(int) [mic byte[]] acc byte[] (48k mono s16le, both the same length); 8 = close
+            6 -> {
+                val maxMs = data.readInt().toLong(); val mic = data.readInt() == 1
+                val parts = runCatching { latencyParts() }.getOrNull()
+                if (parts != null) accRecDelayS = accRecDelayMs(parts) * SR / 1000
+                accTap.start(maxMs, mic, android.os.SystemClock.uptimeMillis())
+                slog('I', "Quick recording with backing track: on (${if (mic) "real microphone + backing track" else "backing track only"}, source ${accSrc}, estimated delay ${accRecDelayS * 1000 / SR}ms, at most ${maxMs / 1000}s)")
+                reply?.writeInt(1); reply?.writeInt(accRecDelayS * 1000 / SR); reply?.writeInt(accSrc)
+            }
+            7 -> {
+                val max = data.readInt().coerceIn(0, SR)
+                val now = android.os.SystemClock.uptimeMillis()
+                if (accTap.checkExpire(now)) slog('W', "Quick recording with backing track: switched itself off (${if (accTap.stopReason == AccRecTap.STOP_DEADLINE) "time is up" else "nobody reads it"})")
+                val (m, a) = accTap.pull(max, now)
+                reply?.writeInt(if (accTap.on) 1 else 0); reply?.writeInt(accTap.stopReason); reply?.writeInt(accTap.appliedDelay * 1000 / SR); reply?.writeInt(if (m != null) 1 else 0)
+                fun bytes(x: ShortArray): ByteArray { val b = ByteArray(x.size * 2); for (i in x.indices) { val v = x[i].toInt(); b[2 * i] = v.toByte(); b[2 * i + 1] = (v shr 8).toByte() }; return b }
+                if (m != null) reply?.writeByteArray(bytes(m))
+                reply?.writeByteArray(bytes(a))
+            }
+            8 -> { if (accTap.on) slog('I', "Quick recording with backing track: off"); accTap.stop() }
+            // test19: 9 = 'keep backing track from being interrupted' switch on(int) → number of packages currently changed (int). Takes effect only with backing source = capture during voice change, see [focusTick]
+            9 -> {
+                val on = data.readInt() == 1
+                if (on != focusOn) slog('I', "Keep the backing track playing → ${if (on) "on" else "off"}${if (inApp) " (not available in system permission mode, ignored)" else ""}")
+                focusOn = on
+                focusEnsure()
+                reply?.writeInt(synchronized(focusLedger) { focusLedger.orig.size })
+            }
+            // test19: 10 = experiment 'turn off the other app's recording system noise reduction / echo cancellation' switch on(int); the diagnostic log is always written when backing source = capture
+            10 -> {
+                val on = data.readInt() == 1
+                if (on != ppOn) slog('I', "Switch off the other app's system noise reduction / echo cancellation (experimental) → ${if (on) "on" else "off"}")
+                ppOn = on; ppForce = true
+                ppEnsure()
+                reply?.writeInt(1)
+            }
+        }
+    }
+
+    // ---- test19: system preprocessing of the target recording session while capturing backing: diagnostic log (dumpsys media.audio_flinger) + experimental disable (PreprocOff) ----
+    @Volatile private var ppOn = false
+    @Volatile private var ppForce = false
+    private var ppThread: android.os.HandlerThread? = null
+    private var ppH: android.os.Handler? = null
+    private var ppOff: PreprocOff? = null
+    private var ppSig = ""
+    private var ppDumpMs = 0L
+    /** Start the preprocessing check thread (with Looper: AudioEffect callbacks need it), checks the target recording session every 2 s */
+    private fun ppEnsure() {
+        if (inApp) return
+        synchronized(this) {
+            if (ppH != null) { ppH?.post(ppTick); return }
+            val t = android.os.HandlerThread("preproc").apply { start() }
+            ppThread = t; ppH = android.os.Handler(t.looper); ppOff = PreprocOff { lv, m -> slog(lv, m) }
+            ppH?.post(ppTick)
+        }
+    }
+    private val ppTick: Runnable = object : Runnable { override fun run() {
+        val hh = ppH ?: return
+        hh.removeCallbacks(this)
+        runCatching { ppStep() }.onFailure { slog('W', "system preprocessing: check failed", it) }
+        if (!guardExiting.get()) hh.postDelayed(this, 2000)
+    } }
+    private fun ppStep() {
+        val active = accSrc == 1 && running
+        val off = ppOff ?: return
+        if (!active) { if (off.holding) off.releaseAll("not capturing a backing track / voice changing stopped"); ppSig = ""; return }
+        val ss = recSessions()
+        val sig = ss.map { "${it.session}/${it.pkg}/${it.source}" }.sorted().joinToString(",")
+        val changed = sig != ppSig
+        var kinds: Map<Int, Set<String>> = emptyMap()
+        val now = android.os.SystemClock.uptimeMillis()
+        if ((changed || ppForce) && now - ppDumpMs >= 5000L && ss.isNotEmpty()) {
+            ppDumpMs = now
+            val dump = focusSh("dumpsys media.audio_flinger 2>&1 | head -c 400000")
+            val parsed = runCatching { AfDump.parse(dump) }.getOrDefault(emptyMap())
+            for (r in ss) slog('I', "Backing track capture, diagnosis: target recording " + AfDump.describe(parsed[r.session], r.session, r.source, r.pkg) + " device type=${r.device}")
+            if (parsed.isEmpty()) slog('W', "Backing track capture, diagnosis: found no recording effect chain in audio_flinger (${dump.length} characters of output)")
+            kinds = parsed.mapValues { (_, v) -> v.effects.map { it.kind }.toSet() }
+            ppSig = sig; ppForce = false
+        } else if (changed && ss.isEmpty()) ppSig = sig
+        // Created only after dumpsys was seen (new session); if kinds is empty try all three
+        if (!ppOn) { if (off.holding) off.releaseAll("switched off"); return }
+        off.sync(true, ss.associate { it.session to it.pkg }, kinds)
+    }
+    private fun ppRelease(why: String) {
+        val hh = ppH ?: return
+        val done = java.util.concurrent.CountDownLatch(1)
+        hh.post { runCatching { ppOff?.releaseAll(why) }; done.countDown() }
+        runCatching { done.await(1000, java.util.concurrent.TimeUnit.MILLISECONDS) }
+    }
+    private class RecSess(val pkg: String, val session: Int, val source: Int, val device: Int)
+    /** Target app sessions now recording (session id, record source, input device type), same filter rule as [recordingTargets] */
+    private fun recSessions(): List<RecSess> = runCatching {
+        val list = am?.activeRecordingConfigurations ?: return emptyList()
+        val c = android.media.AudioRecordingConfiguration::class.java
+        val gu = c.getMethod("getClientUid")
+        val pm = shellCtx?.packageManager
+        list.mapNotNull { r ->
+            val u = gu.invoke(r) as Int
+            if (u < 10000 || u == callerUid || u == Process.myUid() || u == ShellAudioRecord.REC_UID || telephonyRec(r)) return@mapNotNull null
+            if (!scopeAll && u !in targetUids) return@mapNotNull null
+            val pkg = (runCatching { c.getMethod("getClientPackageName").invoke(r) as String? }.getOrNull()) ?: runCatching { pm?.getNameForUid(u) }.getOrNull()
+                ?: targetAppPkgs[CloneUids.appId(u)] ?: "uid$u"
+            RecSess(pkg.substringBefore(':'), r.clientAudioSessionId, r.clientAudioSource, r.audioDevice?.type ?: -1)
+        }
+    }.getOrDefault(emptyList())
+
+    // ---- test19: keep backing track from being interrupted (TAKE_AUDIO_FOCUS → ignore, see FocusGuard.kt) ----
+    @Volatile private var focusOn = false
+    private val focusLedger = FocusLedger()
+    @Volatile private var focusThread: Thread? = null
+    @Volatile private var focusLoaded = false
+    private val focusBad = HashSet<String>()
+    private val focusFile get() = java.io.File(MODEL_DIR, FocusRules.FILE)
+    private val focusLearnFile get() = java.io.File(MODEL_DIR, FocusRules.LEARN_FILE)
+    /** test20: fallback auto resume */
+    private val resumeWatch = ResumeWatch()
+    @Volatile private var resumeBusy = false
+    private val focusWake = Object()
+    private fun focusLearnPersist() = runCatching { focusLearnFile.writeText(focusLedger.serializeLearned() + "\n") }
+        .onFailure { slog('W', "Keep the backing track playing: couldn't save the list of recording apps", it) }
+    private fun focusSh(c: String): String = runCatching {
+        val p = ProcessBuilder("timeout", "4", "sh", "-c", c).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText().trim().take(400).also { p.waitFor() }
+    }.getOrElse { "ERR ${it.message}" }
+    private fun focusPersist() = runCatching {
+        val t = focusLedger.serialize()
+        if (t.isEmpty()) focusFile.delete() else focusFile.writeText(t + "\n")
+    }.onFailure { slog('W', "Keep the backing track playing: couldn't save the record", it) }
+    /** Start the check thread (every 2 s); first merge in records on disk not restored last time */
+    private fun focusEnsure() {
+        if (inApp) return
+        if (!focusLoaded) {
+            focusLoaded = true
+            runCatching { if (focusFile.isFile) synchronized(focusLedger) { val n = focusLedger.merge(focusFile.readText()); if (n > 0) slog('W', "Keep the backing track playing: $n settings from last time weren't restored (${focusLedger.serialize().replace('\n', ' ')}), restoring them") } }
+            runCatching { if (focusLearnFile.isFile) synchronized(focusLedger) { focusLedger.loadLearned(focusLearnFile.readText()) } }
+            slog('I', "Keep the backing track playing: ${synchronized(focusLedger) { focusLedger.learned.size }} recording apps learned (built in: ${FocusRules.SEED.joinToString(", ")})")
+        }
+        if (focusThread?.isAlive == true) { synchronized(focusWake) { focusWake.notifyAll() }; return }
+        focusThread = Thread({
+            while (!guardExiting.get()) {
+                runCatching { focusTick() }.onFailure { slog('W', "Keep the backing track playing: check failed", it) }
+                runCatching { resumeTick() }.onFailure { slog('W', "Resume music: check failed", it) }
+                if (!focusOn && synchronized(focusLedger) { focusLedger.orig.isEmpty() }) break
+                // test20: every 500 ms while the switch is on (a player pause within 3 s after mic open must be seen), else 2 s; op 9 wakes it at once
+                try { synchronized(focusWake) { focusWake.wait(if (focusOn) 500L else 2000L) } } catch (_: InterruptedException) { break }
+            }
+            focusThread = null
+        }, "focus-guard").apply { isDaemon = true; start() }
+    }
+    private fun focusTick(): Unit = synchronized(focusLedger) {
+        val active = focusOn && accSrc == 1 && running && !inApp
+        val rec = if (active) recordingTargets().map { it.second }.filter { it.isNotEmpty() && it !in focusBad } else emptyList()
+        val now = android.os.SystemClock.uptimeMillis()
+        // test20: applied in advance: learned recording apps + built-in + the current 'specified app' injection target (auto detection scope has no explicit package name, only learned / built-in)
+        val pre = if (active) focusLedger.presetPkgs(targetAppPkgs.values).filter { it !in focusBad && focusInstalled(it) } else emptyList()
+        val p = focusLedger.plan(active, rec, now, pre)
+        if (p.empty) return
+        var learnedNew = false
+        for (pkg in p.set) {
+            val out = focusSh(FocusRules.getCmd(pkg))
+            val m = FocusRules.parseMode(out)
+            if (m == null) { focusBad += pkg; slog('W', "Keep the backing track playing: can't read the original ${FocusRules.OP} of $pkg ($out), leaving it alone until the injection restarts"); continue }
+            // Record to disk first, then change, so every change has a restore record
+            if (focusLedger.applied(pkg, m, now)) learnedNew = true
+            focusPersist()
+            val r = focusSh(FocusRules.setCmd(pkg, "ignore"))
+            slog('I', "Keep the backing track playing: $pkg ${FocusRules.OP} $m → ignore (${if (pkg in rec) "recording" else "in advance, before it opens the microphone"})${if (r.isNotEmpty()) " ($r)" else ""}")
+        }
+        if (learnedNew) focusLearnPersist()
+        for ((pkg, m) in p.restore) {
+            val r = focusSh(FocusRules.setCmd(pkg, m))
+            slog('I', "Keep the backing track playing: restored $pkg ${FocusRules.OP} → $m${if (r.isNotEmpty()) " ($r)" else ""}")
+            focusLedger.restored(pkg)
+        }
+        focusPersist()
+    }
+    /** Whether the preset packages are installed here (if not, don't change, to avoid running appops on missing packages) */
+    private fun focusInstalled(pkg: String): Boolean = runCatching { shellCtx?.packageManager?.getPackageInfo(pkg, 0) != null }.getOrDefault(false)
+
+    /** test20: player state (package → playing / paused): playerState of AudioPlaybackConfiguration (hidden API, reflection) + PlaybackState of active media sessions */
+    private fun playerStates(): Pair<Set<String>, Set<String>> {
+        val playing = HashSet<String>(); val paused = HashSet<String>()
+        val pm = shellCtx?.packageManager
+        runCatching {
+            val c = android.media.AudioPlaybackConfiguration::class.java
+            val gs = c.getMethod("getPlayerState"); val gu = c.getMethod("getClientUid")
+            for (cfg in am?.activePlaybackConfigurations.orEmpty()) {
+                val u = gu.invoke(cfg) as Int
+                if (u < 10000) continue
+                val pkg = runCatching { pm?.getPackagesForUid(u)?.firstOrNull() }.getOrNull() ?: continue
+                when (gs.invoke(cfg) as Int) { 2 -> playing += pkg; 3 -> paused += pkg }   // PLAYER_STATE_STARTED / PAUSED
+            }
+        }
+        for (mc in mediaControllers()) runCatching {
+            when (mc.playbackState?.state) { android.media.session.PlaybackState.STATE_PLAYING -> playing += mc.packageName; android.media.session.PlaybackState.STATE_PAUSED -> paused += mc.packageName }
+        }
+        paused.removeAll(playing)
+        return playing to paused
+    }
+    /** Available when shell has MEDIA_CONTENT_CONTROL; unavailable = empty table (resume falls back to cmd media_session / media key) */
+    private fun mediaControllers(): List<android.media.session.MediaController> = runCatching {
+        val msm = (shellCtx ?: ctx)?.getSystemService(Context.MEDIA_SESSION_SERVICE) as? android.media.session.MediaSessionManager
+        msm?.getActiveSessions(null).orEmpty()
+    }.getOrDefault(emptyList())
+
+    /** test20: fallback auto resume: a player that was playing becomes paused within 3 s after the target opens the mic → send play (at most 2 retries, 500 ms apart) */
+    private fun resumeTick() {
+        val active = focusOn && accSrc == 1 && running && !inApp
+        if (!active) { resumeWatch.step(false, 0L, 0, 0, emptySet(), emptySet(), emptySet()); return }
+        val tg = recordingTargets()
+        val mode = runCatching { am?.mode ?: 0 }.getOrDefault(0)
+        val (playing, paused) = playerStates()
+        val exclude = HashSet<String>().apply { tg.forEach { add(it.second) }; addAll(targetAppPkgs.values); add("com.taocrypt.micmask") }
+        val now = android.os.SystemClock.uptimeMillis()
+        val hit = resumeWatch.step(true, now, tg.size, mode, playing, paused, exclude)
+        if (hit.isEmpty() || resumeBusy) return
+        slog('W', "Resume music: after the target opened the microphone (${resumeWatch.openWhy}), ${hit.joinToString(", ")} paused, sending play")
+        resumeBusy = true
+        Thread({
+            try { for (pkg in hit) resumePlay(pkg) } finally { resumeBusy = false }
+        }, "focus-resume").apply { isDaemon = true; start() }
+    }
+    private fun resumePlay(pkg: String) {
+        for (k in 0..2) {   // first time + at most 2 retries
+            if (k > 0) { try { Thread.sleep(500) } catch (_: InterruptedException) { return } }
+            if (pkg in playerStates().first) { slog('I', "Resume music: $pkg is playing again${if (k > 0) " (after try $k)" else ""}"); return }
+            val mc = mediaControllers().firstOrNull { it.packageName == pkg }
+            val how = if (mc != null && runCatching { mc.transportControls.play() }.isSuccess) "MediaController.play()"
+            else {
+                val r = focusSh("cmd media_session dispatch play 2>&1")
+                if (r.isEmpty() || !(r.contains("Error", true) || r.contains("Exception") || r.contains("Unknown", true))) "cmd media_session dispatch play${if (r.isNotEmpty()) "（$r）" else ""}"
+                else { val r2 = focusSh("input keyevent 126 2>&1"); "input keyevent 126 (media_session failed: $r)${if (r2.isNotEmpty()) " ($r2)" else ""}" }
+            }
+            slog('I', "Resume music: sent play to $pkg, try ${k + 1}: $how")
+        }
+        try { Thread.sleep(500) } catch (_: InterruptedException) { return }
+        slog(if (pkg in playerStates().first) 'I' else 'W', "Resume music: $pkg ${if (pkg in playerStates().first) "is playing again" else "still isn't playing after several tries"}")
+    }
+
+    /** On exit / self cleanup: restore all (synchronous, at most 4 s per package) */
+    private fun focusRestoreAll(why: String) {
+        if (inApp) return
+        val l = synchronized(focusLedger) { focusLedger.orig.map { it.key to it.value } }
+        if (l.isEmpty()) return
+        focusOn = false
+        for ((pkg, m) in l) { val r = focusSh(FocusRules.setCmd(pkg, m)); slog('I', "Keep the backing track playing: $why, restored $pkg ${FocusRules.OP} → $m${if (r.isNotEmpty()) " ($r)" else ""}") }
+        synchronized(focusLedger) { l.forEach { focusLedger.restored(it.first) }; focusPersist() }
+    }
+
+    private fun accCapName(p: Int) = when (p) { AccCapPath.SCRCPY -> "scrcpy 方式"; AccCapPath.QUVE -> "Quve 方式"; else -> "无" }
+    private fun accModeName(m: Int) = when (m) { AccCapMode.SCRCPY -> "scrcpy 方式"; AccCapMode.QUVE -> "Quve 方式"; else -> "自动" }
+    private fun newAccSource(p: Int): AccSource = if (p == AccCapPath.QUVE) AccCaptureQuve(SR) { lv, msg -> slog(lv, msg) } else AccCapture(SR) { lv, msg -> slog(lv, msg) }
+
+    /** test14: start capture per the 'backing capture method'; in auto mode if one fails to register try the other at once. Returns null = success */
+    private fun accCapBegin(c: Context, m: AudioManager, inc: IntArray, ex: IntArray, mode: Int): String? = synchronized(accCapLock) {
+        accCap?.stop(); accCap = null
+        val sw = AccCapSwitch(mode, accCapPrefer)
+        accSw = sw; accCapArgs = inc to ex; accCapAllSilentLogged = false
+        slog('I', "Capture method: ${accModeName(sw.mode)} (order ${sw.order.joinToString(" → ") { accCapName(it) }})")
+        accCapTry(c, m, sw, sw.first(), "start")
+    }
+
+    private fun accCapTry(c: Context, m: AudioManager, sw: AccCapSwitch, first: Int, why: String): String? {
+        val (inc, ex) = accCapArgs ?: return "no args"
+        var p: Int? = first
+        val errs = ArrayList<String>()
+        var reason = why
+        while (p != null) {
+            val cap = newAccSource(p)
+            val e = runCatching { cap.start(c, m, inc, ex) }.getOrElse { it.message ?: it.javaClass.simpleName }
+            if (e == null) {
+                sw.onStarted(p); accCap = cap; console.capMonForce = !cap.renderKept; accCapLastErr = ""
+                slog('I', "Backing track capture → ${accCapName(p)} ($reason): the music itself ${if (cap.renderKept) "keeps playing" else "is played by the monitor now"}")
+                return null
+            }
+            errs += "${accCapName(p)}: $e"
+            slog('W', "Backing track capture (${accCapName(p)}) failed: $e")
+            val failed = p
+            p = sw.onStartFail(failed, e)
+            reason = "${accCapName(failed)} could not be registered, switched automatically"
+        }
+        accCap = null; console.capMonForce = false
+        accCapLastErr = errs.joinToString("; ")
+        return accCapLastErr
+    }
+
+    /** Control thread every 100 ms: in auto mode, 'media playing but all 0 for 3 s' or a runtime error → switch to the other; a method that captured sound is preferred next time */
+    private fun accCapWatch() {
+        val cap = accCap ?: return
+        val sw = accSw ?: return
+        if (cap.heard && !sw.heard) { sw.onSound(cap.path); if (accCapPrefer != cap.path) { accCapPrefer = cap.path; slog('I', "Backing track capture: ${accCapName(cap.path)} has sound, Auto tries it first from now on") } }
+        if (sw.mode != AccCapMode.AUTO) return
+        val next = when (cap.status) {
+            AccCapture.ST_SILENT -> sw.onSilent(cap.path)?.also { slog('W', "Backing track capture: ${accCapName(cap.path)} got only silence for 3 s although something is playing, switching to ${accCapName(it)}") }
+            AccCapture.ST_FAIL -> sw.onRunFail(cap.path, cap.note)?.also { slog('W', "Backing track capture: ${accCapName(cap.path)} failed while running (${cap.note}), switching to ${accCapName(it)}") }
+            else -> null
+        } ?: run {
+            if (cap.status == AccCapture.ST_SILENT && sw.history.lastOrNull()?.endsWith("silent 3s") == true && sw.order.size > 1 && !accCapAllSilentLogged) {
+                accCapAllSilentLogged = true; slog('W', "Backing track capture: both methods get only silence, the app may forbid capturing (or protects its content), staying with ${accCapName(cap.path)}")
+            }
+            return
+        }
+        val c = shellCtx ?: ctx ?: return; val m = am ?: return
+        synchronized(accCapLock) {
+            if (accSw !== sw || accCap !== cap) return
+            cap.stop(); accCap = null
+            accCapTry(c, m, sw, next, "${accCapName(cap.path)} ${if (cap.status == AccCapture.ST_FAIL) "failed" else "got only silence"}, switched automatically")
+        }
+    }
+    @Volatile private var accCapAllSilentLogged = false
+    @Volatile private var accCapLastErr = ""
+
+    /**
+     * Backing alignment control thread (runs when there is a backing source, every 100 ms): send bus backing delay = voice chain latency (items of [latencyParts]: capture block + mic backlog + AI block + output buffer + capture hardware)
+     * + ear monitor queue for imported files (the moment the user hears the backing in the ear monitor) + manual trim. Averaged over about 1 s, updated only on change ≥ 5 ms (avoids jumping with the output buffer sawtooth).
+     */
+    private fun accCtlEnsure() {
+        if (accSrc == 0 || accCtlThread?.isAlive == true) return
+        accCtlThread = Thread({
+            val win = IntArray(10); var wn = 0; var wi = 0
+            while (accSrc != 0) {
+                if (accSrc == 1) runCatching { accCapWatch() }.onFailure { slog('W', "switching the capture method failed", it) }
+                val parts = runCatching { latencyParts() }.getOrNull()
+                if (parts != null && accTap.on) accRecDelayS = accRecDelayMs(parts) * SR / 1000
+                if (parts != null) {
+                    var ms = 0; for (v in parts) if (v > 0) ms += v
+                    var s = ms * SR / 1000
+                    val mq = monQueuedS
+                    if (accSrc == 2 && mq > 0) s += mq
+                    win[wi] = s; wi = (wi + 1) % win.size; if (wn < win.size) wn++
+                    var sum = 0L; for (k in 0 until wn) sum += win[k]
+                    val want = (sum / wn).toInt() + console.trimSamples()
+                    val t = maxOf(0, want)
+                    if (kotlin.math.abs(t - console.targetDelay) >= SR / 200) console.targetDelay = t
+                }
+                try { Thread.sleep(100) } catch (_: InterruptedException) { break }
+            }
+        }, "micmask-acc-ctl").apply { isDaemon = true; start() }
     }
 
     companion object {
@@ -216,6 +689,18 @@ class InjectorService : Binder {
          * recording silence while another app is in a call. op(int): 1 = start, seconds(int) → 1, or 0 without a session; 0 = stop, from(int) → the part from that sample on (bytes, empty = that was all); -1 = drop it
          */
         const val TX_TAKE = 39
+        /**
+         * kX rack. int op: 1 load an image (int n + n ints; n = 0 unloads), 2 parameter commands (int n + n ints, groups of four), 3 switch (int 0/1),
+         *  4 state (on, time of the last block in ns, instructions of the last block, NaN interceptions). An old injection process doesn't know this code; the app ignores the failure.
+         */
+        const val TX_KX = 41
+        /**
+         * Mixer / backing track: op(int) 1 = parameters n(int) n×float (ConsoleMix.P_*); 2 = levels and state; 3 = imported backing track fd (48k mono s16le, null = unload) → number of samples;
+         * 4 = playback cmd(int) (0 unload, 1 play, 2 pause, 3 jump ms, 4 loop, 5 volume) + value(float); 5 = source src(int) (0 off, 1 captured, 2 imported) + when captured n(int) n×uid (empty = all media).
+         * The answer starts with [MIX_MAGIC]; an old injection process doesn't know this code → empty answer, and the app says "injection service too old".
+         */
+        const val TX_MIX = 42
+        const val MIX_MAGIC = 0x4D495831
         const val USER_APPS_MAGIC = 0x55415031
         /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; the app also sends it right before every TX_LIVE_START */
         const val TX_LIVE_MUTE = 31
@@ -705,6 +1190,22 @@ class InjectorService : Binder {
                     for (value in result) reply?.writeInt(value)
                     return true
                 }
+                TX_KX -> {
+                    when (data.readInt()) {
+                        1 -> { val n = data.readInt().coerceIn(0, 1 shl 20); val img = IntArray(n) { data.readInt() }
+                            if (n != 0 && kxs.preferCores.isEmpty()) kxs.preferCores = runCatching { CpuPin.bigCores().toIntArray() }.getOrDefault(IntArray(0))   // test10: used to avoid little cores
+                            val ok = kxs.load(if (n == 0) null else img); slog('I', if (n == 0) "kX Rack: unloaded" else if (ok) "kX Rack: loaded $n words (handle 0x${java.lang.Long.toHexString(kxs.latestHandle())})" else "kX Rack: loading failed (native library or image invalid)")
+                            reply?.writeNoException(); reply?.writeInt(if (ok) 1 else 0); return true }
+                        2 -> { val n = data.readInt().coerceIn(0, 1 shl 16); val c = IntArray(n) { data.readInt() }; val put = kxs.push(c); reply?.writeNoException(); reply?.writeInt(put); return true }
+                        3 -> { kxs.setOn(data.readInt() != 0); reply?.writeNoException(); reply?.writeInt(if (kxs.on) 1 else 0); return true }
+                        else -> { reply?.writeNoException(); reply?.writeInt(if (kxs.on) 1 else 0); reply?.writeLong(kxs.lastNs); reply?.writeLong(kxs.lastInstr); reply?.writeInt(kxs.nanGuard); reply?.writeFloat(kxs.peakIn); reply?.writeFloat(kxs.peakOut)
+                            // test9: load average / peak (%) over about a 1 s window, whether bypassed automatically for timeout, end-to-end latency items (ms; -1 = not applicable)
+                            reply?.writeFloat(kxs.loadAvg); reply?.writeFloat(kxs.loadPeak); reply?.writeInt(if (kxs.guard.bypassed) 1 else 0)
+                            latencyParts().forEach { reply?.writeInt(it) }
+                            return true }
+                    }
+                }
+                TX_MIX -> { mixTransact(data, reply); return true }
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 256)
                     val a = FloatArray(n) { data.readFloat() }
@@ -712,6 +1213,8 @@ class InjectorService : Binder {
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
+                    // feat/soundcard-dsp test2: JamesDSP settings may follow (starting with a magic number; old app omits them → unchanged)
+                    readJdspCfg(data)?.let { c -> jds.set(c); if (c.on && c != jdsLast) slog('I', "Sound card JamesDSP: reverb=${if (c.reverbOn) c.reverbPreset else "off"} bass=${if (c.bassOn) c.bassGain else "off"} tube=${if (c.tubeOn) c.tubeDb else "off"} liveprog=${if (c.liveOn) "on" else "off"}"); jdsLast = c }
                     if (pf != fxPostSrc) {
                         fxPostSrc = pf
                         if (pf in 0..2) slog('I', "post effects (AI) → ${postFxLabel(pf)}" + if (pf != 0 && a.size > FxChain.P_GATE) {
@@ -1843,6 +2346,8 @@ class InjectorService : Binder {
 
     /** Unregister the injection, restore accessibility uid / Bluetooth communication device; when disarm is stuck (lock held), unregister the policy directly after 1.5 s */
     private fun guardCleanup(why: String) {
+        runCatching { focusRestoreAll("injection process cleaning up ($why)") }
+        runCatching { ppRelease("injection process cleaning up ($why)") }
         val t = Thread({ runCatching { disarm("guard: $why") } }, "guard-disarm").apply { isDaemon = true; start() }
         runCatching { t.join(1500) }
         if (t.isAlive) {
@@ -2171,6 +2676,9 @@ class InjectorService : Binder {
     private val firstSpeechGuardOn get() = CpuPin.qualcomm && tuneFirstSpeechGuard
     @Volatile private var tunePl = false
     @Volatile private var tuneDnIn = false
+    /** Input denoise algorithm (LiveRvc.DN_GTCRN / DN_LIGHT) and the GTCRN keep-original ratio, decoded from the same int in the tune package (MicInjector.dnInCode) */
+    @Volatile private var tuneDnAlgo = com.taocrypt.micmask.LiveRvc.DN_GTCRN
+    @Volatile private var tuneDnDry = com.taocrypt.micmask.LiveRvc.DN_DRY_DEFAULT
     @Volatile private var tuneDnOut = false
     /** Input microphone 0=auto 1=body mic 2=headset mic 3=Bluetooth headset (phone15; old apps do not send it -> auto); takes effect when voice changing starts, re-selected every 1 s during voice changing */
     @Volatile private var tuneMic = 0
@@ -2265,7 +2773,9 @@ class InjectorService : Binder {
         if (d.dataAvail() >= 4) tuneRms = d.readFloat()
         if (d.dataAvail() >= 4) tuneFormant = d.readFloat()
         if (d.dataAvail() >= 4) tunePl = d.readInt() != 0
-        if (d.dataAvail() >= 4) tuneDnIn = d.readInt() != 0
+        if (d.dataAvail() >= 4) { val c = d.readInt(); tuneDnIn = c != 0
+            tuneDnAlgo = if (c >= 2) com.taocrypt.micmask.LiveRvc.DN_GTCRN else com.taocrypt.micmask.LiveRvc.DN_LIGHT
+            tuneDnDry = if (c >= 2) (c - 2).coerceIn(0, 100) / 100f else com.taocrypt.micmask.LiveRvc.DN_DRY_DEFAULT }
         if (d.dataAvail() >= 4) tuneDnOut = d.readInt() != 0
         if (d.dataAvail() >= 4) { val m = d.readInt().coerceIn(0, 3); if (m != tuneMic) btFellBack = false; tuneMic = m }
         if (d.dataAvail() >= 12) {
@@ -2329,8 +2839,8 @@ class InjectorService : Binder {
         }
         engine?.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
         val plChanged = engine?.let { it.phaseLock != tunePl } ?: false
-        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn; it.bweMode = tuneBwe; it.mv2Steps = tuneMv2Steps }
-        slog('I', "voice parameters: loudness follow=$tuneRms formant=$tuneFormant formant algorithm=${com.taocrypt.micmask.LiveRvc.formantAlgoLabel(tuneFormantAlgo)} phase lock=$tunePl input denoise=$tuneDnIn output denoise=$tuneDnOut post effects=${postFxLabel(fxPostSrc)}" +
+        engine?.let { it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseAlgo = tuneDnAlgo; it.denoiseDry = tuneDnDry; it.denoiseOut = tuneDnOut; it.protectFirstSpeech = firstSpeechGuardOn; it.bweMode = tuneBwe; it.mv2Steps = tuneMv2Steps }
+        slog('I', "voice parameters: loudness follow=$tuneRms formant=$tuneFormant formant algorithm=${com.taocrypt.micmask.LiveRvc.formantAlgoLabel(tuneFormantAlgo)} phase lock=$tunePl input denoise=${if (!tuneDnIn) "off" else com.taocrypt.micmask.LiveRvc.denoiseLabel(tuneDnAlgo, tuneDnDry)} output denoise=$tuneDnOut post effects=${postFxLabel(fxPostSrc)}" +
             if (CpuPin.qualcomm) " first-phrase buffer guard=${if (tuneFirstSpeechGuard) "on" else "off"}" else "")
         engine?.indexRate = tuneIdx; engine?.protect = tuneProtect; engine?.adpfTight = tuneAdpf
         engine?.backlogMode = tuneBacklog; engine?.npuGreyNeon = tuneNpuGrey
@@ -2472,7 +2982,7 @@ class InjectorService : Binder {
             it.tune(tuneTier, tuneGate, tuneFeat, tuneSyn)
             it.pinBig = tunePin; it.indexRate = tuneIdx; it.protect = tuneProtect; it.adpfTight = tuneAdpf; it.setVocoder(tuneVoc)
             it.schedPr3 = schedPr3; it.backlogMode = tuneBacklog; it.npuGreyNeon = tuneNpuGrey
-            it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseOut = tuneDnOut
+            it.rmsFollow = tuneRms; it.formant = tuneFormant; it.formantAlgo = tuneFormantAlgo; it.phaseLock = tunePl; it.denoiseIn = tuneDnIn; it.denoiseAlgo = tuneDnAlgo; it.denoiseDry = tuneDnDry; it.denoiseOut = tuneDnOut
             it.bweMode = tuneBwe; it.mv2Steps = tuneMv2Steps
             it.voiceprint(vpEffective(), tuneVpThr, tuneVpEmb)
             it.focus = focus
@@ -3204,7 +3714,7 @@ class InjectorService : Binder {
     @Volatile private var previewPlaying = false
     /** Only used in the liveLoop thread */
     private var softAec: com.taocrypt.micmask.SoftAec? = null
-    /** Ear return / recording preview only take the voice (before sound effects are mixed in); effects go only to the mic; to hear effects locally use the long press speaker on the floating window */
+    /** Ear return / recording preview = the mixer's ear bus: the voice, by default also sound effects (see SfxMonitorRule), and the backing track */
     private fun voiceTap(buf: FloatArray, n: Int) {
         if (monTrack == null && synchronized(capLock) { capturePreview } == null) { monF.reset(); return }   // nobody listens: save the filter's CPU
         System.arraycopy(buf, 0, monF32, 0, n); monF.process(monF32, n)
@@ -3299,6 +3809,7 @@ class InjectorService : Binder {
 
     /** Every 10 ms frame of voice-changed output passes through here: ear return + recording preview */
     private fun tap(mono: ShortArray, n: Int) {
+        if (monTrack == null) monQueuedS = -1
         monTrack?.let { t ->
             if (t !== monSeen) {
                 monSeen = t
@@ -3310,6 +3821,7 @@ class InjectorService : Binder {
             // Previously the queue often hovered at 0~10 ms, and writer jitter (a single injection write of 20~40 ms, occasionally a mic read of 80 ms) caused underruns; on a real device in alpha.6 there were 20~53 underruns every 3 s
             val head = monHead(t)
             val queued = if (head >= 0) (aecAlign.written - head).coerceAtLeast(0L) else -1L
+            monQueuedS = if (queued >= 0) queued.coerceAtMost(SR.toLong()).toInt() else -1
             val ur = if (Build.VERSION.SDK_INT >= 24) runCatching { t.underrunCount }.getOrDefault(-1) else -1
             val underran = ur >= 0 && monUnderLast >= 0 && ur > monUnderLast
             if (ur >= 0) monUnderLast = ur
@@ -4045,8 +4557,11 @@ class InjectorService : Binder {
             var rxMinResync = 0; var rxMinSkipNs = 0L; var rxMinTrimS = 0L; var rxTrimS = 0L
             var cnFloorDb = -60f; var cnLp = 0f; var cnSamples = 0L; var cnRun = 0
             val cnRnd = java.util.Random(11)
+            var kxDiagT = System.nanoTime()
             /** round7 N13: per-second stats (shared by AI / normal / Link): live/s, target recording count change, feeding status */
             fun secStat(now: Long) {
+                // test6: kX rack one line every 5 s (on / blocks run / handle / instruction count / time per block / peak in→out / NaN blocks), used on real devices to confirm it takes effect
+                if (now - kxDiagT >= 5_000_000_000L) { kxDiagT = now; kxs.diag()?.let { slog('I', it) } }
                 val rc = recCount()
                 val rs = if (liveExternal && linkRx) rxRate.takeStats() else null
                 slog('M', (if (liveExternal) "live/s" else "live/s (basic)") + " mic=${"%.0f".format(liveLevelDb)}dB readMax=${rdMax / 1_000_000}ms writeMax=${wrMax / 1_000_000}ms " +
@@ -4941,10 +5456,9 @@ class InjectorService : Binder {
                         if (shaper.shifts(1f)) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(1f))
                         shaper.process(fxBuf, hop)
                     } catch (t: Exception) { if (!stumble(t)) throw t; java.util.Arrays.fill(fxBuf, 0f); shGrain = -1 }
-                    fx.process(fxBuf, hop); if (liveRvcHere && !linkRx) anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
                     var m2 = 0.0; for (i in 0 until hop) { val x = mic[i] / 32768.0; m2 += x * x }
                     if (micLvl.feed(kotlin.math.sqrt(m2 / hop).toFloat())) sinceSpeech = 0 else sinceSpeech++
-                    flow(fxBuf, hop, missing = !held && k < hop && sinceSpeech < 150, ready = if (held) outRing.size() >= prime else k == hop); outF.process(fxBuf, hop)
+                    finish(fxBuf, mic, hop, missing = !held && k < hop && sinceSpeech < 150, ready = if (held) outRing.size() >= prime else k == hop, score = liveRvcHere && !linkRx)
                     for (i in 0 until hop) {
                         val v = outF.pcm16(fxBuf[i])
                         tapBuf[i] = v.toShort()
@@ -4988,9 +5502,8 @@ class InjectorService : Binder {
                 if (shaper.shifts(ratio)) for (i in 0 until hop) fxBuf[i] = shifter.process(fxBuf[i], shaper.ratio(ratio))
                 shaper.process(fxBuf, hop); seek(shaper.formantHz)
                 }
-                fx.process(fxBuf, hop); anon.feed(mic, fxBuf, hop); loop.process(fxBuf, hop)
                 } catch (t: Exception) { if (!stumble(t)) throw t; java.util.Arrays.fill(fxBuf, 0f); shGrain = -1 }
-                flow(fxBuf, hop, missing = false, ready = true); outF.process(fxBuf, hop)
+                finish(fxBuf, mic, hop, missing = false, ready = true, score = true)
                 for (i in 0 until hop) {
                     val v = outF.pcm16(fxBuf[i])
                     tapBuf[i] = v.toShort()
@@ -5675,6 +6188,9 @@ class InjectorService : Binder {
         setMonitor(false)
         synchronized(capLock) { capturePreview?.finish("cancelled"); capturePreview = null; previewOrigin = null }
         sfx = null; said.stop()
+        // Voice changing stops: release the captured backing track (AudioPolicy), pause the imported one; the app sends them again at the next start
+        if (accSrc != 0 || accCap != null) { runCatching { accCap?.stop() }; accCap = null; accSw = null; accSrc = 0; accPlayer.pause() }
+        accTap.stop()
         slog('I', "DISARM ($why)")
         clearSessionTier("voice changing stopped")
         micHint = ""
@@ -5816,6 +6332,33 @@ class InjectorService : Binder {
         java.io.File("/proc/self/status").readLines().first { it.startsWith("VmRSS") }.filter { it.isDigit() }.toInt() / 1024
     }.getOrDefault(-1)
 
+    /**
+     * End-to-end processing latency of the floating mixer (ms): [capture block (measured config 10 ms), mic backlog (measured), AI block (approx.: block length + crossfade; -1 if not AI),
+     * output buffer (measured, current depth of the injection ring buffer), capture hardware (approx., fixed estimate 10 ms)]. kX-level per-sample processing adds no latency (0 ms).
+     */
+    private fun latencyParts(): IntArray {
+        val blk = 10
+        val micMs = runCatching { micRing.size() * 1000 / SR }.getOrDefault(0)
+        val outMs = runCatching { outRing.size() * 1000 / SR }.getOrDefault(0)
+        val e = engine
+        val ai = if (e != null && liveRvcHere && engineState == "运行") runCatching { e.BLOCK * 10 + com.taocrypt.micmask.LiveRvc.XF_FR * 10 }.getOrDefault(-1) else -1
+        return intArrayOf(blk, micMs, ai, outMs, 10)
+    }
+
+    /** Automatic timeout bypass: bits last reported to the app; trip / recovery logs are written here (Binder thread, no string building on the audio thread) */
+    @Volatile private var fxOffLast = 0
+    private fun fxAutoOffPoll(): Int {
+        val e = engine
+        // GTCRN's trip log is written by the LiveRvc capture thread itself
+        for (g in arrayOf(fx.guardRn, fx.guardEq, jds.guard, kxs.guard)) if (g.takeReport())
+            slog('W', "Too slow, bypassed: ${g.describeTrip()}; the sound goes on, switch the module off and on again to retry")
+        val bits = fx.autoOffBits() or jds.autoOffBits() or (if (e?.gtGuard?.bypassed == true) OverrunGuard.BIT_GTCRN else 0) or (if (kxs.guard.bypassed) OverrunGuard.BIT_KX else 0)
+        val cleared = fxOffLast and bits.inv()
+        if (cleared != 0) slog('I', "Bypass cleared: bits=$cleared (the module was switched on again)")
+        fxOffLast = bits
+        return bits
+    }
+
     private fun status(): String {
         val total = pcm.size
         val pos = playPos.coerceAtLeast(0)
@@ -5858,6 +6401,7 @@ class InjectorService : Binder {
             "app=${if (phase == "LIVE") recordingTargets().map { it.second }.firstOrNull { it.isNotEmpty() }.orEmpty() else ""}",
             "slow=${slowApps.statusValue()}",
             "note=${outHint.ifEmpty { if (tuneFocus != 0) focus.note else "" }.ifEmpty { engine?.tierNote.orEmpty() }}",
+            "fxoff=${fxAutoOffPoll()}",
             "mdir=${modelDirErr.orEmpty().replace('|', '/')}",
             "err=$lastError",
         ).joinToString("|")

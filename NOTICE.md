@@ -40,6 +40,40 @@ The decoder structure of mobile-rvc was in turn ported from RVC (listed in mobil
 >
 > (The license terms are the same as the MIT text above)
 
+### libjamesdsp (GPL-2.0, included here under GPL-3.0 because upstream names no version) and RootlessJamesDSP (GPL-3.0)
+
+The JamesDSP engine of the sound card's "Advanced (JamesDSP)" card (`app/src/main/cpp/jamesdsp/`, built as a separate `libmicmask_jdsp.so` that is loaded only when the card is on) is a copy of the libjamesdsp source code by James Fung ([james34602/JamesDSPManager](https://github.com/james34602/JamesDSPManager)), taken from [Audio4Linux/JDSP4Linux](https://github.com/Audio4Linux/JDSP4Linux) (with the subtree of ThePBone/JamesDSPManager's extensions branch and EELStdOutExtension, Tim Schneeberger). The upstream files are unchanged and keep their copyright headers; the text of the GPL-2.0 is in `app/src/main/cpp/jamesdsp/LICENSE`, the origin and license of each file in `app/src/main/cpp/jamesdsp/README.micmask`. The upstream headers don't name a version; under section 9 of the GPL-2.0, MicMask distributes the whole program under GPL-3.0.
+The JNI wrapper (`jni_jamesdsp.c`) and the import of JamesDSP presets (`JdspPresetImport.kt`) follow interface ideas of [ThePBone/RootlessJamesDSP](https://github.com/ThePBone/RootlessJamesDSP) (GPL-3.0, Tim Schneeberger); the code is our own, not copied. The tube, dynamic bass and limiter threshold / release of the sound card's effect chain follow ideas of JamesDSP too, with our own code.
+
+### RNNoise (BSD-3-Clause)
+
+Noise reduction of the sound card's "Cleanup" card and the voice detection of its noise gate / AGC (`app/src/main/cpp/rnnoise/`, RNNoise v0.1.1, [xiph/rnnoise](https://github.com/xiph/rnnoise)), distributed with the APK, source unchanged. Full text in `notices/RNNoise-BSD-3.txt` (same as `app/src/main/cpp/rnnoise/COPYING`):
+
+> rnnoise — https://github.com/xiph/rnnoise
+> BSD-3-Clause, Copyright (c) 2017, Mozilla; Copyright (c) 2007-2017, Jean-Marc Valin; Copyright (c) 2005-2017, Xiph.Org Foundation; Copyright (c) 2003-2004, Mark Borgerding
+
+### kX Project (GPL-2.0 or later, included here under GPL-3.0)
+
+The sound card's "kX Rack" (`app/src/main/cpp/kx/`, `app/src/main/kotlin/com/taocrypt/micmask/kx/`): the meaning of the FX8010 instructions, the LOG/EXP algorithms and the use of SKIP/CCR follow `h/interface/dsp.h`, `dspnames.h`, `plgmath.h` and `www/help/dane.htm` of [kxproject/kx-audio-driver](https://github.com/kxproject/kx-audio-driver); the interpreter is our own code. The table of plugin microcode `app/src/main/assets/kxfx/microcode.txt` was extracted from the source code of the kX plugins (`da_*.cpp`) with `tools/kx/gen_microcode.py`; the original copyright line of each plugin (for some APS plugins including "E-mu Systems/Creative Technology, Ltd.") is kept in the `P` lines of that file. The conversion of parameters in `kx/KxPlugins.kt` is ported from the C++ source code of the kX plugins. Full text of the kX license in `notices/kX-Project-GPL-2.txt`:
+
+> kX Project Audio Driver, DSP Effects and utilities, kX SDK
+> Copyright (c) 2001-2014 Eugene Gavrilov and others. GNU GPL v2 or (at your option) any later version.
+
+### MicUp (MIT)
+
+"Bypass a heavy module after it was too slow several times in a row, try again when the user turns it on again" for the sound card's heavy modules (RNNoise, 15-band EQ, JamesDSP) and the GTCRN input noise reduction of the AI voice changer (`app/src/main/kotlin/com/taocrypt/micmask/inject/OverrunGuard.kt`) follows the idea of the plugin watchdog of [papergray/MicUp](https://github.com/papergray/MicUp); our own Kotlin code, not copied. Full text in `notices/MicUp-MIT.txt`:
+
+> MicUp — https://github.com/papergray/MicUp
+> MIT License, Copyright (c) 2026 Gray
+>
+> (The license terms are the same as the MIT text above)
+
+### Quve (GPL-3.0) and ViPER4Shizuku (GPL-3.0): capturing the backing track
+
+The "Quve way" of "Mixer → Backing → Capture" (`app/src/main/kotlin/com/taocrypt/micmask/inject/AccCaptureQuve.kt`) and the planning of the mix rules (`planMixRules`, `CAPTURED_USAGES`, `NON_CAPTURED_USAGES`, `MAX_CRITERIA_PER_MIX` in `inject/AccCapPlan.kt`) are adapted from [nanbeimerco/Quve](https://github.com/nanbeimerco/Quve) (GPL-3.0, v1.11.2 / commit 54d4720, `AudioLoopbackUserService.kt`): a loopback AudioPolicy with only `ROUTE_FLAG_LOOP_BACK` in a uid 2000 process, the "exclude all other usages" rules (they keep "pause when headphones are unplugged") and the way out with more than 20 rules, excluding a uid with `excludeMixRule`, registering with `registerAudioPolicyStatic`, building the sink from `REMOTE_SUBMIX` + `addr=` + `SUBMIX_FIXED_VOLUME` when `createAudioRecordSink` gives none, and playing the original sound with a low-latency AudioTrack of the own process. Letting the self-built sink belong to the shell package follows `capture-shizuku` of [Jirayu-ninl/ViPER4Shizuku](https://github.com/Jirayu-ninl/ViPER4Shizuku) (GPL-3.0, Copyright (C) 2026 TheIceJi).
+Both are under GPL-3.0 like MicMask; the headers of the files with borrowed code keep the origin and license, and the full text of the license is this repository's `LICENSE`.
+The "scrcpy way" (`inject/AccCapture.kt`) follows the idea of the playback audio source of [Genymobile/scrcpy](https://github.com/Genymobile/scrcpy) (Apache-2.0); our own code, not copied.
+
 ### MeanVC2 voice cloning (experimental; the user imports the models, they are not distributed with the APK)
 
 Live voice changing with a "voiceprint voice" and "Voice cloning" use the ONNX export of MeanVC2. The models are not included in this repository or the APK; the user imports the files, and their size and sha256 are checked.
@@ -89,6 +123,22 @@ The input/output noise reduction (`app/src/main/kotlin/com/taocrypt/micmask/Torc
 
 > noisereduce — https://github.com/timsainb/noisereduce
 > MIT License, Copyright (c) 2019, Tim Sainburg
+>
+> (The license terms are the same as the MIT text above)
+
+### GTCRN (MIT) and android-realtime-voice-isolation (MIT)
+
+The default method of "Input noise reduction" of the AI voice changer (`core/src/main/kotlin/micmask/core/GtcrnStream.kt`) uses the GTCRN streaming model `core/src/main/resources/micmask/gtcrn.onnx` (352 KB), taken from `stream/onnx_models/gtcrn.onnx` of [Xiaobin-Rong/gtcrn](https://github.com/Xiaobin-Rong/gtcrn), sha256 `f648b02f2d7ff96ebcb0eec2219688a08ed12fe7e3d50f248605a90eba8cad17`, unchanged; we take the license of the weights to be the MIT license of the repository as a whole. Full text in `notices/GTCRN-MIT.txt`:
+
+> gtcrn — https://github.com/Xiaobin-Rong/gtcrn
+> MIT License, Copyright (c) 2024 Rong Xiaobin
+>
+> (The license terms are the same as the MIT text above)
+
+Running this model hop by hop on Android (512-point sqrt-Hann STFT, hop 256, three cache tensors passed from frame to frame, mixing the original sound back in) follows [sk2andy/android-realtime-voice-isolation](https://github.com/sk2andy/android-realtime-voice-isolation) (MIT); our own Kotlin code. Full text in `notices/android-realtime-voice-isolation-MIT.txt`:
+
+> android-realtime-voice-isolation — https://github.com/sk2andy/android-realtime-voice-isolation
+> MIT License, Copyright (c) 2026 André Naumann
 >
 > (The license terms are the same as the MIT text above)
 
@@ -244,6 +294,15 @@ Thanks to the authors above.
 | mobile-rvc: native NEON fp16 vocoder kernels (app/src/main/cpp/vocoder) | MIT (see above) |
 | mobile-rvc: ideas and defaults for AI live "loudness follow", "formant" and "phase lock" (LiveRvc.kt, PhaseLock.kt, rewritten in Kotlin, formant changed to PSOLA) | MIT (see above) |
 | RVC WebUI: synthesizer / vocoder structure (via mobile-rvc) | MIT (see notices/RVC-MIT.txt) |
+| libjamesdsp (james34602/JamesDSPManager, via JDSP4Linux): JamesDSP engine of the sound card's "Advanced (JamesDSP)" card (app/src/main/cpp/jamesdsp, libmicmask_jdsp.so) | GPL-2.0, included under GPL-3.0 (single files MIT / zlib-like and others, see README.micmask) |
+| RootlessJamesDSP (ThePBone): ideas for the JNI wrapper and the preset import (jni_jamesdsp.c, JdspPresetImport.kt, own code) | GPL-3.0 (see above) |
+| RNNoise v0.1.1 (xiph/rnnoise): noise reduction and voice detection of the sound card (app/src/main/cpp/rnnoise) | BSD-3-Clause (see notices/RNNoise-BSD-3.txt) |
+| kX Project: FX8010 semantics, plugin microcode and parameter conversion of the kX Rack (app/src/main/cpp/kx, kx/, assets/kxfx/microcode.txt) | GPL-2.0 or later, included under GPL-3.0 (see notices/kX-Project-GPL-2.txt) |
+| MicUp (papergray/MicUp): idea of bypassing heavy modules that are too slow (OverrunGuard.kt, own Kotlin code) | MIT (see notices/MicUp-MIT.txt) |
+| Quve (nanbeimerco/Quve): loopback strategy, planning of the mix rules and sink fallback of the "Quve way" (AccCaptureQuve.kt, AccCapPlan.kt, adapted) | GPL-3.0 (see above) |
+| ViPER4Shizuku (TheIceJi): letting the self-built recording sink belong to the shell package (AccCaptureQuve.kt, reference) | GPL-3.0 (see above) |
+| scrcpy (Genymobile): idea of the playback audio source of the "scrcpy way" (AccCapture.kt, own code) | Apache-2.0 (see notices/Apache-2.0.txt) |
+| GTCRN streaming model gtcrn.onnx (Xiaobin-Rong/gtcrn, default input noise reduction of the AI voice changer) / android-realtime-voice-isolation: idea of streaming it (GtcrnStream.kt, own Kotlin code) | MIT (see above) |
 | TTS front-end data tables (GPT-SoVITS / pypinyin / g2pW / chinese-roberta vocabularies) | MIT / MIT / Apache-2.0 / Apache-2.0 |
 | libtashkeel (Musharraf Omer): model that adds Arabic vowel marks, `app/src/main/assets/speech/arabic_marks.onnx`, unchanged | MIT (full text in notices/libtashkeel-MIT.txt) |
 | POLIPHONE (Salvi et al., 2024, https://zenodo.org/records/13903412): microphone measurements of 9 Huawei and Xiaomi phones. The tone curves in `inject/PhoneMics.kt` are derived from them: averaged into 12 bands, strong peaks and dips reduced, range limited | CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/) |

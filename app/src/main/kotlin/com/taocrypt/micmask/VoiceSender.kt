@@ -496,7 +496,7 @@ object VoiceSender {
      * With the earphone route AEC should not take effect anyway (AEC is designed for "speaker -> microphone",
      * earphones have no such acoustic loop); this is a guard against some vendor ROMs blindly attaching effects by usage.
      *
-     * The return value looks like `"AEC=关/无 NS=无 AGC=无"` and is printed to the log for troubleshooting.
+     * The return value looks like `"AEC=off/none NS=none AGC=none"` and is printed to the log for troubleshooting.
      */
     private fun disableEffects(sessionId: Int): String {
         if (sessionId == AudioManager.ERROR) return tr("session 无效")

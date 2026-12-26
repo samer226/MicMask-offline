@@ -82,7 +82,7 @@ object RefFeatureStore {
             raf.readFully(magic)
             val magicStr = String(magic, Charsets.US_ASCII)
             require(magicStr == MAGIC || magicStr == MAGIC_V01) {
-                "refbin 魔数不符：$magicStr（期望 $MAGIC）"
+                "refbin has the wrong magic number: $magicStr (expected $MAGIC)"
             }
             val head = ByteBuffer.allocate(16).order(ByteOrder.LITTLE_ENDIAN)
             raf.readFully(head.array())

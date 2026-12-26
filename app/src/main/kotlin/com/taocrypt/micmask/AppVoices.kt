@@ -10,7 +10,7 @@ object AppVoices {
 
     /**
      * [pkg] the app recording now ("" = none), [map] package → preset name, [applied] the preset switched to earlier
-     * (null = nothing switched), [current] the preset name the basic page shows now ("自定义" after an edit).
+     * (null = nothing switched), [current] the preset name the basic page shows now ("Custom" after an edit).
      */
     fun decide(pkg: String, map: Map<String, String>, applied: String?, current: String): Act {
         val want = map[pkg]

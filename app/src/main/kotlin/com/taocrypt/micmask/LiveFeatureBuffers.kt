@@ -49,7 +49,9 @@ internal fun packHubertPhone(flat: FloatArray, channels: Int, frames: Int, width
 
 /** The 48 kHz input window advances by a fraction of its length; FIR edge samples must be recomputed. */
 internal class LiveDecimator {
-    private val kernel: FloatArray = run {
+    companion object {
+        /** 97-tap Kaiser (β=8) low-pass, cutoff 0.95 × 8 kHz, center aligned; the streaming decimation of [LiveInputDenoise] uses the same kernel */
+        fun kernel(): FloatArray = run {
         val half = 48
         val fc = 1.0 / 3 * 0.95
         val beta = 8.0
@@ -68,6 +70,8 @@ internal class LiveDecimator {
         val sum = weights.sum()
         FloatArray(weights.size) { (weights[it] / sum).toFloat() }
     }
+    }
+    private val kernel: FloatArray = kernel()
     private var previousInput = FloatArray(0)
     private var previousOutput = FloatArray(0)
     private var nativeVerified: Boolean? = null
