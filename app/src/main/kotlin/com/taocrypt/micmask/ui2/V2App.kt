@@ -2143,7 +2143,7 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
         var folded by rememberFold("basic_expr", true)
         val e = st.expr
         Column {
-            FoldTitle("basic_expr", tr("情绪 · 风格 · 身体状况"), (listOf(e.emo, e.style) + e.cond).filter { it.isNotEmpty() }.joinToString(" · ") { tr(it) }, folded, "情绪 · 风格 · 身体状况") { folded = it }
+            FoldTitle("basic_expr", tr("情绪 · 风格 · 身体状况"), (listOf(e.emo, e.style, e.accent) + e.cond).filter { it.isNotEmpty() }.joinToString(" · ") { tr(it) }, folded, "情绪 · 风格 · 身体状况") { folded = it }
             if (!folded) ExpressionCard(vm, e)
         }
     }
@@ -2371,8 +2371,9 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(m.name, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            val accent = com.taocrypt.micmask.speech.SpeechModels.accentOf(m.name)
                             Text(when (m.kind) { com.taocrypt.micmask.speech.SpeechKind.ASR -> tr("识别"); else -> tr("语音") } +
-                                " · " + m.lang.ifEmpty { tr("多语言") }, fontSize = 12.sp, color = Summary)
+                                " · " + m.lang.ifEmpty { tr("多语言") } + if (accent.isEmpty()) "" else " · " + tr(accent), fontSize = 12.sp, color = Summary)
                         }
                         Icon(MiuixIcons.Delete, tr("删除"), Modifier.clip(CircleShape).clickable { vm.speechDelete(m) }.padding(8.dp))
                     }
@@ -2395,6 +2396,14 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                 title = tr("识别模型"), help = "识别模型", onSelectedIndexChange = { vm.setSpeechCfg(c.copy(asr = asrs[it].rel)) })
             if (voices.size > 1) WindowDropdownPreference(items = voices.map { it.name }, selectedIndex = voices.indexOfFirst { it.rel == c.voice }.coerceAtLeast(0),
                 title = tr("默认语音"), help = "默认语音", summary = tr("听出别的语言时，自动换成那种语言的语音"), onSelectedIndexChange = { vm.setSpeechCfg(c.copy(voice = voices[it].rel)) })
+            val accents = voices.map { com.taocrypt.micmask.speech.SpeechModels.accentOf(it.name) }
+            val known = accents.filter { it.isNotEmpty() }.distinct()
+            if (known.size > 1) {
+                val now = accents[voices.indexOfFirst { it.rel == c.voice }.coerceAtLeast(0)]
+                val items = if (now.isEmpty()) listOf("") + known else known   // "" = the default voice has no known accent
+                WindowDropdownPreference(items = items.map { if (it.isEmpty()) "—" else tr(it) }, selectedIndex = items.indexOf(now),
+                    title = tr("口音"), help = "口音", onSelectedIndexChange = { vm.setSpeechCfg(c.copy(voice = voices[accents.indexOf(items[it])].rel)) })
+            }
             WindowDropdownPreference(items = listOf(tr("自动识别")) + langs, selectedIndex = langs.indexOf(c.lang) + 1,
                 title = tr("说话语言"), help = "说话语言", onSelectedIndexChange = { vm.setSpeechCfg(c.copy(lang = if (it == 0) "" else langs[it - 1])) })
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {

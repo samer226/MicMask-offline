@@ -17,17 +17,19 @@ data class ExprSel(
     val emo: String = "", val emoAmt: Float = 1f,
     val style: String = "", val styleAmt: Float = 1f,
     val cond: Set<String> = emptySet(), val condAmt: Float = 1f,
+    val accent: String = "", val accentAmt: Float = 1f,
 ) {
-    val active get() = emo.isNotEmpty() || style.isNotEmpty() || cond.isNotEmpty()
-    fun encode(): String = listOf(emo, emoAmt, style, styleAmt, cond.joinToString(","), condAmt).joinToString("|")
+    val active get() = emo.isNotEmpty() || style.isNotEmpty() || cond.isNotEmpty() || accent.isNotEmpty()
+    fun encode(): String = listOf(emo, emoAmt, style, styleAmt, cond.joinToString(","), condAmt, accent, accentAmt).joinToString("|")
     companion object {
         fun decode(s: String?): ExprSel {
             val p = s?.split('|') ?: return ExprSel()
-            if (p.size != 6) return ExprSel()
+            if (p.size != 6 && p.size != 8) return ExprSel()   // 6 = saved before accents existed
             fun amt(v: String) = (v.toFloatOrNull() ?: 1f).coerceIn(0f, Expression.MAX_AMT)
             fun known(k: String, l: List<Expr>) = if (l.any { it.key == k }) k else ""
             return ExprSel(known(p[0], Expression.EMOTIONS), amt(p[1]), known(p[2], Expression.STYLES), amt(p[3]),
-                p[4].split(',').filter { k -> Expression.CONDITIONS.any { it.key == k } }.toSet(), amt(p[5]))
+                p[4].split(',').filter { k -> Expression.CONDITIONS.any { it.key == k } }.toSet(), amt(p[5]),
+                known(p.getOrElse(6) { "" }, Expression.ACCENTS), amt(p.getOrElse(7) { "1" }))
         }
     }
 }
@@ -110,6 +112,19 @@ object Expression {
         Expr("慢条斯理", "🐢", RANGE to -0.1f, F.P_INTON_SPEED to 40f, RATE to -0.3f, PAUSE to 0.6f),
     )
 
+    private const val VOW = F.P_VOWEL   // + 2 * vowel (a e i o u) = F1 (more open), + 1 = F2 (more front)
+    // Rough values from descriptive phonetics, not tuned by ear.
+    val ACCENTS = listOf(
+        Expr("英式口音", "🇬🇧", VOW + 1 to -1.5f, VOW + 6 to -1f, VOW + 9 to 1.5f, RANGE to 0.15f, F.P_CONS_LEN to 0.05f),
+        Expr("美式口音", "🇺🇸", VOW + 1 to 1f, VOW + 6 to 1.5f, VOW + 7 to 1f, RANGE to -0.1f, F.P_NASAL to 0.15f, F.P_VOWEL_LEN to 0.05f),
+        Expr("苏格兰口音", "🏴󠁧󠁢󠁳󠁣󠁴󠁿", VOW + 2 to -1f, VOW + 6 to -1f, VOW + 9 to 2f, INFL to -0.1f, F.P_VOWEL_LEN to -0.15f),
+        Expr("爱尔兰口音", "🇮🇪", VOW + 1 to 1f, VOW + 2 to -0.5f, VOW + 6 to -1f, RANGE to 0.3f, INFL to 0.15f),
+        Expr("澳洲口音", "🇦🇺", VOW + 1 to 1.5f, VOW + 2 to -1.5f, VOW + 4 to 1f, VOW + 9 to 2f, INFL to 0.5f, F.P_NASAL to 0.1f),
+        Expr("印度口音", "🇮🇳", VOW + 2 to -1f, VOW + 6 to -1f, RANGE to 0.25f, F.P_INTON_SPEED to -15f, EMPH to 0.2f, F.P_VOWEL_LEN to -0.1f, F.P_CONS_LEN to 0.1f),
+        Expr("法国口音", "🇫🇷", VOW + 2 to -1f, VOW + 5 to 1f, VOW + 6 to -1f, VOW + 7 to -1f, RANGE to -0.1f, INFL to 0.2f, F.P_NASAL to 0.3f),
+        Expr("德国口音", "🇩🇪", VOW + 2 to -1f, VOW + 6 to -1f, VOW + 9 to -1f, INFL to -0.3f, EMPH to 0.2f, F.P_CONS_LEN to 0.15f),
+    )
+
     val CONDITIONS = listOf(
         Expr("感冒鼻塞", "🤧", PITCH to -0.5f, F.P_NASAL to -0.9f, F.P_HIGH to -3f, F.P_RASP to 0.15f, BREATH to 0.1f),
         Expr("喉咙痛", "😖", PITCH to -1f, F.P_RASP to 0.4f, BREATH to 0.3f, F.P_JITTER to 0.3f, EFFORT to -0.4f, F.P_CRACK to 0.15f, F.P_OUT to -2f),
@@ -141,7 +156,7 @@ object Expression {
     /** What an AI voice can have too: the AI makes the voice, but not when and how clearly it speaks */
     private val FOR_AI = listOf(F.P_STUTTER, F.P_LISP, F.P_SLUSH)
     val AI_CONDITIONS = CONDITIONS.filter { it.delta.keys.all { i -> i in FOR_AI } }
-    fun forAi(sel: ExprSel) = sel.copy(emo = "", style = "", cond = AI_CONDITIONS.map { it.key }.filter { it in sel.cond }.toSet())
+    fun forAi(sel: ExprSel) = sel.copy(emo = "", style = "", accent = "", cond = AI_CONDITIONS.map { it.key }.filter { it in sel.cond }.toSet())
     fun applyAi(a: FloatArray, sel: ExprSel) { val b = apply(FxSpec.neutral(), forAi(sel)); for (i in FOR_AI) a[i] = b[i] }
 
     /** The user's slider values with the chosen layers added on top, clamped to every parameter's range */
@@ -151,6 +166,7 @@ object Expression {
         fun add(e: Expr?, amt: Float) { e?.delta?.forEach { (i, v) -> out[i] += v * amt } }
         add(EMOTIONS.firstOrNull { it.key == sel.emo }, sel.emoAmt)
         add(STYLES.firstOrNull { it.key == sel.style }, sel.styleAmt)
+        add(ACCENTS.firstOrNull { it.key == sel.accent }, sel.accentAmt)
         CONDITIONS.filter { it.key in sel.cond }.forEach { add(it, sel.condAmt) }
         return FxSpec.sanitize(out)
     }

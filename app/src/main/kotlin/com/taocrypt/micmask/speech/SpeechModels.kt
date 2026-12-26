@@ -94,12 +94,23 @@ object SpeechModels {
             ?: Regex("^vits-coqui-([a-z]{2})-").find(folder)?.groupValues?.get(1) ?: ""
     }
 
+    /** English accent from a Piper folder name (a key for tr); "" = not known. Kokoro speakers have numbers only, no names */
+    fun accentOf(folder: String): String = when {
+        "en_US" in folder -> "美式口音"
+        "en_GB" !in folder -> ""
+        "-alba-" in folder -> "苏格兰口音"
+        "northern_english" in folder -> "北英格兰口音"
+        "jenny" in folder -> "爱尔兰口音"
+        else -> "英式口音"
+    }
+
     /** Whisper reports e.g. "<|de|>" or "de" */
     fun normLang(s: String?): String = s.orEmpty().lowercase().filter { it in 'a'..'z' }
 
-    /** Index of the voice for a detected language: the first voice tagged with it, else [default] */
+    /** Index of the voice for a detected language: [default] if it has it, else the first voice tagged with it, else [default] */
     fun pickVoice(langs: List<String>, lang: String, default: Int): Int =
-        langs.indexOfFirst { it.isNotEmpty() && it == lang }.takeIf { it >= 0 } ?: default.coerceIn(0, maxOf(0, langs.size - 1))
+        if (lang.isNotEmpty() && langs.getOrNull(default) == lang) default   // or the chosen one of two English accents is never used
+        else langs.indexOfFirst { it.isNotEmpty() && it == lang }.takeIf { it >= 0 } ?: default.coerceIn(0, maxOf(0, langs.size - 1))
 
     /** [chosen], or for Arabic writing a voice that can read it; null = there is none (a voice of unknown language counts as able to) */
     fun voiceFor(text: String, chosen: SpeechModel, voices: List<SpeechModel>): SpeechModel? =

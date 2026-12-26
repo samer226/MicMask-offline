@@ -12,6 +12,8 @@ New in this fork:
 - Sounds the AI voice can't do, such as a sniff or a snore, are moved to its pitch and tone instead of being sent as recorded.
 - Stutter, lisp and wet lisp with adjustable strength, for Basic and AI voices, live and in recordings.
 - Settings > Speaking rhythm: live speaking speed from 80 to 120 % and automatic breaths, in every mode.
+- Eight light accents for Basic voices. Speech mode shows the accent of imported English voices and lets you choose one.
+- French and Arabic: all menu texts are translated now (329 were still in English).
 
 The original's stable release after 2.1.3, merged into this fork. Left out: everything that needs the internet (update check, website, sponsor wall). Besides the test versions below:
 

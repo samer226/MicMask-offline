@@ -46,7 +46,7 @@ fun GuidePage() {
         items(blocks) { b -> Column(pad) { MdBlock(b, { openUrl(ctx, it) }, 0) } }
         item { Features("音调与音量", listOf("音调", "音量增益").map { it to "" }) }
         FEATURE_GROUPS.forEach { (title, g) -> item { Features(title, FxSpec.ALL.filter { it.group == g }.map { it.label to "${specShow(it, it.min)} … ${specShow(it, it.max)}" }) } }
-        listOf("情绪" to Expression.EMOTIONS, "说话风格" to Expression.STYLES, "身体状况（可多选）" to Expression.CONDITIONS).forEach { (title, l) ->
+        listOf("情绪" to Expression.EMOTIONS, "说话风格" to Expression.STYLES, "口音（轻微）" to Expression.ACCENTS, "身体状况（可多选）" to Expression.CONDITIONS).forEach { (title, l) ->
             item { Fold(title) { exprHelp(l).forEach { Feature(it.title, it.changes, it.about) } } }
         }
     }

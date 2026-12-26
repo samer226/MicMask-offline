@@ -337,6 +337,13 @@ internal val HELP: Map<String, Help> = mapOf(
         "One way of speaking, such as a newsreader or a whisper.",
         "Works like an emotion and can be combined with one.",
         "If the result is too much, lower the intensity before touching the sliders."),
+    "口音（轻微）" to Help(
+        "A light hint of an accent for your live voice.",
+        "Only the vowels and the melody change a little. A real accent is not possible live on a phone.",
+        "For a real one, use Speech mode with an imported voice that has that accent."),
+    "口音" to Help(
+        "Which accent the spoken voice has.",
+        "It picks the first imported voice with that accent and makes it the default voice. The accent is read from the folder name."),
     "身体状况（可多选）" to Help(
         "Simulated physical states such as a cold, hoarseness or being out of breath.",
         "Several can be active together; their changes add up.",
@@ -1220,6 +1227,15 @@ internal val HELP: Map<String, Help> = mapOf(
 
 /** One line per emotion / style / condition: what it sounds like. The parameter changes are listed automatically from its values. */
 internal val EXPR_ABOUT: Map<String, String> = mapOf(
+    // accents
+    "英式口音" to "A hint of British: a darker \"a\" and a lively melody.",
+    "美式口音" to "A hint of American: open vowels, flatter melody, a bit nasal.",
+    "苏格兰口音" to "A hint of Scottish: short vowels and a front \"u\".",
+    "爱尔兰口音" to "A hint of Irish: a soft, rolling melody.",
+    "澳洲口音" to "A hint of Australian: shifted vowels and rising sentence ends.",
+    "印度口音" to "A hint of Indian English: even syllables and a quick melody.",
+    "法国口音" to "A hint of French: nasal, with rising ends.",
+    "德国口音" to "A hint of German: firm consonants and falling ends.",
     // emotions
     "开心" to "Bright and friendly, with a smile in the voice.",
     "兴奋" to "High, loud and fast, hardly able to wait.",

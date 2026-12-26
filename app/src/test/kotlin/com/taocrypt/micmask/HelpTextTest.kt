@@ -30,7 +30,7 @@ class HelpTextTest {
     @Test fun noOrphanedHelp() = assertEquals(emptyList<String>(), HELP.keys.filter { k -> src.values.none { "\"$k\"" in it } })
 
     @Test fun everyChoiceIsDescribed() {
-        assertEquals((Expression.EMOTIONS + Expression.STYLES + Expression.CONDITIONS).map { it.key }.toSet(), EXPR_ABOUT.keys)
+        assertEquals((Expression.EMOTIONS + Expression.STYLES + Expression.ACCENTS + Expression.CONDITIONS).map { it.key }.toSet(), EXPR_ABOUT.keys)
         assertEquals(pitchPresets.map { it.name }.toSet(), PRESET_ABOUT.keys)
         assertEquals(cardPresets.map { it.first }.toSet(), CARD_ABOUT.keys)
     }

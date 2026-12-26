@@ -206,6 +206,9 @@ internal fun ExpressionCard(vm: MainViewModel, sel: ExprSel, ai: Boolean = false
                 Head("说话风格", Expression.STYLES)
                 Grid(Expression.STYLES, { it == sel.style }) { k -> vm.setExpr(sel.copy(style = if (k == sel.style) "" else k)) }
                 if (sel.style.isNotEmpty()) { About(listOf(sel.style)); Amount(sel.styleAmt) { vm.setExpr(sel.copy(styleAmt = it)) } }
+                Head("口音（轻微）", Expression.ACCENTS)
+                Grid(Expression.ACCENTS, { it == sel.accent }) { k -> vm.setExpr(sel.copy(accent = if (k == sel.accent) "" else k)) }
+                if (sel.accent.isNotEmpty()) { About(listOf(sel.accent)); Amount(sel.accentAmt) { vm.setExpr(sel.copy(accentAmt = it)) } }
             }
             val conditions = if (ai) Expression.AI_CONDITIONS else Expression.CONDITIONS; val chosen = conditions.map { it.key }.filter { it in sel.cond }
             Head("身体状况（可多选）", conditions)
