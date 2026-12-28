@@ -79,12 +79,12 @@ object BackupCodec {
 
     /** Two halves of the settings, which can be backed up and reset separately: presets = what the user saved under a name */
     const val SETTINGS = "settings"; const val PRESETS = "presets"
-    private val PRESET_PREFIXES = listOf("user_presets_", "mic_presets", "vcfg:")
+    private val PRESET_PREFIXES = listOf("user_presets_", "mic_presets", "vcfg:", "contacts")
     fun partOf(key: String) = if (PRESET_PREFIXES.any { key.startsWith(it) }) PRESETS else SETTINGS
 
     /** Parts of the app whose settings can be reset on their own */
     enum class Section(val keys: List<String>) {
-        VOICE(listOf("fx", "expr", "pitch_", "preset_level", "max_priv", "mask_redundant", "pause_shuffle", "ptt", "bleep", "app_voices", "flow", "hide_speech")),
+        VOICE(listOf("fx", "expr", "pitch_", "preset_level", "max_priv", "mask_redundant", "pause_shuffle", "ptt", "bleep", "app_voices", "flow", "hide_speech", "alarm_")),
         SOUND(listOf("mic_in", "mic_sim", "out_", "cable_", "rec_", "m4a_kbps", "aec", "ai_mic", "ai_dn_")),
         AI(listOf("ai_", "voice_cfg_enabled", "vcfg_active", "vp_", "gpu_")),
         SPEECH(listOf("tts", "sp_", "speak_")),

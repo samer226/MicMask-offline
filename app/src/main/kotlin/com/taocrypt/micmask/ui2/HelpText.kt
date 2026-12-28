@@ -1,11 +1,23 @@
 package com.taocrypt.micmask.ui2
 
+import com.taocrypt.micmask.I18n
+
 /**
  * Help shown by the "?" buttons. The map key is the control's own tr() label, so the dialog title comes for free; where one label
  * means different things in two places the key is "area:label". HelpTextTest fails when a control has no entry here.
- * English only, like the rest of this fork's documentation.
+ * Written in English and shown in the language of the app: after adding or changing a text, tools/translations.py puts its French and Arabic into the app.
  */
-internal class Help(val what: String, val does: String, val tip: String = "")
+internal class Help(private val whatEn: String, private val doesEn: String, private val tipEn: String = "") {
+    val what get() = I18n.help(whatEn)
+    val does get() = I18n.help(doesEn)
+    val tip get() = I18n.help(tipEn)
+}
+
+/** One-line descriptions by name; like [Help], looking one up gives it in the language of the app */
+private class About(private val en: Map<String, String>) : Map<String, String> by en {
+    constructor(vararg p: Pair<String, String>) : this(mapOf(*p))
+    override fun get(key: String) = en[key]?.let { I18n.help(it) }
+}
 
 internal val HELP: Map<String, Help> = mapOf(
     // ================================================================== Basic mode: sections
@@ -136,6 +148,18 @@ internal val HELP: Map<String, Help> = mapOf(
     "录音库" to Help(
         "All your recordings, with filters.",
         "Filter by group, tag, how it was made, voice or language. Details shows everything known about a recording and lets you rename, tag or delete it. Recordings are stored only on this phone."),
+    "录音的文字" to Help(
+        "Writes down what is said in a recording.",
+        "It uses the recognition model and the language you set in Speech mode, on this phone and without internet. The text is kept with the recording: it is in your backups if the recordings are, and is deleted together with the recording.",
+        "It makes mistakes, above all with names. A model that only knows English writes nonsense for other languages. A long recording takes a while; you can cancel at any time."),
+    "发送前检查" to Help(
+        "Looks for things in a finished recording that could give you away, before others hear it.",
+        "Voice: compares it with your untouched recording or, if that is gone, with your enrolled voiceprint. Background: listens for sounds that tell where you are, such as trains, sirens or church bells. Words: writes down what is said and marks phone and card numbers, e-mail addresses, streets, the words on your bleep list and names after \"my name is\". File: looks for a date in the name and in the file.",
+        "✓ means that nothing was found, not that nothing is there, so listen to it once more yourself. Names are only found after words like \"my name is\" or if they are on your bleep list (Settings → Privacy). \"Share\" sends a new file with a random name."),
+    "每句先检查再发" to Help(
+        "Lets you look at each changed sentence before it goes into the call.",
+        "When you let go of the button, MicMask comes to the front and checks the sentence. Tap \"Send it\" to play it into the call or \"Don't send\" to throw it away. You can decide at any time, even while the check is still running.",
+        "The others wait longer for your answer. The sentence is stored nowhere. If you say another one before you decide, it takes the place of the first."),
     "快捷录音库" to Help(
         "Opens your recordings without leaving this page.",
         "Favourites come first. Send plays a recording into the call. Speak reads a typed text aloud."),
@@ -242,6 +266,18 @@ internal val HELP: Map<String, Help> = mapOf(
         "Lets the AI chip of Snapdragon and Dimensity phones work for the AI voice.",
         "It can analyse your speech, make the voice, or both, and leaves the CPU free. When off, it is never used, even if its component is installed.",
         "Grey means the phone has no NPU that MicMask can use, or Qualcomm's component isn't imported yet. On Dimensity phones the first start takes up to 40 seconds and 1.2 GB of storage, and the speed test only tries the NPU once it is in use."),
+    "全部测一遍" to Help(
+        "Checks step by step whether MicMask really works on this phone.",
+        "It goes through every way of changing the voice, measures what another app would hear and says in one sentence whether it is fine and what to try if not. You read a short sentence a few times. At the end you get a report you can copy or send.",
+        "Takes about 10 minutes. You can stop, skip steps and go on another day."),
+    "测试步骤" to Help(
+        "The checks, best done from top to bottom.",
+        "Start runs one step. ✓ = works, ⚠ = works, but something could be better, ✗ = doesn't work, – = skipped. A step stops the voice changer first and uses its own settings, so don't take a call while one runs: the other person could hear your real voice. Afterwards your settings come back, and the voice changer runs again if it did before.",
+        "Wear headphones and sit in a quiet room. The recordings stay in memory and are gone when you leave the page. If a call or a recording is running, a step doesn't start."),
+    "测试报告" to Help(
+        "Everything the test found, as text you can send to someone who helps you.",
+        "It holds the app version, the Android version, the phone model, the processor, the result and the numbers of each step, and what kinds of errors happened. No recordings, no words you said, no names, no file names. It is in English.",
+        "Nothing is sent by itself. Copy it, or tap Share and choose the app and the person yourself."),
     "全部进程" to Help(
         "Lists every program that is running on the phone, updated every 3 seconds.",
         "You see how much of the processor and memory each one uses, so you can find what slows the voice down. Under MicMask you also see which part of the AI works how hard. It only looks: nothing is closed, stored or sent.",
@@ -250,6 +286,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "Hold a volume button, or the button of a wired headset, instead of the one on the screen.",
         "It works while another app is open. MicMask keeps the press to itself, so the volume stays as it is and the headset button doesn't hang up. Android only passes buttons on through its accessibility settings, so you have to switch on \"MicMask push to talk\" there once. That service sees button presses only; it can't read the screen.",
         "If Android calls it a restricted setting: open App info of MicMask, tap the three dots, choose \"Allow restricted settings\", then try again. Bluetooth headset buttons don't work, and neither does any button while the screen is off."),
+    "按键换声音" to Help(
+        "A volume button, or the button of a wired headset, switches between two voices.",
+        "Press it shortly while voice changing runs: one buzz means voice 1, two buzzes mean voice 2. It works in Basic and AI voice mode, also while another app is open. An AI voice needs a moment to load; the buzz comes when the others hear it. You need to switch on \"MicMask push to talk\" once in Android's accessibility settings.",
+        "Push to talk keeps its own button. Bluetooth headset buttons don't work, and neither does any button while the screen is off."),
     "屏蔽词" to Help(
         "Replaces words you choose with a beep before your voice leaves the phone.",
         "A small speech model on the phone listens ahead, so your voice is held back for about a second. It works in Basic and AI mode, on the sound card and for \"record first, then play\". Speech mode simply leaves the words out. Sound that hasn't been checked is never sent: while the model loads or if it fails, the others hear silence.",
@@ -265,6 +305,14 @@ internal val HELP: Map<String, Help> = mapOf(
         "Makes your voice from scratch instead of changing it.",
         "Only three things from you get through: the pitch, the loudness in coarse steps, and which of 256 shared sound shapes, averaged from 26 strangers, come closest at each moment. The tone and the noise are newly made, so your breath, your vocal cords, your room and your microphone are gone, and there is nothing left to undo.",
         "It sounds less natural, and words get harder to understand. In our test a small recogniser misheard 27 % of the words instead of 10 %, and a speaker recogniser still knew 42 of 100 people. Best together with \"Replace pitch habits\" and \"Keep natural timbre\" at 100 %: then it knew 19 of 100 (guessing: 4), with 28 % of the words misheard. Moving the resonances a lot at the same time costs many more words. About 30 ms of delay."),
+    "背景声警报" to Help(
+        "Tells you when a sound around you could give away where you are.",
+        "A small sound recogniser on the phone listens to your microphone for sirens, trains, dogs, bells and calls to prayer, music, aircraft, children, doorbells, phones and traffic. \"Warn me\": the phone vibrates and shows what it heard and when on the voice page, in the floating window and in the notification. The others still hear the sound. \"Mute until it's over\": the others hear silence while the sound is there and a few seconds longer. Your voice is held back for 1.2 s, so that the start of a loud sound usually stays out as well. A quieter sound is noticed only after 1 to 5 s; until then the others hear it. If the recogniser fails or the phone is too slow for it, only silence is sent and you are told.",
+        "Don't rely on it alone. In a test on a PC with 8 recorded sounds under a voice, it noticed 7 when they were as loud as the voice or clearly quieter, but only 2 when they were faint. Six minutes of plain speech gave no false alarm. Humming or loud laughter can set it off. Bells, calls to prayer and aircraft weren't tested with real recordings. Speech mode sends only text, so there it only warns. It needs extra computing power, so an AI voice may stutter on a slower phone."),
+    "alarm:要留意的声音" to Help(
+        "Which sounds set off the alarm.",
+        "Tap a sound to switch it on or off. All of them are on at first. The alarm ignores what is switched off, and then it isn't muted either.",
+        "Switch off what is always around you and what says nothing about the place, such as music at home. Heavy rain can be mistaken for traffic."),
     "去掉笑声、咳嗽和叹气" to Help(
         "Replaces laughs, coughs, sneezes, sighs and throat clearing with silence.",
         "The voice changer turns them into a strange version of your own laugh, and people who know you may still recognise it. A small model on the phone listens ahead and takes out what is loud but isn't speech, so your voice is held back for about a second. In a test on a PC it removed 85 to 97 % of them and about 3 % of the speech. Works in Basic and AI mode, on the sound card, for recordings and for File voice conversion.",
@@ -941,7 +989,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "The star puts your favourites at the top of the floating window, the switch beside a group hides the group there."),
     "经过我的变声器" to Help(
         "The others hear the cough or laugh in the same voice as you.",
-        "On: the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer you are using, with all its settings, about as loud as you talk. Choose the recordings closest to your real voice, because the voice changer is set for that. Sounds the AI can't do (sniffing, a kiss, a snore, a scream) skip it: MicMask takes the women's or men's recording, whichever is closer to the AI voice, and moves it to that voice's pitch and tone. A cloned voice can only speak: it says the spoken ones (\"oh no\", \"hmm\"), and laughs, coughs and the like are moved in the same way. With \"talk first, send later\" they are sent as recorded.",
+        "On: the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer you are using, with all its settings, about as loud as you talk. Choose the recordings closest to your real voice, because the voice changer is set for that. Sounds the AI can't do (sniffing, a kiss, a snore, a scream) skip it: MicMask takes the women's or men's recording, whichever is closer to the AI voice, and moves it to that voice's pitch and tone. A cloned voice can only speak: it says the spoken ones (\"oh no\", \"hmm\"), and laughs, coughs and the like are moved in the same way. With \"talk first, send later\" they are moved to the voice of your last sentence. Before your first sentence they are sent as recorded.",
         "Off: the others hear the recording itself, so choose the one that fits the voice they know. That is also what happens in Speech mode and while your microphone is off, and in AI mode with voice focus or the voiceprint gate, which would remove it as another person."),
     "只发送常用语和音效" to Help(
         "Keeps your voice out completely: the others hear only the phrases and sounds you tap.",
@@ -1021,7 +1069,8 @@ internal val HELP: Map<String, Help> = mapOf(
     "关于 MicMask" to Help("Version, licences and credits.", "Opens the about page."),
 
     // ---- appearance
-    "界面语言" to Help("Language of the app.", "The app restarts its screen when you change it. French and Arabic were translated by a machine; expert texts, this help and the manual are in English."),
+    "界面语言" to Help("Language of the app.", "The app restarts its screen when you change it. The menus, this help and the manual exist in English, French and Arabic; with Chinese menus, this help stays English.",
+        "French and Arabic were translated by a machine, so a sentence may sound odd here and there."),
     "深浅色" to Help("Light or dark screen.", "\"Follow system\" switches together with the phone."),
     "纯黑背景" to Help("Uses real black in dark mode.", "Saves a little battery on OLED screens."),
     "莫奈取色" to Help("Builds the app's colours from one colour.", "Off = the standard blue look."),
@@ -1159,6 +1208,18 @@ internal val HELP: Map<String, Help> = mapOf(
         "The voice-size bend the touch pad is applying right now.",
         "Set by the pad, never saved.",
         ""),
+    "联系人" to Help(
+        "A voice of its own for each person you talk to. Everybody always hears the same voice, and no two people hear the same one.",
+        "When you add a name, the app draws a secret number and makes a voice from it. Tap the name before the call: Basic Voice then speaks with exactly that voice, live and in recordings, and emotion layers are switched off so that it sounds like last time. The name is shown while voice changing runs and in the floating window. If you move a slider or choose another voice, the contact is released; one tap on the name brings the voice back. “Nobody” goes back to the profile the voice came from, which changes from session to session.",
+        "This stops people, and simple voice recognition, from noticing that two of your contacts talk to the same person. Somebody who compares long recordings can still find out from what you say and how you say it. Keep the privacy switches in Settings as they are, because they change the voice too. After moving a slider, choose another voice before you call somebody else: the changed one still resembles the contact's. The names and voices are part of your backup file, so keep that file safe. “Erase my voice data” deletes them."),
+    "contact:声音类型" to Help(
+        "Whether this contact hears a woman, a man, or either.",
+        "“Woman” and “Man” start from the profiles Gentle & anonymous and Warm & anonymous. “Any” starts from Unlinkable, which can be anything from a deep to a high voice and sounds like a phone line. The secret number of the contact then moves pitch, resonance and tone, away from the voices your other contacts hear.",
+        "It can't be changed later, because the contact would hear another voice. “Any” gives the biggest differences between your contacts."),
+    "contact:预设强度" to Help(
+        "How far this contact's voice is from your own.",
+        "Works like the profile strength on the page, but belongs to this contact and never changes afterwards.",
+        "Medium is a good start. Strong hides you better but is harder to understand."),
     "按应用切换声音" to Help(
         "Gives an app its own voice: for example Discord gets one preset and WhatsApp another.",
         "While live Basic voice changing is on, the voice switches as soon as that app starts using the mic. When it stops, the voice you had before comes back, unless you edited the voice in the meantime.",
@@ -1266,6 +1327,10 @@ internal val HELP: Map<String, Help> = mapOf(
         "Drops filler sounds before the synthetic voice speaks.",
         "Um, uh, er, hmm, äh, euh and standalone 嗯 / 呃 / 额 are removed; real words that contain them stay.",
         "Fillers are personal habits, so removing them also makes you harder to recognise."),
+    "不念号码和地址" to Help(
+        "The synthetic voice leaves out phone numbers, card and bank numbers, e-mail and web addresses.",
+        "It says “number” or “address” instead, in English, French or Arabic. Six or more digits in a row count as a number, spoken digits too. Times, prices, years, dates and small numbers stay.",
+        "It can miss one or hide a harmless one, so check the text on the screen. If you pause while saying a number, its first digits may still be spoken."),
     "替换词语" to Help(
         "Words the synthetic voice says differently, for example to hide names and places.",
         "One rule per line: word = replacement. Whole words only, any capitalisation. “word =” with nothing after it deletes the word. Chinese and Japanese are replaced wherever they appear.",
@@ -1273,7 +1338,7 @@ internal val HELP: Map<String, Help> = mapOf(
 )
 
 /** One line per emotion / style / condition: what it sounds like. The parameter changes are listed automatically from its values. */
-internal val EXPR_ABOUT: Map<String, String> = mapOf(
+internal val EXPR_ABOUT: Map<String, String> = About(
     // accents
     "英式口音" to "A hint of British: a darker \"a\" and a lively melody.",
     "美式口音" to "A hint of American: open vowels, flatter melody, a bit nasal.",
@@ -1371,7 +1436,7 @@ internal val EXPR_ABOUT: Map<String, String> = mapOf(
 )
 
 /** One line per built-in voice preset (basic mode; the anonymity profiles included) */
-internal val PRESET_ABOUT: Map<String, String> = mapOf(
+internal val PRESET_ABOUT: Map<String, String> = About(
     "原声" to "Your own voice, nothing changed.",
     "男变女" to "Quick, light female voice from a male one.",
     "萝莉" to "Very high cartoon girl.",
@@ -1433,7 +1498,7 @@ internal val PRESET_ABOUT: Map<String, String> = mapOf(
 )
 
 /** One line per sound card scene */
-internal val CARD_ABOUT: Map<String, String> = mapOf(
+internal val CARD_ABOUT: Map<String, String> = About(
     "原声" to "All effects off.",
     "KTV" to "Karaoke room: reverb with a light echo.",
     "唱歌" to "Reverb, a touch of chorus and more treble.",

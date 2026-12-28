@@ -10,6 +10,8 @@
     <cache-path name="skinshare" path="skinshare/" />
     <cache-path name="kxshare" path="kxshare/" />
     <cache-path name="presetshare" path="presetshare/" />
+    <!-- Recordings and converted files, shared as copies with random names -->
+    <cache-path name="recshare" path="recshare/" />
     <!-- File voice-changing result sharing -->
     <external-files-path name="output" path="output/" />
     <files-path name="output_int" path="output/" />

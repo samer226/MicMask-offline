@@ -119,8 +119,9 @@ private fun RecDetails(vm: MainViewModel, s: SoundBoard.Sound, i: RecInfo, close
     WindowDialog(show = true, title = tr("录音详情"), onDismissRequest = close) {
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val facts = listOf(tr("来源") to sourceName(i.source), tr("声音") to i.voice, tr("语言") to i.lang, tr("时长") to length(s), tr("响度") to if (i.loud != 0f) "%.0f dB".format(i.loud) else "",
-                tr("日期") to if (i.created > 0) java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(i.created)) else "", tr("设置") to i.settings, tr("文字") to i.text)
+                tr("日期") to if (i.created > 0) java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(i.created)) else "", tr("设置") to i.settings, tr("文字") to if (i.text.length > 200) i.text.take(200) + "…" else i.text)
             facts.filter { it.second.isNotBlank() }.forEach { (k, v) -> Text("$k: $v", fontSize = 13.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically) { HelpIcon("录音的文字"); TextButton(tr("显示文字"), onClick = { close(); vm.showText(s) }, modifier = Modifier.weight(1f)); CheckButton(Modifier.weight(1f)) { close(); vm.checkSound(s) } }
             TextField(value = name, onValueChange = { name = it.take(40) }, label = tr("名称"), singleLine = true)
             TextField(value = group, onValueChange = { group = it.take(36) }, label = tr("分组"), singleLine = true)
             TextField(value = tags, onValueChange = { tags = it.take(300) }, label = tr("标签，用逗号分开"), singleLine = true)

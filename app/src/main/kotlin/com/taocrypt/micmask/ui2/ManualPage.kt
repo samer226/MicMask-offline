@@ -24,6 +24,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -47,9 +49,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taocrypt.micmask.BuildConfig
+import com.taocrypt.micmask.I18n
 import com.taocrypt.micmask.L
 import com.taocrypt.micmask.tr
 import kotlinx.coroutines.launch
@@ -58,24 +62,27 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
  * Settings → Other → User Guide.
- * Content: assets/manual.md (copied from docs/manual.md at build time, see copyManual in app/build.gradle.kts); never fetched online.
+ * Content: assets/manual.md, manual.en.md, manual.fr.md and manual.ar.md (copied from docs/ at build time, see copyManual in app/build.gradle.kts); never fetched online.
  */
 object ManualStore {
-    fun local(ctx: Context): String = bundled(ctx)
+    fun local(ctx: Context): String = doc(ctx, "manual")
 
     /** round11: machine-readable revision number after the manual's first line `<!-- manual-rev: 2026120101 -->` (incremented on every manual change); no marker = 0 (old manual) */
     private val revRe = Regex("<!--\\s*manual-rev:\\s*(\\d+)\\s*-->")
     fun rev(t: String): Long = revRe.find(t.take(2000))?.groupValues?.get(1)?.toLongOrNull() ?: 0L
     private fun asset(ctx: Context, name: String): String = runCatching { ctx.assets.open(name).bufferedReader().use { it.readText() } }.getOrDefault("")
-    /** Built-in manual in the UI language (English build of the manual: docs/manual.en.md) */
-    private fun bundled(ctx: Context): String =
-        if (com.taocrypt.micmask.I18n.english) asset(ctx, "manual.en.md").ifEmpty { asset(ctx, "manual.md") } else asset(ctx, "manual.md")
+    /** assets/<name>.<language>.md, else the English one. The file without a language is the Chinese manual, but the English guide and the English list of addresses */
+    fun doc(ctx: Context, name: String): String =
+        listOfNotNull(I18n.code, "en".takeIf { I18n.english }).firstNotNullOfOrNull { asset(ctx, "$name.$it.md").ifEmpty { null } } ?: asset(ctx, "$name.md")
+
+    /** Where the section [anchor] of the English manual is in the translated one shown: the app names sections by their English headings */
+    internal fun find(ctx: Context, anchor: String, shown: List<Md.Block>): Int? = Md.sameHeading(anchor, Md.parse(asset(ctx, "manual.en.md")), shown)
 }
 
 @Composable
 fun ManualPage(jump: String? = null) {
     val ctx = LocalContext.current
-    val text = remember { ManualStore.local(ctx) }
+    val text = remember(I18n.code) { ManualStore.local(ctx) }
     val blocks = remember(text) { Md.parse(text) }
     val anchors = remember(blocks) {
         val m = HashMap<String, Int>()
@@ -87,7 +94,7 @@ fun ManualPage(jump: String? = null) {
     // alpha.32: when coming from the help dialog, jump to the matching section (only once; after the online manual swaps in, don't steal the user's scroll position)
     var jumped by remember { mutableStateOf(false) }
     LaunchedEffect(anchors, jump) {
-        if (!jumped && jump != null) anchors[jump.lowercase()]?.let { jumped = true; list.scrollToItem(it) }
+        if (!jumped && jump != null) (anchors[jump.lowercase()] ?: ManualStore.find(ctx, jump, blocks)?.plus(1))?.let { jumped = true; list.scrollToItem(it) }
     }
     val onLink: (String) -> Unit = { url ->
         if (url.startsWith("#")) {
@@ -106,6 +113,10 @@ fun ManualPage(jump: String? = null) {
 }
 
 // ------------------------------------------------------------------ Rendering
+
+/** Commands and addresses run from left to right, in Arabic too */
+@Composable
+internal fun Ltr(content: @Composable () -> Unit) = CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr, content = content)
 
 @Composable
 private fun mdStyle(size: Int = 15, weight: FontWeight = FontWeight.Normal, color: Color = MiuixTheme.colorScheme.onSurface) =
@@ -133,10 +144,10 @@ internal fun MdBlock(b: Md.Block, onLink: (String) -> Unit, depth: Int) {
         }
         is Md.Block.Para -> MdText(b.text, onLink, mdStyle(), Modifier.padding(vertical = 4.dp))
         is Md.Block.Hr -> Box(Modifier.padding(vertical = 14.dp).fillMaxWidth().height(1.dp).background(cs.dividerLine))
-        is Md.Block.Code -> Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(cs.surfaceContainerHigh)
+        is Md.Block.Code -> Ltr { Box(Modifier.padding(vertical = 6.dp).fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(cs.surfaceContainerHigh)
             .horizontalScroll(rememberScrollState()).padding(12.dp)) {
             BasicText(b.text, style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp, color = cs.onSurface))
-        }
+        } }
         is Md.Block.Quote -> Row(Modifier.padding(vertical = 6.dp).fillMaxWidth().height(IntrinsicSize.Min)
             .clip(RoundedCornerShape(6.dp)).background(cs.surfaceContainer)) {
             Box(Modifier.width(4.dp).fillMaxHeight().background(cs.primary.copy(alpha = 0.6f)))
@@ -207,15 +218,21 @@ internal object Md {
     private val hr = Regex("^\\s{0,3}([-*_])(\\s*\\1){2,}\\s*$")
     private val tableSep = Regex("^\\s*\\|?\\s*:?-{2,}:?\\s*(\\|\\s*:?-{2,}:?\\s*)*\\|?\\s*$")
 
-    /** GitHub heading anchor: lowercase; letters/digits (including CJK), -, _ kept; spaces become -; everything else dropped */
+    /** GitHub heading anchor: lowercase; letters/digits (including CJK), Arabic vowel marks, -, _ kept; spaces become -; everything else dropped */
     fun slug(s: String): String {
         val plain = s.replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1").replace("`", "").replace("*", "")
         val sb = StringBuilder()
         for (ch in plain.trim().lowercase()) when {
-            ch.isLetterOrDigit() || ch == '-' || ch == '_' -> sb.append(ch)
+            ch.isLetterOrDigit() || ch.category == CharCategory.NON_SPACING_MARK || ch == '-' || ch == '_' -> sb.append(ch)
             ch == ' ' -> sb.append('-')
         }
         return sb.toString()
+    }
+
+    /** Index in [shown] of the heading that has [anchor] in [en]: a translation keeps the order of the headings */
+    fun sameHeading(anchor: String, en: List<Block>, shown: List<Block>): Int? {
+        val n = en.filterIsInstance<Block.Heading>().indexOfFirst { it.anchor == anchor }
+        return shown.indices.filter { shown[it] is Block.Heading }.getOrNull(n)
     }
 
     fun visualLen(s: String) = s.replace(Regex("\\[([^\\]]*)]\\([^)]*\\)"), "$1").replace("**", "").replace("`", "")
@@ -314,6 +331,9 @@ internal object Md {
         appendInline(s, link, codeBg, onLink)
     }
 
+    /** Code and addresses inside an Arabic sentence keep their own direction, else ".pth" shows as "pth." */
+    private fun ltr(s: String) = if (I18n.rtl) "\u2066$s\u2069" else s
+
     private fun AnnotatedString.Builder.appendInline(s: String, link: Color, codeBg: Color, onLink: (String) -> Unit) {
         var i = 0
         val plain = StringBuilder()
@@ -326,7 +346,7 @@ internal object Md {
                     val end = s.indexOf('`', i + 1)
                     if (end < 0) { plain.append(c); i++ } else {
                         flushPlain()
-                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 13.sp)) { append(" ${s.substring(i + 1, end)} ") }
+                        withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBg, fontSize = 13.sp)) { append(" ${ltr(s.substring(i + 1, end))} ") }
                         i = end + 1
                     }
                 }
@@ -363,7 +383,7 @@ internal object Md {
                     val end = s.indexOf('>', i)
                     flushPlain()
                     val url = s.substring(i + 1, end)
-                    linkSpan(url, link, onLink) { append(url) }
+                    linkSpan(url, link, onLink) { append(ltr(url)) }
                     i = end + 1
                 }
                 else -> { plain.append(c); i++ }

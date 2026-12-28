@@ -12,7 +12,7 @@ import java.util.Locale
  * in English they are looked up in assets/i18n/en.json, falling back to Chinese when missing.
  *
  * - Language setting: int "lang" in prefs "ui": 0 follow system (English for a language the app doesn't have), 1 Simplified Chinese, 2 English, 3 French, 4 Arabic.
- *   French (fr.json) and Arabic (ar.json) fall back to English for what they lack; help texts and the manual exist in English only
+ *   French (fr.json) and Arabic (ar.json) fall back to English for what they lack, and so do the explanations ([help]) and the manual (ManualStore.doc)
  * - State lives in Compose mutableState: places in Compose that call [tr] recompose automatically after a language switch
  * - The shell process (injection service) doesn't call [init] and is always Chinese; logs are not translated
  */
@@ -85,6 +85,17 @@ object I18n {
         // Chinese arguments (shell messages, exception text) are translated too
         if (a.isNotEmpty()) for (i in a.indices) s = s.replace("{$i}", a[i].let { if (english && it is String) dyn.tr(it) else it.toString() })
         return s
+    }
+
+    /** French or Arabic explanations by their English text, with their language */
+    @Volatile private var helps: Pair<String, Map<String, String>> = "" to emptyMap()
+
+    /** An explanation written in English (ui2/HelpText.kt) in the language of the app; assets/i18n/help.fr.json or help.ar.json is loaded when the first one is shown */
+    fun help(en: String): String {
+        val c = code
+        if (c != "fr" && c != "ar") return en
+        val h = helps.takeIf { it.first == c } ?: (c to load("i18n/help.$c.json")).also { helps = it }
+        return h.second[en] ?: en
     }
 
     /** Text composed elsewhere (shell process, exceptions): best-effort translation by key, template or parts */

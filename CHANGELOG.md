@@ -4,6 +4,20 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [3.1.0] - 2026-12-28
+
+- Basic Voice: a secret voice per contact. Add names, tap one before the call: that person always hears the same voice, and every contact hears a different one. Also in the floating window.
+- Background alarm (Settings → Privacy): a siren, train, dog, bell, music or other sound that gives away where you are makes the phone vibrate, or mutes you until it's over. You choose which sounds count. Off by default.
+- "Check before you send" looks at a finished recording and answers four questions: can one still recognise you, does the background tell where you are, are names, numbers or addresses said, does the file name give something away. During a call with "Talk first, send later" it can check every sentence before it goes out.
+- The recordings library can write down what is said in a recording ("Show text"), on the phone and without internet.
+- Speech mode can leave out phone, card and bank numbers, e-mail and web addresses: the voice says "number" or "address" instead (English, French, Arabic).
+- A volume or headset button can switch between two voices during a call; one or two buzzes tell you which one is on.
+- With "talk first, send later", laughs, coughs and other expressions are moved to the pitch and tone of your AI voice instead of being sent as recorded.
+- Phone tab: "Test everything" leads you step by step through every way of changing the voice, measures what other apps really hear, says in one sentence what works and what to try if not, and makes a report without personal data that you can copy or share.
+- The explanations behind all "?" buttons, the manual, the voice guide and the page with the model addresses are now in French and Arabic too. The app shows them in its own language. Both were translated by a machine.
+- In the Arabic manual, commands and addresses stay readable from left to right.
+- The strength "Light" is no longer called "Clair" / "فاتح" (the colour) in French and Arabic, but "Léger" / "خفيف".
+
 ## [3.0.1] - 2026-12-28
 
 - Fixed: version 3.0.0 of this fork crashed when it was opened. The merge had made the app's central list of settings longer than Android allows, and no test had looked at that. A test does now, and so does the check of every finished app file.

@@ -81,7 +81,7 @@ class InjectorService : Binder {
     private fun stumble(e: Exception): Boolean {
         val now = System.nanoTime(); stumbles.addLast(now); while (now - stumbles.first() > 10_000_000_000L) stumbles.removeFirst()
         slog('E', "voice changer failed (${stumbles.size} in 10 s)", e)
-        shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)); fx.set(it) }
+        shaper.reset(); fxLast?.let { shaper.set(shaperFx(it), fxSeed); fx.set(it) }
         if (cover.after > 0 && !cover.active) cover.request()
         return stumbles.size <= 3
     }
@@ -91,6 +91,8 @@ class InjectorService : Binder {
     private val kxs = com.taocrypt.micmask.kx.KxStage()
     private var jdsLast: JdspCfg? = null
     @Volatile private var fxLast: FloatArray? = null
+    /** The secret seed of the contact whose voice [fxLast] is; null = no contact */
+    @Volatile private var fxSeed: Long? = null
     /** Only phrases and sounds go out, the voice (changed or not) does not */
     @Volatile private var micOff = false
     /** after-211: the AI post-effect source from the app's latest TX_LIVE_FX (-1 = not AI mode, -2 = not received / old app) */
@@ -720,6 +722,8 @@ class InjectorService : Binder {
         /** Controls of the sound playing: op 0 = state only, 1 = jump to sample arg, 2 = volume arg/1000, 3 = repeat arg; returns [SFX_CTL_MAGIC], position, length (0 = nothing playing), repeat */
         const val TX_SFX_CTL = 40
         const val SFX_CTL_MAGIC = 0x53464331
+        /** Background alarm ([com.taocrypt.micmask.speech.SoundAlarm]): int mode (0 off, 1 warn, 2 mute), string kinds (names, comma-separated) → "ok". Its model comes by [TX_SPEECH] op 1 */
+        const val TX_ALARM = 44
         /** round10: prefix of the status-line hint 'these targets are not connected to in-process feeding' (the app-side MicInjector translates by this prefix) */
         const val ZYG_HINT_PREFIX = "in-process feed not connected: "
         const val GUARD_MAGIC = 0x47524431
@@ -1156,6 +1160,12 @@ class InjectorService : Binder {
                     reply?.writeString(res)
                     return true
                 }
+                TX_ALARM -> {
+                    alarmMode = data.readInt(); val names = data.readString().orEmpty().split(',').toSet(); alarmKinds = com.taocrypt.micmask.speech.Telltale.entries.filter { it.name in names }.toSet(); alarmNew = true
+                    slog('I', "background alarm: mode $alarmMode, ${alarmKinds.size} kinds")
+                    reply?.writeNoException(); reply?.writeString("ok")
+                    return true
+                }
                 TX_LIVE_MUTE -> {
                     muted = data.readInt() == 1
                     slog('I', "panic mute → $muted")
@@ -1209,12 +1219,14 @@ class InjectorService : Binder {
                 TX_LIVE_FX -> {
                     val n = data.readInt().coerceIn(0, 256)
                     val a = FloatArray(n) { data.readFloat() }
-                    inF.set(a); fx.set(a); shaper.set(shaperFx(a)); outF.set(a); monF.set(a); flowCfg = FlowCfg.inside(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
+                    inF.set(a); fx.set(a); outF.set(a); monF.set(a); flowCfg = FlowCfg.inside(a); fxLast = a; micOff = a.getOrElse(FxChain.P_MIC_OFF) { 0f } >= 0.5f
                     engine?.let { habitsTo(it, a) }
                     // after-211: AI post-effect source appended by the app (old apps do not send it -> -2); log a line when it changes
                     val pf = if (data.dataAvail() >= 4) data.readInt() else -2
                     // feat/soundcard-dsp test2: JamesDSP settings may follow (starting with a magic number; old app omits them → unchanged)
-                    readJdspCfg(data)?.let { c -> jds.set(c); if (c.on && c != jdsLast) slog('I', "Sound card JamesDSP: reverb=${if (c.reverbOn) c.reverbPreset else "off"} bass=${if (c.bassOn) c.bassGain else "off"} tube=${if (c.tubeOn) c.tubeDb else "off"} liveprog=${if (c.liveOn) "on" else "off"}"); jdsLast = c }
+                    val jc = readJdspCfg(data); jc?.let { c -> jds.set(c); if (c.on && c != jdsLast) slog('I', "Sound card JamesDSP: reverb=${if (c.reverbOn) c.reverbPreset else "off"} bass=${if (c.bassOn) c.bassGain else "off"} tube=${if (c.tubeOn) c.tubeDb else "off"} liveprog=${if (c.liveOn) "on" else "off"}"); jdsLast = c }
+                    // the seed of the contact whose voice this is comes last (0 = none, an old app sends nothing)
+                    fxSeed = if (jc != null && data.dataAvail() >= 8) data.readLong().takeIf { it != 0L } else null; shaper.set(shaperFx(a), fxSeed)
                     if (pf != fxPostSrc) {
                         fxPostSrc = pf
                         if (pf in 0..2) slog('I', "post effects (AI) → ${postFxLabel(pf)}" + if (pf != 0 && a.size > FxChain.P_GATE) {
@@ -2495,6 +2507,14 @@ class InjectorService : Binder {
     private fun renewBleeper() {
         bleepNew = false; val words = bleepWords; val sounds = bleepSounds; bleeper?.stop()
         bleeper = if (words.isEmpty() && !sounds) null else com.taocrypt.micmask.speech.Bleeper(bleepTone, { lv, m -> slog(lv, m) }) { com.taocrypt.micmask.speech.WordEar.open(speechDir, words, sounds) }
+    }
+
+    /** Set by TX_ALARM; made anew by the live loop like the bleeper */
+    @Volatile private var alarmMode = 0; @Volatile private var alarmKinds = emptySet<com.taocrypt.micmask.speech.Telltale>(); @Volatile private var alarmNew = true
+    @Volatile private var alarm: com.taocrypt.micmask.speech.SoundAlarm? = null
+    private fun renewAlarm() {
+        alarmNew = false; alarm?.stop()
+        alarm = if (alarmMode == 0 || alarmKinds.isEmpty()) null else com.taocrypt.micmask.speech.SoundAlarm(alarmMode == 2, alarmKinds, { lv, m -> slog(lv, m) }) { com.taocrypt.micmask.speech.CedTagger(java.io.File(speechDir, "tag")) }
     }
 
     private fun speechCommand(data: Parcel): String? = when (data.readInt()) {
@@ -4489,9 +4509,9 @@ class InjectorService : Binder {
                     ?.joinToString(" ") { "src=${it.clientAudioSource}" + (runCatching { " uid=" + it.javaClass.getMethod("getClientUid").invoke(it) }.getOrDefault("")) }
             }.getOrNull().orEmpty().ifEmpty { "unknown app" }
             focusFeed.reset(); if (!liveExternal) focus.reset()   // AI: the engine resets it
-            renewBleeper()
+            renewBleeper(); renewAlarm()
             rhythm.reset(); talk.reset(); cover.reset(); stumbles.clear(); val micLvl = VoiceLevel(); var sinceSpeech = 1000
-            loop.reset(); shaper.reset(); fxLast?.let { shaper.set(shaperFx(it)) }; inF.reset(); outF.reset(); monF.reset(); aiPitch.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
+            loop.reset(); shaper.reset(); fxLast?.let { shaper.set(shaperFx(it), fxSeed) }; inF.reset(); outF.reset(); monF.reset(); aiPitch.reset(); anon.reset(if (liveExternal) 8 else com.taocrypt.micmask.AnonMeter.STEP_S)   // AI: measure half as often, inference needs the CPU
             var shGrain = shaper.grainMs
             var shifter = PitchShifter(SR, shGrain)
             val hop = SR / 100            // 10 ms
@@ -5250,8 +5270,8 @@ class InjectorService : Binder {
                 if (rec != null) mic = inF.process(mic, hop)
                 // Voice focus: people nearby are taken out before the voice changer, the recogniser and the anonymity meter hear the microphone
                 if (!liveExternal) { if (focus.enabled) mic = focusFeed.process(mic) else if (focusFeed.on) { focusFeed.reset(); focus.reset() } }
-                if (bleepNew) renewBleeper()
-                if (rec != null) bleeper?.let { mic = it.process(mic, hop) }
+                if (bleepNew) renewBleeper(); if (alarmNew) renewAlarm()
+                if (rec != null) { val now = mic; val held = bleeper?.process(mic, hop); mic = alarm?.process(now, held, hop) ?: held ?: mic }
                 val saying = said.busy; mic = said.process(mic, hop)
                 if (liveExternal) {
                     if (rec != null || saying) micRing.write(mic, 0, hop)
@@ -5531,7 +5551,7 @@ class InjectorService : Binder {
         } finally {
             watchdogStop.set(true)
             watchdog?.interrupt()
-            curRec = null; loop.reset(); bleeper?.stop(); bleeper = null
+            curRec = null; loop.reset(); bleeper?.stop(); bleeper = null; alarm?.stop(); alarm = null
             a11yThread?.interrupt(); a11yThread = null
             if (a11yOn) a11yBoost(false)
             runCatching { rec?.stop() }
@@ -6397,6 +6417,7 @@ class InjectorService : Binder {
             "echo=${if (echoFlag) 1 else 0}",
             "leak=${if (leakFlag) 1 else 0}",
             "bleep=${bleeper?.state.orEmpty()}",
+            alarm.let { a -> "alarm=${a?.state.orEmpty()}|alarmN=${a?.news.orEmpty()}|alarmQ=${if (a?.quiet == true) 1 else 0}" },
             // per-app voices: the app that is recording now (the UI switches voices by it)
             "app=${if (phase == "LIVE") recordingTargets().map { it.second }.firstOrNull { it.isNotEmpty() }.orEmpty() else ""}",
             "slow=${slowApps.statusValue()}",

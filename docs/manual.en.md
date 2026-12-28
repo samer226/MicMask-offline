@@ -1,7 +1,7 @@
 # MicMask User Manual
 <!-- manual-rev: 2026120195 -->
 
-> This manual is written for MicMask 3.0.0.
+> This manual is written for MicMask 3.1.0.
 >
 > **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
 
@@ -735,6 +735,25 @@ If the phone is too slow for a module, the app skips it so the sound doesn't bre
 
 ---
 
+### A secret voice per contact (this build)
+
+Give everybody you talk to often a voice of their own. Anna always hears the same voice, your landlord always hears another one, and the two voices don't sound like the same person.
+
+1. Open **Basic Voice** and tap **＋ Add contact** under **Contacts**.
+2. Type a name. The app never reads your address book. Choose the kind of voice (Woman, Man or Any) and the strength.
+3. Tap the name before you call that person, then start voice changing as usual. The name is shown at the top while it runs. The floating window has the names too, so you can switch without opening the app.
+
+Good to know:
+
+- When you add a contact, the app draws a secret number and makes the voice from it. New contacts get a voice that is clearly different from the others.
+- If you move a slider or choose another voice, the contact is released and the page says so. Tap the name to get the exact voice back. Before you call somebody else, choose another voice: a voice you only changed a little still resembles the contact's.
+- **Nobody** goes back to the profile the voice came from. That one changes from session to session.
+- Long-press a name to rename or delete it. A deleted voice can't be brought back, not even with the same name.
+- The voice also stays the same with **Maximum privacy** on. Leave the privacy switches as they are, though: turning one on or off changes how you sound to everybody.
+- Backups contain the names and the secret numbers. **Erase my voice data** deletes them on this phone.
+
+What it can't do: it keeps people and simple voice recognition from noticing that two of your contacts talk to the same person. Somebody who compares long recordings can still find out from what you say, your habits and your accent.
+
 ## Microphone, recordings, covers and rhythm
 
 This chapter describes features of this build only.
@@ -756,6 +775,23 @@ This changes how the microphone sounds. It can't change what other apps read abo
 ### Library: your own recordings
 
 Location: **Sounds → Recordings**. Record with your current voice settings (AI, Basic or Speech) or let MicMask read a text, then save it with a name, group and tags. Filter by group, tag, how it was made, voice or language; "Details" shows everything known about a recording, including the voice and its settings, length, loudness and date. Favourites appear first in the quick library, which opens from the Voice page, the floating window and the other modes. Recordings stay on this phone.
+
+### Check before you send (this build)
+
+Before a recording leaves the phone, MicMask can look for things in it that could give you away. Tap **Check before you send** below a finished recording on the voice page or below a converted file. It answers four questions, each with ✓, ⚠ or – (couldn't check, with the reason):
+
+1. **Voice**: does it still sound like you? It is compared with your untouched recording or, if that is gone, with your enrolled voiceprint. This needs the voiceprint model.
+2. **Background**: are there sounds that tell where you are, such as trains, sirens or church bells?
+3. **Words**: MicMask writes down what is said and marks phone and card numbers, e-mail addresses, streets, the words on your bleep list and names after "my name is". This needs a recognition model for Speech mode.
+4. **File**: is there a date in the name or in the file? **Share** sends a new file with a random name.
+
+✓ means that nothing was found, not that nothing is there. Listen to the recording once more yourself.
+
+**During a call**: switch on **Check each sentence first** below "Talk first, send later". When you let go of the button, MicMask comes to the front and checks the sentence; **Send it** plays it into the call, **Don't send** throws it away. You don't have to wait for the check to finish. The sentence is stored nowhere.
+
+**Text of a recording**: open a recording in the library and tap **Show text**. MicMask writes down what is said, with the recognition model and the language of Speech mode. You can copy the text or have it written again. It is kept with the recording and deleted with it. Expect mistakes, above all with names.
+
+Everything runs on the phone and without internet.
 
 ### Speak: text to speech in Arabic, English and French
 
@@ -786,6 +822,33 @@ Location: **Settings → Talk time**, off by default. Fills your pauses with a q
 Location: **Settings → Privacy**. One switch that turns up every protection against programs that judge callers by melody, stress, loudness, breathing, hesitations and rhythm. It can't hide everything: in a test, a detector trained on masked voices still guessed the mood in 45 % of cases (pure luck is 14 %), and your words can still be analysed. Speech mode hides the most.
 
 ---
+
+### Two voices on one button
+
+Location: **Settings → Privacy → Button changes the voice**. A short press on a volume button, or on the button of a wired headset, switches between two voices while voice changing runs, also while another app is open. One buzz means voice 1, two buzzes mean voice 2. The volume doesn't change; while voice changing is off, the button works normally.
+
+- Choose the button and the two voices. Basic and AI mode each remember their own pair; your own Basic presets are in the list too.
+- An AI voice needs a moment to load. The old voice keeps talking until then, and the buzz comes when the others hear the new one.
+- Push to talk keeps its own button, so only the free ones are offered.
+- Switch on "MicMask push to talk" in Android's accessibility settings once, as for push to talk. Bluetooth headset buttons don't work, and no button works while the screen is off.
+
+### Leave out numbers and addresses
+
+Location: **Speech mode settings**, off by default. The synthetic voice says "number" or "address" instead of phone numbers, card and bank numbers, e-mail and web addresses, in English, French or Arabic. The text on the screen shows the same word, so you see that it works. It also applies to text you type.
+
+- Six or more digits in a row count as a number, spoken digits ("oh six one two…") too. Times, prices, years, dates and small numbers stay.
+- Speak a number without long pauses: if you pause, its first digits may be spoken before MicMask can tell that it is a number.
+- It can miss one or hide a harmless one, and it can only work with what the recogniser understood. Street addresses and names stay; use "Replace words" for those.
+
+### Background alarm (this build)
+
+Location: **Settings → Privacy → Background alarm**, off by default. A siren, a train, a dog, a church bell or a call to prayer, music, an aircraft, children, a doorbell, a phone or traffic can tell the others where you are. A small sound recogniser on the phone listens for them in every live mode. You choose which sounds count.
+
+- **Warn me**: the phone vibrates, and the voice page, the floating window and the notification show what was heard and when, for example "Siren heard, 14:02". The others still hear the sound.
+- **Mute until it's over**: the others hear silence while the sound is there and a few seconds longer. Your voice is held back by 1.2 s, so that the start of a loud sound usually stays out as well. A quieter sound is noticed only after 1 to 5 s; until then the others hear it. With "Bleep out words" on, the delay stays the same. Sound that hasn't been checked is never sent: while the recogniser loads, if it fails or if the phone is too slow for it, the others hear silence.
+- Speech mode sends only text, so there it only warns. With "Talk first, send later", the recorded sentence is searched and muted before it is changed.
+- Don't rely on it alone. In a PC test with 8 recorded sounds under a voice it noticed 7 when they were as loud as the voice, 7 when they were 10 dB quieter and 2 when they were 20 dB quieter. Six minutes of plain speech gave no false alarm. Humming, loud laughter or imitating an animal can set it off: 12 of 81 such clips did. Bells, calls to prayer and aircraft weren't tested with real recordings, and heavy rain can be mistaken for traffic.
+- It needs extra computing power, so an AI voice may stutter on a slower phone. What was heard is shown on the screen only and never written to the log.
 
 ## Quick settings tile and widget
 
@@ -841,7 +904,7 @@ Location: bottom bar **Sounds**.
 - **Sound Pack**: 21 built-in preset sound effects (CC0 licensed). "Add sounds" accepts common audio such as mp3, m4a, wav, ogg and flac, into a group of your choice; "Import sound pack" imports a `.mim3` someone shared (you can also share a `.mim3` straight to "Import to MicMask"); "Create Sound Pack" packs audio on the phone into a `.mim3` (saved to `Download/MicMask/<group name>.mim3`); "Export" on the right of each group title packs it for sharing, and "Rename" changes its name.
 - **Phrases** (this build): 68 ready-made English sentences and short paragraphs, sorted by situation (Greetings, Yes and no, Call quality, Questions, Privacy, Help, Goodbye, Longer texts) and read by a synthetic woman's or man's voice. Choose the voice once; after that each phrase is one tap here or in the floating window, where every group has its own row (hide the ones you don't need with the switch beside the group). Nothing of your voice is in them. Add your own recordings to a group with "Add sounds".
 - **Expressions** (this build): 128 sounds people make without words, from coughing, clearing the throat, sniffling and sighing to laughing, crying and yawning, by women and by men, in 11 groups (Breathing; Throat and nose; Laughing; Crying and pain; Surprise and fear; Joy; Disgust and anger; Thinking and answering; Mouth sounds; Effort, shouting, humming; Imitations and vocal tricks such as a dog, a rooster, yodelling, throat singing and beatboxing). Tap a card to preview it, "Send to mic" to send it; in the floating window one tap sends it, a star puts it at the top, and the switch beside a group hides the group there. Most have two or three recordings per voice, and every tap takes another one. Almost half are recordings of real people, the rest are made by computer.
-  - **Through my voice changer** (on): the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer with your settings, about as loud as you talk, so it comes out in the voice the others know. Choose "Woman" or "Man" by which is closer to your **real** voice. In AI mode, 55 sounds that the AI can't do (sniffing, a kiss, a snore, a scream) skip it: MicMask takes the woman's or man's recording, whichever is closer to the AI voice, and moves it to that voice's pitch and tone. Only with "talk first, send later" are they sent as recorded.
+  - **Through my voice changer** (on): the recording takes the place of your microphone for a moment and goes through the Basic or AI voice changer with your settings, about as loud as you talk, so it comes out in the voice the others know. Choose "Woman" or "Man" by which is closer to your **real** voice. In AI mode, 55 sounds that the AI can't do (sniffing, a kiss, a snore, a scream) skip it: MicMask takes the woman's or man's recording, whichever is closer to the AI voice, and moves it to that voice's pitch and tone. With "talk first, send later" MicMask does the same before the sentence is sent.
   - A **cloned** voice can only speak and would turn a laugh or a cough into babble. It takes only the 24 spoken ones ("oh no", "oops", "hmm"); everything else is moved to its pitch and tone in the same way. A trained voice takes 73 of the 128.
   - Off: the others hear the recording itself, so choose the one that fits the voice you use. The same happens in Speech mode, while your microphone is off, and in AI mode with voice focus or the voiceprint gate.
   - Where the recordings come from: [EmoGator](https://github.com/fredbuhl/EmoGator) by Fred W. Buhl (Apache 2.0); [FSD50K](https://zenodo.org/records/4060432), sounds from Freesound (CC0, and [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) by AderuMoro, andrutzab, balloonhead, Ch0cchi, digifishmusic, Eelke, jorickhoofd, kleine_blume, LiamG_SFX, LittleRainySeasons, monkslut, njazzz, Otakua, silversatyr, unfa, ZyryTSounds, Bram, VocalPercussion); more [sounds from Freesound](https://huggingface.co/datasets/benjamin-paine/freesound-laion-640k) (CC0, CC BY 3.0 by DWOBoyle, vikuserro, xpoki, and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) by Benboncan, drotzruhn); the animals from the [Vocal Imitation Set](https://zenodo.org/records/1340763) by Bongjun Kim and Bryan Pardo (CC BY 4.0); computer-made: LAION's [Vocal Burst DB](https://huggingface.co/datasets/laion/vocal-burst-db) and [Synthetic Vocal Bursts](https://huggingface.co/datasets/laion/synthetic-vocal-bursts-voice-acting) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)). All were cut, cleaned of rumble and adjusted in loudness; the full list is in the repository's NOTICE.md.
@@ -1029,6 +1092,32 @@ Location: bottom bar **Phone**. It only reads values: nothing is stored or sent.
 - **Who does what**: which processor does which job, with the switches described under [AI real-time voice changing](#ai-real-time-voice-changing).
 - **How fast it can be**: the benchmark. Import the AI models and a voice first. Afterwards it lists, for pieces of 0.15 to 0.5 seconds, how much of the time the phone is busy and how far the voice lags behind you. Up to 80% runs smoothly, up to 100% is tight, above that the sound breaks up. The first lines say it in words, separately for trained (RVC) and for cloned voices: smooth, only just, or too heavy for this phone, and what to do then. Below are the times of each processor. The figures come from one voice in a short test, so a hot phone or a game in the foreground will be slower; the app you talk in adds its own delay.
 - **Settings for this phone** (under "How fast it can be"): what is set now → what the test suggests, for the speed, the threads, the pitch method, each processor and the refinement steps. "Set up automatically" (on by default) uses the result at once and changes to the lighter pitch method FCPE if the phone can't keep up during a call; it tells you when it does. Switch it off to only get suggestions: "Apply the suggestion" takes them over, "Set everything yourself" opens every single setting. They are the same settings as under AI Voice → Advanced.
+
+### Test everything (this build)
+
+Location: bottom bar **Phone** → **Test everything**. The page leads you through nine checks and says after each one whether it works on this phone. It takes about 10 minutes. You can stop, skip a step and go on another day; the results stay.
+
+Before you start: put on headphones, sit in a quiet room and end all calls. A step stops the voice changer for a while, so an app that records during that time gets your real voice. If a call is running, or an app is recording through MicMask, the step doesn't start.
+
+1. **Preparation**: microphone permission, run mode, Mute, battery whitelist and free memory.
+2. **Sound into other apps**: plays a test tone and checks that apps receive it.
+3. **Basic Voice**: you read a sentence twice, first in your normal voice, then changed. MicMask picks a protected voice that is clearly higher or lower than yours, records what an app hears and checks loudness, dropouts, pitch and, if the voiceprint model is there, how recognisable you still are. Then it plays the recording and asks whether it sounded like you.
+4. **AI Voice**: the same with the voice you use. It also checks whether the phone keeps up. Only if a voice is installed.
+5. **Virtual Sound Card**: the same with your sound card settings.
+6. **Speech**: did the phone understand the sentence, and did the synthetic voice come in time? Only if a recognition model and a voice are installed.
+7. **Expressions and sounds**: plays an expression and checks that apps hear it.
+8. **Mute and Stop**: apps must hear nothing while Mute is on, and the microphone must be free after Stop.
+9. **A real call**: make a test call or send a voice message in the app you normally use, then answer three questions. Only this step shows what really arrives at the other end.
+
+✓ means it works, ⚠ it works but something could be better, ✗ it doesn't work, – the step was skipped. If something is wrong, one line says what to try.
+
+If step 3 says **Apps still seem to hear your real voice**, don't rely on the voice changer until the step passes.
+
+**What the test can't do**: in system permission mode, with the cable and with the MicMask module, the phone can't listen to itself, and Normal mode has no voice changing during calls. There these steps are skipped; use step 9.
+
+**Your settings** come back after every step. If the voice changer was running, it starts again, and the phone is on Mute until it runs.
+
+**The report** at the bottom of the page holds the app version, the Android version, the phone model, the processor, the result and numbers of each step and the kinds of errors. It holds no recordings, nothing you said, no names and no file names. It is in English. Nothing is sent by itself: tap "Copy the report" or "Share the report" and choose who gets it. The recordings of the test are only kept in memory and are gone when you start the next step or leave the page.
 
 ### Latency too high? (one-tap self-check)
 

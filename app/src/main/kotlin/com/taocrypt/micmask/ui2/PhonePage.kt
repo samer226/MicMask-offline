@@ -45,6 +45,8 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /** The Phone tab: what the phone has, how busy it is, which processor does what, and how fast the AI voice can run. [active] = this tab is on screen */
 internal fun LazyListScope.phonePage(vm: MainViewModel, st: UiState, active: Boolean, open: (String) -> Unit) {
+    item { Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 12.dp, bottom = 6.dp)) {
+        ArrowPreference(title = tr("全部测一遍"), help = "全部测一遍", summary = tr("一步一步检查这台手机上的每种变声，最后给出一份可以发送的报告"), onClick = { open("phonetest") }) } }
     item { Part("手机配置") { Specs(vm) } }
     item { Part("正在使用") { Load(vm, active)
         ArrowPreference(title = tr("全部进程"), help = "全部进程", summary = tr("每个程序用了多少处理器和内存"), onClick = { open("procs") }) } }

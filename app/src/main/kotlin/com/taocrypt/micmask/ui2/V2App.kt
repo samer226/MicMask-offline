@@ -121,6 +121,7 @@ import com.taocrypt.micmask.MainViewModel
 import com.taocrypt.micmask.RecFormat
 import com.taocrypt.micmask.LoopState
 import com.taocrypt.micmask.UiState
+import com.taocrypt.micmask.contact
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBar
 import com.taocrypt.micmask.ui2.glass.FloatingBottomBarItem
 import kotlinx.coroutines.Dispatchers
@@ -327,6 +328,7 @@ fun V2App(vm: MainViewModel) {
                     "privacy" -> SubPage(tr("隐私说明"), { goBack(page) }, underScroll = true) { PrivacyPage() }
                     "guide" -> SubPage(tr("自制声音与匿名指南"), { goBack(page) }, underScroll = true) { GuidePage() }
                     "procs" -> SubPage(tr("全部进程"), { goBack(page) }, underScroll = true) { ProcsPage() }
+                    "phonetest" -> SubPage(tr("全部测一遍"), { goBack(page) }, underScroll = true) { PhoneTestPage(vm) }
                     "links" -> SubPage(tr("模型下载链接"), { goBack(page) }, underScroll = true) { LinksPage() }
                     "manual" -> SubPage(tr("使用教程"), { goBack(page) }, underScroll = true) { ManualPage(manualJump) }
                     else -> MainTabs(vm, st, ui, mainPage, { mainPage = it }) { openSub(it) }
@@ -380,7 +382,7 @@ fun V2App(vm: MainViewModel) {
             }
         }
         // alpha.32: this phone's system does not allow shell (Shizuku / adb) injection into the microphone
-        SaveRecordingDialog(vm, st)
+        SaveRecordingDialog(vm, st); CheckDialogs(vm)
         if (st.shellNoRouteAsk) {
             WindowDialog(show = true, title = tr("这台手机不能用 Shizuku 注入"), onDismissRequest = { vm.dismissShellNoRoute() }) {
                 Text(tr("这台手机的系统没有给 shell（Shizuku / adb 启动的服务）音频路由权限（MODIFY_AUDIO_ROUTING），MicMask 没法把变声送进其他应用的麦克风，反复点开始也不会成功。\n\n解决办法：\n· 手机已 ROOT：刷入 MicMask 模块，在「设置 → 运行模式」开启「系统权限模式」（ROOT 模式注入时同样降为 shell 身份，单开 ROOT 模式通常也不行）。\n· 没有 ROOT：可以用普通模式（外放录播），或用传音让电脑 / 另一台手机变声。\n\n已记住这个结果：之后在当前模式下点开始会直接显示这条说明，不再启动注入。切换运行模式、升级 App 或在「设置 → 其他 → 重置换源」后会重新检测。"), fontSize = 14.sp)
@@ -735,6 +737,7 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
             if (ai) Text(tr("音色 {0}", if (st.liveVoice.isEmpty()) tr("未安装") else vm.voiceLabel(st.liveVoice)) +
                 (if (st.voicePending.isNotEmpty()) " · " + tr("正在切换到 {0}…", vm.voiceLabel(st.voicePending))
                  else if (st.liveBench.isNotEmpty()) " · ${trDyn(st.liveBench)}" else ""), fontSize = 13.sp, color = fg2, maxLines = 2)
+            if (mode == 1) st.contact?.let { Text(tr("联系人：{0}", it.name), fontSize = 13.sp, fontWeight = FontWeight.Medium, color = fg) }
             // rt-overload: when the NPU vocoder check did not pass in the gray zone (the summary has "NPU check … not passed"), show an extra line on its own
             if (ai && st.voicePending.isEmpty() && st.liveBench.contains("NPU check")) Text(
                 if (st.liveBench.contains("quality may drop")) tr("该音色的 NPU 声码器校验未通过，已改用 CPU 整图声码器，音质可能下降。可以在「高级」里把声码器设为 NEON fp16 试试")
@@ -777,6 +780,7 @@ private fun HeroCard(vm: MainViewModel, st: UiState, mode: Int) {
                     }
                 }
             } else if (st.liveMsg.isNotEmpty() && (mine || !st.liveOn)) Text(trDyn(st.liveMsg), fontSize = 12.sp, color = fg2, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (mine && st.heard.isNotEmpty()) Text("⚠ " + st.heard, fontSize = 13.sp, color = fg)
             Button(
                 onClick = { vm.startMode(mode) },
                 enabled = !otherMode && !st.liveBenching,
@@ -855,6 +859,7 @@ internal fun ClipRecorder(vm: MainViewModel, st: UiState, mode: Int, auto: Boole
         }, color = fgc, fontWeight = FontWeight.SemiBold)
     }
     if (st.clipBusy) LinearProgressIndicator(progress = st.clipProgress, modifier = Modifier.padding(PagePad).padding(bottom = 12.dp))
+    else if (st.clipFile != null && !rec && !st.sendLater) CheckButton(Modifier.padding(PagePad).padding(bottom = 12.dp)) { vm.checkClip() }
 }
 
 @Composable
@@ -933,7 +938,7 @@ private fun TileCell(t: Tile, grid: Boolean, modifier: Modifier) {
 
 /** Default multi-row multi-column cards (3 columns); list mode has one per row */
 @Composable
-private fun TileGroup(tiles: List<Tile>, grid: Boolean, cols: Int = 3) {
+internal fun TileGroup(tiles: List<Tile>, grid: Boolean, cols: Int = 3) {
     Column(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 4.dp).animateContentSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (grid) tiles.chunked(cols).forEach { row ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1774,6 +1779,7 @@ private fun AiHeader(vm: MainViewModel, st: UiState) {
     if (!st.speakerMode) Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp)) {
         SwitchPreference(checked = st.aiLater, onCheckedChange = { vm.setAiLater(it) }, title = tr("先说后发"), help = "先说后发", enabled = !st.recording && !st.clipBusy,
             summary = tr("按住说一句，松手后整句变声，再播进通话。手机再慢声音也不会断，只是晚一点"))
+        if (st.aiLater) SwitchPreference(checked = st.aiCheck, onCheckedChange = { vm.setAiCheck(it) }, title = tr("每句先检查再发"), help = "每句先检查再发", summary = tr("这句先等着：你看过检查结果，点「发送」才播进通话"))
     }
 }
 
@@ -2114,7 +2120,7 @@ internal val cardPresets = listOf(
 )
 
 @Composable
-private fun PresetRow(names: List<String>, selected: String, onPick: (Int) -> Unit) {
+internal fun PresetRow(names: List<String>, selected: String, onPick: (Int) -> Unit) {
     Row(Modifier.horizontalScroll(rememberScrollState()).padding(PagePad), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         names.forEachIndexed { i, n ->
             TextButton(n, onClick = { onPick(i) },
@@ -2138,7 +2144,7 @@ private fun StrengthRow(vm: MainViewModel, level: Int) {
 private fun AnonProfiles(vm: MainViewModel, st: UiState) {
     val profiles = pitchPresets.filter { it.anon }
     val active = profiles.firstOrNull { it.name == st.fxPreset }
-    TileGroup(listOf(Tile(tr("关"), active == null) { if (active != null) vm.applyBuiltin(pitchPresets[0]) }) +
+    TileGroup(listOf(Tile(tr("关"), active == null && st.contact == null) { if (active != null) vm.applyBuiltin(pitchPresets[0]) }) +
         profiles.map { p -> Tile(tr(p.name), p === active, sub = shieldText(p, st.presetLevel)) { vm.applyBuiltin(p) } }, st.gridLayout)
     Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 4.dp, bottom = 6.dp)) {
         Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -2168,6 +2174,7 @@ private fun LazyListScope.pitchPage(vm: MainViewModel, st: UiState, open: (Strin
     item { HeroCard(vm, st, 1) }
     item { Card(Modifier.fillMaxWidth().padding(PagePad).padding(top = 8.dp)) { GuideRow(open) } }
     val lv = st.presetLevel
+    item(key = "contacts") { ContactsSection(vm, st) }
     item { StrengthRow(vm, lv) }
     item { HelpTitle("匿名方案") { pitchPresets.filter { it.anon }.map { presetHelp(it.name, shieldText(it, lv) + " " + PRESET_ABOUT[it.name].orEmpty(), it.at(lv), it.semisAt(lv)) } } }
     item { AnonProfiles(vm, st) }
@@ -2508,6 +2515,8 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                 summary = tr("每次开始时随机选语音、说话人和语速，两次通话听起来不是同一个人"))
             SwitchPreference(checked = c.fillers, onCheckedChange = { vm.setSpeechCfg(c.copy(fillers = it)) }, title = tr("去掉口头禅"), help = "去掉口头禅",
                 summary = tr("嗯、呃、um、uh、äh、euh 不念出来"))
+            SwitchPreference(checked = c.numbers, onCheckedChange = { vm.setSpeechCfg(c.copy(numbers = it)) }, title = tr("不念号码和地址"), help = "不念号码和地址",
+                summary = tr("电话号、卡号、邮箱和网址换成「号码」「地址」"))
             Column(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 ControlHead("替换词语")
                 TextField(value = c.replace, onValueChange = { vm.setSpeechCfg(c.copy(replace = it.take(4000))) }, label = tr("每行一条：原词 = 新词"),
@@ -3831,6 +3840,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 if (st.pttKey != 0 && !st.pttKeyOk) ArrowPreference(title = tr("允许使用按键"), help = "实体按键", summary = tr("还没有开启：在系统的无障碍设置里打开「MicMask 按键说话」"),
                     onClick = { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } })
             }
+            if (!st.speakerMode && st.liveMode <= 1) VoiceKeyRows(vm, st)
             SwitchPreference(checked = st.bleepSounds, onCheckedChange = { vm.setBleep(sounds = it) }, title = tr("去掉笑声、咳嗽和叹气"), help = "去掉笑声、咳嗽和叹气",
                 summary = tr("对方听到的是静音。声音会晚 {0} 秒", "%.1f".format(com.taocrypt.micmask.speech.Bleeper.DELAY_S)))
             SwitchPreference(checked = st.bleepOn, onCheckedChange = { vm.setBleep(on = it) }, title = tr("屏蔽词"), help = "屏蔽词",
@@ -3844,6 +3854,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
                 }
                 SwitchPreference(checked = st.bleepTone, onCheckedChange = { vm.setBleep(tone = it) }, title = tr("用哔声代替"), help = "用哔声代替", summary = tr("关：静音。AI 变声里总是静音"))
             }
+            AlarmRows(vm, st)
             SwitchPreference(checked = st.appLock, onCheckedChange = { vm.setAppLock(it) }, title = tr("应用锁"), help = "应用锁",
                 summary = if (st.appLock && !com.taocrypt.micmask.AppLock.possible(LocalContext.current)) tr("没有生效：手机没有设置锁屏") else tr("打开 MicMask 时要输入手机的锁屏密码或指纹；也会挡住截屏"))
             if (!st.appLock) SwitchPreference(checked = st.secureScreen, onCheckedChange = { vm.setSecureScreen(it) }, title = tr("禁止截屏"), help = "禁止截屏",
@@ -3861,6 +3872,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             if (askWipe) WindowDialog(show = true, title = tr("清除我的声音数据"), onDismissRequest = { askWipe = false }) {
                 Text(tr("会删除：全部录音、先录音再播放的片段、文件变声结果、TTS 参考音频和合成结果、声纹门限和声纹聚焦（包括注入进程里的副本）、日志、崩溃报告和缓存。"), fontSize = 14.sp)
                 Text(tr("会保留：音色模型、设置和预设、TTS 收藏，录音库，以及已经存到「音乐/MicMask」的文件。"), fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
+                if (st.contacts.isNotEmpty()) Text(tr("普通变声里的联系人也会删除，他们各自的声音再也找不回来。"), fontSize = 14.sp, modifier = Modifier.padding(top = 8.dp))
                 Text(tr("删除后无法恢复。"), fontSize = 14.sp, color = MiuixTheme.colorScheme.error, modifier = Modifier.padding(top = 8.dp))
                 Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     TextButton(tr("取消"), onClick = { askWipe = false }, modifier = Modifier.weight(1f))
@@ -4409,4 +4421,26 @@ private fun BweSettings(vm: MainViewModel) {
             }
         }
     }
+}
+
+/** The button that switches between two voices; push to talk keeps its own button */
+@Composable
+private fun VoiceKeyRows(vm: MainViewModel, st: UiState) {
+    val ctx = LocalContext.current
+    val pttUsed = st.ptt || st.aiLater
+    val keys = listOf(0) + com.taocrypt.micmask.VoiceKey.free(st.pttKey, pttUsed)
+    val labels = listOf(tr("关"), tr("音量减"), tr("音量加"), tr("有线耳机按键"))
+    WindowDropdownPreference(items = keys.map { labels[it] }, selectedIndex = keys.indexOf(st.voiceKey).coerceAtLeast(0), title = tr("按键换声音"), help = "按键换声音",
+        summary = tr("变声时短按一下换声音，音量不变"), onSelectedIndexChange = { vm.setVoiceKey(keys[it]) })
+    if (st.voiceKey == 0 || st.voiceKey !in keys) return
+    val ai = st.liveMode == 0
+    val all = if (ai) st.liveVoices else com.taocrypt.micmask.inject.VoicePresets.ALL.map { it.name } + st.userPresets[1].orEmpty().map { it.name }
+    for (i in 0..1) {
+        val slot = (if (ai) 2 else 0) + i
+        val items = if (st.voiceKeyNames[slot] in all) all else listOf("") + all   // "" = not chosen yet, or deleted since
+        WindowDropdownPreference(items = items.map { if (it.isEmpty()) "—" else if (ai) vm.voiceLabel(it) else tr(it) }, selectedIndex = items.indexOf(st.voiceKeyNames[slot]).coerceAtLeast(0),
+            title = tr(if (i == 0) "声音 1（震一下）" else "声音 2（震两下）"), help = "按键换声音", onSelectedIndexChange = { vm.setVoiceKeyName(slot, items[it]) })
+    }
+    if (!st.pttKeyOk) ArrowPreference(title = tr("允许使用按键"), help = "实体按键", summary = tr("还没有开启：在系统的无障碍设置里打开「MicMask 按键说话」"),
+        onClick = { runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) } })
 }

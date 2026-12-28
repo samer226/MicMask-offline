@@ -80,6 +80,8 @@ class LiveFloatService : Service() {
     private lateinit var padView: View
     private var padOn = false
     private lateinit var presetRow: LinearLayout
+    /** Basic mode: the contacts, each with a voice of their own */
+    private lateinit var contactRow: LinearLayout
     /** after-211: when "Post" is on in AI mode, list the matching Basic Voice / Sound Card presets under the voice */
     private lateinit var postRow: LinearLayout
     private lateinit var postWrap: LinearLayout
@@ -170,6 +172,7 @@ class LiveFloatService : Service() {
         stat = TextView(this).apply { setTextColor(0xFFAAAAAA.toInt()); textSize = 10f * ps; typeface = Typeface.MONOSPACE; text = tr("读取中…") }
         modeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         presetRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        contactRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, sdp(8), 0, 0) }
         postRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         lastPostKey = ""
         postWrap = LinearLayout(this).apply {
@@ -208,6 +211,7 @@ class LiveFloatService : Service() {
             addView(padView, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, sdp(120)).apply { topMargin = sdp(8) })
             addView(recRow)
             addView(talkBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { topMargin = sdp(8) })
+            addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; addView(contactRow) })
             addView(space(8)); addView(HorizontalScrollView(this@LiveFloatService).apply { isHorizontalScrollBarEnabled = false; addView(presetRow) })
             addView(postWrap)
             sfxHead.clear()
@@ -628,16 +632,21 @@ class LiveFloatService : Service() {
         }
         // Presets: rebuilt only when the mode / selection changes
         val sel = when (mode) { 2 -> st?.fxCardPreset; 1 -> st?.fxPreset; else -> st?.liveVoice }.orEmpty()
-        val key = "$mode|$sel|${st?.userPresets?.get(mode)?.size}|${st?.liveVoices?.size}|${if (mode == 1) st?.expr?.encode() else ""}"
+        val key = "$mode|$sel|${st?.userPresets?.get(mode)?.size}|${st?.liveVoices?.size}|${if (mode == 1) st?.expr?.encode() + st?.contacts?.joinToString("\n", "|") { it.name } + st?.contact?.seed else ""}"
         if (force || key != lastPresetKey) {
             // Basic mode: after switching voice / preset, reconvert the retained original recording with the new parameters, no need to re-record
             if (lastPresetKey.isNotEmpty() && key != lastPresetKey && st?.speakerMode == true && mode <= 1) vm?.clipReconvertIfStale(mode)
             lastPresetKey = key
-            presetRow.removeAllViews()
+            presetRow.removeAllViews(); contactRow.removeAllViews()
+            contactRow.visibility = if (mode == 1 && vm != null && !st?.contacts.isNullOrEmpty()) View.VISIBLE else View.GONE
             if (vm == null || st == null) { presetRow.addView(chip(tr("先打开 App"), 0x33FFFFFF) { openApp() }); return }
             when (mode) {
                 0 -> st.liveVoices.forEach { v -> presetRow.addView(chip(vm.voiceLabel(v) + if (vm.isCompatVoice(v)) tr("·兼容") else "", if (v == sel) ACCENT else 0x33FFFFFF) { vm.setLiveVoice(v) }) }
                 1 -> {
+                    contactRow.addView(TextView(this).apply { text = tr("联系人"); setTextColor(0xFFBBBBBB.toInt()); textSize = 10.5f * ps; setPadding(0, 0, sdp(6), 0)
+                        layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { gravity = Gravity.CENTER_VERTICAL } })
+                    contactRow.addView(chip(tr("不指定"), if (st.contact == null) ACCENT else 0x33FFFFFF) { vm.pickContact(null) })
+                    st.contacts.forEach { c -> contactRow.addView(chip(c.name, if (c == st.contact) ACCENT else 0x33FFFFFF) { vm.pickContact(c) }) }
                     pitchPresets.forEach { p -> presetRow.addView(chip((if (p.anon) "🛡 " else "") + tr(p.name), if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyBuiltin(p) }) }
                     st.userPresets[1].orEmpty().forEach { p -> presetRow.addView(chip("★" + p.name, if (p.name == sel) ACCENT else 0x33FFFFFF) { vm.applyUserPreset(p) }) }
                     // Emotion quick picks (tap again to turn off); styles and conditions are on the app's pitch page
@@ -860,7 +869,7 @@ class LiveFloatService : Service() {
         val segs = mutableListOf("CPU $cpu", temp, tr("内存 %.1f/%.1fG").format(avail / 1024f, total / 1024f) + if (mi.lowMemory) " ⚠" else "")
         if (ss != null) { segs += tr("进程 {0}", rss); segs += tr("断流 {0}", ss.underruns) } else segs += tr("未开始变声")
         // Inside each segment, non-breaking spaces + word joiners (U+2060) glue it together, and lines wrap only between segments, avoiding splits such as "pro/cess 624M"
-        return segs.joinToString("  ") { seg -> seg.replace(' ', '\u00A0').toList().joinToString("\u2060") }
+        return (if (ss != null && MicInjector.alarmLine.isNotEmpty()) "⚠ ${MicInjector.alarmText()}\n" else "") + segs.joinToString("  ") { seg -> seg.replace(' ', '\u00A0').toList().joinToString("\u2060") }
     }
 
     private val shyL: () -> Unit = { if (root != null) OverlayShy.apply(wm, root, lp) }

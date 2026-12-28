@@ -37,37 +37,19 @@ import kotlin.math.tanh
 private fun secureSeed(): Long = java.security.SecureRandom().nextLong()
 
 class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
-    @Volatile private var pending: FloatArray? = null
+    private class Pending(val p: FloatArray, val own: Long?)
+    @Volatile private var pending: Pending? = null
     /** Settings as given (before the per-session randomisation) */
     private var raw = FxSpec.neutral()
     private var p = raw
-    fun set(params: FloatArray) { pending = FxSpec.sanitize(params) }
+    /** [own] = a contact's secret seed: what is random per session comes out the same every time; null = drawn anew */
+    fun set(params: FloatArray, own: Long? = null) { pending = Pending(FxSpec.sanitize(params), own) }
 
     // Random voice per session: fixed draws in −1..1, scaled by P_RANDOM whenever settings change; new draws on reset
-    private val rv = FloatArray(10)
+    private var own: Long? = null
+    private var rv = draws(seed)
     private var rndSt = 0f
-    private fun draw(seed: Long) {
-        var r = seed xor 0x5DEECE66DL; if (r == 0L) r = 1L
-        for (i in rv.indices) { r = r xor (r shl 13); r = r xor (r ushr 7); r = r xor (r shl 17); rv[i] = ((r ushr 40).toInt() / 8388608f) - 1f }
-    }
-    private fun randomized(n: FloatArray): FloatArray {
-        val slots = n[F.P_VOICE_SLOTS] >= 0.5f
-        val a = if (slots) maxOf(n[F.P_RANDOM], 0.5f) else n[F.P_RANDOM]
-        if (a <= 0f) { rndSt = 0f; return n }
-        val q = n.copyOf()
-        if (slots) {
-            // Unlinkable: each session becomes one of a few clearly different voices (plus the jitter below), so two sessions
-            // usually don't share a voice at all. Measured (tools/anoneval): sessions linked 12–15 % vs 38 % with jitter alone.
-            val (f0, mc, fm) = SLOTS[((rv[8] + 1f) * 0.5f * SLOTS.size).toInt().coerceIn(0, SLOTS.lastIndex)]
-            q[F.P_F0_MAP] = 1f; q[F.P_F0_TGT] = f0; q[F.P_MCADAMS] = mc; q[F.P_FORMANT] = fm; q[F.P_F0_SPREAD] = 2.5f + rv[9]
-        }
-        q[F.P_FORMANT] += rv[0] * 2.5f * a
-        q[F.P_F1] += rv[1] * 1.5f * a; q[F.P_F2] += rv[2] * 1.5f * a; q[F.P_F3] += rv[3] * 1.5f * a
-        q[F.P_MCADAMS] += rv[4] * 0.1f * a
-        q[F.P_TILT] += rv[5] * 0.3f * a; q[F.P_NASAL] += rv[6] * 0.25f * a
-        rndSt = rv[7] * 2f * a
-        return FxSpec.sanitize(q)
-    }
+    private fun randomized(n: FloatArray): FloatArray = personal(n, rv).let { (q, st) -> rndSt = st; q }
 
     // Irreversible: every phrase (voice after ≥ 250 ms of pause) draws new secret offsets of the formants, McAdams and pitch
     // from a SecureRandom stream that is never stored or logged, so no single inverse transform fits a recording.
@@ -119,10 +101,10 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     private val emoLo = Bq(); private val emoHi = Bq()
     private val hum = HumNotch(sr); private var humOn = false
     // Microphone colouring: five random peaks (200 Hz–6 kHz, ±5 dB × amount) from SecureRandom, new each session, never stored:
-    // your phone's and microphone's own frequency response (which links recordings to one device) gets buried under it
+    // your phone's and microphone's own frequency response (which links recordings to one device) gets buried under it. A contact's own seed: always the same
     private val micEq = Array(5) { Bq() }; private var micOn = false; private var micAmt = 0f
     private fun drawMic(a: Float) {
-        val g = java.security.SecureRandom()
+        val g = own?.let { java.util.Random(it) } ?: java.security.SecureRandom()
         for (q in micEq) { setPeak(q, 200f * 30f.pow(g.nextFloat()), (g.nextFloat() * 2f - 1f) * 5f * a, 0.7 + 1.3 * g.nextDouble()); q.clear() }
         micAmt = a
     }
@@ -198,8 +180,8 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
     private var lenV = 1f; private var lenC = 1f; private var lenOn = false; private var lenDebt = 0f; private var lenWait = 0; private var lenLvl = Float.NaN
     private val clsBuf = ByteArray(16384); private var blkCls: Byte = 0
 
-    fun reset(seed: Long = secureSeed()) {
-        draw(seed); sec = secureSeed(); fenv.seed(secureSeed()); phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f; micAmt = 0f; apply(raw)
+    fun reset(seed: Long = own ?: secureSeed()) {
+        rv = draws(seed); sec = secureSeed(); fenv.seed(secureSeed()); phraseFmt.fill(0f); phraseSt = 0f; phraseTgt = 0f; micAmt = 0f; apply(raw)
         spkLvl = Float.NaN; unvoiced = 0; gateTgt = 1f; gateG = 1f
         shufBuf.fill(0f); shufW = 0; shufD = 0f; shufTgt = 0f; shufQuiet = 0; shufArmed = true; shufMove = false
         spTgt = 0f; spHold = 0; spWait = 0; spLeft = 0; melA = 0f; melB = 0f; melT = 0f; umN = 0; umOn = false
@@ -239,7 +221,7 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
 
     /** Call once per block with the dry mic signal and the current base pitch shift in semitones */
     fun begin(mic: FloatArray, n: Int, semitones: Float) {
-        pending?.let { pending = null; apply(it) }
+        pending?.let { pending = null; if (it.own != own) { own = it.own; rv = draws(it.own ?: secureSeed()); micAmt = 0f }; apply(it.p) }
         // mains hum out before anything else: the pitch shifter would move it where the output notches can't find it
         if (humOn) hum.process(mic, n)
         semis = semitones
@@ -810,7 +792,30 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         return 0f
     }
 
-    private companion object {
+    companion object {
+        /** Ten numbers in −1..1 from a seed: what makes a session's (or a contact's) voice different from the others */
+        fun draws(seed: Long): FloatArray {
+            var r = seed xor 0x5DEECE66DL; if (r == 0L) r = 1L
+            return FloatArray(10) { r = r xor (r shl 13); r = r xor (r ushr 7); r = r xor (r shl 17); ((r ushr 40).toInt() / 8388608f) - 1f }
+        }
+        /** The settings [n] as the voice the draws [rv] make of them, and the pitch offset in semitones that belongs to it */
+        fun personal(n: FloatArray, rv: FloatArray): Pair<FloatArray, Float> {
+            val slots = n[F.P_VOICE_SLOTS] >= 0.5f
+            val a = if (slots) maxOf(n[F.P_RANDOM], 0.5f) else n[F.P_RANDOM]
+            if (a <= 0f) return n to 0f
+            val q = n.copyOf()
+            if (slots) {
+                // Unlinkable: each session becomes one of a few clearly different voices (plus the jitter below), so two sessions
+                // usually don't share a voice at all. Measured (tools/anoneval): sessions linked 12–15 % vs 38 % with jitter alone.
+                val (f0, mc, fm) = SLOTS[((rv[8] + 1f) * 0.5f * SLOTS.size).toInt().coerceIn(0, SLOTS.lastIndex)]
+                q[F.P_F0_MAP] = 1f; q[F.P_F0_TGT] = f0; q[F.P_MCADAMS] = mc; q[F.P_FORMANT] = fm; q[F.P_F0_SPREAD] = 2.5f + rv[9]
+            }
+            q[F.P_FORMANT] += rv[0] * 2.5f * a
+            q[F.P_F1] += rv[1] * 1.5f * a; q[F.P_F2] += rv[2] * 1.5f * a; q[F.P_F3] += rv[3] * 1.5f * a
+            q[F.P_MCADAMS] += rv[4] * 0.1f * a
+            q[F.P_TILT] += rv[5] * 0.3f * a; q[F.P_NASAL] += rv[6] * 0.25f * a
+            return FxSpec.sanitize(q) to rv[7] * 2f * a
+        }
         /** Voice slots: target pitch Hz, McAdams, formant st; spread over low/high pitch and dark/bright resonance */
         val SLOTS = listOf(Triple(100f, 1.32f, -3f), Triple(125f, 1.2f, -2f), Triple(160f, 1.12f, -1f), Triple(195f, 0.82f, 2f), Triple(240f, 0.68f, 4f))
         const val ROGER_TH = 0.015f
@@ -820,5 +825,5 @@ class VoiceShaper(private val sr: Int = 48000, seed: Long = secureSeed()) {
         const val TONE = 0.0068f
     }
 
-    init { draw(seed); fenv.seed(secureSeed()); apply(raw) }
+    init { fenv.seed(secureSeed()); apply(raw) }
 }

@@ -14,8 +14,8 @@ android {
         applicationId = "com.taocrypt.micmask"
         minSdk = 26
         targetSdk = 34
-        versionCode = 212
-        versionName = "3.0.1"
+        versionCode = 213
+        versionName = "3.1.0"
         // Beacon backend (announcements / anonymous stats / feedback): always empty in this offline build → SDK stays off,
         // even if CI provides secrets
         buildConfigField("String", "BEACON_URL", "\"\"")
@@ -166,21 +166,18 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
-// User manual: at build time docs/manual.md is copied to the generated assets/manual.md (only one source file, so the in-app copy always matches the repo)
+// User manual: at build time docs/manual.md and its translations are copied to the generated assets (only one source file each, so the in-app copy always matches the repo)
 abstract class CopyManual : DefaultTask() {
-    @get:InputFile abstract val src: RegularFileProperty
-    @get:InputFile abstract val srcEn: RegularFileProperty
+    @get:InputFiles abstract val src: ConfigurableFileCollection
     @get:OutputDirectory abstract val outDir: DirectoryProperty
     @TaskAction fun run() {
         val d = outDir.get().asFile
         d.mkdirs()
-        src.get().asFile.copyTo(File(d, "manual.md"), overwrite = true)
-        srcEn.get().asFile.copyTo(File(d, "manual.en.md"), overwrite = true)
+        src.forEach { it.copyTo(File(d, it.name), overwrite = true) }
     }
 }
 val copyManual = tasks.register<CopyManual>("copyManual") {
-    src.set(rootProject.layout.projectDirectory.file("docs/manual.md"))
-    srcEn.set(rootProject.layout.projectDirectory.file("docs/manual.en.md"))
+    src.from(listOf("manual.md", "manual.en.md", "manual.fr.md", "manual.ar.md").map { rootProject.layout.projectDirectory.file("docs/$it") })
 }
 androidComponents {
     onVariants { v -> v.sources.assets?.addGeneratedSourceDirectory(copyManual, CopyManual::outDir) }

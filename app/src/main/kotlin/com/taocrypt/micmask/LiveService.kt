@@ -89,7 +89,7 @@ class LiveService : Service() {
             val b = Notification.Builder(ctx, CH)
                 .setSmallIcon(R.drawable.ic_notify)
                 .setContentTitle(tr("{0} 运行中", mode))
-                .setContentText(tr("点「停止」结束，或回到 App 点当前模式的「停止」"))
+                .setContentText(MicInjector.alarmLine.ifEmpty { tr("点「停止」结束，或回到 App 点当前模式的「停止」") })
                 .setContentIntent(open)
                 .setOngoing(true)
             val fl = PendingIntent.getService(ctx, 12, Intent(ctx, LiveService::class.java).setAction("float"), PendingIntent.FLAG_IMMUTABLE)

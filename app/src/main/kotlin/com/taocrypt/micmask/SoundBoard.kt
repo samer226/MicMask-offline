@@ -353,6 +353,7 @@ object SoundBoard {
     }
 
     fun pcm(f: File): ShortArray = java.nio.ByteBuffer.wrap(f.readBytes()).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().let { b -> ShortArray(b.remaining()).also { b.get(it) } }
+    fun write(f: File, pcm: ShortArray) = f.writeBytes(bytes(pcm))
     private fun bytes(pcm: ShortArray): ByteArray = java.nio.ByteBuffer.allocate(pcm.size * 2).order(ByteOrder.LITTLE_ENDIAN).also { it.asShortBuffer().put(pcm) }.array()
 
     fun delete(s: Sound) { if (isPreset(s)) return; s.file.delete(); infoFile(s.file).delete(); s.file.parentFile?.let { d -> if (d.list()?.none { it.endsWith(".pcm") } == true) d.deleteRecursively() } }

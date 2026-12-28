@@ -1097,6 +1097,7 @@ object MicInjector {
                     sendMuted()   // before the start: a muted restart must not let a moment of voice through
                     startFx?.let { putFx(it(), -1) }   // fails → no start
                     startBleep?.let { b -> putBleep(b())?.let { return@runCatching it } }
+                    startAlarm?.let { a -> putAlarm(a())?.let { return@runCatching it } }
                     call(InjectorService.TX_LIVE_START, {
                         // round5: the head (uid list + semis / recording source / AI flag) is always encoded by TargetWire; the injection side reads all n
                         TargetWire.writeLiveHead(ParcelWire(it), TargetWire.LiveHead(uids, semis, source or (if (recCompat) InjectorService.REC_COMPAT_FLAG else 0) or (if (speech) InjectorService.SPEECH_FLAG else 0), external, primeMs, rvcInShell))
@@ -1107,7 +1108,7 @@ object MicInjector {
                     if (ShellRouteGate.isRoutingErr(err) && !privMode) rememberShellNoRoute(app)
                     main.post { status(tr("启动失败：{0}", err)) }; setPhase(Phase.ERROR, tr("实时变声启动失败：{0}", err)); return@Thread
                 }
-                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; slowNow = false; leakNow = false; bleepBad = false; cableGone = false; appNow = ""
+                recPathNow = ""; underNow = -1L; stuckFired = false; echoFired = false; slowNow = false; leakNow = false; bleepBad = false; alarmState = ""; alarmNews = ""; alarmQuiet = false; alarmLine = ""; cableGone = false; appNow = ""
                 latReset()
                 val poll = Any()
                 livePollOwner.set(poll)
@@ -1153,6 +1154,9 @@ object MicInjector {
                     leakNow = leak
                     (kv["cable"] == "unplugged").let { if (it != cableGone) main.post { if (livePollOwner.get() === poll) onCable?.invoke(it) }; cableGone = it }
                     (kv["bleep"] == "error").let { if (it && !bleepBad) main.post { if (livePollOwner.get() === poll) onBleepError?.invoke() }; bleepBad = it }
+                    alarmQuiet = kv["alarmQ"] == "1"
+                    kv["alarmN"].orEmpty().let { if (it != alarmNews) { alarmNews = it; if (it.isNotEmpty()) main.post { if (livePollOwner.get() === poll) onAlarm?.invoke(it.substringAfter(':').split(',')) } } }
+                    kv["alarm"].orEmpty().let { if (it != alarmState) { alarmState = it; if (it == "error" || it == "slow") main.post { if (livePollOwner.get() === poll) onAlarmBad?.invoke(it) } } }
                     val app = kv["app"].orEmpty()
                     if (app != appNow) { appNow = app; main.post { if (livePollOwner.get() === poll) onTargetApp?.invoke(app) } }
                     if (kv["echo"] == "1" && !echoFired) { echoFired = true; L.i("MicInjector injection process reports speaker echo risk"); main.post { if (livePollOwner.get() === poll) onEchoRisk?.invoke() } }
@@ -1466,6 +1470,23 @@ object MicInjector {
     fun putBleep(b: Bleep): String? = putSpeechFiles(b.files) ?:
         call(InjectorService.TX_SPEECH, { p -> p.writeInt(4); p.writeString(b.words.joinToString("\n")); p.writeInt(if (b.tone) 1 else 0); p.writeInt(if (b.sounds) 1 else 0) }) { it.readString() }
 
+    /** Background alarm: [mode] 0 off, 1 warn, 2 mute; [kinds] = names of [com.taocrypt.micmask.speech.Telltale], comma-separated */
+    class Alarm(val files: List<Pair<String, File>>, val mode: Int, val kinds: String)
+    /** Asked at every start, like [startBleep] */
+    @Volatile var startAlarm: (() -> Alarm)? = null
+    /** Main thread: these kinds of sound have begun / the alarm has failed ("error") or can't keep up ("slow") */
+    @Volatile var onAlarm: ((List<String>) -> Unit)? = null
+    @Volatile var onAlarmBad: ((String) -> Unit)? = null
+    /** The others hear silence because of a sound in the background */
+    @Volatile var alarmQuiet = false; private set
+    /** The last alarm as the screens show it ("Siren heard, 14:02"), "" = none in this session */
+    @Volatile var alarmLine = ""
+    /** The same and whether the others hear silence right now */
+    fun alarmText(): String = if (alarmLine.isEmpty() || !alarmQuiet) alarmLine else alarmLine + " · " + tr("对方现在听到静音")
+    @Volatile private var alarmNews = ""; @Volatile private var alarmState = ""
+    fun putAlarm(a: Alarm): String? = putSpeechFiles(a.files) ?:
+        call(InjectorService.TX_ALARM, { p -> p.writeInt(a.mode); p.writeString(a.kinds) }) { it.readString() }.let { if (it == "ok") null else tr("背景声警报没有生效：{0}", it.orEmpty()) }
+
     fun speechSay(text: String) { runCatching { call(InjectorService.TX_SPEECH, { p -> p.writeInt(3); p.writeString(text) }) { } } }
     /** Recording path of this live voice-changing session (shell status recPath=), underrun count (under=); for statistics, ""/-1 if unavailable */
     @Volatile var recPathNow = ""
@@ -1726,7 +1747,9 @@ object MicInjector {
         if (!liveOn) return
         runCatching { putFx(a, postFx, jdsp) }
     }
-    private fun putFx(a: FloatArray, postFx: Int, jdsp: JdspCfg? = null) = call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx); (jdsp ?: JdspCfg()).write(d) }) { }
+    private fun putFx(a: FloatArray, postFx: Int, jdsp: JdspCfg? = null) = call(InjectorService.TX_LIVE_FX, { d -> d.writeInt(a.size); a.forEach { d.writeFloat(it) }; d.writeInt(postFx); (jdsp ?: JdspCfg()).write(d); d.writeLong(voiceSeed?.invoke() ?: 0L) }) { }
+    /** The secret seed of the contact whose voice is in use (null = none), sent after the voice settings; an old injection process doesn't read it */
+    @Volatile var voiceSeed: (() -> Long?)? = null
 
     /** Signature of the kX rack last loaded into the injection process (0 after a restart or stop, the next sendFx loads it again) */
     @Volatile var kxSig = 0

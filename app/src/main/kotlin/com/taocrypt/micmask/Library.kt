@@ -13,11 +13,13 @@ data class RecInfo(val source: String = "", val voice: String = "", val key: Str
 
     companion object {
         const val BASIC = "basic"; const val AI = "ai"; const val TTS = "tts"
+        /** Characters of [text]: ten minutes of fast speech */
+        const val MAX_TEXT = 20_000
         /** Also reads files out of a backup: anything damaged becomes the default */
         fun decode(s: String): RecInfo? = (runCatching { MiniJson.parse(s) }.getOrNull() as? Map<*, *>)?.let { o ->
             fun t(k: String, max: Int = 200) = (o[k] as? String).orEmpty().take(max)
             RecInfo(t("source"), t("voice"), t("key"), t("settings", 2000), t("lang", 8), (o["created"] as? Number)?.toLong() ?: 0L, tags(((o["tags"] as? List<*>) ?: emptyList<Any>()).joinToString(",")),
-                (o["loud"] as? Number)?.toFloat()?.takeIf { it.isFinite() } ?: 0f, t("text", 5000), o["fav"] == true, o["cover"] == true, o["talk"] == true) }
+                (o["loud"] as? Number)?.toFloat()?.takeIf { it.isFinite() } ?: 0f, t("text", MAX_TEXT), o["fav"] == true, o["cover"] == true, o["talk"] == true) }
 
         /** "a, b；c" → [a, b, c] */
         fun tags(typed: String): List<String> = typed.split(',', '，', ';', '；', '\n').map { it.trim().take(30) }.filter { it.isNotEmpty() }.distinctBy { it.lowercase() }.take(20)

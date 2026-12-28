@@ -33,6 +33,10 @@ class AnonMeter(private val modelFile: () -> File?) {
             return SpeakerFbank.cosine(SpeakerGate.meanRef(a).first, SpeakerGate.meanRef(b).first)
         }
 
+        /** The same for [wet] and a voiceprint enrolled earlier */
+        fun like(e: SpeakerEmbedder, print: FloatArray, wet: FloatArray): Float? =
+            SpeakerGate.enrollEmbeddings(e, wet, FLOOR_DB).ifEmpty { null }?.let { SpeakerFbank.cosine(print, SpeakerGate.meanRef(it).first) }
+
         fun verdict(sim: Float): String = when {
             sim >= MATCH -> tr("仍能认出是你")
             sim >= UNSURE -> tr("难以确定是不是你")

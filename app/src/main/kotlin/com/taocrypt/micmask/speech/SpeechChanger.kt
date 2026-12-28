@@ -1,18 +1,8 @@
 package com.taocrypt.micmask.speech
 
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
-import com.k2fsa.sherpa.onnx.OfflineSenseVoiceModelConfig
-import com.k2fsa.sherpa.onnx.OfflineTransducerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineTts
-import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
-import com.k2fsa.sherpa.onnx.SileroVadModelConfig
 import com.k2fsa.sherpa.onnx.Vad
-import com.k2fsa.sherpa.onnx.VadModelConfig
 import com.taocrypt.micmask.inject.ShortRing
 import micmask.core.Resampler
 import org.json.JSONObject
@@ -46,6 +36,8 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     @Volatile private var pause = cfg.optDouble("pause", 0.6).toFloat().coerceIn(0.2f, 2f)
     @Volatile private var vadDirty = false
     @Volatile private var fillers = cfg.optBoolean("fillers")
+    @Volatile private var numbers = cfg.optBoolean("numbers")
+    private val hide = HideNumbers()   // worker thread only
     @Volatile private var rules = SpeechFilter.rules(cfg.optString("replace"))
     /** One changer = one session: with "fresh" the voice, speaker and speed are drawn here once, secretly, so two calls don't sound alike */
     private val fresh = cfg.optBoolean("fresh")
@@ -59,7 +51,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         speed = c.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f)
         val p = c.optDouble("pause", 0.6).toFloat().coerceIn(0.2f, 2f)
         if (p != pause) { pause = p; vadDirty = true }
-        fillers = c.optBoolean("fillers"); rules = SpeechFilter.rules(c.optString("replace"))
+        fillers = c.optBoolean("fillers"); numbers = c.optBoolean("numbers"); rules = SpeechFilter.rules(c.optString("replace"))
     }
 
     private val inRing = ShortRing(SR * 30)
@@ -101,7 +93,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
             val mic = ShortArray(SR / 10); val f16 = FloatArray(SR / 30 + 2); val dec = Decim3()
             while (running) {
                 val typed = says.poll()
-                if (typed != null) { SpeechFilter.clean(typed, fillers, rules).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { speak(it, asrLang, System.nanoTime(), 0) }; continue }
+                if (typed != null) { SpeechFilter.clean(typed, fillers, rules, if (numbers) HideNumbers() else null, asrLang).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { speak(it, asrLang, System.nanoTime(), 0) }; continue }
                 if (vadDirty) { vadDirty = false; vad?.release(); vad = newVad() }
                 val k = inRing.read(mic, 0, mic.size)
                 if (k == 0) { Thread.sleep(20); continue }
@@ -121,33 +113,14 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
 
     private fun path(rel: String) = File(root, rel).absolutePath
 
-    private fun newVad() = Vad(null, VadModelConfig(
-        sileroVadModelConfig = SileroVadModelConfig(model = path(SpeechModels.VAD), threshold = 0.5f, minSilenceDuration = pause,
-            minSpeechDuration = 0.25f, windowSize = 512, maxSpeechDuration = 20f),
-        sampleRate = 16000, numThreads = 1))
+    private fun newVad() = Transcriber.vad(path(SpeechModels.VAD), pause)
 
     private fun load() {
         val t0 = System.nanoTime()
         vad = newVad()
         val dir = File(root, asrRel)
         val a = SpeechModels.asrFiles(dir.list()?.toList().orEmpty(), dir.name) ?: error("recognizer files missing in $asrRel")
-        fun f(i: Int) = File(dir, a.files[i]).path
-        val tok = f(a.files.lastIndex)
-        val mc = when (a.type) {
-            AsrType.WHISPER -> OfflineModelConfig(whisper = OfflineWhisperModelConfig(encoder = f(0), decoder = f(1), language = asrLang, task = "transcribe"),
-                tokens = tok, numThreads = 2, provider = "cpu")
-            AsrType.MOONSHINE -> OfflineModelConfig(moonshine = OfflineMoonshineModelConfig(preprocessor = f(0), encoder = f(1), uncachedDecoder = f(2), cachedDecoder = f(3)),
-                tokens = tok, numThreads = 2, provider = "cpu")
-            // SenseVoice knows these languages; anything else lets it detect
-            AsrType.SENSEVOICE -> OfflineModelConfig(senseVoice = OfflineSenseVoiceModelConfig(model = f(0),
-                language = asrLang.takeIf { it in setOf("zh", "en", "ja", "ko", "yue") } ?: "auto", useInverseTextNormalization = true),
-                tokens = tok, numThreads = 2, provider = "cpu")
-            AsrType.PARAFORMER -> OfflineModelConfig(paraformer = OfflineParaformerModelConfig(model = f(0)), tokens = tok, numThreads = 2, provider = "cpu")
-            AsrType.TRANSDUCER -> OfflineModelConfig(transducer = OfflineTransducerModelConfig(encoder = f(0), decoder = f(1), joiner = f(2)),
-                tokens = tok, numThreads = 2, provider = "cpu")
-        }
-        asr = OfflineRecognizer(null, OfflineRecognizerConfig(featConfig = FeatureConfig(sampleRate = 16000, featureDim = 80),
-            modelConfig = mc, decodingMethod = "greedy_search"))
+        asr = Transcriber.recognizer(dir, a, asrLang)
         log('I', "speech recognizer: ${a.type}")
         ttsFor(def.coerceIn(0, maxOf(0, voices.size - 1)))   // default voice now, so a broken one shows up before the first sentence
         log('I', "speech mode ready in ${(System.nanoTime() - t0) / 1_000_000} ms: ${voices.size} voice(s)")
@@ -177,9 +150,9 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val res = try { s.acceptWaveform(pcm16k, 16000); r.decode(s); r.getResult(s) } finally { s.release() }
         // Whisper marks non-speech as [BLANK_AUDIO], (music)…: drop those, and anything without a letter or digit
         // ...and the user's word filter: what is shown and spoken is the cleaned text
-        val text = SpeechFilter.clean(res.text.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").trim(), fillers, rules)
-        if (text.none { it.isLetterOrDigit() }) return
         val lang = asrLang.ifEmpty { SpeechModels.normLang(res.lang) }
+        val text = SpeechFilter.clean(res.text.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").trim(), fillers, rules, hide.takeIf { numbers }, lang)
+        if (text.none { it.isLetterOrDigit() }) return
         last = SpeechLine(++seq, lang, text)
         speak(text, lang, t0, pcm16k.size / 16)
     }

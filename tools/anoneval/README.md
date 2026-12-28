@@ -329,6 +329,22 @@ The 3.3 M English keyword spotter (int8, three splits per word, 8 paths, boost 1
 21 of 24 caught, 4 false alarms in 4 minutes. With short everyday words ("there", "could") and one split per word: 68 %. From the start of a word to the answer: median 0.75 s, at most 1.09 s, so the microphone
 is held back 1.2 s. Check of the result: of 20 words Vosk heard before, 1 was left; of 391 other words 43 were lost or changed.
 
+## Background alarm (2026-12-27)
+
+The sound recogniser of the app (CED-tiny, 527 AudioSet classes) looks at the last 2 s every second, on a PC. A sound counts from `min` in two of the last three looks or `sure` in one (`Telltale` in `speech/SoundAlarm.kt`).
+Eight sounds of `assets/sfx` (train, siren, dog, baby, car, motorbike, phone, doorbell):
+
+| Level against the voice | Noticed |
+| --- | --- |
+| alone | 8 of 8 |
+| as loud | 7 of 8 |
+| 10 dB quieter | 7 of 8 |
+| 20 dB quieter | 2 of 8 |
+
+360 s of clean speech: no false alarm. 81 clips of people laughing, coughing, humming, singing or imitating animals: 12 false alarms, mostly bells (class "Mantra") and music. Rain counted as traffic; 18 of 20 ring tones counted as music as well.
+With looks every 0.5 s a sound is noticed 0.5–2 s after it starts when it is as loud as the voice, and 0.5–5 s when it is 10 dB quieter, which is longer than the 1.2 s the voice is held back.
+Bells were only made by computer (2 of 6 noticed); there were no recordings of calls to prayer or aircraft. Not measured on a phone.
+
 ## "Optimise for calls" (2026-12-20)
 
 What the cable mode sends, through AMR-NB 12.2 kbit/s (the encoder and decoder that come with Windows), 7 LibriSpeech speakers of 9 s each, Light strength. Pitch and resonances are the median change from before to after the codec;

@@ -223,6 +223,7 @@ internal fun FilePage(vm: MainViewModel, st: UiState) {
                         TextButton(if (st.speakerMode) tr("设为待发送") else tr("送麦"), onClick = { clip.stop(); vm.sendOrArm(rf) }, modifier = Modifier.weight(1f),
                             colors = ButtonDefaults.textButtonColorsPrimary())
                     }
+                    CheckButton(Modifier.padding(top = 8.dp)) { clip.stop(); vm.checkFile(rf) }
                     if (st.speakerMode) Text(tr("未授权 Shizuku：设为待发送后，在变声页用悬浮球外放"), fontSize = 11.sp, color = Dim, modifier = Modifier.padding(top = 6.dp))
                     if (addOpen) {
                         val groups = remember { vm.fxGroups().filterNot { com.taocrypt.micmask.SoundBoard.isRec(it) } }

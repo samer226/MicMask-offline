@@ -1,7 +1,7 @@
 # MicMask
 
 > **MicMask Offline** is a modified fork of [Taocrypt/MicMask](https://github.com/Taocrypt/MicMask) (GPL-3.0), changed in December 2026:
-> no network access at all (the INTERNET permission is removed and models are imported from local files), an English interface and manual,
+> no network access at all (the INTERNET permission is removed and models are imported from local files), interface, explanations and manual in English, French and Arabic,
 > every vocal characteristic adjustable in Basic mode, and privacy features (voiceprint masking, anonymity meter, auto-delete of recordings,
 > real-voice leak warning, panic mute, one-tap erase of voice data). The APK is under **Releases**. Below this note is the original project's README.
 
@@ -17,7 +17,7 @@
 
 MicMask converts your voice into another voice in real time, right on your phone, and feeds it straight into the microphone of QQ, WeChat, games and other apps. What the other side hears is the converted voice.
 
-> This is the English version of the README. The Chinese [README.md](README.md) is the primary version; if the two differ, the Chinese one is authoritative. The [user manual](docs/manual.md) is in Chinese (the app's built-in guide follows the app language where a translation is available).
+> This is the English version of the README. The Chinese [README.md](README.md) is the primary version; if the two differ, the Chinese one is authoritative. The user manual is there in [English](docs/manual.en.md), [French](docs/manual.fr.md), [Arabic](docs/manual.ar.md) and [Chinese](docs/manual.md); the app shows it in its own language.
 
 ## Why MicMask
 
@@ -66,7 +66,7 @@ Get `MicMask-<version>-android-arm64-v8a.apk` from [GitHub Releases](https://git
 4. **Start**: select the voice, set the pitch shift (male → female +12), tap "Start".
 5. **Open QQ / WeChat / your game** and talk as usual. Wear headphones and turn on "Live Monitor" to hear your converted voice.
 
-Detailed steps, parameter explanations and troubleshooting are in the **[user manual](docs/manual.md)** (Chinese).
+Detailed steps, parameter explanations and troubleshooting are in the **[user manual](docs/manual.en.md)** (also in [French](docs/manual.fr.md) and [Arabic](docs/manual.ar.md)).
 
 ## Requirements
 
@@ -113,7 +113,7 @@ Per-device measurements, logs and conversion scripts are in [testapps/perftest/r
 
 Requires JDK 17 and the Android SDK (compileSdk 37). Release signing is passed in with `-PsigningProps=signing.properties` (storeFile / storePassword / keyAlias / keyPassword); never commit signing files.
 
-Pushing a `v<version>` tag makes GitHub Actions build and publish a Release, with notes taken from [CHANGELOG.md](CHANGELOG.md). The in-app user guide is generated from `docs/manual.md` at build time, so that is the only file to maintain.
+Pushing a `v<version>` tag makes GitHub Actions build and publish a Release, with notes taken from [CHANGELOG.md](CHANGELOG.md). The in-app user guide is copied from `docs/manual.md` (Chinese) and `manual.en.md`, `manual.fr.md`, `manual.ar.md` at build time. After changing a page or a help text, run `python tools/translations.py`: it lists what has no French or Arabic yet.
 
 ## Support and community
 

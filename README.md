@@ -1,7 +1,7 @@
 # MicMask
 
 > **MicMask Offline** is a modified fork of [Taocrypt/MicMask](https://github.com/Taocrypt/MicMask) (GPL-3.0), changed in December 2026:
-> no network access at all (the INTERNET permission is removed and models are imported from local files), an English interface and manual,
+> no network access at all (the INTERNET permission is removed and models are imported from local files), interface, explanations and manual in English, French and Arabic,
 > every vocal characteristic adjustable in Basic mode, and privacy features (voiceprint masking, anonymity meter, auto-delete of recordings,
 > real-voice leak warning, panic mute, one-tap erase of voice data). The APK is under **Releases**. Below this note is the original project's README.
 

@@ -42,7 +42,7 @@ class KeyTalk(private val talk: (Boolean) -> Unit) {
  * so it can't see what is on the screen. Presses are neither stored nor logged.
  */
 class KeyTalkService : AccessibilityService() {
-    private val keys = KeyTalk { down -> MainViewModel.current?.talk(down) }
+    private val keys = VoiceKey.Buttons({ down -> MainViewModel.current?.talk(down) }, { MainViewModel.current?.switchVoiceKey() })
     private val screenOff = object : BroadcastReceiver() { override fun onReceive(c: Context?, i: Intent?) { keys.letGo() } }
     private var listening = false
 
@@ -54,7 +54,8 @@ class KeyTalkService : AccessibilityService() {
 
     override fun onKeyEvent(e: KeyEvent): Boolean {
         val st = MainViewModel.current?.state?.value
-        return keys.press(e.keyCode, e.action == KeyEvent.ACTION_DOWN, st?.pttKey ?: 0, st != null && (st.ptt || st.sendLater) && st.liveOn)
+        return keys.press(e.keyCode, e.action == KeyEvent.ACTION_DOWN, st?.pttKey ?: 0, st != null && (st.ptt || st.sendLater) && st.liveOn,
+            st?.voiceKey ?: 0, st != null && st.liveOn && st.liveMode <= 1)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}

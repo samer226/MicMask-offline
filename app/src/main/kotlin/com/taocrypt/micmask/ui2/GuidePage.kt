@@ -23,6 +23,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.taocrypt.micmask.I18n
 import com.taocrypt.micmask.inject.Expression
 import com.taocrypt.micmask.inject.FxSpec
 import com.taocrypt.micmask.tr
@@ -35,11 +36,11 @@ internal val FEATURE_GROUPS = listOf("声纹保护（防识别）" to FxSpec.G_P
     "共鸣与音色" to FxSpec.G_RESONANCE, "单独调每个共振峰（F1–F4）" to FxSpec.G_FORMANTS, "单独调每个元音（a e i o u）" to FxSpec.G_VOWELS, "音量与动态" to FxSpec.G_DYNAMICS,
     "语速、停顿与音长" to FxSpec.G_TIMING, "环境与效果" to FxSpec.G_ENV)
 
-/** How to make a voice and stay anonymous (assets/voice-guide.md, English like [HELP]), then every vocal feature explained from [HELP] */
+/** How to make a voice and stay anonymous (assets/voice-guide.md and its translations), then every vocal feature explained from [HELP] */
 @Composable
 fun GuidePage() {
     val ctx = LocalContext.current
-    val blocks = remember { Md.parse(ctx.assets.open("voice-guide.md").bufferedReader().use { it.readText() }) }
+    val blocks = remember(I18n.code) { Md.parse(ManualStore.doc(ctx, "voice-guide")) }
     val pad = Modifier.padding(horizontal = 16.dp)
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(top = 4.dp, bottom = 32.dp)) {
         item { com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer() }
@@ -73,14 +74,14 @@ private fun Feature(name: String, range: String, text: String) {
     Text(text, Modifier.padding(top = 2.dp), fontSize = 14.sp, lineHeight = 20.sp)
 }
 
-/** Where to get every model (assets/model-links.md, English like [HELP]). The addresses are text to copy into a browser: the app itself never goes online */
+/** Where to get every model (assets/model-links.md and its translations). The addresses are text to copy into a browser: the app itself never goes online */
 @Composable
 fun LinksPage() {
     val ctx = LocalContext.current
-    val blocks = remember { Md.parse(ctx.assets.open("model-links.md").bufferedReader().use { it.readText() }) }
+    val blocks = remember(I18n.code) { Md.parse(ManualStore.doc(ctx, "model-links")) }
     LazyColumn(Modifier.fillMaxSize().navigationBarsPadding(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 32.dp)) {
         item { com.taocrypt.micmask.ui2.chrome.ChromeTopSpacer() }
-        items(blocks) { b -> Column { if (b is Md.Block.Code) b.text.lines().forEach { LinkRow(it) } else MdBlock(b, { openUrl(ctx, it) }, 0) } }
+        items(blocks) { b -> Column { if (b is Md.Block.Code) Ltr { Column { b.text.lines().forEach { LinkRow(it) } } } else MdBlock(b, { openUrl(ctx, it) }, 0) } }
     }
 }
 

@@ -6,7 +6,7 @@
         the speaker so QQ\'s microphone records and sends it. Only triggers when the QQ recording screen is detected;
         chat content is not read.</string>
     <string name="key_talk_name">MicMask push to talk</string>
-    <string name="key_talk_desc">Lets you hold a volume button or the button of a wired headset to talk while another app is open.
+    <string name="key_talk_desc">Lets you hold a volume button or the button of a wired headset to talk, or press it to switch between two voices, while another app is open.
         It only sees button presses. It can\'t read the screen, and it stores and sends nothing.</string>
     <string name="quick_start">Start voice changer</string>
     <string name="quick_desc">Start and stop the voice changer</string>

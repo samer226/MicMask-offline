@@ -15,9 +15,10 @@ object SpeechFilter {
         val old = l.substring(0, i).trim(); if (old.isEmpty()) null else old to l.substring(i + 1).trim()
     }
 
-    fun clean(text: String, fillers: Boolean, rules: List<Pair<String, String>>): String {
+    fun clean(text: String, fillers: Boolean, rules: List<Pair<String, String>>, hide: HideNumbers? = null, lang: String = ""): String {
         var t = text
         if (fillers) { t = FILLER.replace(t, " "); t = CJK_FILLER.replace(t, "") }
+        if (hide != null) t = hide.apply(t, lang)
         for ((old, new) in rules) {
             t = if (old.any { Character.isIdeographic(it.code) }) t.replace(old, new)
             else Regex("(?iu)(?<![\\p{L}\\p{N}])" + Regex.escape(old) + "(?![\\p{L}\\p{N}])").replace(t, Regex.escapeReplacement(new))
