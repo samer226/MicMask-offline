@@ -76,7 +76,8 @@ object AboutLinks {
     /** One zip with the base models and the real-time kit, built by tools/starter_pack.py */
     const val STARTER = "https://github.com/samer226/MicMask-offline/releases/download/starter-1/MicMask-starter-1.zip"
     const val STARTER_MB = 200
-    val RELEASE_TAG get() = "$RELEASES/tag/v${BuildConfig.VERSION_NAME}"
+    /** The releases of this fork: the original has other version numbers */
+    const val FORK_RELEASES = "https://github.com/samer226/MicMask-offline/releases"
 
     /**
      * Projects used, grouped by purpose (order set by the user on 12-15 16:33): real-time voice changing → virtual sound card → voiceprint voice changing → text to speech → pitch detection and voice processing →
@@ -173,7 +174,7 @@ fun AboutPage(openDisclaimer: () -> Unit = {}, openRefs: () -> Unit = {}, openPr
                     androidx.compose.ui.graphics.lerp(cs.surface, c, if (dark) 0.22f else 0.14f) to
                         androidx.compose.ui.graphics.lerp(c, if (dark) androidx.compose.ui.graphics.Color.White else androidx.compose.ui.graphics.Color.Black, if (dark) 0.25f else 0.15f)
                 val (vb, vf) = tone(cs.primary); val (gb, gf) = tone(gray); val (wb, wf) = tone(logo)
-                Pill(com.taocrypt.micmask.R.drawable.ic_tag, "v${BuildConfig.VERSION_NAME}", vb, vf) { openUrl(ctx, AboutLinks.RELEASE_TAG) }
+                Pill(com.taocrypt.micmask.R.drawable.ic_tag, "v${BuildConfig.VERSION_NAME}", vb, vf) { openUrl(ctx, AboutLinks.FORK_RELEASES) }
                 Pill(com.taocrypt.micmask.R.drawable.ic_github, "GitHub", gb, gf) { openUrl(ctx, AboutLinks.HOME) }
                 Pill(com.taocrypt.micmask.R.drawable.ic_globe, "Website", wb, wf) { openUrl(ctx, AboutLinks.SITE) }
             }

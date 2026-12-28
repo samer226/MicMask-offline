@@ -31,10 +31,13 @@ class ParamTripleBufferTest {
         } }
         val reader = Thread {
             start.await(); val d = FloatArray(n)
-            while (!stop.get()) if (b.poll(d)) {
-                reads.incrementAndGet()
-                for (i in 1 until n) if (d[i] != d[0]) { torn.incrementAndGet(); break }
-            }
+            do {   // one more poll after the end: on a busy PC this thread may only start when the writers are done
+                val end = stop.get()
+                if (b.poll(d)) {
+                    reads.incrementAndGet()
+                    for (i in 1 until n) if (d[i] != d[0]) { torn.incrementAndGet(); break }
+                }
+            } while (!end)
         }
         writers.forEach { it.start() }; reader.start(); start.countDown()
         writers.forEach { it.join() }; stop.set(true); reader.join()

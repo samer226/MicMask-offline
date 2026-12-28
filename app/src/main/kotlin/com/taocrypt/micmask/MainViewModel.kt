@@ -30,6 +30,93 @@ data class LoopState(val state: Int = Looper.EMPTY, val ms: Int = 0, val pos: In
 /** What is about to be saved in the recording library: 48 kHz, without the output filter, which runs when it is played */
 class RecDraft(val pcm: ShortArray, val info: RecInfo, val name: String)
 
+/** Sound card tools: kX rack, skins, mixer console and backing music: a part of [UiState] */
+data class CardState(
+    /** Item-by-item result of the latest JamesDSP preset import (shown on the sound card page, cleared by tapping "Got it") */
+    val jdspImport: List<JdspPresetImport.Item>? = null,
+    /** feat/kx-rack: sound card "kX Rack" master switch, the saved racks, the current rack's id and its per-plugin result, the one-time result list after import */
+    val kxOn: Boolean = false,
+    val kxRacks: List<com.taocrypt.micmask.kx.KxStore.Entry> = emptyList(),
+    val kxCur: String = "",
+    val kxItems: List<com.taocrypt.micmask.kx.KxStore.Item> = emptyList(),
+    val kxJustImported: Boolean = false,
+    /** kX rack total gain estimate (dB, NaN = not computed) and 'gain too high'; kxRev +1 on every parameter change (the floating mixer redraws from it) */
+    val kxGainDb: Float = Float.NaN,
+    val kxGainHigh: Boolean = false,
+    val kxRev: Int = 0,
+    /** The current rack is an old save (no import copy: "Restore imported" restores to the values at first load by this version) */
+    val kxLegacyOrig: Boolean = false,
+    /** kX floating mixer switch; .mkxs skin list, current skin id (empty = built-in default), low power (animated background shows only the first frame) */
+    val kxMixer: Boolean = false,
+    val skins: List<com.taocrypt.micmask.skin.SkinStore.Info> = emptyList(),
+    val skinCur: String = "",
+    val skinLowPower: Boolean = false,
+    /** test12: ids pinned to the top in the rack / skin lists (the lists are already sorted by pin + manual order) */
+    val kxRackPins: Set<String> = emptySet(),
+    val skinPins: Set<String> = emptySet(),
+    /** test13 mixer (ConsoleMix.P_*) and backing track: source 0 off / 1 capture / 2 import; imported file display name, duration; decode progress (-1 = not decoding); loop, volume; capture target package (empty = all media) */
+    val mix: List<Float> = com.taocrypt.micmask.inject.ConsoleMix.defaults().toList(),
+    val accSrc: Int = 0,
+    /** test19: "Keep backing track from being interrupted" (Prefs acc_focus_guard, off by default): while capturing the backing track, stop the target app that opens the mic from taking audio focus */
+    val accFocusGuard: Boolean = false,
+    /** test19: experiment 'turn off the system noise reduction / echo cancellation of the other app's recording' (Prefs acc_preproc_off, off by default) */
+    val accPreprocOff: Boolean = false,
+    val accName: String = "",
+    val accLenMs: Int = 0,
+    val accDecoding: Float = -1f,
+    val accLoop: Boolean = false,
+    /** test14: imported backing track playlist, current track id, loop mode (AccLoop); accName / accLenMs / accLoop are derived from the current track and mode */
+    val accItems: List<AccItem> = emptyList(),
+    val accCur: String = "",
+    val accLoopMode: Int = AccLoop.ONE,
+    /** test14: the mixer floating window is open */
+    val consoleFloat: Boolean = false,
+    val accVol: Float = 1f,
+    val accCapPkgs: List<String> = emptyList(),
+)
+
+/** Text to speech: a part of [UiState] */
+data class TtsState(
+    // ---------------------------------------------------------------- Synthesis (GPT-SoVITS)
+    val ttsDir: String = "",
+    val ttsModelItems: List<TtsAssetStore.Item> = emptyList(),
+    val ttsReady: Boolean = false,
+    val ttsMissing: List<String> = emptyList(),
+    /** Emotion reference features that are ready (a subset of joy/sad/angry/calm) */
+    val ttsRefsReady: List<String> = emptyList(),
+    /** Currently selected emotion */
+    val ttsEmotion: String = "calm",
+
+    val ttsText: String = "",
+    val ttsRefText: String = "",
+    val ttsLang: String = "zh",
+    val ttsSpeed: Float = 1.0f,
+    val ttsTemperature: Float = 1.0f,
+    val ttsTopK: Int = 15,
+    val ttsTopP: Float = 1.0f,
+    val ttsRepetition: Float = 1.35f,
+    /** The chosen reference audio (when unspecified, the newest one in the recording directory) */
+    val ttsRefFile: File? = null,
+    val ttsRefName: String? = null,
+
+    val ttsBusy: Boolean = false,
+    val ttsStage: String = "",
+    val ttsProgress: Float = 0f,
+    val ttsResultFile: File? = null,
+    val ttsResultSeconds: Float = 0f,
+    val ttsElapsedMs: Long = 0L,
+    val ttsLog: String = "",
+
+    /** Synthesis metrics (aligned with the PC pipeline, for A/B) */
+    val ttsArSteps: Int = 0,
+    val ttsMsPerStep: Double = 0.0,
+    val ttsRms: Float = 0f,
+
+    /** Favorite common voices (up to 10, LFU eviction). Synthesis is slow, so a copy is kept for reuse. */
+    val library: List<TtsLibrary.Entry> = emptyList(),
+)
+
+/** What the screens show. Java allows at most 255 values per call, and copy() passes all of these at once: beyond about 245 the app no longer starts ([UiStateTest]). New ones go into a part of their own, like [tts] and [card] */
 data class UiState(
     val modelDir: String = "",
     val modelItems: List<ModelStore.Item> = emptyList(),
@@ -77,43 +164,7 @@ data class UiState(
     val recSeconds: Float = 0f,
     val recCount: Int = 0,
 
-    // ---------------------------------------------------------------- Synthesis (GPT-SoVITS)
-    val ttsDir: String = "",
-    val ttsModelItems: List<TtsAssetStore.Item> = emptyList(),
-    val ttsReady: Boolean = false,
-    val ttsMissing: List<String> = emptyList(),
-    /** Emotion reference features that are ready (a subset of joy/sad/angry/calm) */
-    val ttsRefsReady: List<String> = emptyList(),
-    /** Currently selected emotion */
-    val ttsEmotion: String = "calm",
-
-    val ttsText: String = "",
-    val ttsRefText: String = "",
-    val ttsLang: String = "zh",
-    val ttsSpeed: Float = 1.0f,
-    val ttsTemperature: Float = 1.0f,
-    val ttsTopK: Int = 15,
-    val ttsTopP: Float = 1.0f,
-    val ttsRepetition: Float = 1.35f,
-    /** The chosen reference audio (when unspecified, the newest one in the recording directory) */
-    val ttsRefFile: File? = null,
-    val ttsRefName: String? = null,
-
-    val ttsBusy: Boolean = false,
-    val ttsStage: String = "",
-    val ttsProgress: Float = 0f,
-    val ttsResultFile: File? = null,
-    val ttsResultSeconds: Float = 0f,
-    val ttsElapsedMs: Long = 0L,
-    val ttsLog: String = "",
-
-    /** Synthesis metrics (aligned with the PC pipeline, for A/B) */
-    val ttsArSteps: Int = 0,
-    val ttsMsPerStep: Double = 0.0,
-    val ttsRms: Float = 0f,
-
-    /** Favorite common voices (up to 10, LFU eviction). Synthesis is slow, so a copy is kept for reuse. */
-    val library: List<TtsLibrary.Entry> = emptyList(),
+    val tts: TtsState = TtsState(),
 
     // Parameters
     val pitchShift: Float = 0f,
@@ -347,47 +398,7 @@ data class UiState(
     val jdsp: com.taocrypt.micmask.inject.JdspCfg = com.taocrypt.micmask.inject.JdspCfg(),
     /** Bits of the modules bypassed automatically for timeout, as reported by the injection process (inject.OverrunGuard.BIT_*); 0 = none */
     val fxAutoOff: Int = 0,
-    /** Item-by-item result of the latest JamesDSP preset import (shown on the sound card page, cleared by tapping "Got it") */
-    val jdspImport: List<JdspPresetImport.Item>? = null,
-    /** feat/kx-rack: sound card "kX Rack" master switch, the saved racks, the current rack's id and its per-plugin result, the one-time result list after import */
-    val kxOn: Boolean = false,
-    val kxRacks: List<com.taocrypt.micmask.kx.KxStore.Entry> = emptyList(),
-    val kxCur: String = "",
-    val kxItems: List<com.taocrypt.micmask.kx.KxStore.Item> = emptyList(),
-    val kxJustImported: Boolean = false,
-    /** kX rack total gain estimate (dB, NaN = not computed) and 'gain too high'; kxRev +1 on every parameter change (the floating mixer redraws from it) */
-    val kxGainDb: Float = Float.NaN,
-    val kxGainHigh: Boolean = false,
-    val kxRev: Int = 0,
-    /** The current rack is an old save (no import copy: "Restore imported" restores to the values at first load by this version) */
-    val kxLegacyOrig: Boolean = false,
-    /** kX floating mixer switch; .mkxs skin list, current skin id (empty = built-in default), low power (animated background shows only the first frame) */
-    val kxMixer: Boolean = false,
-    val skins: List<com.taocrypt.micmask.skin.SkinStore.Info> = emptyList(),
-    val skinCur: String = "",
-    val skinLowPower: Boolean = false,
-    /** test12: ids pinned to the top in the rack / skin lists (the lists are already sorted by pin + manual order) */
-    val kxRackPins: Set<String> = emptySet(),
-    val skinPins: Set<String> = emptySet(),
-    /** test13 mixer (ConsoleMix.P_*) and backing track: source 0 off / 1 capture / 2 import; imported file display name, duration; decode progress (-1 = not decoding); loop, volume; capture target package (empty = all media) */
-    val mix: List<Float> = com.taocrypt.micmask.inject.ConsoleMix.defaults().toList(),
-    val accSrc: Int = 0,
-    /** test19: "Keep backing track from being interrupted" (Prefs acc_focus_guard, off by default): while capturing the backing track, stop the target app that opens the mic from taking audio focus */
-    val accFocusGuard: Boolean = false,
-    /** test19: experiment 'turn off the system noise reduction / echo cancellation of the other app's recording' (Prefs acc_preproc_off, off by default) */
-    val accPreprocOff: Boolean = false,
-    val accName: String = "",
-    val accLenMs: Int = 0,
-    val accDecoding: Float = -1f,
-    val accLoop: Boolean = false,
-    /** test14: imported backing track playlist, current track id, loop mode (AccLoop); accName / accLenMs / accLoop are derived from the current track and mode */
-    val accItems: List<AccItem> = emptyList(),
-    val accCur: String = "",
-    val accLoopMode: Int = AccLoop.ONE,
-    /** test14: the mixer floating window is open */
-    val consoleFloat: Boolean = false,
-    val accVol: Float = 1f,
-    val accCapPkgs: List<String> = emptyList(),
+    val card: CardState = CardState(),
     /** after-211: source of the post effects for live AI voice changing (AiPostFx.NONE/NORMAL/CARD) and the last source the floating window switch returns to */
     val aiPostFx: Int = 0,
     val aiPostFxLast: Int = 1,
@@ -430,6 +441,21 @@ data class UiState(
     /** Preset/effect pack cards as a grid (true) or a list */
     val gridLayout: Boolean = true,
 ) {
+    val jdspImport get() = card.jdspImport; val kxOn get() = card.kxOn; val kxRacks get() = card.kxRacks; val kxCur get() = card.kxCur
+    val kxItems get() = card.kxItems; val kxJustImported get() = card.kxJustImported; val kxGainDb get() = card.kxGainDb; val kxGainHigh get() = card.kxGainHigh
+    val kxRev get() = card.kxRev; val kxLegacyOrig get() = card.kxLegacyOrig; val kxMixer get() = card.kxMixer; val skins get() = card.skins
+    val skinCur get() = card.skinCur; val skinLowPower get() = card.skinLowPower; val kxRackPins get() = card.kxRackPins; val skinPins get() = card.skinPins
+    val mix get() = card.mix; val accSrc get() = card.accSrc; val accFocusGuard get() = card.accFocusGuard; val accPreprocOff get() = card.accPreprocOff
+    val accName get() = card.accName; val accLenMs get() = card.accLenMs; val accDecoding get() = card.accDecoding; val accLoop get() = card.accLoop
+    val accItems get() = card.accItems; val accCur get() = card.accCur; val accLoopMode get() = card.accLoopMode; val consoleFloat get() = card.consoleFloat
+    val accVol get() = card.accVol; val accCapPkgs get() = card.accCapPkgs
+    val ttsDir get() = tts.ttsDir; val ttsModelItems get() = tts.ttsModelItems; val ttsReady get() = tts.ttsReady; val ttsMissing get() = tts.ttsMissing
+    val ttsRefsReady get() = tts.ttsRefsReady; val ttsEmotion get() = tts.ttsEmotion; val ttsText get() = tts.ttsText; val ttsRefText get() = tts.ttsRefText
+    val ttsLang get() = tts.ttsLang; val ttsSpeed get() = tts.ttsSpeed; val ttsTemperature get() = tts.ttsTemperature; val ttsTopK get() = tts.ttsTopK
+    val ttsTopP get() = tts.ttsTopP; val ttsRepetition get() = tts.ttsRepetition; val ttsRefFile get() = tts.ttsRefFile; val ttsRefName get() = tts.ttsRefName
+    val ttsBusy get() = tts.ttsBusy; val ttsStage get() = tts.ttsStage; val ttsProgress get() = tts.ttsProgress; val ttsResultFile get() = tts.ttsResultFile
+    val ttsResultSeconds get() = tts.ttsResultSeconds; val ttsElapsedMs get() = tts.ttsElapsedMs; val ttsLog get() = tts.ttsLog; val ttsArSteps get() = tts.ttsArSteps
+    val ttsMsPerStep get() = tts.ttsMsPerStep; val ttsRms get() = tts.ttsRms; val library get() = tts.library
     val sendLater get() = aiLater && liveOn && liveMode == 0
 }
 
@@ -628,7 +654,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 _state.value = _state.value.copy(toast = null)
             } }
         }
-        _state.value = _state.value.copy(liveAec = ctx.getSharedPreferences("live", 0).getBoolean("aec", true), liveBench = "", accFocusGuard = prefs.getBoolean("acc_focus_guard", false), accPreprocOff = prefs.getBoolean("acc_preproc_off", false))
+        _state.value = _state.value.copy(liveAec = ctx.getSharedPreferences("live", 0).getBoolean("aec", true), liveBench = "", card = _state.value.card.copy(accFocusGuard = prefs.getBoolean("acc_focus_guard", false), accPreprocOff = prefs.getBoolean("acc_preproc_off", false)))
         refreshVoices()
         migrateRoutingOnce()
         runCatching { restoreLiveFloat() }
@@ -645,12 +671,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             overlap = prefs.getInt("overlap", 64),
             useIndex = prefs.getBoolean("useIndex", true),
             threads = prefs.getInt("threads", 0),
-            ttsLang = prefs.getString("ttsLang", "zh") ?: "zh",
-            ttsSpeed = prefs.getFloat("ttsSpeed", 1.0f),
-            ttsTemperature = prefs.getFloat("ttsTemperature", 1.0f),
-            ttsTopK = prefs.getInt("ttsTopK", 15),
-            ttsTopP = prefs.getFloat("ttsTopP", 1.0f),
-            ttsRepetition = prefs.getFloat("ttsRepetition", 1.35f),
+            tts = s.tts.copy(ttsLang = prefs.getString("ttsLang", "zh") ?: "zh", ttsSpeed = prefs.getFloat("ttsSpeed", 1.0f), ttsTemperature = prefs.getFloat("ttsTemperature", 1.0f), ttsTopK = prefs.getInt("ttsTopK", 15), ttsTopP = prefs.getFloat("ttsTopP", 1.0f), ttsRepetition = prefs.getFloat("ttsRepetition", 1.35f)),
             qqAutoSend = prefs.getBoolean("qqAutoSend", false),
             // Default to speaker playback: the headset route was proven not to work in tests (the headset mic does not pick up the speaker sound)
             qqHeadsetMode = prefs.getBoolean("qqHeadsetMode", false),
@@ -1695,7 +1716,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         applyFxPreset(p.mode, p.name, p.fx.toFloatArray())
     }
-    private fun kxMixerOff() { kxStore.on = false; _state.value = _state.value.copy(kxOn = false); runCatching { syncKx() }; android.os.Handler(android.os.Looper.getMainLooper()).post { kxMixerFollow(false, false) } }
+    private fun kxMixerOff() { kxStore.on = false; _state.value = _state.value.copy(card = _state.value.card.copy(kxOn = false)); runCatching { syncKx() }; android.os.Handler(android.os.Looper.getMainLooper()).post { kxMixerFollow(false, false) } }
 
     // ———— test12: preset v2 (docs/preset-spec.md) ————
     private val presetExtDir get() = java.io.File(ctx.filesDir, "presets/ext").apply { mkdirs() }
@@ -1783,7 +1804,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         kxStore.on = card.kxOn
         kxRefresh()
-        _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1)
+        _state.value = _state.value.copy(card = _state.value.card.copy(kxRev = _state.value.kxRev + 1))
         runCatching { syncKx() }
         android.os.Handler(android.os.Looper.getMainLooper()).post { kxMixerFollow(card.kxOn, ask = card.kxOn) }
     }
@@ -1953,11 +1974,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val items = AccList.decode(prefs.getString("acc_list", null)).filter { accFileOf(it.id).isFile }
         val cur = prefs.getString("acc_cur", "").orEmpty().takeIf { c -> items.any { it.id == c } } ?: items.firstOrNull()?.id.orEmpty()
         val mode = AccLoop.clamp(prefs.getInt("acc_loop_mode", AccLoop.ONE))
-        _state.value = _state.value.copy(mix = migrateEcho(raw).toList(), accSrc = prefs.getInt("acc_src", 0).coerceIn(0, 2),
-            accVol = prefs.getFloat("acc_vol", 1f),
-            accCapPkgs = prefs.getString("acc_cap_pkgs", "").orEmpty().split(',').filter { it.isNotBlank() })
+        _state.value = _state.value.copy(card = _state.value.card.copy(mix = migrateEcho(raw).toList(), accSrc = prefs.getInt("acc_src", 0).coerceIn(0, 2), accVol = prefs.getFloat("acc_vol", 1f), accCapPkgs = prefs.getString("acc_cap_pkgs", "").orEmpty().split(',').filter { it.isNotBlank() }))
         setAccList(items, cur, mode, persist = false)
-        _state.value = _state.value.copy(consoleFloat = ConsoleFloatService.running || (prefs.getBoolean("cm_float", false) && canFloat()))
+        _state.value = _state.value.copy(card = _state.value.card.copy(consoleFloat = ConsoleFloatService.running || (prefs.getBoolean("cm_float", false) && canFloat())))
         if (prefs.getBoolean("cm_float", false) && canFloat() && !ConsoleFloatService.running && !CrashGuard.safeMode) ConsoleFloatService.toggle(ctx, true)
     }
     /**
@@ -1990,8 +2009,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Update the list state (and derive accName / accLenMs / accLoop); [persist] writes Prefs */
     private fun setAccList(items: List<AccItem>, cur: String, mode: Int, persist: Boolean = true) {
         val c = items.firstOrNull { it.id == cur }
-        _state.value = _state.value.copy(accItems = items, accCur = c?.id.orEmpty(), accLoopMode = mode,
-            accName = c?.name.orEmpty(), accLenMs = c?.lenMs ?: 0, accLoop = mode == AccLoop.REPEAT_ONE)
+        _state.value = _state.value.copy(card = _state.value.card.copy(accItems = items, accCur = c?.id.orEmpty(), accLoopMode = mode, accName = c?.name.orEmpty(), accLenMs = c?.lenMs ?: 0, accLoop = mode == AccLoop.REPEAT_ONE))
         if (persist) prefs.edit().putString("acc_list", AccList.encode(items)).putString("acc_cur", c?.id.orEmpty()).putInt("acc_loop_mode", mode).apply()
     }
     private val mixExec = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "mix-ui").apply { isDaemon = true } }
@@ -2024,7 +2042,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var sfxLocalMon = false
     fun setMixAll(m: List<Float>) {
         val a = com.taocrypt.micmask.inject.ConsoleMix.pad(m.toFloatArray())
-        _state.value = _state.value.copy(mix = a.toList())
+        _state.value = _state.value.copy(card = _state.value.card.copy(mix = a.toList()))
         if (sfxLocalMon && _state.value.sfxPlaying != null) SpeakerSfx.setSfxGain(SfxMonitorRule.localGain(_state.value.sfxGain, true, com.taocrypt.micmask.inject.ConsoleMix.SfxMon.gain(a)))
         prefs.edit().putString("mix_cfg", a.joinToString(",")).apply()
         mixExec.execute { runCatching { com.taocrypt.micmask.inject.MicInjector.mixSet(a) } }
@@ -2033,7 +2051,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun resetMix() = setMixAll(com.taocrypt.micmask.inject.ConsoleMix.keepEcho(com.taocrypt.micmask.inject.ConsoleMix.defaults(), _state.value.mix.toFloatArray()).toList())
     fun mixMeter(): com.taocrypt.micmask.inject.MixMeter? = com.taocrypt.micmask.inject.MicInjector.mixMeter()
     fun setAccSrc(src: Int) {
-        _state.value = _state.value.copy(accSrc = src); prefs.edit().putInt("acc_src", src).apply()
+        _state.value = _state.value.copy(card = _state.value.card.copy(accSrc = src)); prefs.edit().putInt("acc_src", src).apply()
         L.i("UI backing source → $src")
         if (src != 2) { AccPreview.unload(); accWasPlaying = false }
         pushAccSrc()
@@ -2049,13 +2067,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** test19: "Keep backing track from being interrupted" on / off (synced between Settings → voice change settings and the mixer backing area); sent at once during voice change */
     fun setAccFocusGuard(on: Boolean) {
         if (on == _state.value.accFocusGuard) return
-        _state.value = _state.value.copy(accFocusGuard = on); prefs.edit().putBoolean("acc_focus_guard", on).apply()
+        _state.value = _state.value.copy(card = _state.value.card.copy(accFocusGuard = on)); prefs.edit().putBoolean("acc_focus_guard", on).apply()
         L.i("UI keep backing track from being interrupted → ${if (on) "on" else "off"}")
         mixExec.execute { val inj = com.taocrypt.micmask.inject.MicInjector; if (inj.liveOn) inj.focusGuard(on) }
     }
     fun setAccPreprocOff(on: Boolean) {
         if (on == _state.value.accPreprocOff) return
-        _state.value = _state.value.copy(accPreprocOff = on); prefs.edit().putBoolean("acc_preproc_off", on).apply()
+        _state.value = _state.value.copy(card = _state.value.card.copy(accPreprocOff = on)); prefs.edit().putBoolean("acc_preproc_off", on).apply()
         L.i("UI turn off the other app's recording noise reduction / echo cancellation (experimental) → ${if (on) "on" else "off"}")
         mixExec.execute { val inj = com.taocrypt.micmask.inject.MicInjector; if (inj.liveOn) inj.preprocOff(on) }
     }
@@ -2069,14 +2087,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (_state.value.accSrc == 1) pushAccSrc()
     }
     fun setAccCapPkgs(pkgs: List<String>) {
-        _state.value = _state.value.copy(accCapPkgs = pkgs); prefs.edit().putString("acc_cap_pkgs", pkgs.joinToString(",")).apply()
+        _state.value = _state.value.copy(card = _state.value.card.copy(accCapPkgs = pkgs)); prefs.edit().putString("acc_cap_pkgs", pkgs.joinToString(",")).apply()
         if (_state.value.accSrc == 1) pushAccSrc()
     }
     /** test14: import backing tracks (multi-select): decode each to 48k mono s16le and append to the list; if the list was empty, select the first and (while injecting) load it */
     fun importAcc(u: android.net.Uri) = importAccs(listOf(u))
     fun importAccs(uris: List<android.net.Uri>) {
         if (uris.isEmpty() || _state.value.accDecoding >= 0f) return
-        _state.value = _state.value.copy(accDecoding = 0f)
+        _state.value = _state.value.copy(card = _state.value.card.copy(accDecoding = 0f))
         Thread {
             val added = ArrayList<AccItem>(); val failed = ArrayList<String>()
             uris.forEachIndexed { k, u ->
@@ -2085,7 +2103,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     var last = 0L
                     val id = AccList.newId(System.currentTimeMillis(), k)
                     val tmp = java.io.File(accDir, "decoding.pcm")
-                    val r = AccDecode.decode(ctx, u, tmp) { f -> val now = android.os.SystemClock.uptimeMillis(); if (now - last > 200) { last = now; _state.value = _state.value.copy(accDecoding = (k + f) / uris.size) } }
+                    val r = AccDecode.decode(ctx, u, tmp) { f -> val now = android.os.SystemClock.uptimeMillis(); if (now - last > 200) { last = now; _state.value = _state.value.copy(card = _state.value.card.copy(accDecoding = (k + f) / uris.size)) } }
                     val dst = accFileOf(id); dst.delete()
                     if (!tmp.renameTo(dst)) throw IllegalStateException("rename")
                     val ms = (r.samples * 1000 / AccDecode.SR).toInt()
@@ -2098,7 +2116,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             val st = _state.value
             val allFail = failed.isNotEmpty() && added.isEmpty()
-            _state.value = st.copy(accDecoding = -1f, toast = when {
+            _state.value = st.copy(card = st.card.copy(accDecoding = -1f), toast = when {
                 allFail -> null
                 failed.isNotEmpty() -> tr("已导入 {0} 首，{1} 首失败", added.size, failed.size)
                 added.size == 1 -> tr("已导入伴奏「{0}」", added[0].name)
@@ -2164,7 +2182,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun accCtl(cmd: Int, v: Float = 0f) {
         when (cmd) {
             4 -> { setAccLoopMode(if (v > 0.5f) AccLoop.REPEAT_ONE else AccLoop.ONE); return }
-            5 -> { _state.value = _state.value.copy(accVol = v); prefs.edit().putFloat("acc_vol", v).apply() }
+            5 -> { _state.value = _state.value.copy(card = _state.value.card.copy(accVol = v)); prefs.edit().putFloat("acc_vol", v).apply() }
             1 -> accWasPlaying = true
             2 -> accWasPlaying = false
         }
@@ -2275,7 +2293,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     if (cmds.isNotEmpty()) inj.kx(2, cmds)
                     kxItemsNew = kxStore.items(rack)
                 }
-                _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1, kxItems = kxItemsNew ?: _state.value.kxItems, toast = toast ?: _state.value.toast)
+                _state.value = _state.value.copy(card = _state.value.card.copy(kxRev = _state.value.kxRev + 1, kxItems = kxItemsNew ?: _state.value.kxItems), toast = toast ?: _state.value.toast)
                 kxSaveF?.cancel(false)
                 kxSaveF = kxExec.schedule({ runCatching { kxSaveAndGain() }.onFailure { L.e("kX rack: saving parameters failed", it) } }, 500, java.util.concurrent.TimeUnit.MILLISECONDS)
             }.onFailure { L.e("kX rack: changing parameter failed", it) }
@@ -2293,7 +2311,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private fun kxGain(id: String, img: IntArray?) {
         val g = img?.let { runCatching { com.taocrypt.micmask.kx.KxUi.estimateGain(it) }.getOrNull() }
         if (_state.value.kxCur != id) return
-        _state.value = _state.value.copy(kxGainDb = g?.db?.toFloat() ?: Float.NaN, kxGainHigh = g?.high == true)
+        _state.value = _state.value.copy(card = _state.value.card.copy(kxGainDb = g?.db?.toFloat() ?: Float.NaN, kxGainHigh = g?.high == true))
         if (g?.high == true) L.i("UI kX rack: estimated total gain ${"%.1f".format(g.db)} dB, clipping ${"%.1f".format(g.clip * 100)}%, shown on the kX card")
     }
     /** Switch to the previous / next rack (floating mixer) */
@@ -2369,7 +2387,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (list.none { it.id == cur }) { cur = list.firstOrNull()?.id.orEmpty(); kxStore.current = cur }
         val loaded = synchronized(kxLock) { kxEditRack(cur) }
         val items = loaded?.let { kxStore.items(it) } ?: emptyList()
-        _state.value = _state.value.copy(kxOn = kxStore.on, kxRacks = list, kxRackPins = kxPins.toSet(), kxCur = cur, kxItems = items, kxLegacyOrig = loaded?.legacyOrig == true, kxJustImported = justImported, kxGainDb = Float.NaN, kxGainHigh = false)
+        _state.value = _state.value.copy(card = _state.value.card.copy(kxOn = kxStore.on, kxRacks = list, kxRackPins = kxPins.toSet(), kxCur = cur, kxItems = items, kxLegacyOrig = loaded?.legacyOrig == true, kxJustImported = justImported, kxGainDb = Float.NaN, kxGainHigh = false))
         if (cur.isNotEmpty()) kxExec.execute { runCatching { kxGain(cur, synchronized(kxLock) { kxEditRack(cur)?.let { r -> runCatching { r.compile().image }.getOrNull() } }) } }
     }
     fun initKx() { Thread { runCatching { kxRefresh() }.onFailure { L.e("kX rack: reading saved racks failed", it) }
@@ -2386,15 +2404,15 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
      * off = close the mixer too. Minimize on the floating window only collapses to a side block and does not go through here.
      */
     fun setKxOn(on: Boolean) {
-        kxStore.on = on; _state.value = _state.value.copy(kxOn = on)
+        kxStore.on = on; _state.value = _state.value.copy(card = _state.value.card.copy(kxOn = on))
         Thread { runCatching { syncKx() } }.start()
         kxMixerFollow(on, ask = true)
     }
     @Volatile private var kmWaitPerm = false
     private fun kxMixerFollow(on: Boolean, ask: Boolean) {
-        if (!on) { kmWaitPerm = false; if (KxMixerService.running) KxMixerService.toggle(ctx, false); _state.value = _state.value.copy(kxMixer = false); return }
+        if (!on) { kmWaitPerm = false; if (KxMixerService.running) KxMixerService.toggle(ctx, false); _state.value = _state.value.copy(card = _state.value.card.copy(kxMixer = false)); return }
         if (CrashGuard.safeMode) return
-        if (canFloat()) { kmWaitPerm = false; if (!KxMixerService.running) KxMixerService.toggle(ctx, true); _state.value = _state.value.copy(kxMixer = true) }
+        if (canFloat()) { kmWaitPerm = false; if (!KxMixerService.running) KxMixerService.toggle(ctx, true); _state.value = _state.value.copy(card = _state.value.card.copy(kxMixer = true)) }
         else if (ask) { kmWaitPerm = true; _state.value = _state.value.copy(toast = tr("kX机架悬浮窗需要「显示在其他应用上层」权限，授权后自动打开")); requestFloatPermission() }
     }
     fun selectKx(id: String) {
@@ -2443,13 +2461,13 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             p[free] = pgm to idx
         } else { if (at < 0) return true; p[at] = null }
         com.taocrypt.micmask.kx.KxPins.put(prefs, id, p)
-        _state.value = _state.value.copy(kxRev = _state.value.kxRev + 1)
+        _state.value = _state.value.copy(card = _state.value.card.copy(kxRev = _state.value.kxRev + 1))
         return true
     }
     fun kxPins(): Array<Pair<Int, Int>?> = com.taocrypt.micmask.kx.KxPins.get(prefs, _state.value.kxCur)
     /** Sound card page status line: kX level / load / latency of the injection process (binder call, not on the main thread) */
     fun kxMeter(): FloatArray? = com.taocrypt.micmask.inject.MicInjector.kxMeter()
-    fun clearKxImport() { _state.value = _state.value.copy(kxJustImported = false) }
+    fun clearKxImport() { _state.value = _state.value.copy(card = _state.value.card.copy(kxJustImported = false)) }
     /** Import a kX 'save settings' file (.kx): saved as a new rack and made current, result list shown in the kX rack card */
     fun importKx(u: android.net.Uri) {
         Thread {
@@ -2481,9 +2499,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     @Volatile private var cmWaitPerm = false
     fun setConsoleFloat(on: Boolean) {
         prefs.edit().putBoolean("cm_float", on).apply()
-        if (!on) { cmWaitPerm = false; if (ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, false); _state.value = _state.value.copy(consoleFloat = false); return }
+        if (!on) { cmWaitPerm = false; if (ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, false); _state.value = _state.value.copy(card = _state.value.card.copy(consoleFloat = false)); return }
         if (CrashGuard.safeMode) return
-        if (canFloat()) { cmWaitPerm = false; if (!ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, true); _state.value = _state.value.copy(consoleFloat = true) }
+        if (canFloat()) { cmWaitPerm = false; if (!ConsoleFloatService.running) ConsoleFloatService.toggle(ctx, true); _state.value = _state.value.copy(card = _state.value.card.copy(consoleFloat = true)) }
         else { cmWaitPerm = true; _state.value = _state.value.copy(toast = tr("悬浮调音台需要「显示在其他应用上层」权限，授权后自动打开")); requestFloatPermission() }
     }
     private fun restoreKxMixer() {
@@ -2496,7 +2514,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val (l, sp) = arranged("skin", runCatching { skinStore.list() }.getOrDefault(emptyList())) { it.id }
         var cur = skinStore.current
         if (cur.isNotEmpty() && l.none { it.id == cur }) { cur = ""; skinStore.current = "" }
-        _state.value = _state.value.copy(skins = l, skinPins = sp.toSet(), skinCur = cur, skinLowPower = skinStore.lowPower)
+        _state.value = _state.value.copy(card = _state.value.card.copy(skins = l, skinPins = sp.toSet(), skinCur = cur, skinLowPower = skinStore.lowPower))
     }
     fun initSkins() { Thread { runCatching { skinRefresh() } }.start() }
     /** Import .mkxs: full package check (size / entries / paths / images / video / fonts / scripts), on failure reject the whole package and show why */
@@ -2531,7 +2549,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         onFailure = { e -> (e as? com.taocrypt.micmask.skin.SkinError)?.let { tr(it.key, *it.args) } ?: (e.message ?: tr("保存皮肤失败")) })
     fun selectSkin(id: String) { Thread { skinStore.current = if (id == com.taocrypt.micmask.skin.SkinStore.DEFAULT_ID) "" else id; skinRefresh() }.start() }
     fun deleteSkin(id: String) { Thread { skinStore.delete(id); skinRefresh() }.start() }
-    fun setSkinLowPower(v: Boolean) { skinStore.lowPower = v; _state.value = _state.value.copy(skinLowPower = v) }
+    fun setSkinLowPower(v: Boolean) { skinStore.lowPower = v; _state.value = _state.value.copy(card = _state.value.card.copy(skinLowPower = v)) }
     /** Share the skin's original package (file name .mkxs, MIME application/zip) */
     fun shareSkin(id: String) {
         Thread {
@@ -2577,7 +2595,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
             r.onSuccess { res ->
                 val l = res.fx.toList()
-                _state.value = _state.value.copy(fxCard = l, fxCardPreset = "自定义", jdsp = res.jdsp, jdspImport = res.items)
+                _state.value = _state.value.copy(fxCard = l, fxCardPreset = "自定义", jdsp = res.jdsp, card = _state.value.card.copy(jdspImport = res.items))
                 prefs.edit().putString("fx_card", l.joinToString(",")).putString("fx_card_preset", "自定义").putString("jdsp_card", res.jdsp.toJson()).apply()
                 L.i("UI import JamesDSP preset: " + res.items.joinToString("；") { "${it.label}=${it.status}" })
                 runCatching { pushIfActive(2) }
@@ -2587,7 +2605,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             }
         }.start()
     }
-    fun clearJdspImport() { _state.value = _state.value.copy(jdspImport = null) }
+    fun clearJdspImport() { _state.value = _state.value.copy(card = _state.value.card.copy(jdspImport = null)) }
     /** Load a liveprog (EEL2) script text */
     fun loadLiveprog(u: android.net.Uri) {
         Thread {
@@ -4543,7 +4561,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         if (kmWaitPerm && kxStore.on && canFloat()) kxMixerFollow(true, ask = false)
         else runCatching { ensureKxMixer("back in the foreground") }
         if (cmWaitPerm && canFloat()) setConsoleFloat(true)
-        _state.value = _state.value.copy(liveFloat = LiveFloatService.running, kxMixer = KxMixerService.running)
+        _state.value = _state.value.copy(liveFloat = LiveFloatService.running, card = _state.value.card.copy(kxMixer = KxMixerService.running))
     }
 
     /** Panic mute: the target apps get silence right away and the phone's microphone goes off; stays on across restarts until tapped again */
@@ -5709,7 +5727,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Re-read the favorites list (up to 10, the most used first) */
     fun refreshLibrary() {
-        _state.value = _state.value.copy(library = TtsLibrary.list(ctx))
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(library = TtsLibrary.list(ctx)))
     }
 
     /**
@@ -5797,9 +5815,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 r.clipped -> tr("录音完成，但音量偏大，建议离麦克风远一点")
                 else -> tr("录音完成，已作为变声输入")
             },
-            ttsRefFile = s.ttsRefFile ?: r.file,
-            ttsRefName = s.ttsRefName ?: r.file.name,
-        )
+            tts = s.tts.copy(ttsRefFile = s.ttsRefFile ?: r.file, ttsRefName = s.ttsRefName ?: r.file.name,))
     }
 
     fun cancelRecording() {
@@ -5867,8 +5883,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val s = _state.value
         _state.value = s.copy(recCount = all.size,
             recFile = s.recFile?.takeIf { it.exists() },
-            ttsRefFile = s.ttsRefFile?.takeIf { it.exists() },
-            ttsRefName = if (s.ttsRefFile?.exists() == false) null else s.ttsRefName,
+            tts = s.tts.copy(ttsRefFile = s.ttsRefFile?.takeIf { it.exists() }, ttsRefName = if (s.ttsRefFile?.exists() == false) null else s.ttsRefName),
             toast = tr("已删除 {0} 条录音", n))
         if (_state.value.recFile == null) restoreLastRecording()
         L.i("Delete recordings: $n, ${all.size} left")
@@ -5953,7 +5968,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             n += deleteRecordings(AudioIo.listWavs(ctx, "recordings")) + deleteContents(File(ext, "recordings"))   // last: refreshes the recording / TTS reference state
             val shellOk = com.taocrypt.micmask.inject.MicInjector.wipeShellTraces(ctx)
             clipAlone = null
-            _state.value = _state.value.copy(clipFile = null, clipAnon = null, resultFile = null, resultDisplay = null, ttsResultFile = null, speechLines = emptyList(),
+            _state.value = _state.value.copy(clipFile = null, clipAnon = null, resultFile = null, resultDisplay = null, tts = _state.value.tts.copy(ttsResultFile = null), speechLines = emptyList(),
                 toast = if (shellOk) tr("已清除 {0} 个文件", n) else tr("已清除 {0} 个文件（注入进程的日志没删：没有 Shizuku / Root 授权）", n))
             L.i("Privacy wipe: $n files, injection process files ${if (shellOk) "removed" else "not reachable"}")
         }
@@ -5971,9 +5986,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } catch (_: Throwable) {
                 0f
             },
-            ttsRefFile = _state.value.ttsRefFile ?: latest,
-            ttsRefName = _state.value.ttsRefName ?: latest.name,
-        )
+            tts = _state.value.tts.copy(ttsRefFile = _state.value.ttsRefFile ?: latest, ttsRefName = _state.value.ttsRefName ?: latest.name,))
     }
 
     // ---------------------------------------------------------------- Synthesis (GPT-SoVITS)
@@ -5988,15 +6001,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val st = TtsAssetStore.status(ctx)
         val refs = TtsAssetStore.refsReady(ctx)
         _state.value = _state.value.copy(
-            ttsDir = TtsAssetStore.dir(ctx).absolutePath,
-            ttsModelItems = st.items,
-            ttsReady = st.ready && refs.isNotEmpty(),
-            ttsMissing = st.missing,
-            ttsRefsReady = refs,
-            ttsEmotion = _state.value.ttsEmotion.let { e ->
+            tts = _state.value.tts.copy(ttsDir = TtsAssetStore.dir(ctx).absolutePath, ttsModelItems = st.items, ttsReady = st.ready && refs.isNotEmpty(), ttsMissing = st.missing, ttsRefsReady = refs, ttsEmotion = _state.value.ttsEmotion.let { e ->
                 if (e in refs) e else (refs.firstOrNull() ?: "calm")
-            },
-        )
+            },))
         val assetsOk = TtsAssetStore.assetsReady(ctx)
         L.i("refreshTtsModels ready=${st.ready} assets=$assetsOk refs=$refs " +
             "missing=${st.missing} total model ${"%.1f".format(st.totalMb)} MB")
@@ -6005,46 +6012,46 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     fun setTtsEmotion(emo: String) {
         if (emo !in RefFeatureStore.EMOTIONS) return
         L.i("TTS emotion switch -> $emo (${RefFeatureStore.LABELS[emo]})")
-        _state.value = _state.value.copy(ttsEmotion = emo)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsEmotion = emo))
     }
 
-    fun setTtsText(v: String) { _state.value = _state.value.copy(ttsText = v) }
-    fun setTtsRefText(v: String) { _state.value = _state.value.copy(ttsRefText = v) }
+    fun setTtsText(v: String) { _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsText = v)) }
+    fun setTtsRefText(v: String) { _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsRefText = v)) }
 
     fun setTtsLang(v: String) {
         prefs.edit().putString("ttsLang", v).apply()
-        _state.value = _state.value.copy(ttsLang = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsLang = v))
     }
 
     fun setTtsSpeed(v: Float) {
         prefs.edit().putFloat("ttsSpeed", v).apply()
-        _state.value = _state.value.copy(ttsSpeed = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsSpeed = v))
     }
 
     fun setTtsTemperature(v: Float) {
         prefs.edit().putFloat("ttsTemperature", v).apply()
-        _state.value = _state.value.copy(ttsTemperature = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsTemperature = v))
     }
 
     fun setTtsTopK(v: Int) {
         prefs.edit().putInt("ttsTopK", v).apply()
-        _state.value = _state.value.copy(ttsTopK = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsTopK = v))
     }
 
     fun setTtsTopP(v: Float) {
         prefs.edit().putFloat("ttsTopP", v).apply()
-        _state.value = _state.value.copy(ttsTopP = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsTopP = v))
     }
 
     fun setTtsRepetition(v: Float) {
         prefs.edit().putFloat("ttsRepetition", v).apply()
-        _state.value = _state.value.copy(ttsRepetition = v)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsRepetition = v))
     }
 
     /** Text to speech: reset speed and advanced sampling parameters to defaults (tone untouched) */
     fun resetTtsParams() {
         prefs.edit().remove("ttsSpeed").remove("ttsTemperature").remove("ttsTopK").remove("ttsTopP").remove("ttsRepetition").apply()
-        _state.value = _state.value.copy(ttsSpeed = 1.0f, ttsTemperature = 1.0f, ttsTopK = 15, ttsTopP = 1.0f, ttsRepetition = 1.35f)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsSpeed = 1.0f, ttsTemperature = 1.0f, ttsTopK = 15, ttsTopP = 1.0f, ttsRepetition = 1.35f))
     }
 
     /** Use the newest one in the recording directory as the reference audio */
@@ -6054,25 +6061,24 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             _state.value = _state.value.copy(error = tr("还没有录过音，先去变声页录一段"))
             return
         }
-        _state.value = _state.value.copy(ttsRefFile = f, ttsRefName = f.name, toast = tr("参考音频已设为 {0}", f.name))
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsRefFile = f, ttsRefName = f.name), toast = tr("参考音频已设为 {0}", f.name))
     }
 
     /** Pick a file as the reference audio (copied into the tts_ref directory, sample rate unified to 16k) */
     fun importTtsRef(uri: Uri) {
-        _state.value = _state.value.copy(ttsBusy = true, ttsStage = tr("准备参考音频"), ttsProgress = 0.1f, error = null)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsBusy = true, ttsStage = tr("准备参考音频"), ttsProgress = 0.1f), error = null)
         viewModelScope.launch(Dispatchers.Default) {
             try {
                 val d = AudioIo.decodeTo16k(ctx, uri)
                 val name = "ref_" + SimpleDateFormat("MMdd_HHmmss", Locale.US).format(Date())
                 val f = AudioIo.saveLocalWav(ctx, d.samples, AudioIo.TARGET_SR, "tts_ref", name, normalize = false)
                 _state.value = _state.value.copy(
-                    ttsBusy = false, ttsStage = "", ttsProgress = 0f,
-                    ttsRefFile = f, ttsRefName = f.name,
+                    tts = _state.value.tts.copy(ttsBusy = false, ttsStage = "", ttsProgress = 0f, ttsRefFile = f, ttsRefName = f.name),
                     toast = tr("参考音频已导入（%.1f 秒）").format(d.samples.size / 16000f),
                 )
             } catch (t: Throwable) {
                 L.e("Importing the reference audio failed", t)
-                _state.value = _state.value.copy(ttsBusy = false, ttsStage = "", error = tr("导入参考音频失败：{0}", t.message))
+                _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsBusy = false, ttsStage = ""), error = tr("导入参考音频失败：{0}", t.message))
             }
         }
     }
@@ -6112,10 +6118,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val emo = s.ttsEmotion
         val text = s.ttsText.trim()
         _state.value = s.copy(
-            ttsBusy = true, ttsLog = "", error = null, ttsResultFile = null,
-            ttsStage = tr("加载引擎…"), ttsProgress = 0f,
-            ttsArSteps = 0, ttsMsPerStep = 0.0, ttsRms = 0f,
-        )
+            tts = s.tts.copy(ttsBusy = true, ttsLog = "", ttsResultFile = null, ttsStage = tr("加载引擎…"), ttsProgress = 0f, ttsArSteps = 0, ttsMsPerStep = 0.0, ttsRms = 0f,), error = null)
 
         viewModelScope.launch {
             try {
@@ -6127,11 +6130,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 TtsLibrary.add(ctx, file, text, emo)
                 refreshLibrary()
                 _state.value = _state.value.copy(
-                    ttsBusy = false, ttsResultFile = file, ttsResultSeconds = info.seconds,
-                    ttsElapsedMs = info.totalMs, ttsStage = tr("完成"),
-                    ttsProgress = 1f, ttsLog = info.log,
-                    ttsArSteps = info.steps, ttsMsPerStep = info.msPerStep,
-                    ttsRms = info.rms, toast = tr("合成完成（%s）").format(
+                    tts = _state.value.tts.copy(ttsBusy = false, ttsResultFile = file, ttsResultSeconds = info.seconds, ttsElapsedMs = info.totalMs, ttsStage = tr("完成"), ttsProgress = 1f, ttsLog = info.log, ttsArSteps = info.steps, ttsMsPerStep = info.msPerStep, ttsRms = info.rms), toast = tr("合成完成（%s）").format(
                         RefFeatureStore.LABELS[emo]?.let { tr(it) } ?: emo),
                 )
             } catch (t: Throwable) {
@@ -6139,7 +6138,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // Include the exception class name: an empty G2P, an ONNX shape mismatch and OOM are hard to tell apart from the message
                 val kind = t.javaClass.simpleName
                 _state.value = _state.value.copy(
-                    ttsBusy = false, ttsStage = tr("失败"),
+                    tts = _state.value.tts.copy(ttsBusy = false, ttsStage = tr("失败")),
                     error = tr("合成失败（{0}）：{1}", kind, t.message ?: tr("无详细信息")),
                 )
             }
@@ -6171,14 +6170,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             ttsEngine = ne
             e = ne
         }
-        _state.value = _state.value.copy(ttsStage = tr("读取参考特征…"), ttsProgress = 0.1f)
+        _state.value = _state.value.copy(tts = _state.value.tts.copy(ttsStage = tr("读取参考特征…"), ttsProgress = 0.1f))
 
         val ref = RefFeatureStore.load(ctx, emo)
             ?: error(tr("读取参考特征失败：ref_{0}.refbin", emo))
         val refText = RefFeatureStore.REF_TEXTS[emo] ?: ""
 
         _state.value = _state.value.copy(
-            ttsStage = tr("推理中（AR 循环）…"), ttsProgress = 0.3f)
+            tts = _state.value.tts.copy(ttsStage = tr("推理中（AR 循环）…"), ttsProgress = 0.3f))
 
         // ⚠️ onStep must be passed: the AR loop takes tens of seconds to two minutes on a real device,
         // without a callback the progress bar stays on one value, and what the user sees is "tapped and nothing happens",
@@ -6201,11 +6200,8 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                     L.i("tts> AR step %d, %.1f s elapsed".format(step, (System.currentTimeMillis() - tAr) / 1000f))
                 }
                 _state.value = _state.value.copy(
-                    ttsStage = tr("推理中（AR 第 %d 步，%.0f 秒）…").format(
-                        step, (System.currentTimeMillis() - tAr) / 1000f),
-                    ttsProgress = p,
-                    ttsArSteps = step,
-                )
+                    tts = _state.value.tts.copy(ttsStage = tr("推理中（AR 第 %d 步，%.0f 秒）…").format(
+                        step, (System.currentTimeMillis() - tAr) / 1000f), ttsProgress = p, ttsArSteps = step,))
             },
         )
 
@@ -6861,9 +6857,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 if (File(ext, "tts_uipath.txt").let { it.exists() && it.readText().trim() == "1" }) {
                     L.i("tts-autorun> taking the UI path (synthesizeTts)")
                     _state.value = _state.value.copy(
-                        ttsText = text,
-                        ttsEmotion = if (emo in RefFeatureStore.EMOTIONS) emo else "calm",
-                    )
+                        tts = _state.value.tts.copy(ttsText = text, ttsEmotion = if (emo in RefFeatureStore.EMOTIONS) emo else "calm",))
                     withContext(Dispatchers.Main) { synthesizeTts() }
                     return@launch
                 }
@@ -6918,15 +6912,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
                 // ttsEmotion must be synced, otherwise the result card shows the previous (or default) emotion name,
                 // causing a mismatch like "the file is sad but shows flat".
                 _state.value = _state.value.copy(
-                    ttsBusy = false,
-                    ttsEmotion = if (emo in RefFeatureStore.EMOTIONS) emo else "calm",
-                    ttsArSteps = tm.arSteps,
-                    ttsMsPerStep = tm.msPerStep(),
-                    ttsRms = rms,
-                    ttsResultFile = savedFile,
-                    ttsResultSeconds = audio.size / 32000f,
-                    ttsElapsedMs = ms,
-                )
+                    tts = _state.value.tts.copy(ttsBusy = false, ttsEmotion = if (emo in RefFeatureStore.EMOTIONS) emo else "calm", ttsArSteps = tm.arSteps, ttsMsPerStep = tm.msPerStep(), ttsRms = rms, ttsResultFile = savedFile, ttsResultSeconds = audio.size / 32000f, ttsElapsedMs = ms,))
             } catch (t: Throwable) {
                 L.e("=== TTSAUTORUN FAILED ===", t)
                 _state.value = _state.value.copy(error = "tts autorun failed: ${t.message}")

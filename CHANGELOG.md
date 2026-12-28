@@ -4,6 +4,10 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [3.0.1] - 2026-12-28
+
+- Fixed: version 3.0.0 of this fork crashed when it was opened. The merge had made the app's central list of settings longer than Android allows, and no test had looked at that. A test does now, and so does the check of every finished app file.
+
 ## [3.0.0] - 2026-12-26
 
 New in this fork:
