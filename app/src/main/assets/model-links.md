@@ -273,6 +273,12 @@ https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr
 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-fr_FR-tom-medium.tar.bz2
 ```
 
+Translation (**Translate into**): the file `MicMask-translation-1.zip`, made for this app from the translation models of Mozilla Firefox (MPL-2.0 licence). It translates between English, French and Arabic. Open this page, look for the file under **Assets** and import it as it is with **Import translation file**; do not unpack it:
+
+```
+https://github.com/samer226/MicMask-offline/releases
+```
+
 Many voices in one package, several languages (126 MB, slower):
 
 ```

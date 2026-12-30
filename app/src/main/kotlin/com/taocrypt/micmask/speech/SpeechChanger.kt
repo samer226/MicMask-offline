@@ -18,7 +18,7 @@ import java.util.concurrent.LinkedBlockingQueue
  * are never logged: the log gets timings and lengths only.
  *
  * Config (JSON from the app, paths relative to [root]): asr, asrLang ("" = detect), voices [{rel, kind, lang}], def, sid, speed, pause,
- * fillers (drop um/uh…), replace ("old = new" lines, see [SpeechFilter]), fresh (a new voice every session, see [freshVoice]).
+ * fillers (drop um/uh…), replace ("old = new" lines, see [SpeechFilter]), fresh (a new voice every session, see [freshVoice]), into (translate into this language, see [interpret]).
  */
 class SpeechChanger(private val root: File, cfgJson: String, private val log: (Char, String) -> Unit) {
     private class Voice(val rel: String, val kind: String, val lang: String)
@@ -37,8 +37,10 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     @Volatile private var vadDirty = false
     @Volatile private var fillers = cfg.optBoolean("fillers")
     @Volatile private var numbers = cfg.optBoolean("numbers")
-    private val hide = HideNumbers()   // worker thread only
+    private val hide = HideNumbers(); private val hideOut = HideNumbers()   // what is recognised, what is translated; worker thread only
     @Volatile private var rules = SpeechFilter.rules(cfg.optString("replace"))
+    @Volatile private var into = cfg.optString("into")
+    @Volatile private var mtDirty = true
     /** One changer = one session: with "fresh" the voice, speaker and speed are drawn here once, secretly, so two calls don't sound alike */
     private val fresh = cfg.optBoolean("fresh")
     private val rnd = java.security.SecureRandom()
@@ -51,7 +53,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         speed = c.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f)
         val p = c.optDouble("pause", 0.6).toFloat().coerceIn(0.2f, 2f)
         if (p != pause) { pause = p; vadDirty = true }
-        fillers = c.optBoolean("fillers"); numbers = c.optBoolean("numbers"); rules = SpeechFilter.rules(c.optString("replace"))
+        fillers = c.optBoolean("fillers"); numbers = c.optBoolean("numbers"); rules = SpeechFilter.rules(c.optString("replace")); into = c.optString("into"); mtDirty = true
     }
 
     private val inRing = ShortRing(SR * 30)
@@ -68,6 +70,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
     private var vad: Vad? = null
     private var asr: OfflineRecognizer? = null
     private val tts = HashMap<Int, OfflineTts>()
+    private val interpreter = Interpreter(log) { MtModel(File(root, "${MtModels.DIR}/$it")) }
 
     init { Thread({ work() }, "speech").apply { isDaemon = true; priority = Thread.NORM_PRIORITY - 1; start() } }
 
@@ -92,8 +95,9 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
             state = "listening"
             val mic = ShortArray(SR / 10); val f16 = FloatArray(SR / 30 + 2); val dec = Decim3()
             while (running) {
+                if (mtDirty) { mtDirty = false; interpreter.prepare(Interpreter.needed(asrLang, into)) }
                 val typed = says.poll()
-                if (typed != null) { SpeechFilter.clean(typed, fillers, rules, if (numbers) HideNumbers() else null, asrLang).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { speak(it, asrLang, System.nanoTime(), 0) }; continue }
+                if (typed != null) { SpeechFilter.clean(typed, fillers, rules, if (numbers) HideNumbers() else null, asrLang).takeIf { t -> t.any { it.isLetterOrDigit() } }?.let { interpret(it, asrLang.ifEmpty { if (into.isEmpty()) "" else Interpreter.guess(it).ifEmpty { last?.lang.orEmpty() } }, ++seq, System.nanoTime(), 0) }; continue }
                 if (vadDirty) { vadDirty = false; vad?.release(); vad = newVad() }
                 val k = inRing.read(mic, 0, mic.size)
                 if (k == 0) { Thread.sleep(20); continue }
@@ -106,7 +110,7 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
             state = "error:" + (t.message ?: t.javaClass.simpleName).replace('|', '/').take(200)
             log('E', "speech mode stopped: ${t.javaClass.simpleName}: ${t.message}")
         } finally {
-            runCatching { vad?.release() }; runCatching { asr?.release() }; tts.values.forEach { runCatching { it.release() } }; marks?.close(); marks = null
+            runCatching { vad?.release() }; runCatching { asr?.release() }; tts.values.forEach { runCatching { it.release() } }; marks?.close(); marks = null; interpreter.close()
             vad = null; asr = null; tts.clear()
         }
     }
@@ -154,7 +158,20 @@ class SpeechChanger(private val root: File, cfgJson: String, private val log: (C
         val text = SpeechFilter.clean(res.text.replace(Regex("\\[[^]]*]|\\([^)]*\\)"), " ").trim(), fillers, rules, hide.takeIf { numbers }, lang)
         if (text.none { it.isLetterOrDigit() }) return
         last = SpeechLine(++seq, lang, text)
-        speak(text, lang, t0, pcm16k.size / 16)
+        interpret(text, lang, seq, t0, pcm16k.size / 16)
+    }
+
+    /** Speaks [text], or its translation. If that can't be done there is silence and [last] says why: never the original instead */
+    private fun interpret(text: String, lang: String, n: Int, t0: Long, heardMs: Int) {
+        val to = into; var said = ""
+        if (to.isEmpty()) return speak(text, lang, t0, heardMs)
+        val why = if (!SpeechModels.speaks(voices.map { it.kind to it.lang }, to, def)) "voice" else if (lang == to) { speak(text, to, t0, heardMs); null }
+            else interpreter.say(text, lang, to) { t ->
+                // words and numbers that must never be heard may come back through the translation
+                val clean = SpeechFilter.clean(t, false, rules.filter { it.second.isEmpty() }, hideOut.takeIf { numbers }, to); said = "$said $clean".trim(); last = SpeechLine(n, lang, text, said); speak(clean, to, t0, heardMs)
+            }
+        if (why != null) log('W', "speech sentence not spoken: $why")
+        last = SpeechLine(n, lang, text, said, why.orEmpty())
     }
 
     private fun speak(text: String, lang: String, t0: Long, heardMs: Int) {

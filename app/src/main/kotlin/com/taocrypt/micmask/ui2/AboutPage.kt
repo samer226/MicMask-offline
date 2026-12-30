@@ -112,6 +112,7 @@ object AboutLinks {
         ),
         tr("文字转语音") to listOf(
             Triple("GPT-SoVITS", tr("文本转语音与语气参考"), "https://github.com/RVC-Boss/GPT-SoVITS"),
+            Triple("Firefox Translations", tr("语音转写变声的离线翻译模型（Mozilla，MPL-2.0），由 MicMask 转换为 ONNX，按需导入"), "https://github.com/mozilla/firefox-translations-models"),
         ),
         tr("音高提取与人声处理") to listOf(
             Triple("FCPE", tr("可选的快速音高提取模型（MIT），由 MicMask 转成 ONNX 并量化，按需导入"), "https://github.com/CNChTu/FCPE"),

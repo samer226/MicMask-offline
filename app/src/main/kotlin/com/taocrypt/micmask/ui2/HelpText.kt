@@ -172,10 +172,10 @@ internal val HELP: Map<String, Help> = mapOf(
     "说话节奏" to Help(
         "Changes when you say things, so your timing can't be recognised.",
         "How long you pause, how fast you talk and how long you hold sounds is personal, and programs measure it. MicMask adds random pauses between words and sentences and keeps changing the speed a little. Works in every mode, and in recordings you convert.",
-        "Live speech can only be held back, so this adds delay. It shrinks again whenever you pause."),
+        "Live speech can only be held back, so this adds delay. It shrinks again whenever you pause. Measured with 26 people: a program that hears nothing but the rhythm named the right one in 73 % of cases. With \"Rhythm change\" at 50 % it was 41 %, at 100 % it was 28 % (guessing: 4 %). If it already knows recordings of your changed voice, it still manages 58 %. \"Maximum privacy\" doesn't switch this on."),
     "节奏变化" to Help(
         "How strongly your timing is changed.",
-        "Higher means more and longer pauses and bigger changes in speed. 0 % turns it off.",
+        "Higher means more and longer pauses and bigger changes in speed. 0 % turns it off. In our measurement 25 % hid very little, 50 % clearly more and 100 % the most.",
         "Try 40 to 60 % first. Above that, conversations can feel slow."),
     "最长延迟" to Help(
         "Others never hear you later than this.",
@@ -289,7 +289,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "按键换声音" to Help(
         "A volume button, or the button of a wired headset, switches between two voices.",
         "Press it shortly while voice changing runs: one buzz means voice 1, two buzzes mean voice 2. It works in Basic and AI voice mode, also while another app is open. An AI voice needs a moment to load; the buzz comes when the others hear it. You need to switch on \"MicMask push to talk\" once in Android's accessibility settings.",
-        "Push to talk keeps its own button. Bluetooth headset buttons don't work, and neither does any button while the screen is off."),
+        "Push to talk keeps its own button. Bluetooth headset buttons don't work, and neither does any button while the screen is off. The setting only shows up when MicMask runs with Shizuku or root, in Basic or AI mode."),
     "屏蔽词" to Help(
         "Replaces words you choose with a beep before your voice leaves the phone.",
         "A small speech model on the phone listens ahead, so your voice is held back for about a second. It works in Basic and AI mode, on the sound card and for \"record first, then play\". Speech mode simply leaves the words out. Sound that hasn't been checked is never sent: while the model loads or if it fails, the others hear silence.",
@@ -760,7 +760,7 @@ internal val HELP: Map<String, Help> = mapOf(
     "打乱发音时长（隐藏说话节奏）" to Help(
         "Makes single sounds and pauses a little longer or shorter at random. How long you hold each sound is personal and gives away hurry and mood.",
         "Every 40–80 ms a tiny piece is repeated or left out; the pitch stays the same and no word is cut.",
-        "Adds 0–0.1 s of delay that keeps changing. Not measured against recognition software yet."),
+        "Adds 0–0.1 s of delay that keeps changing. On its own it doesn't hide your rhythm: a program that hears only the rhythm still named the right person in 71 % of cases instead of 73 %. For that, use Settings → Speaking rhythm."),
     "隐藏声带特征" to Help(
         "Scrambles the exact shape of each pulse of your vocal cords without changing how the voice sounds.",
         "The pulse shape is the same in every part of the spectrum, so it survives filters. New secret values are drawn in every pause.",
@@ -782,9 +782,9 @@ internal val HELP: Map<String, Help> = mapOf(
         "Basic voices and effects: irreversible change and emotion masking go to 100%, plus a new random variation each session, hidden microphone character, background, room echo, breath and hum removal, shuffled pauses, and everything in \"Mask redundant voice traits\". AI voices: your pitch habits are replaced, and all of the above works on what the model made. Your own sliders are not changed, and anything you already set higher stays higher.",
         "The voice gets breathier and harder to understand, most of all for software. It cannot hide your words, your accent, your phone number or your account. For a natural voice use an AI voice or Speech mode."),
     "打乱停顿节奏" to Help(
-        "Makes every pause between your phrases a little longer or shorter, at random, so your speaking rhythm stops matching.",
+        "Makes every pause between your phrases a little longer or shorter, at random.",
         "How long you pause and how you time your phrases is personal. The Basic voice changer runs its output through a short delay that changes only while you are silent: at each pause it moves toward a new secret length between 0 and 0.25 s, stretching or shortening the silence. Your words themselves are never cut or sped up. Basic voices, the sound card and AI voices.",
-        "Adds between 0 and 0.25 s of delay, different from pause to pause. Leave it off when every millisecond counts (games, music)."),
+        "Adds between 0 and 0.25 s of delay, different from pause to pause. On its own it doesn't hide your speaking rhythm: in our measurement a program recognised people by it just as often as before. For that, use Settings → Speaking rhythm. Leave it off when every millisecond counts (games, music)."),
     "去除电源嗡声" to Help(
         "Removes the hum of the mains power (50 or 60 Hz and its first harmonics) from what the other side hears and from recordings.",
         "That hum drifts by tiny amounts that grid operators log. Matching a recording's hum against those logs can tell when, and roughly where, it was made. Narrow notches take the hum out in every mode; the Basic voice changer removes it before its pitch shifter, which would otherwise move it.",
@@ -904,7 +904,7 @@ internal val HELP: Map<String, Help> = mapOf(
         "How much each of the two voices contributes to the new one.",
         "0% = only the first voice, 100% = only the second, 50% = an equal mix.",
         "Around 50% is furthest from both originals."),
-    "提取音色" to Help("Clones a voice from a short recording.", "Record or choose 5–10 seconds of one person speaking. The app turns it into a voiceprint and saves that as a new voice; nothing has to be trained.", "Needs the MeanVC2 models and the voice encoder, which you import once. A quiet recording without music works best. Only copy the voice of someone who agreed to it."),
+    "提取音色" to Help("Clones a voice from a short recording.", "Record or choose 5–10 seconds of one person speaking. The app turns it into a voiceprint and saves that as a new voice; nothing has to be trained.", "Needs the MeanVC2 models and the voice encoder, which you import once. A quiet recording without music works best. Only copy the voice of someone who agreed to it. In our test with 26 people and one cloned voice, a speaker recogniser that knew only the real voice named the right person in 5 % of cases (guessing: 4 %). If it already knew the changed voice, it was 50 %: use a different voice for people who must not recognise you."),
     "文件变声" to Help("Converts a whole recording with an AI voice.", "Slower than live but better quality, because the AI sees the entire recording."),
     "文字转语音" to Help("Reads typed text aloud with a synthetic voice (Chinese only).", "The result can be played to the other side through the microphone."),
     "同时打包基础模型" to Help("Adds the shared AI models to the exported file.", "Only needed if the receiver has no voices yet. Makes the file about 210 MB bigger."),
@@ -967,6 +967,10 @@ internal val HELP: Map<String, Help> = mapOf(
     "识别模型" to Help("The model that turns your speech into text.", "Smaller (tiny) is faster, larger (base) makes fewer mistakes. Moonshine, SenseVoice, Paraformer and Zipformer are much lighter and faster than Whisper; Whisper understands the most languages."),
     "默认语音" to Help("The synthetic voice others hear.", "Used whenever no voice for the detected language is installed."),
     "说话语言" to Help("The language you speak.", "Automatic detects it per sentence. Choosing one is faster and more accurate if you only use that language."),
+    "翻译成" to Help(
+        "The others hear what you say in another language: English, French or Arabic.",
+        "Say a sentence in one of these languages and pause. MicMask writes it down, translates it and lets the synthetic voice speak the translation, all on this phone. This hides your voice, your accent and your choice of words, but not what you tell. If a sentence can't be translated, nothing is spoken and the screen says why: your own words are never spoken instead.",
+        "It is a small translator without internet, and it makes mistakes. In our test “half past three” became “half past six” in French. So check times, amounts and names on the screen, and don't use it for medical, legal or emergency matters. Every sentence is translated by itself and arrives later, on older phones clearly later. Between Arabic and French it goes by way of English, so more gets lost."),
     "说话人编号（多说话人语音）" to Help("Some voice files contain several speakers.", "Each number is a different speaker. 0 is the first; single-speaker voices ignore it."),
     "speech:语速" to Help("How fast the synthetic voice talks.", "1.00 = normal, 2.00 = twice as fast.", "A slightly faster voice helps it keep up with you."),
     "停顿多久算一句" to Help(
@@ -1016,6 +1020,9 @@ internal val HELP: Map<String, Help> = mapOf(
     "回声消除" to Help("The app's own echo remover (experimental).", "Removes your monitored voice when the microphone picks it up again. It cannot remove the other person's voice; use headphones for that."),
     "实时耳返" to Help("Lets you hear your changed voice.", "Plays it to your headphones with a slight delay.", "Do not use it on the loudspeaker: it will feed back."),
     "耳返音量" to Help("How loud you hear yourself.", "Changes only the sound in your headphones. What others hear stays the same."),
+    "绝不泄露真声" to Help("Chosen apps hear silence whenever they aren't getting your changed voice.",
+        "If you forget to start the voice changer, if it crashes, or if you stop it during a call, these apps get silence instead of your real voice. MicMask takes the microphone away from them and gives it back while they hear the changed voice. Under each app you can see what it hears right now. If the protection is lost during a call, Mute switches on. Phone, dialer and emergency apps are never touched, so normal phone calls aren't protected.",
+        "Needs Shizuku or root. After the phone restarts there is no protection until you open MicMask and Shizuku is running again. In Normal mode and with the cable, the chosen apps always hear silence. Untick all apps before you uninstall MicMask; if you forgot, switch their microphone permission off and on again in Android's settings."),
     "紧急静音" to Help("Switches the phone's microphone off at once.", "It is off for every app, phone calls too, so nobody hears your changed voice or your real one. It stays off, even after Stop, until you turn Mute off. The floating window has the same button.", "Safer than pressing Stop in a call, because Stop gives the app your real microphone. Turn Mute off before you need to be heard, for example in an emergency call."),
     "通话接管" to Help("Watches for calls where the others suddenly hear nothing.", "Reconnects the changed voice automatically."),
     "兼容录音" to Help("A second way to read the microphone.", "Used automatically when the normal way fails. On = always use it.", "Only switch it on if recording keeps failing."),

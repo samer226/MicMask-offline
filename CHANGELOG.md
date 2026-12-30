@@ -4,6 +4,14 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [3.2.0] - 2026-12-30
+
+- "Never my real voice" (Settings → Voice changing settings): the apps you choose hear silence whenever they aren't getting your changed voice, also after a crash or when you stop the voice changer during a call. Needs Shizuku or root.
+- Speech mode translates (Speech mode settings → Translate into): you speak English, French or Arabic, and the synthetic voice speaks another of these languages. Everything runs on the phone. Needs the file `MicMask-translation-1.zip`, imported once. If a sentence can't be translated, nothing is spoken.
+- Speaking rhythm was measured: with "Rhythm change" at 100 % a program that hears only your rhythm names you in 28 % of cases instead of 73 %. "Shuffle pause rhythm" and "Shuffle sound timing" alone hide almost nothing; the help, the voice guide and the manual now say so instead of recommending them.
+- A cloned AI voice was measured: a speaker recogniser that knows only your real voice names the right one of 26 people in 5 % of cases (guessing: 4 %), and in 50 % if it already knows your changed voice.
+- The help for "Button changes the voice" says that the setting needs Shizuku or root.
+
 ## [3.1.0] - 2026-12-28
 
 - Basic Voice: a secret voice per contact. Add names, tap one before the call: that person always hears the same voice, and every contact hears a different one. Also in the floating window.

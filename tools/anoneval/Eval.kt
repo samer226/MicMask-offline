@@ -59,6 +59,8 @@ fun main(a: Array<String>) {
     if (a.getOrNull(2) == "bands") { bandsMain(a); return }
     if (a.getOrNull(2) == "dump") { dumpMain(a); return }
     if (a.getOrNull(2) == "codebook") { codebookMain(a); return }
+    if (a.getOrNull(2) == "rhythm") { rhythmMain(a); return }
+    if (a.getOrNull(2) == "voiceprint") { voiceMain(a); return }
     val pool = java.util.concurrent.LinkedBlockingQueue<SpeakerEmbedder>().also { q -> repeat(6) { q += SpeakerEmbedder(File(a[0]), 1) } }
     fun emb(x: FloatArray): FloatArray? { val e = pool.take(); try { return emb(e, x) } finally { pool += e } }
     val spk = File(a[1]).listFiles()!!.filter { it.isDirectory }.sortedBy { it.name }

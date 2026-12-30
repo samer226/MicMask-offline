@@ -277,12 +277,14 @@ object MicInjector {
             L.i("MicInjector injection service connected: $pg${if (injPid > 0) " pid=$injPid" else ""}")
             appCtx?.let { app -> Thread { importGuardLog(app) }.start() }
             startShellLogPump()
+            GuardClient.wake()
             bindAttempt = 0
             val todo = synchronized(pendingAfterBind) { pendingAfterBind.toList().also { pendingAfterBind.clear() } }
             todo.forEach { it() }
         }
         override fun onServiceDisconnected(name: ComponentName?) {
             binder = null
+            GuardClient.lost()
             noteDisconnect()
             setPhase(Phase.IDLE, tr("注入服务断开"))
         }
@@ -624,7 +626,19 @@ object MicInjector {
     fun shellCmd(cmd: String): String = shell(cmd)
 
     /** Run a command as shell via Shizuku (newProcess is private in API 13, called by reflection) */
-    private fun shell(cmd: String): String = if (local) localExec(cmd) else if (rootMode) suExec(cmd) else runCatching {
+    private fun shell(cmd: String): String = if (local) localExec(cmd) else if (rootMode) suExec(cmd) else shizukuSh(cmd)
+    private fun shizukuOk() = runCatching { Shizuku.pingBinder() && !Shizuku.isPreV11() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED }.getOrDefault(false)
+    /** For the kill switch ([GuardClient]): Shizuku or root, whichever is there, whatever the run mode ([shell] only has the app's own rights in system-privilege mode) */
+    fun guardShellOk() = rootOk || shizukuOk()
+    fun guardSh(cmd: String): String = if (rootOk && (rootMode || !shizukuOk())) suExec(cmd) else if (shizukuOk()) shizukuSh(cmd) else "ERR no shell"
+    /** Hands the protected apps to the injection process, which applies them at once → states, noted modes; null = none connected, or it didn't answer */
+    fun guardCall(spec: String, copy: String): Pair<Map<GuardApp, MicGuard.State>, String>? = if (binder == null) null else runCatching {
+        call(InjectorService.TX_MIC_GUARD, { it.writeString(spec); it.writeString(copy) }) { r ->
+            if (r.dataAvail() < 4 || r.readInt() != InjectorService.MIC_GUARD_MAGIC) null else MicGuard.decode(r.readString().orEmpty()) to r.readString().orEmpty()
+        }
+    }.getOrNull()
+
+    private fun shizukuSh(cmd: String): String = runCatching {
         val m = Shizuku::class.java.getDeclaredMethod("newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java)
         m.isAccessible = true
         val p = m.invoke(null, arrayOf("sh", "-c", cmd), null, null) as Process
@@ -1037,6 +1051,7 @@ object MicInjector {
                     raw.delete()
                     if (loaded <= 0) { setPhase(Phase.ERROR, tr("语音装载失败")); return@Thread }
                     if (!scopeAuto) sendTargetUsers(tg.filter)
+                    GuardClient.check()   // the injection process has to know the protected apps before it feeds them
                     val err = arm(uids, timeoutMs, auto = true)
                     if (err != null) { setPhase(Phase.ERROR, err); return@Thread }
                     setPhase(Phase.WAITING, tr("已接管麦克风（{0} 个 App），现在去按住说话", uids.size))
@@ -1092,6 +1107,7 @@ object MicInjector {
         ensureBound(app) {
             Thread {
                 selectSink()
+                runCatching { GuardClient.check() }   // the injection process has to know the protected apps before it feeds them
                 if (!scopeAuto) sendTargetUsers(tg.filter)
                 val err = runCatching {
                     sendMuted()   // before the start: a muted restart must not let a moment of voice through
@@ -1145,7 +1161,7 @@ object MicInjector {
                     (kv["fxoff"]?.toIntOrNull() ?: 0).let { fo -> if (fo != fxAutoOff) { fxAutoOff = fo; main.post { onFxAutoOff?.invoke(fo) } } }
                     engState = kv["eng"].orEmpty()
                     anonNow = kv["anon"]?.toFloatOrNull(); aiSt = kv["aist"]?.toFloatOrNull()
-                    speechState = kv["sp"].orEmpty(); speechLang = kv["spL"].orEmpty(); speechText = kv["spT"].orEmpty(); speechSeq = kv["spN"]?.toIntOrNull() ?: 0
+                    speechState = kv["sp"].orEmpty(); speechLang = kv["spL"].orEmpty(); speechText = kv["spT"].orEmpty(); speechOut = kv["spO"].orEmpty(); speechWhy = kv["spW"].orEmpty(); speechSeq = kv["spN"]?.toIntOrNull() ?: 0
                     noteCorrupt(engState)
                     // round7 R1: the injection process reports that inference loading is stuck (engineLock has made no progress for 30 s) → hand over to the UI to restart the injection process automatically (triggered once per voice-changing session)
                     // Speaker echo risk (judged by the shell, at most once per voice-changing session) → UI dialog / Toast ("don't show again" is managed by the UI)
@@ -1425,7 +1441,7 @@ object MicInjector {
     /** How high the AI voice usually is (semitones re 100 Hz), null = no AI voice or not heard yet */
     @Volatile var aiSt: Float? = null
     /** Speech mode, from the injection process's status: state (loading / listening / speaking / error:…) and the latest sentence */
-    @Volatile var speechState = ""; @Volatile var speechSeq = 0; @Volatile var speechLang = ""; @Volatile var speechText = ""
+    @Volatile var speechState = ""; @Volatile var speechSeq = 0; @Volatile var speechLang = ""; @Volatile var speechText = ""; @Volatile var speechOut = ""; @Volatile var speechWhy = ""
 
     /** Speech mode: hand the model files (path relative to the speech folder → file) to the injection process, then [cfg]
      *  (null = off). Binds the injection service like [sendLiveModels]. Blocking; the first hand-over of large models can take minutes */
@@ -1955,6 +1971,11 @@ object MicInjector {
         am.isMicrophoneMute == off
     }.onFailure { L.w("MicInjector phone microphone off=$off failed: $it") }.getOrDefault(false)
 
+    /** For the kill switch, for a moment: the phone's microphone off or on again, unless Mute keeps it off. Returns whether that changed anything */
+    fun micOff(app: Context, off: Boolean): Boolean = synchronized(muteLock) {
+        !muted && runCatching { app.getSystemService(android.media.AudioManager::class.java).isMicrophoneMute }.getOrDefault(off) != off && phoneMic(app, off)
+    }
+
     /** Call apps switch the microphone back on when a call starts. shortcut: checked every 0.3 s while voice changing runs, listen for ACTION_MICROPHONE_MUTE_CHANGED if that gap matters */
     private fun keepMuted(app: Context) = synchronized(muteLock) { if (muted) phoneMic(app, true) }
 
@@ -2005,6 +2026,7 @@ object MicInjector {
         liveOn = false; perfLine = ""; perfDetail = ""; clearFxAutoOff(); kxSig = 0; mixSig = 0; speechState = ""; speechSeq = 0
         val b = binder
         val ok = b != null && runCatching { call(InjectorService.TX_DISARM) { }; true }.getOrDefault(false)
+        GuardClient.wake()
         setPhase(Phase.IDLE, tr("实时变声已停止，真麦克风已还原"))
         if (app != null && !local && !forceNormal) {
             val keep = if (ok) injPid.takeIf { it > 0 } else -1

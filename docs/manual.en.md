@@ -1,7 +1,7 @@
 # MicMask User Manual
 <!-- manual-rev: 2026120195 -->
 
-> This manual is written for MicMask 3.1.0.
+> This manual is written for MicMask 3.2.0.
 >
 > **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
 
@@ -567,6 +567,24 @@ Location: **Settings → Voice settings**.
   - **Monitor volume** (shown while the monitor is on): 0–100% in steps of 1%. It only changes how loud you hear yourself, not what the others hear, and "Reset to defaults" leaves it alone.
 - **Floating window switch**: see [Floating window](#floating-window).
 
+### Never my real voice (this build)
+
+Location: **Settings → Voice changing settings → Never my real voice**. Choose the apps that must never hear your real voice. Whenever they aren't getting your changed voice, they hear silence: when you forget to start the voice changer, when it crashes, and when you stop it during a call.
+
+1. Shizuku or root has to be working, as for voice changing itself.
+2. Tick the apps. Under each one you see what it hears right now: silence, or your changed voice.
+3. Start voice changing before or during the call. The app gets the microphone back as soon as the changed voice reaches it, and loses it before the voice changer stops.
+
+If the protection is lost while the voice changer runs, MicMask switches **Mute** on, vibrates and says so. If you see **Couldn't be protected**, that app may hear your real voice.
+
+What to know:
+
+- **After the phone restarts there is no protection** until you open MicMask with Shizuku or root running. Android sets the microphone permissions again at every start.
+- Normal phone calls aren't protected: phone, dialer and emergency apps are never touched, so that you can always call for help.
+- In Normal mode and with the cable to another phone, the chosen apps always hear silence.
+- Untick all apps before you uninstall MicMask. If you forgot, they stay silent: switch their microphone permission off and on again in Android's settings.
+- It hasn't been tried on a real phone yet. Test it once: tick an app, leave the voice changer off and record a voice message in it. The message has to be silent.
+
 ### Recording quality (this build)
 
 Location: **Settings → Recording quality**. Applies to record-then-play and saved recordings; live voice changing always runs at 48000 Hz.
@@ -671,7 +689,7 @@ Location: bottom bar **Voice** → switch to **Basic Voice** at the top. Low-lat
 - **Profile strength** (this build): Light / Medium / Strong above the profiles applies every built-in voice and anonymity profile more gently or more strongly; the voice in use switches at once. Every profile shows its measured anonymity for the chosen strength: 🛡 1–4, or ○ when a recogniser still names you most of the time.
 - **Anonymity profiles** (this build): Light, Balanced, High, Phone line, Flat robot, Deep, Ghost whisper, Maximum, Unlinkable, Irreversible, Anonymous woman, and four warm / cute ones (Cute, Soft & sweet, Warm, Gentle). The shields come from recordings of 26 people: a speaker recogniser (CAM++) had to name the person straight away *and* after an attacker who knew the profile ran its settings backwards; the worse result counts (tools/anoneval, `run.sh presets`). This is no guarantee: words, accent and phrasing still identify you. The AI page has its own profiles that replace your average pitch and melody.
 - **Irreversible** (Voiceprint protection, this build): ordinary pitch and resonance changes can be undone by anyone who knows the settings. This control adds what cannot: a secret change of resonances, McAdams warp and pitch at every new sentence (from the phone's secure random generator, never stored), the fine detail above about 1.5 kHz replaced by speech-shaped noise, your long-term average spectrum swapped for a generic one, blurred formant detail and smoothed pitch wobble. About 30 ms more delay.
-- **More voiceprint protection** (this build): **Hide your microphone** (a secret random colouring each session buries your device's own frequency response), **Remove background sound** (a noise gate inside the voice engine: steady room sound, fans and traffic go, about 30 ms delay), **Remove breaths and mouth noises** (quiet sounds between words are turned down after 120 ms) and **Normalise articulation** (each vowel's resonances move toward your average). **Settings → Output filter → Remove mains hum** takes out the 50/60 Hz grid hum, which can date and place a recording; the Basic voice changer removes it before its pitch shifter. **Settings → Privacy → Shuffle pause rhythm** makes every pause up to 0.25 s longer or shorter at random (a delay that changes only while you are silent, so words are never cut), which hides your speaking rhythm; Basic voices, the sound card and AI voices, adds 0–0.25 s of delay.
+- **More voiceprint protection** (this build): **Hide your microphone** (a secret random colouring each session buries your device's own frequency response), **Remove background sound** (a noise gate inside the voice engine: steady room sound, fans and traffic go, about 30 ms delay), **Remove breaths and mouth noises** (quiet sounds between words are turned down after 120 ms) and **Normalise articulation** (each vowel's resonances move toward your average). **Settings → Output filter → Remove mains hum** takes out the 50/60 Hz grid hum, which can date and place a recording; the Basic voice changer removes it before its pitch shifter. **Settings → Privacy → Shuffle pause rhythm** makes every pause up to 0.25 s longer or shorter at random (a delay that changes only while you are silent, so words are never cut); on its own it doesn't hide your speaking rhythm, see "Speaking rhythm" below. Basic voices, the sound card and AI voices, adds 0–0.25 s of delay.
 - **Hide your mood and rhythm** (Voiceprint protection, this build): **Pitch compression** shrinks every pitch movement toward your average, sudden jumps included (measured on 26 voices at 80 %: range 3.3 → 1.2 semitones, jumps 2.3 → 0.7). **Neutral melody and loudness** replaces your melody with a made-up one. **Shuffle sound timing** makes sounds and pauses randomly longer or shorter (0–0.1 s of delay). **Hide your vocal cords** scrambles the pulse shape, **Artificial silence** puts the same faint noise in every pause, and **Remove "um" and "uh"** mutes long steady fillers (it sometimes hits a real word). For loudness, use **Compression** at 100 %: a 12 dB louder outburst came out about 1 dB louder.
 - **Standard s-sounds** (Voiceprint protection, this build): every "s" and "sh" gets the same standard hiss, because where yours has its energy depends on your teeth and tongue. Words stay as clear as before. It takes away one clue only, so use it with an anonymity profile. **Standard consonants** does the same for how hard you say p, t, k and the other voiceless consonants: they all come out about equally strong.
 - **Remove room echo** (Voiceprint protection, this build): learns how fast your room falls silent and turns down what is only left over from the sound before, so the room no longer shows where you are. In simulated rooms the tail after a word became 12 to 14 dB quieter; the first 50 ms of echo stay. It needs a few seconds of speech to learn the room.
@@ -810,6 +828,17 @@ Location: **Settings → Cover recordings**. A cover is a recording in your curr
 
 Location: **Settings → Speaking rhythm**. Adds random pauses between words and sentences and keeps changing the speed and the length of sounds, because your timing can identify you. Live speech can only be held back: "Longest delay" is the most it may add, and the delay shrinks again whenever you pause.
 
+How well it hides you, measured with 26 people and a program that hears nothing but the rhythm (guessing would be right in 4 % of cases):
+
+| Rhythm change | The program knows your real voice | It knows your changed voice |
+|---|---|---|
+| off | 73 % | 73 % |
+| 25 % | 62 % | 69 % |
+| 50 % | 41 % | 64 % |
+| 100 % | 28 % | 58 % |
+
+Longest delay was 1.5 seconds. "Shuffle sound timing" and "Shuffle pause rhythm" alone changed almost nothing (71 % and 75 %). "Maximum privacy" doesn't switch Speaking rhythm on, because of the delay.
+
 - **Live speaking speed** (80 to 120 %): makes you sound like a slower or faster speaker at the same pitch, in every mode. Slower adds delay that your pauses make up for. Faster holds the start of a sentence back for up to half a second and then catches up with you; once that head start is used up, you are heard at your own speed until your next pause. Recordings simply get longer or shorter.
 - **Automatic breaths**: a soft breath in your pauses, once you have spoken for at least 1.5 seconds. You set how many pauses get one and how loud it is. Each breath is made anew and stops as soon as you go on.
 
@@ -827,6 +856,7 @@ Location: **Settings → Privacy**. One switch that turns up every protection ag
 
 Location: **Settings → Privacy → Button changes the voice**. A short press on a volume button, or on the button of a wired headset, switches between two voices while voice changing runs, also while another app is open. One buzz means voice 1, two buzzes mean voice 2. The volume doesn't change; while voice changing is off, the button works normally.
 
+- The setting only shows up when MicMask runs with Shizuku or root, in Basic or AI mode.
 - Choose the button and the two voices. Basic and AI mode each remember their own pair; your own Basic presets are in the list too.
 - An AI voice needs a moment to load. The old voice keeps talking until then, and the buzz comes when the others hear the new one.
 - Push to talk keeps its own button, so only the free ones are offered.
@@ -839,6 +869,28 @@ Location: **Speech mode settings**, off by default. The synthetic voice says "nu
 - Six or more digits in a row count as a number, spoken digits ("oh six one two…") too. Times, prices, years, dates and small numbers stay.
 - Speak a number without long pauses: if you pause, its first digits may be spoken before MicMask can tell that it is a number.
 - It can miss one or hide a harmless one, and it can only work with what the recogniser understood. Street addresses and names stay; use "Replace words" for those.
+
+### Translate into another language
+
+Location: **Speech mode settings → Translate into**, off by default. You speak English, French or Arabic, and the others hear another of these three languages from the synthetic voice. Everything runs on the phone, without internet.
+
+You need three things. What is missing is shown below the setting, each with a button:
+
+1. **The translation file** `MicMask-translation-1.zip` (95 MB). Download it with your browser from the page with the app's files and import it as it is with **Import translation file**. Don't unpack it.
+2. **A voice for the language the others shall hear.** The page **Model download links** lists voices.
+3. **A recognition model that understands your language.** For French and Arabic that is Whisper (tiny or base).
+
+Then speak one sentence and pause. On the screen you see what was understood and, below it, the translation.
+
+What to know:
+
+- **It makes mistakes.** In our test "half past three" became "half past six" in French. Check times, amounts and names on the screen, and don't use it for medical, legal or emergency matters.
+- If a sentence can't be translated, nothing is spoken and the screen says why. Your own words are never spoken instead.
+- Every sentence arrives later, on older phones clearly later. Short sentences work best.
+- Between Arabic and French it translates by way of English, so more gets lost.
+- Set **Spoken language** if you only speak one language. That is safer than letting it detect the language.
+- Your voice, your accent and your choice of words are hidden, but not what you tell.
+- "Leave out numbers and addresses" and your word list also work on the translation.
 
 ### Background alarm (this build)
 

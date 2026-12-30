@@ -76,6 +76,9 @@ data class CardState(
     val accCapPkgs: List<String> = emptyList(),
 )
 
+/** Kill switch "Never my real voice": the protected apps (`package@user`, comma-separated) and what each of them hears now. A part of [UiState] */
+data class GuardUi(val spec: String = "", val states: Map<com.taocrypt.micmask.inject.GuardApp, com.taocrypt.micmask.inject.MicGuard.State> = emptyMap())
+
 /** Text to speech: a part of [UiState] */
 data class TtsState(
     // ---------------------------------------------------------------- Synthesis (GPT-SoVITS)
@@ -325,6 +328,8 @@ data class UiState(
     val speechCfg: com.taocrypt.micmask.speech.SpeechPrefs = com.taocrypt.micmask.speech.SpeechPrefs(),
     val speechLines: List<com.taocrypt.micmask.speech.SpeechLine> = emptyList(),
     val speechState: String = "",
+    /** Translation models that are there: direction ("fren") → bytes */
+    val mt: Map<String, Long> = emptyMap(),
     val speechBusy: Boolean = false,
     val pitchSemis: Float = 0f,
     val aiSemis: Float = 0f,
@@ -378,6 +383,7 @@ data class UiState(
     val bleepOn: Boolean = false, val bleepWords: String = "", val bleepTone: Boolean = true, val bleepSounds: Boolean = false,
     /** Background alarm: 0 off, 1 warn, 2 mute; the sounds that count (names of Telltale); what it last heard in this session, as a line of text */
     val alarmMode: Int = 0, val alarmKinds: Set<String> = com.taocrypt.micmask.speech.Telltale.NAMES, val heard: String = "",
+    val guard: GuardUi = GuardUi(),
     /** Live output: 16 or 8 bits */
     val outBits: Int = 16,
     /** Pause shuffle (basic mode) */
@@ -522,6 +528,14 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         val cutOff = com.taocrypt.micmask.inject.MicInjector.restoreMuted(ctx)
         _state.value = _state.value.copy(liveMuted = com.taocrypt.micmask.inject.MicInjector.muted)
         if (cutOff) android.os.Handler(android.os.Looper.getMainLooper()).post { alarm(tr("MicMask 在变声时被关闭。已自动静音，别人听不到你的真实声音。关掉「静音」才会恢复麦克风")) }
+        com.taocrypt.micmask.inject.GuardClient.let { g ->
+            _state.value = _state.value.copy(guard = GuardUi(prefs.getString(g.KEY, "").orEmpty(), g.states))
+            g.onChange = { s -> android.os.Handler(android.os.Looper.getMainLooper()).post { _state.value = _state.value.copy(guard = _state.value.guard.copy(states = s)) } }
+            g.onLost = { had -> android.os.Handler(android.os.Looper.getMainLooper()).post {
+                _state.value = _state.value.copy(liveMuted = com.taocrypt.micmask.inject.MicInjector.muted)
+                alarm(if (had) tr("「绝不泄露真声」失效了，已自动静音，别人听不到你的真实声音。关掉「静音」才会恢复麦克风") else tr("「绝不泄露真声」没能保护所有选中的应用，请到设置里查看"))
+            } }
+        }
         calEpochCleanup()
         // The external data directory exists but is not writable (owner mismatch): log one line on every launch, show the notice only once
         Thread({ runCatching { ExtDirCheck.onAppStart(ctx)?.let { msg ->
@@ -1624,9 +1638,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             if (ended && !inj.liveOn && (!_state.value.liveAi || later)) LiveService.stop(ctx)
             if (_state.value.liveMode == 3) {
                 val n = inj.speechSeq; val lines = _state.value.speechLines
-                val fresh = n > 0 && inj.speechText.isNotEmpty() && lines.firstOrNull().let { it == null || it.seq != n || it.text != inj.speechText }
+                val line = com.taocrypt.micmask.speech.SpeechLine(n, inj.speechLang, inj.speechText, inj.speechOut, inj.speechWhy)   // the translation follows a moment later
                 _state.value = _state.value.copy(speechState = if (ended) "" else inj.speechState,
-                    speechLines = if (fresh) (listOf(com.taocrypt.micmask.speech.SpeechLine(n, inj.speechLang, inj.speechText)) + lines).take(20) else lines)
+                    speechLines = if (n > 0 && line.text.isNotEmpty() && line != lines.firstOrNull()) (listOf(line) + lines.dropWhile { it.seq == n && it.text == line.text }).take(20) else lines)
             }
             val an = if (ended) null else inj.anonNow
             if (an == null || an < AnonMeter.MATCH) weakSince = 0L
@@ -5385,6 +5399,11 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     /** Allowlist: set of selected entries (saved comma-separated in the field of the injection targets); since round5 an entry is "package@userId", a bare package name of the old settings = main space + all clones (see TargetSpec) */
     fun whitelist(): Set<String> = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.qqInjectTarget).toCollection(LinkedHashSet())
     fun setWhitelist(pkgs: Set<String>) = setQqInjectTarget(com.taocrypt.micmask.inject.TargetSpec.format(pkgs))
+    fun guardApps(): Set<String> = com.taocrypt.micmask.inject.TargetSpec.tokens(_state.value.guard.spec).toCollection(LinkedHashSet())
+    fun setGuardApps(pkgs: Set<String>) {
+        val spec = com.taocrypt.micmask.inject.TargetSpec.format(pkgs); prefs.edit().putString(com.taocrypt.micmask.inject.GuardClient.KEY, spec).apply()
+        _state.value = _state.value.copy(guard = _state.value.guard.copy(spec = spec)); com.taocrypt.micmask.inject.GuardClient.set(spec); L.i("UI kill switch → ${pkgs.size} apps")
+    }
     /** round5: for the clones in "Chosen apps": installed apps of each user except the main one (blocking, call on a background thread) */
     fun userApps(): List<com.taocrypt.micmask.inject.MicInjector.UserApps> = com.taocrypt.micmask.inject.MicInjector.userApps(ctx)
 
@@ -6061,9 +6080,9 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     // ---- Speech mode (liveMode 3): speech → text → synthetic voice, run inside the injection process (speech/SpeechChanger.kt)
     private fun speechPrefs() = com.taocrypt.micmask.speech.SpeechPrefs(prefs.getString("sp_asr", "").orEmpty(), prefs.getString("sp_voice", "").orEmpty(),
         prefs.getString("sp_lang", "").orEmpty(), prefs.getInt("sp_sid", 0), prefs.getFloat("sp_speed", 1f), prefs.getFloat("sp_pause", 0.6f),
-        prefs.getBoolean("sp_fillers", false), prefs.getString("sp_replace", "").orEmpty(), prefs.getBoolean("sp_fresh", false), prefs.getBoolean("sp_numbers", false))
+        prefs.getBoolean("sp_fillers", false), prefs.getString("sp_replace", "").orEmpty(), prefs.getBoolean("sp_fresh", false), prefs.getBoolean("sp_numbers", false), prefs.getString("sp_into", "").orEmpty())
     fun speechRefresh() {
-        _state.value = _state.value.copy(speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs())
+        _state.value = _state.value.copy(speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs(), mt = com.taocrypt.micmask.speech.MtModels.installed(ctx))
     }
     fun speechImport(tree: Uri) {
         _state.value = _state.value.copy(speechBusy = true)
@@ -6081,16 +6100,30 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         L.i("Speech model deleted: ${m.kind} ${m.name}")
         speechRefresh()
     }
-    fun setSpeechCfg(c: com.taocrypt.micmask.speech.SpeechPrefs) {
+    fun mtImport(file: Uri) {
+        _state.value = _state.value.copy(speechBusy = true)
+        viewModelScope.launch(Dispatchers.IO) {
+            val msg = runCatching { com.taocrypt.micmask.speech.MtModels.import(ctx, file) }.fold(
+                { L.i("Translation models imported: $it"); tr("翻译文件已导入") }, { L.w("Translation import failed: ${it.message}"); tr("导入失败：{0}", it.message) })
+            _state.value = _state.value.copy(speechBusy = false, toast = msg)
+            withContext(Dispatchers.Main) { speechRefresh(); setSpeechCfg(_state.value.speechCfg, mt = true) }
+        }
+    }
+    fun mtDelete() {
+        if (_state.value.liveOn && _state.value.liveMode == 3) { toast(tr("请先停止语音转写变声")); return }
+        com.taocrypt.micmask.speech.MtModels.delete(ctx); L.i("Translation models deleted"); speechRefresh()
+    }
+    /** [mt] = the translation models of a running session may have changed */
+    fun setSpeechCfg(c: com.taocrypt.micmask.speech.SpeechPrefs, mt: Boolean = c.into != _state.value.speechCfg.into || c.lang != _state.value.speechCfg.lang) {
         val old = _state.value.speechCfg
         prefs.edit().putString("sp_asr", c.asr).putString("sp_voice", c.voice).putString("sp_lang", c.lang).putInt("sp_sid", c.sid)
-            .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).putBoolean("sp_fillers", c.fillers).putString("sp_replace", c.replace).putBoolean("sp_fresh", c.fresh).putBoolean("sp_numbers", c.numbers).apply()
+            .putFloat("sp_speed", c.speed).putFloat("sp_pause", c.pause).putBoolean("sp_fillers", c.fillers).putString("sp_replace", c.replace).putBoolean("sp_fresh", c.fresh).putBoolean("sp_numbers", c.numbers).putString("sp_into", c.into).apply()
         _state.value = _state.value.copy(speechCfg = c)
         if (!(_state.value.liveOn && _state.value.liveMode == 3)) return
         val (ms, json) = com.taocrypt.micmask.speech.SpeechModels.config(_state.value.speechModels, c, bleepList()) ?: return
         // only a different recogniser brings new files; everything else is settings
-        val files = if (c.asr != old.asr) com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, ms) else emptyList()
         viewModelScope.launch(Dispatchers.IO) {
+            val files = if (c.asr != old.asr) com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, ms, c) else if (mt) com.taocrypt.micmask.speech.SpeechModels.mtFiles(ctx, ms, c) else emptyList()
             com.taocrypt.micmask.inject.MicInjector.sendSpeech(ctx, files, json)?.let { L.w("Speech mode: updating the injection process failed: $it") }
         }
     }
@@ -6104,7 +6137,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         }
         _state.value = _state.value.copy(liveMsg = tr("把语音模型交给注入服务…"), speechLines = emptyList(), speechState = "")
         viewModelScope.launch(Dispatchers.IO) {
-            val e = runCatching { com.taocrypt.micmask.inject.MicInjector.sendSpeech(ctx, com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, c.first), c.second) }
+            val e = runCatching { com.taocrypt.micmask.inject.MicInjector.sendSpeech(ctx, com.taocrypt.micmask.speech.SpeechModels.filesFor(ctx, c.first, speechPrefs()), c.second) }
                 .getOrElse { it.message ?: it.javaClass.simpleName }
             withContext(Dispatchers.Main) {
                 when {

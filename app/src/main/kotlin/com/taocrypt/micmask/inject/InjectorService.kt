@@ -703,6 +703,9 @@ class InjectorService : Binder {
          */
         const val TX_MIX = 42
         const val MIX_MAGIC = 0x4D495831
+        /** Kill switch ([MicGuard]): protected apps(String, `package@user` comma-separated, empty = off) + the app's copy of the noted modes(String) → applied at once, answer [MIC_GUARD_MAGIC] states(String) notes(String) */
+        const val TX_MIC_GUARD = 43
+        const val MIC_GUARD_MAGIC = 0x4D475231
         const val USER_APPS_MAGIC = 0x55415031
         /** Panic mute: int on. While on, the target apps receive silence instead of the changed voice; the app also sends it right before every TX_LIVE_START */
         const val TX_LIVE_MUTE = 31
@@ -817,6 +820,28 @@ class InjectorService : Binder {
         }.getOrElse { c.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
     }
 
+    // ---- kill switch "Never my real voice" (MicGuard.kt): the protected apps hear silence unless this process feeds them
+    private val micGuard = MicGuardHost({ guardSh(it) }, { s -> if (!inApp) ProcessBuilder("sh", "-c", s).start() else if (MicInjector.rootOk) ProcessBuilder("su", "-c", s).start() else null }, { lv, m -> slog(lv, m) }) { runCatching { guardFeed() }.getOrNull() }
+    private val guardUids = java.util.concurrent.ConcurrentHashMap<GuardApp, Int>()
+    private fun guardSh(c: String): String = if (inApp) MicInjector.guardSh(c) else runCatching {
+        val p = ProcessBuilder("timeout", "8", "sh", "-c", c).redirectErrorStream(true).start()
+        p.inputStream.bufferedReader().readText().also { p.waitFor() }
+    }.getOrElse { "ERR ${it.message}" }
+    private fun guardUid(a: GuardApp): Int = guardUids.getOrPut(a) { runCatching {
+        CloneUids.uidOf(a.user, CloneUids.appId((shellCtx ?: ctx)!!.packageManager.getApplicationInfo(a.pkg, android.content.pm.PackageManager.MATCH_UNINSTALLED_PACKAGES).uid)) }.getOrDefault(-1) }
+    /** Silenced by the kill switch, not by Android */
+    private fun guardHeld(uid: Int) = micGuard.want.any { it !in micGuard.open && guardUid(it) == uid }
+    /** The protected apps that hear the changed voice now, for [MicGuardHost]: covered by the injection, and none of their recordings is on a real microphone */
+    private fun guardFeed(): Set<GuardApp>? {
+        if (!running || cable != null || guardExiting.get()) return emptySet()
+        if (policy == null && !shmActive) return null
+        val gu = android.media.AudioRecordingConfiguration::class.java.getMethod("getClientUid")
+        val fed = if (shmActive) ShmSink.consumers().filter { it.alive && it.stage == 3 } else null
+        val real = (am ?: return null).activeRecordingConfigurations.filter { r -> val u = gu.invoke(r) as Int
+            if (fed == null) MicGuardRules.realMic(r.audioDevice?.type) else fed.none { it.uid == u && it.lastReadAgoMs in 0..1500 } }.map { gu.invoke(it) as Int }.toSet()
+        return micGuard.want.filter { val u = guardUid(it); u >= Process.FIRST_APPLICATION_UID && u !in real && if (fed == null) scopeAll || u in targetUids else fed.any { c -> c.uid == u } }.toSet()
+    }
+
     // ------------------------------------------------------------ Binder
 
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
@@ -917,6 +942,13 @@ class InjectorService : Binder {
                     if (running) startPlayback("manual")
                     reply?.writeNoException()
                     reply?.writeInt(if (running) 1 else 0)
+                    return true
+                }
+                TX_MIC_GUARD -> {
+                    guardUids.clear()
+                    val st = micGuard.config(data.readString().orEmpty(), data.readString().orEmpty())
+                    reply?.writeNoException()
+                    reply?.writeInt(MIC_GUARD_MAGIC); reply?.writeString(MicGuard.encode(st)); reply?.writeString(micGuard.notes)
                     return true
                 }
                 TX_DISARM -> {
@@ -1428,6 +1460,7 @@ class InjectorService : Binder {
         running = true
         if (live) phase = "LIVE"
         worker = Thread({ if (live) liveLoop() else loop() }, "micmask-inject-pcm").apply { isDaemon = true; start() }
+        micGuard.up()
         slog('I', "ARMED uids=${uids.joinToString()} baseRec=$baseRecCount auto=$auto pcm=${pcm.size}")
         return null
     }
@@ -1518,6 +1551,7 @@ class InjectorService : Binder {
             return lastError
         }
 
+        micGuard.up()   // also after a re-takeover
         return null
     }
 
@@ -1702,7 +1736,7 @@ class InjectorService : Binder {
         val list = am?.activeRecordingConfigurations ?: return emptySet()
         val c = android.media.AudioRecordingConfiguration::class.java
         val gu = c.getMethod("getClientUid"); val gs = c.getMethod("isClientSilenced")
-        list.filter { val u = gu.invoke(it) as Int; u >= 10000 && u != callerUid && u != Process.myUid() && u != ShellAudioRecord.REC_UID && gs.invoke(it) == true && !telephonyRec(it) }
+        list.filter { val u = gu.invoke(it) as Int; u >= 10000 && u != callerUid && u != Process.myUid() && u != ShellAudioRecord.REC_UID && gs.invoke(it) == true && !telephonyRec(it) && !guardHeld(u) }
             .map { gu.invoke(it) as Int }.toSet()
     }.getOrDefault(emptySet())
     /** Target uids currently recording */
@@ -2006,7 +2040,7 @@ class InjectorService : Binder {
         val list = am?.activeRecordingConfigurations ?: return false
         val c = android.media.AudioRecordingConfiguration::class.java
         val gu = c.getMethod("getClientUid"); val gs = c.getMethod("isClientSilenced")
-        list.any { val u = gu.invoke(it) as Int; u >= 10000 && u != callerUid && u != Process.myUid() && u != ShellAudioRecord.REC_UID && gs.invoke(it) == true && !telephonyRec(it) }
+        list.any { val u = gu.invoke(it) as Int; u >= 10000 && u != callerUid && u != Process.myUid() && u != ShellAudioRecord.REC_UID && gs.invoke(it) == true && !telephonyRec(it) && !guardHeld(u) }
     }.getOrDefault(false)
 
     /** Another app (uid>=10000, not us) is recording */
@@ -2358,6 +2392,7 @@ class InjectorService : Binder {
 
     /** Unregister the injection, restore accessibility uid / Bluetooth communication device; when disarm is stuck (lock held), unregister the policy directly after 1.5 s */
     private fun guardCleanup(why: String) {
+        runCatching { micGuard.down("injection process cleaning up") }
         runCatching { focusRestoreAll("injection process cleaning up ($why)") }
         runCatching { ppRelease("injection process cleaning up ($why)") }
         val t = Thread({ runCatching { disarm("guard: $why") } }, "guard-disarm").apply { isDaemon = true; start() }
@@ -5856,7 +5891,9 @@ class InjectorService : Binder {
         // 12-19 (Xiaomi + Bluetooth headset + recording in Douyin: the target stayed on the body mic; not handled outside calls → the real voice throughout): outside calls, too, take over again if the target (not muted) is on the real mic,
         // at most twice each time the target opens the mic; still on the real mic after two → log + notice in the status line (mostly the system or the target app chose the input device itself, which the injection policy can't change)
         val gsl = runCatching { android.media.AudioRecordingConfiguration::class.java.getMethod("isClientSilenced") }.getOrNull()
-        val tgOnMicLive = tg.any { runCatching { it.audioDevice?.type }.getOrNull() in realMic && runCatching { gsl?.invoke(it) }.getOrNull() != true }
+        // an app the kill switch keeps silent because it is still on the real microphone has to be taken over too
+        val tgOnMicLive = tg.any { runCatching { it.audioDevice?.type }.getOrNull() in realMic && (runCatching { gsl?.invoke(it) }.getOrNull() != true ||
+            runCatching { guardHeld(android.media.AudioRecordingConfiguration::class.java.getMethod("getClientUid").invoke(it) as Int) }.getOrDefault(false)) }
         if (!inCall && tgOnMicLive && retakeCount >= 2 && !micPinnedWarned && now - retakeLastNs >= 1_500_000_000L) {
             micPinnedWarned = true
             slog('W', "not in a call: the target [${tgDevs()}] is still on the real microphone after two takeovers; most likely the system or the app chose the input device itself (for example with a Bluetooth headset connected), the injection can't take over ${recDetail()}")
@@ -6204,6 +6241,7 @@ class InjectorService : Binder {
         // arm() re-arms through here: the speech session TX_LIVE_START just installed must survive that
         if (why != "re-arm") { speech?.stop(); speech = null; pendingSpeech?.stop(); pendingSpeech = null; take = null }
         if (!running && policy == null && !shmActive) return
+        micGuard.down(why)   // the protected apps go silent first, then the injection goes
         running = false
         setMonitor(false)
         synchronized(capLock) { capturePreview?.finish("cancelled"); capturePreview = null; previewOrigin = null }
@@ -6250,6 +6288,7 @@ class InjectorService : Binder {
     private fun unregister() {
         val p = policy ?: return
         policy = null
+        micGuard.down("injection withdrawn")
         runCatching {
             val polCls = Class.forName("android.media.audiopolicy.AudioPolicy")
             AudioManager::class.java.getMethod("unregisterAudioPolicy", polCls).invoke(am, p)
@@ -6407,7 +6446,7 @@ class InjectorService : Binder {
             "anon=${anon.score.takeIf { !it.isNaN() }?.let { "%.2f".format(java.util.Locale.ROOT, it) } ?: ""}",
             "aist=${aiPitch.median.takeIf { liveExternal && !it.isNaN() }?.let { "%.1f".format(java.util.Locale.ROOT, it) } ?: ""}",
             "sp=${speech?.state?.replace('|', '/') ?: ""}",
-            speech?.last.let { l -> "spN=${l?.seq ?: 0}|spL=${l?.lang.orEmpty()}|spT=${l?.text.orEmpty().replace('|', '/').replace('\n', ' ')}" },
+            speech?.last.let { l -> "spN=${l?.seq ?: 0}|spL=${l?.lang.orEmpty()}|spT=${l?.text.orEmpty().replace('|', '/').replace('\n', ' ')}|spO=${l?.out.orEmpty().replace('|', '/').replace('\n', ' ')}|spW=${l?.why.orEmpty()}" },
             "gen=$engGen",
             "micQueued=${mic.queued}", "micLost=${mic.overwritten}", "pendingAudioSamples=${pendingAtMixer(mic, output)}",
             "engineBuild=${BuildConfig.VERSION_CODE}",

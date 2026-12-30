@@ -388,6 +388,12 @@ The MIT License text for ONNX Runtime and Silero VAD:
 >
 > THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+### Firefox translation models (Mozilla, MPL-2.0; not part of the app)
+
+`MicMask-translation-1.zip`, which users can import into Speech mode, holds four translation models of Mozilla Firefox (`tiny/fren`, `tiny/enfr`, `base-memory/aren`, `base-memory/enar`) from
+https://github.com/mozilla/firefox-translations-models, Mozilla Public License 2.0, full text in `notices/MPL-2.0.txt`. MicMask changed the file format (marian → ONNX, `tools/translate/convert.py`); the weights and the vocabularies are unchanged.
+MicMask is not affiliated with Mozilla.
+
 ## Models and voices
 
 This repository and the released APK contain no voice models. Models that users import themselves or download through repositories they add belong to their respective rights holders, and users must make sure they are authorized to use them.

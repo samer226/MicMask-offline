@@ -317,6 +317,7 @@ fun V2App(vm: MainViewModel) {
                     "file" -> SubPage(tr("文件变声"), { goBack(page) }, underScroll = true) { FilePage(vm, st) }
                     "mv2extract" -> SubPage(tr("提取音色"), { goBack(page) }, underScroll = true) { Mv2ExtractPage(vm, st) { openSub("links") } }
                     "whitelist" -> SubPage(tr("目标应用"), { goBack(page) }, underScroll = true) { WhitelistPage(vm) }
+                    "guard" -> SubPage(tr("绝不泄露真声"), { goBack(page) }, underScroll = true) { WhitelistPage(vm, guard = st.guard) }
                     "zygtargets" -> SubPage(tr("进程内供音目标应用"), { goBack(page) }, underScroll = true) { WhitelistPage(vm, zyg = true, restart = st.zygRestart) }
                     "theme" -> SubPage(tr("外观"), { goBack(page) }, underScroll = true) { ThemePage(ui) }
                     "about" -> SubPage(tr("关于"), { goBack(page) }, underScroll = true) { AboutPage({ openSub("disclaimer") }, { openSub("refs") }, { openSub("privacy") }, { openSub("feedback") }) }
@@ -1053,7 +1054,7 @@ private fun PresetBar(vm: MainViewModel, st: UiState, mode: Int, builtins: List<
 private fun LazyListScope.voicePage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item(key = "mode_switch") { ModeSwitch(vm, st) }
     item(key = "quick") { QuickButtons(vm, st) }
-    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st, open); 2 -> soundCardPage(vm, st); else -> speechPage(vm, st) }
+    when (st.voiceTab) { 0 -> aiPage(vm, st, open); 1 -> pitchPage(vm, st, open); 2 -> soundCardPage(vm, st); else -> speechPage(vm, st, open) }
 }
 
 @Composable
@@ -2432,7 +2433,7 @@ private fun LazyListScope.soundCardPage(vm: MainViewModel, st: UiState) {
 }
 
 /** Speech mode: what you say is recognised (Whisper) and spoken by a synthetic voice; the target never hears the mic */
-private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
+private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState, open: (String) -> Unit) {
     item { HeroCard(vm, st, 3) }
     val mine = st.liveOn && st.liveMode == 3
     if (mine) item(key = "speech_live") {
@@ -2449,7 +2450,7 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                     TextButton(tr("念"), onClick = { vm.speechSay(typed); typed = "" }, enabled = typed.isNotBlank(), modifier = Modifier.padding(start = 8.dp))
                 }
                 if (st.speechLines.isEmpty()) Text(tr("识别出的句子会显示在这里（只在内存里，不写日志）"), fontSize = 12.sp, color = Summary)
-                st.speechLines.forEach { l -> Text((if (l.lang.isNotEmpty()) "[${l.lang}] " else "") + l.text, fontSize = 14.sp) }
+                st.speechLines.forEach { l -> Text((if (l.lang.isNotEmpty()) "[${l.lang}] " else "") + l.text, fontSize = 14.sp); Translation(l, st.speechCfg.into) }
             }
         }
     }
@@ -2471,6 +2472,7 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
                         Icon(MiuixIcons.Delete, tr("删除"), Modifier.clip(CircleShape).clickable { vm.speechDelete(m) }.padding(8.dp))
                     }
                 }
+                TranslationModels(vm, st)
                 TextButton(if (st.speechBusy) tr("正在导入…") else tr("导入模型文件夹"), onClick = { pick.launch(null) }, enabled = !st.speechBusy,
                     modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
                 Text(tr("模型来自 sherpa-onnx 的发布页：在电脑上下载并解压，例如 sherpa-onnx-whisper-tiny（识别，多语言）和 vits-piper-en_US-amy-low、vits-piper-de_DE-thorsten-medium 或 kokoro-multi-lang（语音），再把整个文件夹拷到手机上导入。tiny 识别最快，base 更准但更慢。"),
@@ -2482,7 +2484,7 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
         val c = st.speechCfg
         val asrs = st.speechModels.filter { it.kind == com.taocrypt.micmask.speech.SpeechKind.ASR }
         val voices = st.speechModels.filter { it.kind != com.taocrypt.micmask.speech.SpeechKind.ASR }
-        val langs = voices.map { it.lang }.filter { it.isNotEmpty() }.distinct()
+        val langs = (voices.map { it.lang }.filter { it.isNotEmpty() } + if (c.into.isEmpty()) emptyList() else com.taocrypt.micmask.speech.Interpreter.LANGS).distinct()
         SmallTitle(tr("设置"))
         Card(Modifier.fillMaxWidth().padding(PagePad).padding(bottom = 12.dp)) {
             if (asrs.size > 1) WindowDropdownPreference(items = asrs.map { it.name }, selectedIndex = asrs.indexOfFirst { it.rel == c.asr }.coerceAtLeast(0),
@@ -2499,6 +2501,7 @@ private fun LazyListScope.speechPage(vm: MainViewModel, st: UiState) {
             }
             WindowDropdownPreference(items = listOf(tr("自动识别")) + langs, selectedIndex = langs.indexOf(c.lang) + 1,
                 title = tr("说话语言"), help = "说话语言", onSelectedIndexChange = { vm.setSpeechCfg(c.copy(lang = if (it == 0) "" else langs[it - 1])) })
+            TranslateChoice(vm, st, open)
             Column(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     HelpIcon("说话人编号（多说话人语音）")
@@ -3725,6 +3728,9 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             }
             SwitchPreference(checked = st.liveMuted, onCheckedChange = { if (it != st.liveMuted) vm.togglePanicMute() }, title = tr("紧急静音"), help = "紧急静音",
                 summary = tr("关掉手机麦克风，只发送静音。对所有应用有效，包括电话，直到你关掉；悬浮窗也有「静音」按钮"))
+            val guarded = vm.guardApps().size; val open1 = st.guard.states.values.count { it.bad }
+            ArrowPreference(title = tr("绝不泄露真声"), help = "绝不泄露真声", onClick = { open("guard") },
+                summary = if (open1 > 0) tr("{0} 个应用现在没有保护，点按查看", open1) else if (guarded > 0) tr("{0} 个应用受保护", guarded) else tr("关：选中的应用在变声没开时只听到静音"))
             SwitchPreference(checked = st.liveFloat, onCheckedChange = { vm.setLiveFloat(it) }, title = tr("悬浮窗开关"), help = "悬浮窗开关",
                 summary = tr("单击展开 · 双击打开 App · 长按关闭"))
             if (st.liveFloat) FloatLookSettings()
@@ -3866,7 +3872,7 @@ private fun LazyListScope.settingsPage(vm: MainViewModel, st: UiState, open: (St
             SwitchPreference(checked = st.hideSpeech, onCheckedChange = { vm.setHideSpeech(it) }, title = tr("躲开语音分析"), help = "躲开语音分析",
                 summary = tr("一次打开所有针对情绪、语调、重音、音量、呼吸、「嗯」和节奏的保护"))
             SwitchPreference(checked = st.pauseShuffle, onCheckedChange = { vm.setPauseShuffle(it) }, title = tr("打乱停顿节奏"), help = "打乱停顿节奏",
-                summary = tr("普通、声卡和 AI 变声：每次停顿随机变长或变短（最多 0.25 秒），让你的说话节奏认不出来；会多一点延迟"))
+                summary = tr("普通、声卡和 AI 变声：每次停顿随机变长或变短（最多 0.25 秒）。单独用藏不住说话节奏，请用「说话节奏」"))
             var askWipe by remember { mutableStateOf(false) }
             ArrowPreference(title = tr("清除我的声音数据"), help = "清除我的声音数据", summary = tr("录音、声纹、日志等所有带有你真实声音的文件"), onClick = { askWipe = true })
             if (askWipe) WindowDialog(show = true, title = tr("清除我的声音数据"), onDismissRequest = { askWipe = false }) {
@@ -4052,13 +4058,24 @@ private fun appRowLabel(a: AppInfo): String = when (a.kind) {
     else -> tr("{0}（用户 {1}）", a.label, a.user)
 }
 
+/** What a protected app hears now */
+private fun guardText(s: com.taocrypt.micmask.inject.MicGuard.State): String = when (s) {
+    com.taocrypt.micmask.inject.MicGuard.State.SILENT -> tr("受保护：现在只听到静音")
+    com.taocrypt.micmask.inject.MicGuard.State.OPEN -> tr("现在听到的是变声")
+    com.taocrypt.micmask.inject.MicGuard.State.NO_PERMISSION -> tr("这个应用没有麦克风权限")
+    com.taocrypt.micmask.inject.MicGuard.State.FAILED -> tr("没能保护：它可能听到你的真实声音")
+    com.taocrypt.micmask.inject.MicGuard.State.STUCK -> tr("没能还给它麦克风：请在系统设置里把它的麦克风权限关掉再打开")
+    com.taocrypt.micmask.inject.MicGuard.State.GONE -> tr("这部手机上已没有这个应用")
+    com.taocrypt.micmask.inject.MicGuard.State.UNKNOWN -> tr("现在没有保护：需要 Shizuku 或 ROOT")
+}
+
 @Composable
-private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List<String> = emptyList()) {
+private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List<String> = emptyList(), guard: com.taocrypt.micmask.GuardUi? = null) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs.main(ctx) }
     var all by remember { mutableStateOf<List<AppInfo>?>(null) }
     // zyg=true: the in-process audio supply whitelist (the module's Zygisk loads only in these apps), separate from the AudioPolicy target apps
-    var sel by remember { mutableStateOf(if (zyg) vm.zygTargets() else vm.whitelist()) }
+    var sel by remember { mutableStateOf(if (zyg) vm.zygTargets() else if (guard != null) vm.guardApps() else vm.whitelist()) }
     var q by remember { mutableStateOf("") }
     // Sort: 0=name (default) 1=install time (new -> old); remembers the last choice (new key wlSort2, the old wlSort has the opposite 0/1 meaning, deprecated)
     var sort by remember { mutableStateOf(prefs.getInt("wlSort2", 0)) }
@@ -4066,7 +4083,7 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
     // Direction: install time defaults to new -> old, name defaults to A -> Z; tapping the current item again toggles
     var desc by remember { mutableStateOf(prefs.getBoolean("wlDesc2", sort == 1)) }
     LaunchedEffect(Unit) {
-        if (zyg) vm.checkZygRestart()
+        if (zyg) vm.checkZygRestart(); if (guard != null) com.taocrypt.micmask.inject.GuardClient.wake()
         all = withContext(Dispatchers.IO) {
             val pm = ctx.packageManager
             val me = com.taocrypt.micmask.inject.MicInjector.myUserId()
@@ -4079,6 +4096,7 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                 if (com.taocrypt.micmask.inject.CloneUids.appId(ai.uid) < android.os.Process.FIRST_APPLICATION_UID && pkg !in selPkgs) return null
                 // 2.1.4: the in-process feed doesn't list critical system processes (SystemUI, launcher, GMS, phone, settings …; the module's loader refuses them too); if already selected they stay in red, so that they can be removed
                 if (zyg && pkg !in selPkgs && com.taocrypt.micmask.inject.ZygDeny.isCritical(pkg)) return null
+                if (guard != null && com.taocrypt.micmask.inject.MicGuardRules.excluded(pkg)) return null
                 val sysFlag = (ai.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0 &&
                     (ai.flags and android.content.pm.ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0
                 // By default only user apps with a launcher icon (for clones only the system flag counts); "System apps" shows everything; selected ones always stay
@@ -4153,6 +4171,8 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                 fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             if (zyg) Text(tr("为防止卡开机，系统界面、桌面、Google 服务、电话、设置等关键系统应用不会列出，模块也不会在其中加载。"),
                 fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp))
+            if (guard != null) Text(tr("勾选的应用在变声没有供音时只听到静音。需要 Shizuku 或 ROOT。电话和紧急呼叫应用不会列出。手机重启后，要先打开 MicMask 才有保护。卸载 MicMask 前请先取消所有勾选。"),
+                fontSize = 12.sp, color = Summary, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             // round10: after ticking / saving, detect targets that are running and were started before being added to the whitelist -> prompt to restart, with one-tap restart (root am force-stop)
             if (zyg && restart.isNotEmpty()) {
                 val names = restart.joinToString(", ") { p -> src.firstOrNull { it.pkg == p && it.kind == com.taocrypt.micmask.inject.CloneUids.KIND_MAIN }?.label ?: src.firstOrNull { it.pkg == p }?.label ?: p }
@@ -4178,6 +4198,7 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                                 (if (byteApp) tr(" · 字节系（兼容加载）") else ""), fontWeight = FontWeight.Medium)
                             if (denied) Text(tr("系统关键应用，模块不会加载，请取消勾选"), fontSize = 11.sp, color = Color(0xFFE53935))
                             if (byteApp && !denied) Text(tr("模块用兼容方式加载，若仍卡在开屏，请取消勾选"), fontSize = 11.sp, color = Summary)
+                            guard?.states?.get(com.taocrypt.micmask.inject.GuardApp(a.pkg, a.user))?.let { s -> Text(guardText(s), fontSize = 12.sp, color = if (s.bad) Color(0xFFE53935) else MiuixTheme.colorScheme.primary) }
                             Text("${a.pkg} · ${fmt.format(java.util.Date(a.installed))}", fontSize = 11.sp, color = Summary, maxLines = 1)
                         }
                         Checkbox(state = ToggleableState(on), onClick = cb@{
@@ -4190,7 +4211,7 @@ private fun WhitelistPage(vm: MainViewModel, zyg: Boolean = false, restart: List
                                 if (!on && byteApp) android.widget.Toast.makeText(ctx, tr("{0} 是字节系应用：模块会用兼容方式加载（启动时不挂钩，等它自带的同类组件就绪后再接入）。若仍卡在开屏，请取消勾选、强行停止它，并关掉进程内供音改用默认注入", a.label), android.widget.Toast.LENGTH_LONG).show()
                                 else if (!on && a.game) android.widget.Toast.makeText(ctx, tr("{0} 是游戏：进程内供音会把代码加载进游戏进程，可能被反作弊检测，请自行斟酌", a.label), android.widget.Toast.LENGTH_LONG).show()
                                 else if (!on) vm.toast(tr("已加入；若该应用正在运行，需重启它才生效"))
-                            } else vm.setWhitelist(sel)
+                            } else if (guard != null) vm.setGuardApps(sel) else vm.setWhitelist(sel)
                         })
                     }
                 }

@@ -14,8 +14,8 @@ data class SpeechModel(val kind: SpeechKind, val name: String, val lang: String)
     val rel get() = kind.dir + "/" + name
 }
 
-/** One recognised sentence (memory only, never logged) */
-data class SpeechLine(val seq: Int, val lang: String, val text: String)
+/** One recognised sentence (memory only, never logged); with translation [out] = what is spoken instead, [why] = the reason why nothing (more) is spoken, see [Interpreter.say] */
+data class SpeechLine(val seq: Int, val lang: String, val text: String, val out: String = "", val why: String = "")
 
 /**
  * Offline recognisers sherpa-onnx runs. Whisper is the heaviest: it always encodes a 30 s window and writes the text word by word.
@@ -27,9 +27,9 @@ enum class AsrType { WHISPER, MOONSHINE, SENSEVOICE, PARAFORMER, TRANSDUCER }
 /** A recogniser folder: [files] in the order its config takes them, tokens last */
 data class AsrFiles(val type: AsrType, val files: List<String>)
 
-/** Speech mode settings (prefs sp_*): [asr] / [voice] = [SpeechModel.rel] ("" = first installed), [lang] = recogniser language ("" = detect) */
+/** Speech mode settings (prefs sp_*): [asr] / [voice] = [SpeechModel.rel] ("" = first installed), [lang] = recogniser language ("" = detect), [into] = translate into this language ("" = off) */
 data class SpeechPrefs(val asr: String = "", val voice: String = "", val lang: String = "", val sid: Int = 0, val speed: Float = 1f, val pause: Float = 0.6f,
-                       val fillers: Boolean = false, val replace: String = "", val fresh: Boolean = false, val numbers: Boolean = false)
+                       val fillers: Boolean = false, val replace: String = "", val fresh: Boolean = false, val numbers: Boolean = false, val into: String = "")
 
 /**
  * Speech mode models (sherpa-onnx formats), imported offline as whole folders the user unpacked on a PC:
@@ -112,6 +112,10 @@ object SpeechModels {
         if (lang.isNotEmpty() && langs.getOrNull(default) == lang) default   // or the chosen one of two English accents is never used
         else langs.indexOfFirst { it.isNotEmpty() && it == lang }.takeIf { it >= 0 } ?: default.coerceIn(0, maxOf(0, langs.size - 1))
 
+    /** Whether the voice that [pickVoice] takes for [lang] speaks it; [voices] = kind to language. A folder of unknown language counts as able to, except that Kokoro reads everything as English here */
+    fun speaks(voices: List<Pair<String, String>>, lang: String, default: Int): Boolean =
+        voices.getOrNull(pickVoice(voices.map { it.second }, lang, default))?.let { (kind, l) -> l == lang || l.isEmpty() && (kind != SpeechKind.KOKORO.dir || lang == "en") } ?: false
+
     /** [chosen], or for Arabic writing a voice that can read it; null = there is none (a voice of unknown language counts as able to) */
     fun voiceFor(text: String, chosen: SpeechModel, voices: List<SpeechModel>): SpeechModel? =
         if (text.none { it in '\u0620'..'\u064A' } || chosen.lang.isEmpty() || chosen.lang in ARABIC_SCRIPT) chosen else voices.firstOrNull { it.lang == "ar" }
@@ -126,13 +130,13 @@ object SpeechModels {
     /** The models a session uses (recogniser + every voice, so each language finds its voice) and the injection process's config JSON;
      *  null without a recogniser or a voice. [leaveOut] = words not to be spoken */
     fun config(models: List<SpeechModel>, p: SpeechPrefs, leaveOut: List<String> = emptyList()): Pair<List<SpeechModel>, String>? {
-        val asr = models.firstOrNull { it.kind == SpeechKind.ASR && it.rel == p.asr } ?: models.firstOrNull { it.kind == SpeechKind.ASR } ?: return null
+        val asr = asrOf(models, p) ?: return null
         val voices = models.filter { it.kind != SpeechKind.ASR }.ifEmpty { return null }
         val json = org.json.JSONObject().put("asr", asr.rel).put("asrLang", asr.lang.ifEmpty { p.lang })   // an English-only Whisper stays English
             .put("voices", org.json.JSONArray(voices.map { org.json.JSONObject().put("rel", it.rel).put("kind", it.kind.dir).put("lang", it.lang) }))
             .put("def", voices.indexOfFirst { it.rel == p.voice }.coerceAtLeast(0)).put("sid", p.sid)
             .put("speed", p.speed.toDouble()).put("pause", p.pause.toDouble())
-            .put("fillers", p.fillers).put("numbers", p.numbers).put("fresh", p.fresh).put("replace", p.replace + leaveOut.joinToString("") { "\n$it =" })
+            .put("fillers", p.fillers).put("fresh", p.fresh).put("numbers", p.numbers).put("into", p.into).put("replace", p.replace + leaveOut.joinToString("") { "\n$it =" })
         return (listOf(asr) + voices) to json.toString()
     }
 
@@ -154,14 +158,20 @@ object SpeechModels {
     fun earFiles(ctx: Context, words: Boolean, sounds: Boolean): List<Pair<String, File>> =
         ((if (words) listOf("encoder.onnx", "decoder.onnx", "joiner.onnx", "tokens.txt", "scores.txt").map { "kws/$it" } else emptyList()) + (if (sounds) listOf("tag/model.onnx", "tag/labels.csv") else emptyList()))
             .map { it to bundled(ctx, it, "speech/$it") }
-    private fun bundled(ctx: Context, rel: String, asset: String): File = File(root(ctx), rel).also { f ->
+    internal fun bundled(ctx: Context, rel: String, asset: String): File = File(root(ctx), rel).also { f ->
         if (!f.isFile) { f.parentFile?.mkdirs(); val t = File(f.path + ".part"); ctx.assets.open(asset).use { i -> t.outputStream().use { i.copyTo(it) } }; t.renameTo(f) }
     }
 
+    /** The translation models the settings need, those that are there */
+    fun mtFiles(ctx: Context, models: List<SpeechModel>, p: SpeechPrefs): List<Pair<String, File>> = MtModels.files(ctx, needed(models, p)).map { it.relativeTo(root(ctx)).invariantSeparatorsPath to it }
+    /** The translation directions the settings need */
+    fun needed(models: List<SpeechModel>, p: SpeechPrefs): List<String> = Interpreter.needed(asrOf(models, p)?.lang.orEmpty().ifEmpty { p.lang }, p.into)
+    fun asrOf(models: List<SpeechModel>, p: SpeechPrefs) = models.firstOrNull { it.kind == SpeechKind.ASR && it.rel == p.asr } ?: models.firstOrNull { it.kind == SpeechKind.ASR }
+
     /** Every file of the given models plus the VAD, as (path relative to the speech folder, file) for the injection process */
-    fun filesFor(ctx: Context, models: List<SpeechModel>): List<Pair<String, File>> {
+    fun filesFor(ctx: Context, models: List<SpeechModel>, p: SpeechPrefs): List<Pair<String, File>> {
         val r = root(ctx)
-        return (models.flatMap { m -> File(r, m.rel).walkTopDown().filter { it.isFile }.toList() } + vadFile(ctx) +
+        return mtFiles(ctx, models, p) + (models.flatMap { m -> File(r, m.rel).walkTopDown().filter { it.isFile }.toList() } + vadFile(ctx) +
             if (models.any { it.kind != SpeechKind.ASR && (it.lang == "ar" || it.lang.isEmpty()) }) listOf(marksFile(ctx)) else emptyList())
             .map { it.relativeTo(r).invariantSeparatorsPath to it }
     }

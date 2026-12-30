@@ -377,3 +377,33 @@ Partial results (2026-12-14, AMR-NB 12.2 kbit/s; the other profiles and codecs h
 | Anonymous (shown as "Balanced") | 6 | 31 | 90 |
 
 Vosk was trained on ordinary voices, so the last column says how much harder a changed voice is for a machine, not how much a person misses.
+
+## Speaking rhythm (2026-12-28, `rhythm.py`, `run.sh rhythm`)
+
+Can a program tell who speaks from timing alone: pauses, speed, how long sounds are held? It gets no pitch and no sound colour. 26 LibriSpeech speakers, six recordings each (consecutive sentences, no sentence twice), read English. Half of a speaker's recordings are known, the others have to be named; every split is tried. Guessing: 4 %. ± is the spread between the splits.
+
+| setting | attacker knows the real voice | knows recordings of the changed voice | the same, one recording only |
+|---|---|---|---|
+| unchanged | 73 ± 6 % | 73 ± 6 % | 61 ± 7 % |
+| Shuffle sound timing 50 % | 72 % | 69 % | 56 % |
+| Shuffle sound timing 100 % | 71 ± 6 % | 73 ± 6 % | 60 ± 8 % |
+| Shuffle pause rhythm | 75 ± 7 % | 76 ± 7 % | 61 ± 8 % |
+| Speaking rhythm, Rhythm change 25 % | 62 ± 7 % | 69 ± 7 % | 59 ± 8 % |
+| Rhythm change 50 % | 41 ± 7 % | 64 ± 7 % | 49 ± 8 % |
+| Rhythm change 100 % | 28 ± 8 % | 58 ± 7 % | 47 ± 10 % |
+| Rhythm change 100 % + Shuffle sound timing 100 % | 28 ± 9 % | 63 ± 7 % | 50 ± 8 % |
+| Cloned AI voice (MeanVC2, one female voice), nothing else on | 16 ± 4 % | 47 ± 7 % | 34 ± 8 % |
+
+- Longest delay was 1.5 s in the "Rhythm change" rows. Live speech can only be held back, so without that delay there is little to hide with.
+- The two shuffles alone do nothing that shows here. They still take away the exact length of single sounds, which this attack doesn't look at.
+- Stretching the sounds more strongly was simulated as well (up to 1.5 s of delay): 65–68 %. Not built.
+- An attacker with better tools (a trained network, the words as text) will do better than this one.
+
+The same recordings with the speaker recogniser CAM++ (`run.sh voiceprint <folder> in,clone`; three recordings of each speaker known, three to name):
+
+| voice | attacker knows the real voice | knows recordings of the changed voice |
+|---|---|---|
+| unchanged | 100 %, EER 0.0 % | 100 %, EER 0.0 % |
+| cloned AI voice | 5 %, EER 44.9 % | 50 %, EER 32.1 % |
+
+Only this one cloned voice was measured. Trained (RVC) voices weren't: there was no voice file on the PC.

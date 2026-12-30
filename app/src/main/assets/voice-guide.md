@@ -45,7 +45,7 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 | How you shape your vowels | **Normalise articulation** at 30–50 % |
 | Breaths, lip smacks and sighs between words | **Remove breaths and mouth noises** |
 | Your phone and microphone (their own colouring links your calls) | **Hide your microphone** at 50 % or more |
-| Your speaking rhythm (how long you pause) | **Shuffle pause rhythm** (Settings → Privacy): every pause gets randomly up to 0.25 s longer or shorter |
+| Your speaking rhythm (pauses, speed, length of sounds) | **Speaking rhythm** (Settings) with **Rhythm change** at 50–100 %. It adds delay. "Shuffle pause rhythm" alone isn't enough |
 | All of the above at once | **Maximum privacy** (Settings → Privacy) turns every protection up for whatever voice you use |
 | Your words, accent and favourite phrases | **Phrases** (Sounds page): ready-made sentences in a synthetic voice, with your microphone off. Otherwise only you: short, plain sentences, spoken slower than usual |
 | People talking near you | **Voice focus** (Settings → Voiceprint recognition): only your voice goes through. Register your voice first |
@@ -56,7 +56,7 @@ A recogniser, and a person who knows you, go by several things at once. Change a
 2. Move **Target average pitch** (under "Advanced") away from your own. The bigger the move, the harder you are to recognise.
 3. Run the **Anonymity check** below the profiles. Below 0.20 is good; 0.35 or more means you would still be recognised.
 4. **Avoid leaks of your real voice.** Use live mode (Shizuku), start MicMask *before* the call, and don't stop it until you have hung up. In Normal mode the other side can also hear you directly.
-5. For the strongest protection use **Speech mode**: it types what you say and a synthetic voice reads it out, so your own voice is never sent. The **AI voice** is next best: it rebuilds speech in another person's voice from what you said and your melody, so there is no simple inverse back to your timbre (some traces of you can remain; replace your pitch habits on the AI page too). Neither has been measured with the undo attack below.
+5. For the strongest protection use **Speech mode**: it types what you say and a synthetic voice reads it out, so your own voice is never sent. The **AI voice** is next best: it rebuilds speech in another person's voice from what you said and your melody, so there is no simple inverse back to your timbre (some traces of you can remain; replace your pitch habits on the AI page too). Measured with one cloned voice and 26 people: a speaker recogniser that knew only the real voice named the right person in 5 % of cases, and a program that hears only the rhythm in 16 % (guessing: 4 %; unchanged voice: 100 % and 73 %). If the program already knew the changed voice, it was 50 % and 47 %, so don't use the same voice with people who must not connect you. Other AI voices may do better or worse. Neither mode has been measured with the undo attack below.
 
 ### Can the changed voice be turned back into yours?
 

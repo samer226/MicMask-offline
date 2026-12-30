@@ -12,6 +12,8 @@ class MicMaskApp : Application() {
         runCatching { CrashGuard.onAppCreate(this) }
         // Leftovers of alpha.28's random-name atomic writes in the model directory (profile-*.tmp); cleaned once in the background
         Thread({ runCatching { sweepAtomicLeftovers(ModelStore.internalDir(this)) } }, "sweep-tmp").start()
+        // Kill switch: before anything can start voice changing, also from the tile or the widget
+        runCatching { com.taocrypt.micmask.inject.GuardClient.start(this, Prefs.main(this).getString(com.taocrypt.micmask.inject.GuardClient.KEY, "").orEmpty()) }
     }
 
     private fun isMainProcess(): Boolean {

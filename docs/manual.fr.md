@@ -1,7 +1,7 @@
 # Manuel d'utilisation de MicMask
 <!-- manual-rev: 2026120195 -->
 
-> Ce manuel a été écrit pour MicMask 3.1.0.
+> Ce manuel a été écrit pour MicMask 3.2.0.
 >
 > **Ceci est la version hors ligne.** Elle n'a aucun accès au réseau (l'application n'a même pas l'autorisation Internet). Tout ce qui demande Internet a été retiré : le dépôt de modèles avec ses téléchargements et ses écoutes, les mises à jour dans l'application, le manuel en ligne, Link (envoi du son vers un PC ou un autre téléphone), la connexion à distance, les statistiques anonymes, les commentaires depuis l'application, les annonces et le mur des sponsors. Ajoutez des voix et des modèles complémentaires à partir de fichiers présents sur le téléphone avec **Importer un modèle** (voir [Importer des voix](#importer-des-voix)). Les sections ci-dessous qui décrivent des fonctions en ligne sont conservées à titre de référence et portent la mention *(absent de la version hors ligne)*.
 
@@ -567,6 +567,24 @@ Emplacement : **Réglages → Réglages du changement de voix**.
   - **Volume du retour** (affiché quand le retour est activé) : 0–100 % par pas de 1 %. Il change seulement le volume auquel vous vous entendez, pas ce que les autres entendent, et « Rétablir les valeurs par défaut » ne le touche pas.
 - **Interrupteur de la fenêtre flottante** : voir [Fenêtre flottante](#fenêtre-flottante).
 
+### Jamais ma vraie voix (cette version)
+
+Emplacement : **Réglages → Réglages du changement de voix → Jamais ma vraie voix**. Choisissez les applications qui ne doivent jamais entendre votre vraie voix. Tant qu'elles ne reçoivent pas votre voix transformée, elles n'entendent que du silence : si vous oubliez de lancer le changement de voix, s'il plante ou si vous l'arrêtez pendant un appel.
+
+1. Shizuku ou ROOT doit fonctionner, comme pour le changement de voix lui-même.
+2. Cochez les applications. Sous chacune, vous voyez ce qu'elle entend en ce moment : du silence ou votre voix transformée.
+3. Lancez le changement de voix avant ou pendant l'appel. L'application retrouve le micro dès que la voix transformée lui parvient, et le perd avant que le changement de voix s'arrête.
+
+Si la protection est perdue pendant que le changement de voix tourne, MicMask active **Muet**, vibre et vous le dit. Si vous voyez **Protection impossible**, cette application peut entendre votre vraie voix.
+
+À savoir :
+
+- **Après un redémarrage du téléphone, il n'y a pas de protection** tant que vous n'avez pas ouvert MicMask avec Shizuku ou ROOT en marche. Android remet les autorisations du micro à chaque démarrage.
+- Les appels téléphoniques normaux ne sont pas protégés : les applications de téléphone et d'urgence ne sont jamais touchées, pour que vous puissiez toujours appeler à l'aide.
+- En mode normal et avec le câble vers un autre téléphone, les applications choisies n'entendent que du silence.
+- Décochez toutes les applications avant de désinstaller MicMask. Si vous avez oublié, elles restent muettes : désactivez puis réactivez leur autorisation du micro dans les réglages d'Android.
+- La fonction n'a pas encore été essayée sur un vrai téléphone. Testez-la une fois : cochez une application, laissez le changement de voix arrêté et enregistrez-y un message vocal. Le message doit être muet.
+
 ### Qualité d'enregistrement (cette version)
 
 Emplacement : **Réglages → Qualité d'enregistrement**. S'applique à « enregistrer puis lire » et aux enregistrements sauvegardés ; le changement de voix en direct tourne toujours à 48000 Hz.
@@ -671,7 +689,7 @@ Emplacement : barre du bas **Voix** → passez sur **Voix de base** en haut. Ch
 - **Force du profil** (cette version) : Léger / Moyen / Fort, au-dessus des profils, applique chaque voix intégrée et chaque profil d'anonymat plus doucement ou plus fortement ; la voix en cours change aussitôt. Chaque profil affiche son anonymat mesuré pour la force choisie : 🛡 1 à 4, ou ○ quand un système de reconnaissance trouve encore votre nom la plupart du temps.
 - **Profils d'anonymat** (cette version) : Léger, Équilibré, Aigus, Ligne téléphonique, Robot plat, Grave, Chuchotement fantôme, Maximum, Non reliable, Irréversible, Femme anonyme, et quatre profils chaleureux ou mignons (Mignonne, Douce et tendre, Chaleureuse, Délicate). Les boucliers viennent d'enregistrements de 26 personnes : un système de reconnaissance du locuteur (CAM++) devait nommer la personne directement *et* après qu'un attaquant connaissant le profil a appliqué ses réglages à l'envers ; c'est le moins bon résultat qui compte (tools/anoneval, `run.sh presets`). Ce n'est pas une garantie : vos mots, votre accent et vos tournures de phrase vous identifient toujours. La page IA a ses propres profils, qui remplacent votre hauteur moyenne et votre mélodie.
 - **Irréversible** (Protection de l'empreinte vocale, cette version) : les changements ordinaires de hauteur et de résonance peuvent être annulés par toute personne qui connaît les réglages. Ce réglage ajoute ce qui ne peut pas l'être : un changement secret des résonances, de la déformation McAdams et de la hauteur à chaque nouvelle phrase (tiré du générateur aléatoire sécurisé du téléphone, jamais conservé), les détails fins au-dessus d'environ 1,5 kHz remplacés par un bruit modelé comme la parole, votre spectre moyen à long terme remplacé par un spectre générique, le détail des formants flouté et les petites variations de hauteur lissées. Environ 30 ms de retard en plus.
-- **Davantage de protection de l'empreinte vocale** (cette version) : **Cacher votre micro** (une coloration aléatoire secrète à chaque session masque la réponse en fréquence propre à votre appareil), **Retirer le fond sonore** (une porte de bruit dans le moteur vocal : les bruits réguliers de la pièce, les ventilateurs et la circulation disparaissent, environ 30 ms de retard), **Retirer souffles et bruits de bouche** (les petits sons entre les mots sont baissés après 120 ms) et **Uniformiser l'articulation** (les résonances de chaque voyelle sont rapprochées de votre moyenne). **Réglages → Filtre de sortie → Retirer le ronflement électrique** enlève le ronflement du réseau à 50/60 Hz, qui peut permettre de dater et de localiser un enregistrement ; le changeur de voix de base le retire avant de changer la hauteur. **Réglages → Confidentialité → Mélanger le rythme des pauses** rallonge ou raccourcit au hasard chaque pause, jusqu'à 0,25 s (un retard qui ne change que pendant que vous vous taisez, les mots ne sont donc jamais coupés), ce qui cache votre rythme de parole ; voix de base, carte son et voix IA, ajoute 0 à 0,25 s de retard.
+- **Davantage de protection de l'empreinte vocale** (cette version) : **Cacher votre micro** (une coloration aléatoire secrète à chaque session masque la réponse en fréquence propre à votre appareil), **Retirer le fond sonore** (une porte de bruit dans le moteur vocal : les bruits réguliers de la pièce, les ventilateurs et la circulation disparaissent, environ 30 ms de retard), **Retirer souffles et bruits de bouche** (les petits sons entre les mots sont baissés après 120 ms) et **Uniformiser l'articulation** (les résonances de chaque voyelle sont rapprochées de votre moyenne). **Réglages → Filtre de sortie → Retirer le ronflement électrique** enlève le ronflement du réseau à 50/60 Hz, qui peut permettre de dater et de localiser un enregistrement ; le changeur de voix de base le retire avant de changer la hauteur. **Réglages → Confidentialité → Mélanger le rythme des pauses** rallonge ou raccourcit au hasard chaque pause, jusqu'à 0,25 s (un retard qui ne change que pendant que vous vous taisez, les mots ne sont donc jamais coupés) ; seul, cela ne cache pas votre rythme de parole, voir « Rythme de parole » plus bas. Voix de base, carte son et voix IA, ajoute 0 à 0,25 s de retard.
 - **Cacher votre humeur et votre rythme** (Protection de l'empreinte vocale, cette version) : **Compression de hauteur** réduit chaque mouvement de hauteur vers votre moyenne, sauts brusques compris (mesuré sur 26 voix à 80 % : étendue 3,3 → 1,2 demi-ton, sauts 2,3 → 0,7). **Mélodie et volume neutres** remplace votre mélodie par une mélodie inventée. **Mélanger la durée des sons** rallonge ou raccourcit au hasard les sons et les pauses (0 à 0,1 s de retard). **Cacher vos cordes vocales** brouille la forme des impulsions, **Silence artificiel** met le même léger bruit dans chaque pause, et **Retirer les « euh »** coupe les longues hésitations stables (il lui arrive de toucher un vrai mot). Pour le volume, utilisez **Compression** à 100 % : un éclat de voix plus fort de 12 dB ne ressortait plus fort que d'environ 1 dB.
 - **Sons « s » standard** (Protection de l'empreinte vocale, cette version) : chaque « s » et « ch » reçoit le même sifflement standard, car la zone où le vôtre a son énergie dépend de vos dents et de votre langue. Les mots restent aussi clairs qu'avant. Cela n'enlève qu'un seul indice, utilisez-le donc avec un profil d'anonymat. **Consonnes standard** fait la même chose pour la force avec laquelle vous prononcez p, t, k et les autres consonnes sourdes : elles sortent toutes à peu près aussi fortes.
 - **Retirer l'écho de la pièce** (Protection de l'empreinte vocale, cette version) : apprend à quelle vitesse votre pièce redevient silencieuse et baisse ce qui n'est qu'un reste du son précédent, pour que la pièce ne révèle plus où vous êtes. Dans des pièces simulées, la traîne après un mot est devenue plus faible de 12 à 14 dB ; les 50 premières ms d'écho restent. Il lui faut quelques secondes de parole pour apprendre la pièce.
@@ -810,6 +828,17 @@ Emplacement : **Réglages → Enregistrements de couverture**. Une couverture e
 
 Emplacement : **Réglages → Rythme de parole**. Ajoute des pauses aléatoires entre les mots et les phrases et change sans cesse la vitesse et la durée des sons, car votre cadence peut vous identifier. La parole en direct ne peut qu'être retenue : « Retard maximal » est le maximum que cela peut ajouter, et le retard diminue de nouveau à chacune de vos pauses.
 
+Voici ce que cela cache, mesuré avec 26 personnes et un programme qui n'entend que le rythme (au hasard, il aurait raison dans 4 % des cas) :
+
+| Variation du rythme | Le programme connaît votre vraie voix | Il connaît votre voix transformée |
+|---|---|---|
+| désactivée | 73 % | 73 % |
+| 25 % | 62 % | 69 % |
+| 50 % | 41 % | 64 % |
+| 100 % | 28 % | 58 % |
+
+Le retard maximal était de 1,5 seconde. « Mélanger la durée des sons » et « Mélanger le rythme des pauses » seuls n'ont presque rien changé (71 % et 75 %). « Confidentialité maximale » n'active pas le rythme de parole, à cause du retard.
+
 - **Débit de parole en direct** (80 à 120 %) : vous fait passer pour quelqu'un qui parle plus lentement ou plus vite, à la même hauteur, dans tous les modes. Plus lent ajoute un retard que vos pauses rattrapent. Plus rapide retient le début d'une phrase jusqu'à une demi-seconde puis vous rattrape ; une fois cette avance épuisée, on vous entend à votre propre vitesse jusqu'à votre prochaine pause. Les enregistrements deviennent simplement plus longs ou plus courts.
 - **Respirations automatiques** : une respiration douce dans vos pauses, après que vous avez parlé au moins 1,5 seconde. Vous réglez combien de pauses en reçoivent une et son volume. Chaque respiration est créée à neuf et s'arrête dès que vous reprenez.
 
@@ -827,6 +856,7 @@ Emplacement : **Réglages → Confidentialité**. Un seul interrupteur qui renf
 
 Emplacement : **Réglages → Confidentialité → Un bouton change la voix**. Un appui court sur un bouton de volume, ou sur le bouton d'un casque filaire, passe d'une voix à l'autre pendant le changement de voix, même quand une autre appli est à l'écran. Une vibration pour la voix 1, deux pour la voix 2. Le volume ne bouge pas ; quand le changement de voix est arrêté, le bouton fonctionne normalement.
 
+- Le réglage n'apparaît que lorsque MicMask tourne avec Shizuku ou ROOT, en mode Base ou IA.
 - Choisissez le bouton et les deux voix. Les modes Base et IA ont chacun leur paire ; vos propres préréglages de Base sont aussi dans la liste.
 - Une voix IA met un instant à se charger. L'ancienne voix continue jusque-là, et la vibration vient quand les autres entendent la nouvelle.
 - « Appuyer pour parler » garde sa propre touche : seules les touches libres sont proposées.
@@ -839,6 +869,28 @@ Emplacement : **réglages du mode Parole**, désactivé au départ. La voix de 
 - Six chiffres ou plus à la suite comptent comme un numéro, même dits en mots (« zéro six douze… »). Les heures, prix, années, dates et petits nombres restent.
 - Dites un numéro sans longue pause : sinon, ses premiers chiffres peuvent être prononcés avant que MicMask voie que c'est un numéro.
 - Elle peut en manquer un ou en cacher un sans danger, et elle ne travaille qu'avec ce que la reconnaissance a compris. Les adresses postales et les noms restent ; utilisez « Remplacer des mots » pour ceux-là.
+
+### Traduire dans une autre langue
+
+Emplacement : **réglages du mode Parole → Traduire en**, désactivé par défaut. Vous parlez anglais, français ou arabe, et les autres entendent une autre de ces trois langues dite par la voix de synthèse. Tout se passe sur le téléphone, sans internet.
+
+Il vous faut trois choses. Ce qui manque s'affiche sous le réglage, chaque fois avec un bouton :
+
+1. **Le fichier de traduction** `MicMask-translation-1.zip` (95 Mo). Téléchargez-le avec votre navigateur depuis la page des fichiers de l'application et importez-le tel quel avec **Importer le fichier de traduction**. Ne le décompressez pas.
+2. **Une voix pour la langue que les autres doivent entendre.** La page **Liens des modèles** propose des voix.
+3. **Un modèle de reconnaissance qui comprend votre langue.** Pour le français et l'arabe, c'est Whisper (tiny ou base).
+
+Dites ensuite une phrase et faites une pause. L'écran montre ce qui a été compris et, en dessous, la traduction.
+
+À savoir :
+
+- **Il fait des erreurs.** Dans notre test, « half past three » (trois heures et demie) est devenu « six heures et demie ». Vérifiez les heures, les montants et les noms à l'écran, et ne l'utilisez pas pour des questions médicales ou juridiques ni pour des urgences.
+- Si une phrase ne peut pas être traduite, rien n'est dit et l'écran indique pourquoi. Vos propres mots ne sont jamais dits à la place.
+- Chaque phrase arrive plus tard, nettement plus tard sur un téléphone ancien. Les phrases courtes marchent le mieux.
+- Entre l'arabe et le français, la traduction passe par l'anglais, donc il se perd davantage.
+- Réglez **Langue parlée** si vous ne parlez qu'une langue. C'est plus sûr que la détection automatique.
+- Votre voix, votre accent et votre choix de mots sont cachés, mais pas ce que vous racontez.
+- « Ne pas dire les numéros et adresses » et votre liste de mots agissent aussi sur la traduction.
 
 ### Alerte bruits de fond (cette version)
 
