@@ -245,6 +245,18 @@ https://huggingface.co/csukuangfj/speaker-embedding-models/resolve/main/3dspeake
 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2
 ```
 
+التعرّف، الإنجليزية والفرنسية والألمانية والإسبانية في نموذج واحد، سريع (98 MB). مناسب لخيار **تكلّم بدل الكتابة**:
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-fast-conformer-ctc-en-de-es-fr-14288-int8.tar.bz2
+```
+
+التعرّف، العربية فقط، سريع (114 MB). للاستعمال الخاص فقط: رخصته (Moonshine Community License) لا تسمح بالاستعمال التجاري. يعرف الفصحى أكثر، واللبنانية أقل:
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-base-ar-quantized-2026-02-27.tar.bz2
+```
+
 التعرّف، لغات كثيرة: Whisper tiny ‏(110 MB) أو base ‏(197 MB، أخطاء أقل، أبطأ):
 
 ```
@@ -285,7 +297,7 @@ https://github.com/samer226/MicMask-offline/releases
 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
 ```
 
-كل نماذج التعرّف والأصوات الأخرى، بلغات كثيرة. يقبل التطبيق Whisper وMoonshine وSenseVoice وParaformer وZipformer للتعرّف، وأصوات Piper وVITS وKokoro:
+كل نماذج التعرّف والأصوات الأخرى، بلغات كثيرة. يقبل التطبيق Whisper وMoonshine وSenseVoice وParaformer وZipformer وNeMo CTC للتعرّف، وأصوات Piper وVITS وKokoro:
 
 ```
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models

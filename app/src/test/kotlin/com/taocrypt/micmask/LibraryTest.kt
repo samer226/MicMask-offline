@@ -12,7 +12,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 class LibraryTest {
-    private val info = RecInfo(RecInfo.AI, "Anna \"x\"", "ai|anna|2.0", "Pitch 2\nIndex 30%", "fr", 1766000000000, listOf("work", "Ja"), -21.5f, "مرحبا\n\"ok\"", true, true)
+    private val info = RecInfo(RecInfo.AI, "Anna \"x\"", "ai|anna|2.0", "Pitch 2\nIndex 30%", "fr", 1766000000000, listOf("work", "Ja"), -21.5f, "مرحبا\n\"ok\"", true, true, cue = "bye, 3anjad")
 
     @Test fun detailsSurviveSavingAndDamage() {
         assertEquals(info, RecInfo.decode(info.encode())); assertEquals(RecInfo(), RecInfo.decode("{}"))

@@ -1,7 +1,7 @@
 # MicMask User Manual
 <!-- manual-rev: 2026120195 -->
 
-> This manual is written for MicMask 3.2.0.
+> This manual is written for MicMask 3.3.0.
 >
 > **This is the offline build.** It has no network access at all (the app does not even hold the Internet permission). Everything that needs the internet is removed: the model repository and its downloads and previews, in-app updates, the online manual, Link (sending audio to a PC or another phone), remote connection, anonymous statistics, in-app feedback, announcements and the sponsor wall. Add voices and add-on models from files on the phone with **Import model** (see [Importing voices](#importing-voices)). Sections below that describe online features are kept for reference and are marked *(not in the offline build)*.
 
@@ -780,9 +780,9 @@ This chapter describes features of this build only.
 
 Location: **Settings → Microphone**. Everything here happens before your voice is changed, in every mode: microphone gain, noise gate, lowest and highest frequency, removed frequency ranges, microphone hum (50 / 60 Hz), automatic gain, compressor and limiter. Removing ranges adds about 80 ms in total. The narrower the range, the less accurate AI voices, speech recognition and nearby-voice removal become.
 
-### Simulated microphone (after the voice change)
+### Different microphone (after the voice change)
 
-Location: **Settings → Simulated microphone**. Makes the result sound as if it was recorded with other hardware: lowest and highest frequency, a 12-band tone curve, distance from the mouth, background hiss, built-in compression, overload distortion and sample rate.
+Location: **Settings → Different microphone**. Makes the result sound as if it was recorded with other hardware: lowest and highest frequency, a 12-band tone curve, distance from the mouth, background hiss, built-in compression, overload distortion and sample rate.
 
 - **Phone microphone** offers ready-made ones for Samsung, Blackview, Huawei, Tecno, Oppo, Xiaomi and others. Those marked "estimate" are not measured: no public measurements exist for them.
 - **Match a recording**: pick speech recorded with the phone you want to imitate, 30 seconds or more, and MicMask copies its tone.
@@ -813,7 +813,19 @@ Everything runs on the phone and without internet.
 
 ### Speak: text to speech in Arabic, English and French
 
-Location: **Sounds → Recordings → Speak**, and in the quick buttons of every mode. Type a text and tap "Speak now" to say it into the call, or "Save to library". It uses the Piper and Kokoro voices of Speech mode; the page "Model download links" lists voices for all three languages. Arabic is normally written without vowel marks, which voices need: MicMask adds them by itself. In a test with six sentences that brought the misread words down from 52 % to 5 %.
+Location: **Sounds → Recordings → Speak**, and in the quick buttons of every mode. Type a text and tap "Speak now" (or the send key of the keyboard) to say it into the call, or "Save to library". It uses the Piper and Kokoro voices of Speech mode; the page "Model download links" lists voices for all three languages. Arabic is normally written without vowel marks, which voices need: MicMask adds them by itself. In a test with six sentences that brought the misread words down from 52 % to 5 %.
+
+**Lebanese in Latin letters** (this build): type as in a chat, for example "kifak, shu 3am ta3mel". MicMask knows about 32,000 Lebanese and Levantine words by their sound, so different spellings of a word lead to the same one, and reads the others letter by letter. "Read as" below the text shows what the Arabic voice will say. The languages can be mixed; "Automatic" finds the language of every sentence. In a test with 511 Lebanese, 400 English and 400 French sentences, more than 99 % of the words got the right language. How natural it sounds was only checked by a computer listener, which knows formal Arabic: listen to it once yourself.
+
+**Fast on slow phones** (this build): the sound is made while you type and sentence by sentence, so the first one is heard as soon as possible. Only phones with very little memory keep one voice loaded instead of three; changing the language takes longer there.
+
+**Talk instead of typing** (this build): tap, talk, and tap "Done talking". What you said is written into the field, on the phone and without internet. During a call the others hear nothing meanwhile. With "Say it at once after talking" the synthetic voice says it without waiting for you. It needs a recognition model: for Arabic choose the language "Arabic" and import the Arabic one from "Model download links". Lebanese dialect is recognised with more mistakes than formal Arabic.
+
+**Your recordings in Speak** (this build):
+
+- One tap plays a recording into the call, beside the text field.
+- "Words that play it" in the details of a recording: when you type these words, the recording is played in their place, and the voice reads the rest.
+- "Use its sound for Speak" gives the synthetic voice the sound of that recording. It needs the MeanVC2 model and is slower. "Sounds like" switches it off again. Use only voices of people who agreed to it.
 
 ### Cover recordings
 

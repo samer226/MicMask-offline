@@ -1,4 +1,4 @@
-# MicMask Offline 3.2.0: how to test everything
+# MicMask Offline 3.3.0: how to test everything
 
 Work through the tests one by one and write the results into the form at the end. Every test has a number, such as **B2**, and the form has a line for each one.
 
@@ -24,7 +24,7 @@ Work through the tests one by one and write the results into the form at the end
 | Part | Needs |
 |---|---|
 | A, B, C, E, J, K | nothing extra |
-| G | nothing extra for most tests; G5, G6 and G12 need the files of part F |
+| G | nothing extra for most tests; G5, G6, G12 and G14 to G18 need the files of part F, G17 also those for voice cloning |
 | D and G9 (AI voice) | HuBERT, RMVPE and a voice, or the files for voice cloning |
 | F (Speech) | a recognition model and a voice |
 | F6 to F8 (translation) | also `MicMask-translation-1.zip`, from the same page as the app |
@@ -42,7 +42,7 @@ Work through the tests one by one and write the results into the form at the end
 ## Part A. Install and first start
 
 ### ★ A1 Install over the old version
-1. Download `MicMask-offline-3.2.0.apk` and open it. Don't uninstall the old MicMask first.
+1. Download `MicMask-offline-3.3.0.apk` and open it. Don't uninstall the old MicMask first.
 2. Open the app.
 
 Should happen: it installs as an update and opens. Your voices, presets and settings are still there.
@@ -278,18 +278,18 @@ Should happen: voice or speed is different the second time.
 
 Should happen: most words are right. Write down what was wrong.
 
-### ★ F6 Import the translation file (new)
+### ★ F6 Import the translation file (new in 3.2)
 1. In the settings of the Speech page choose a language under **Translate into**, then tap **Import translation file** and pick `MicMask-translation-1.zip`. Don't unpack it.
 
 Should happen: the app says it was imported, and the line about the missing file is gone.
 
-### ★ F7 Translate (new)
+### ★ F7 Translate (new in 3.2)
 1. Say five short sentences, for example "Where are you?", "I will call you tomorrow." and one with a time of day.
 2. Try each direction you understand: English, French, Arabic.
 
 Should happen: your words appear, the translation is below them, and the voice speaks only the translation. Write down wrong ones. Times such as "half past three" are known to go wrong.
 
-### F8 Translation fails safely (new)
+### F8 Translation fails safely (new in 3.2)
 1. Say something in a language that isn't English, French or Arabic, or mumble.
 
 Should happen: either nothing is spoken or a wrong sentence, but never your own voice.
@@ -331,7 +331,7 @@ Should happen: it answers four questions and marks the name and the number. This
 ### G6 Text to speech
 1. In the Library open **Speak**, type a sentence in English, French or Arabic and tap **Speak now**.
 
-Should happen: the voice reads it correctly.
+Should happen: the voice reads it correctly. With **Automatic: each language its own voice** every language gets the right voice.
 
 ### G7 Your own sounds
 1. **Import local audio** with an mp3, then share an audio file from another app to MicMask.
@@ -368,28 +368,60 @@ Should happen: most words are right. This needs a recognition model.
 
 Should happen: it reads Chinese text. Other languages aren't supported on this page.
 
+### ★ G14 Lebanese in Latin letters (new)
+1. Import an Arabic voice (see **Model download links**). Open **Speak** and type "kifak, shu 3am ta3mel".
+2. Wait a second and read the line **Read as**. Then tap **Speak now** during a call.
+3. Type five sentences the way you write them in a chat, and one that mixes English, French and Lebanese.
+
+Should happen: **Read as** shows the right words in Arabic letters, and the other person understands them. Write down each word that is read wrong, exactly as you typed it.
+
+### ★ G15 Talk instead of typing (new)
+1. In **Speak** tap **Talk instead of typing**, say a sentence and tap **Done talking**. Do it once in English, once in French and once in Lebanese, with the matching language chosen.
+2. Do it again during a call and ask the other person what they heard while you talked.
+3. Switch on **Say it at once after talking** and say one more sentence.
+
+Should happen: the text appears in the field, most words are right, and the other person hears nothing while you talk. In step 3 the synthetic voice says the sentence by itself.
+
+### G16 Recordings in Speak (new)
+1. Tap one of the recordings below the text field during a call.
+2. In the **Library** open a recording, tap **Details**, enter "bye" under **Words that play it** and save. In **Speak** type "ok bye" and tap **Speak now**.
+
+Should happen: both times the other person hears the recording. In step 2 the synthetic voice says "ok" first.
+
+### G17 The voice sounds like a recording (new)
+1. In the details of a recording of 5 to 10 seconds tap **Use its sound for Speak**. Then type a sentence and tap **Speak now**.
+2. Set **Sounds like** back to **The voice's own sound**.
+
+Should happen: the synthetic voice sounds like the person in the recording, and after step 2 like itself again.
+
+### G18 Speed of Speak (new)
+1. Type a short sentence, wait three seconds and tap **Speak now**. Then type another one and tap at once.
+2. Do the same during a call with an AI voice running.
+
+Should happen: the first one starts almost at once, the second one after a short wait. Write down the waiting times in seconds. The AI voice doesn't stutter.
+
 ---
 
 ## Part H. Privacy
 
-### ★ H1 Never my real voice (new)
+### ★ H1 Never my real voice (new in 3.2)
 1. **Settings → Voice changing settings → Never my real voice**: tick your messenger.
 2. Leave the voice changer **off** and record a voice message. Listen on the second phone.
 
 Should happen: the message is silent, and the list says **Protected: hears silence now**.
 
-### ★ H2 The changed voice still gets through (new)
+### ★ H2 The changed voice still gets through (new in 3.2)
 1. Start voice changing and record another voice message in the same messenger.
 
 Should happen: the changed voice is there, from the first word.
 
-### ★ H3 Stop and crash during a call (new)
+### ★ H3 Stop and crash during a call (new in 3.2)
 1. Call the second phone with voice changing on. Tap **Stop** in the middle of a sentence and go on talking.
 2. Tap **Start** again. Then open Android's settings → Apps → MicMask, tap "Force stop" and go on talking.
 
 Should happen: silence both times, never your real voice. After Start the changed voice comes back within a few seconds.
 
-### H4 After a restart, and switching it off (new)
+### H4 After a restart, and switching it off (new in 3.2)
 1. Restart the phone and record a message without opening MicMask. Your real voice is heard: that is a known limit.
 2. Start Shizuku, open MicMask, record again: silent.
 3. Untick the messenger and record again: your real voice is heard, as normal.
@@ -663,9 +695,9 @@ RESULTS
   F3 Numbers and words:
   F4 New voice every session:
   F5 French and Arabic:
-* F6 Import the translation file (new):
-* F7 Translate (new):
-  F8 Translation fails safely (new):
+* F6 Import the translation file (new in 3.2):
+* F7 Translate (new in 3.2):
+  F8 Translation fails safely (new in 3.2):
   F9 The other speech settings:
   G1 Sounds into a call:
   G2 Phrases and expressions:
@@ -680,10 +712,15 @@ RESULTS
   G11 Quick library and floating recorder:
   G12 Text of a recording:
   G13 Chinese text to speech:
-* H1 Never my real voice (new):
-* H2 The changed voice still gets through (new):
-* H3 Stop and crash during a call (new):
-  H4 After a restart, and switching it off (new):
+* G14 Lebanese in Latin letters (new):
+* G15 Talk instead of typing (new):
+  G16 Recordings in Speak (new):
+  G17 The voice sounds like a recording (new):
+  G18 Speed of Speak (new):
+* H1 Never my real voice (new in 3.2):
+* H2 The changed voice still gets through (new in 3.2):
+* H3 Stop and crash during a call (new in 3.2):
+  H4 After a restart, and switching it off (new in 3.2):
 * H5 Mute:
   H6 Voice focus:
   H7 Find my best mask:
@@ -759,7 +796,7 @@ Ready for release (yes / no / only after fixing test ...):
 
 # Checklist: every single control
 
-This part is optional and long. It lists all 627 switches, sliders, buttons and voices that have a "?" in the app, in the order of the app's pages. The tests above already use the important ones. Use the list when you want to be sure that nothing was left out.
+This part is optional and long. It lists all 636 switches, sliders, buttons and voices that have a "?" in the app, in the order of the app's pages. The tests above already use the important ones. Use the list when you want to be sure that nothing was left out.
 
 Write `x` between the brackets if it works. If it doesn't, write `!` and a few words behind it, for example `- [!] Chorus: crackles`. Leave the brackets empty if you haven't tried it.
 
@@ -810,6 +847,15 @@ Write `x` between the brackets if it works. If it doesn't, write `!` and a few w
 - [ ] New recording
 - [ ] Speak
 - [ ] Voice to speak with
+- [ ] Language of the text
+- [ ] Read as
+- [ ] Talk instead of typing
+- [ ] Say it at once after talking
+- [ ] Mute my own voice
+- [ ] Sounds like
+- [ ] Recordings to tap
+- [ ] Words that play it
+- [ ] Use its sound for Speak
 - [ ] Speaking speed
 - [ ] Library
 - [ ] Text of the recording

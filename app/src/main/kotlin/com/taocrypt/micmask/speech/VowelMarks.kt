@@ -15,9 +15,10 @@ class VowelMarks(model: File) : Closeable {
     private val env = OrtEnvironment.getEnvironment()
     private val sess: OrtSession = env.createSession(model.path, OrtSession.SessionOptions().apply { setIntraOpNumThreads(1); setInterOpNumThreads(1) })
 
-    fun add(text: String): String = sentences(text).joinToString("") { s ->
+    /** [keep] = Lebanese: words that already have marks stay as they are (else they are only a hint), and the others lose the endings of formal Arabic */
+    fun add(text: String, keep: Boolean = false): String = sentences(text).joinToString("") { s ->
         val (chars, hints) = encode(s)
-        if (chars.isEmpty() || !isArabic(s)) s else annotate(s, run(chars, hints))
+        if (chars.isEmpty() || !isArabic(s)) s else annotate(s, run(chars, hints)).let { if (keep) keep(s, it) else it }
     }
 
     private fun run(chars: LongArray, hints: LongArray): IntArray {
@@ -37,6 +38,12 @@ class VowelMarks(model: File) : Closeable {
         private fun isMark(c: Char) = c in '\u064B'..'\u0652'
         private fun number(c: Char): Int = if (c.isDigit()) 2 else if (c == '_') -1 else LETTERS.indexOf(c)
         fun isArabic(s: String) = s.any { it in '\u0621'..'\u064A' }
+        /** Every Arabic word has marks */
+        internal fun complete(s: String) = s.split(' ', '\n').all { w -> !isArabic(w) || w.any(::isMark) }
+        internal fun keep(typed: String, made: String): String { val a = typed.split(' '); val b = made.split(' '); return if (a.size != b.size) made else a.indices.joinToString(" ") { if (a[it].any(::isMark)) a[it] else spoken(b[it]) } }
+        private val END = Regex("[\u064B-\u0650]+(?=[^\\p{L}\\p{M}]*$)"); private val TA = Regex("([\\p{L}])[\\p{M}]*\u0629[\\p{M}]*(?=[^\\p{L}\\p{M}]*$)")
+        /** "al-madinati" → "al-madine", "al-akli" → "al-akl" */
+        internal fun spoken(w: String) = if ('\u0629' in w) TA.replace(w) { m -> m.groupValues[1] + if (m.groupValues[1][0] in "حخعغصضطظقر") "\u064Eا" else "\u0650" } else END.replace(w, "\u0652")
 
         /** Cut after sentence ends and line breaks, so that one run stays short; joined they are the text again */
         internal fun sentences(t: String): List<String> = t.split(Regex("(?<=[.!?\u061F\u061B\n])")).filter { it.isNotEmpty() }.flatMap { it.chunked(1000) }

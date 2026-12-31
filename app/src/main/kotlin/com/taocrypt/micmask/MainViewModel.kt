@@ -22,6 +22,8 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.withLock
 import kotlin.math.abs
 
 /** What the app knows of the looper: [state] = Looper.EMPTY…, length and position in ms */
@@ -76,6 +78,8 @@ data class CardState(
     val accCapPkgs: List<String> = emptyList(),
 )
 
+/** "Speak": language of the typed text ("" = guess), cloned voice whose sound it gets ("" = its own), say dictated text at once; how the typed Lebanese is read; dictating: 0 no, 1 listening, 2 writing, and the text heard */
+data class QuickUi(val lang: String = "", val sound: String = "", val now: Boolean = false, val read: String = "", val hear: Int = 0, val heard: String = "")
 /** Kill switch "Never my real voice": the protected apps (`package@user`, comma-separated) and what each of them hears now. A part of [UiState] */
 data class GuardUi(val spec: String = "", val states: Map<com.taocrypt.micmask.inject.GuardApp, com.taocrypt.micmask.inject.MicGuard.State> = emptyMap())
 
@@ -428,7 +432,8 @@ data class UiState(
     /** A finished recording waiting for its name, group and tags */
     val recDraft: RecDraft? = null,
     val recFilter: RecFilter = RecFilter(),
-    /** "Speak" panel: working / the voice it uses (SpeechModel.rel, "" = first) */
+    /** "Speak" panel: working / the voice it uses (SpeechModel.rel, "" = one for each language) */
+    val quick: QuickUi = QuickUi(),
     val speakBusy: Boolean = false, val speakVoice: String = "", val speakSpeed: Float = 1f, val speakSid: Int = 0,
     /** Vocal expressions: recordings of women "f" or men "m", and whether the voice changer gets them */
     val exprVoice: String = "f", val exprFollow: Boolean = true,
@@ -1338,23 +1343,94 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
     private var speakIdle: kotlinx.coroutines.Job? = null
     fun setSpeak(voice: String = _state.value.speakVoice, speed: Float = _state.value.speakSpeed, sid: Int = _state.value.speakSid) {
         prefs.edit().putString("speak_voice", voice).putFloat("speak_speed", speed).putInt("speak_sid", sid).apply(); _state.value = _state.value.copy(speakVoice = voice, speakSpeed = speed, speakSid = sid) }
-    /** [live] = into the call right away, one text after the other; else into the library */
+    fun setQuick(q: QuickUi) { prefs.edit().putString("speak_lang", q.lang).putString("speak_sound", q.sound).putBoolean("speak_now", q.now).apply(); _state.value = _state.value.copy(quick = q) }
+    private suspend fun plan(text: String): List<com.taocrypt.micmask.speech.Utter> { val st = _state.value; val voices = st.speechModels.filter { it.kind != com.taocrypt.micmask.speech.SpeechKind.ASR }
+        if (voices.isEmpty()) error(tr("还没有语音：先在下面导入一个"))
+        val cues = st.sounds.flatMap { s -> RecInfo.tags(s.info?.cue.orEmpty()).map { it to s.id } }
+        return withContext(Dispatchers.Default) { com.taocrypt.micmask.speech.QuickPlan.of(text, com.taocrypt.micmask.speech.QuickText.get(ctx), voices, voices.firstOrNull { it.rel == st.speakVoice }, st.quick.lang, cues) } }
+    /** What was made last, so that the same words, and those prepared while typing, are heard at once. In memory only, until [Speaker] is released */
+    private val made = LinkedHashMap<String, ShortArray>(16, 0.75f, true)
+    private fun make(u: com.taocrypt.micmask.speech.Utter, st: UiState): ShortArray =
+        if (u.rec != null) pcmOf(st.sounds.firstOrNull { it.id == u.rec } ?: error(tr("录音不见了"))) else read(u, st)
+    private val reading = Any()
+    /** One at a time: "Speak now" waits for the sentence that is still being prepared and takes it, instead of making it a second time */
+    private fun read(u: com.taocrypt.micmask.speech.Utter, st: UiState): ShortArray = synchronized(reading) {
+        val v = u.voice!!; val sid = if (v.rel == st.speakVoice) st.speakSid else 0
+        val key = "${v.rel}|$sid|${st.speakSpeed}|${st.quick.sound}|${u.text}"; synchronized(made) { made[key] }?.let { return it }
+        var x = com.taocrypt.micmask.speech.Speaker.say(ctx, v, u.text, sid, st.speakSpeed, u.marked)
+        if (st.quick.sound.isNotEmpty()) x = com.taocrypt.micmask.speech.Speaker.sound(ctx, x, ModelStore.locate(ctx, ModelStore.mv2Emb(st.quick.sound)) ?: error(tr("克隆的声音不见了，请重新选一个")))
+        val g = com.taocrypt.micmask.speech.QuickPlan.gain(RecInfo.loudness(x)); x = ShortArray(x.size) { (x[it] * g).toInt().coerceIn(-32768, 32767).toShort() }
+        synchronized(made) { made[key] = x; while (made.size > 12) made.remove(made.keys.first()) }
+        x
+    }
+    private fun speakLater() { speakIdle?.cancel(); speakIdle = viewModelScope.launch(Dispatchers.IO) { kotlinx.coroutines.delay(60_000); com.taocrypt.micmask.speech.Speaker.release(); synchronized(made) { made.clear() }
+        withContext(Dispatchers.Main) { if (_state.value.quick.hear == 0) { ear?.second?.close(); ear = null } } } }
+    private fun speakError(e: Throwable) = when { e is com.taocrypt.micmask.speech.QuickPlan.NoVoice -> toast(when (e.lang) { "ar" -> tr("这段是阿拉伯文，需要一个阿拉伯语语音"); "fr" -> tr("还没有能读法语的语音"); else -> tr("还没有能读英语的语音") }); else -> { L.e("Speak failed", e); toast(tr("朗读失败：{0}", e.message)) } }
+    private val speakTurn = kotlinx.coroutines.sync.Mutex()
+    /** [live] = into the call, sentence by sentence as they are ready, one text after the other; else into the library */
     fun speak(text: String, live: Boolean) {
-        val st = _state.value; val voices = st.speechModels.filter { it.kind != com.taocrypt.micmask.speech.SpeechKind.ASR }
-        val chosen = voices.firstOrNull { it.rel == st.speakVoice } ?: voices.firstOrNull() ?: return toast(tr("还没有语音：先在下面导入一个"))
-        val v = com.taocrypt.micmask.speech.SpeechModels.voiceFor(text, chosen, voices) ?: return toast(tr("这段是阿拉伯文，需要一个阿拉伯语语音"))
-        speakIdle?.cancel(); speakJobs.removeAll { it.isCompleted }
-        speakJobs += viewModelScope.launch {
+        speakIdle?.cancel(); speakAhead?.cancel(); speakJobs.removeAll { it.isCompleted }; val st = _state.value
+        speakJobs += viewModelScope.launch { speakTurn.withLock { try {
             _state.value = _state.value.copy(speakBusy = true)
-            val r = withContext(Dispatchers.IO) { runCatching { com.taocrypt.micmask.speech.Speaker.say(ctx, v, text, if (v == chosen) st.speakSid else 0, st.speakSpeed) } }
-            _state.value = _state.value.copy(speakBusy = false)
-            speakIdle?.cancel(); speakIdle = viewModelScope.launch(Dispatchers.IO) { kotlinx.coroutines.delay(60_000); com.taocrypt.micmask.speech.Speaker.release() }
-            val pcm = r.getOrElse { L.e("Speak failed", it); toast(tr("朗读失败：{0}", it.message)); return@launch }
-            if (!live) { val i = RecInfo(RecInfo.TTS, v.name, "tts|${v.rel}|${if (v == chosen) st.speakSid else 0}", tr("语速 {0}×", "%.2f".format(Locale.US, st.speakSpeed)), v.lang, System.currentTimeMillis(), text = text.trim())
-                _state.value = _state.value.copy(recDraft = RecDraft(pcm, i, text.trim().take(30))); return@launch }
-            sayLive(tr("朗读"), pcm)
+            val all = plan(text); val parts = ArrayList<ShortArray>()
+            for (u in all) { val x = withContext(Dispatchers.IO) { make(u, st) }; if (live) speakJobs += viewModelScope.launch { sayLive(tr("朗读"), x) } else parts += x }
+            if (!live) { val v = all.firstNotNullOfOrNull { it.voice }; val gap = ShortArray(SoundBoard.SR / 8)
+                val pcm = parts.reduceOrNull { a, b -> a + gap + b } ?: error("no sound")
+                val i = RecInfo(RecInfo.TTS, v?.name.orEmpty(), "tts|${v?.rel}|${if (v?.rel == st.speakVoice) st.speakSid else 0}|${st.quick.sound}", tr("语速 {0}×", "%.2f".format(Locale.US, st.speakSpeed)), all.mapNotNull { it.voice?.lang }.distinct().singleOrNull().orEmpty(), System.currentTimeMillis(), text = text.trim())
+                _state.value = _state.value.copy(recDraft = RecDraft(pcm, i, text.trim().take(30))) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { speakError(e) } finally { _state.value = _state.value.copy(speakBusy = false); speakLater() } } }
+    }
+    private var speakAhead: kotlinx.coroutines.Job? = null
+    /** While you type: shows how Lebanese is read, and makes the sound so that it is ready when you tap. Not while an AI voice needs the processor */
+    fun speakTyped(text: String) {
+        speakAhead?.cancel(); val st = _state.value
+        speakAhead = viewModelScope.launch { try {
+            val all = if (text.isBlank()) emptyList() else plan(text)
+            _state.value = _state.value.copy(quick = _state.value.quick.copy(read = if (text.any { it in 'a'..'z' || it in 'A'..'Z' }) all.filter { it.marked }.joinToString(" ") { it.text } else ""))
+            if (all.isEmpty() || text.length > 200 || st.speakBusy || st.liveOn && st.liveAi) return@launch
+            speakIdle?.cancel(); withContext(Dispatchers.IO) { for (u in all) if (u.rec == null) { kotlinx.coroutines.yield(); make(u, st) } }; speakLater()
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { L.w("Preparing the typed text failed: ${e.javaClass.simpleName}") } }
+    }
+    // ---- dictating: what you say becomes text in the "Speak" panel, and a synthetic voice can say it at once
+    /** The recogniser used last, with its key, so that the next sentence doesn't wait for it; goes with the voices after a minute */
+    private var ear: Pair<String, com.taocrypt.micmask.speech.Transcriber>? = null
+    @Volatile private var hearStop = false
+    private fun quick(f: (QuickUi) -> QuickUi) { _state.value = _state.value.copy(quick = f(_state.value.quick)) }
+    fun heardTaken() = quick { it.copy(heard = "") }
+    /** Starts listening, or ends it and writes. In a call the injection process listens, and the others hear nothing meanwhile */
+    fun dictate() {
+        val q = _state.value.quick; if (q.hear == 1) { hearStop = true; return }; if (q.hear != 0) return
+        val asr = com.taocrypt.micmask.speech.SpeechModels.asrFor(com.taocrypt.micmask.speech.SpeechModels.list(ctx), q.lang, speechPrefs().asr) ?: return toast(sendCheck.noAsr())
+        val inj = com.taocrypt.micmask.inject.MicInjector; val live = _state.value.liveOn; val mute = live && !_state.value.micOff
+        if (_state.value.recording || takeJob != null) return
+        if (mute) setMicOff(true)   // before the take starts, so that nothing of it goes out
+        if (live && !inj.takeStart(TAKE_S)) { if (mute) setMicOff(false); return toast(tr("先开始实时变声")) }
+        hearStop = false; quick { it.copy(hear = 1) }; speakIdle?.cancel()
+        viewModelScope.launch { try {
+            val key = asr.rel + "|" + q.lang
+            val load = this.async(Dispatchers.IO) { ear?.takeIf { it.first == key }?.second ?: run { ear?.second?.close(); ear = null; com.taocrypt.micmask.speech.SpeechModels.vadFile(ctx)
+                com.taocrypt.micmask.speech.Transcriber(com.taocrypt.micmask.speech.SpeechModels.root(ctx), asr, q.lang).also { ear = key to it } } }
+            val x = withContext(Dispatchers.IO) {
+                if (!live) MeanVc2Speaker.record({ hearStop }, TAKE_S) { _, _ -> }
+                else { var ms = 0; while (!hearStop && ms < TAKE_S * 1000 && inj.liveOn) { kotlinx.coroutines.delay(50); ms += 50 }; sendCheck.to16k(inj.takeStop() ?: ShortArray(0)) } }
+            if (mute) setMicOff(false)
+            quick { it.copy(hear = 2) }
+            val t = withContext(Dispatchers.IO) { load.await().text(x).joinToString(" ") { it.text }.trim() }
+            if (t.isEmpty()) toast(tr("没听出有人说话")) else if (q.now) speak(t, live = true) else quick { it.copy(heard = t) }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Throwable) { L.w("Dictating failed: ${e.javaClass.simpleName}"); if (mute && _state.value.micOff) setMicOff(false); toast(tr("没写成：{0}", e.message)) }
+        finally { quick { it.copy(hear = 0) }; speakLater() } }
+    }
+    /** The synthetic voice gets the sound of a recording: its voiceprint is saved like one of "Extract voice" and chosen */
+    fun soundFrom(s: SoundBoard.Sound) {
+        mvxBlocked()?.let { return toast(it) }; if (!MeanVc2Store.ready(ctx)) return toast(tr("需要先在「提取音色」页导入 MeanVC2 模型"))
+        mvxStopRec = false; mvxCancel = false; mvxMsg.value = null; mvxResult.value = null
+        mvxJob = viewModelScope.launch(Dispatchers.IO) {
+            try { toast(tr("正在提取音色…")); mvxProcess(sendCheck.to16k(pcmOf(s)), s.name) } catch (t: Throwable) { mvxFail(t) } finally { mvxStage.value = null }
+            withContext(Dispatchers.Main) { if (mvxResult.value != null && mvxSave(s.name)) { setQuick(_state.value.quick.copy(sound = mvxSaved)); toast(tr("朗读现在用「{0}」的声音", s.name)) } else mvxMsg.value?.let { toast(it) } }
         }
     }
+    /** Cloned voices to choose from: file name to shown name */
+    fun cloned(): List<Pair<String, String>> = if (!MeanVc2Store.ready(ctx)) emptyList() else ModelStore.voices(ctx).filter { ModelStore.isMv2(ctx, it) }.map { it to ModelStore.voiceLabel(ctx, it) }
     /** Into the call, after what is still being said there. [still] is asked when its turn comes */
     private suspend fun sayLive(name: String, pcm: ShortArray, gain: Float = _state.value.sfxGain, still: () -> Boolean = { true }) {
         speakLock.lock()
@@ -3135,7 +3211,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         migrateRenamedPresets()
         ContactVoices.decode(prefs.getString("contacts", null)).let { l -> _state.value = _state.value.copy(contacts = l, contactSel = prefs.getString("contact_sel", null)?.toLongOrNull()?.let { s -> l.firstOrNull { it.seed == s } }) }
         com.taocrypt.micmask.inject.MicInjector.voiceSeed = { _state.value.let { s -> if (s.liveMode == 1) s.contact?.seed else null } }
-        _state.value = _state.value.copy(voiceTab = prefs.getInt("voice_tab", 0), speakVoice = prefs.getString("speak_voice", "").orEmpty(), speakSpeed = prefs.getFloat("speak_speed", 1f), speakSid = prefs.getInt("speak_sid", 0), exprVoice = prefs.getString("expr_voice", "f") ?: "f", exprFollow = prefs.getBoolean("expr_follow", true), speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs(), sounds = SoundBoard.list(ctx), sfxTab = prefs.getInt("sfx_tab", 0), gridLayout = prefs.getBoolean("grid_layout", true),
+        _state.value = _state.value.copy(voiceTab = prefs.getInt("voice_tab", 0), speakVoice = prefs.getString("speak_voice", "").orEmpty(), speakSpeed = prefs.getFloat("speak_speed", 1f), speakSid = prefs.getInt("speak_sid", 0), quick = QuickUi(prefs.getString("speak_lang", "").orEmpty(), prefs.getString("speak_sound", "").orEmpty(), prefs.getBoolean("speak_now", false)), exprVoice = prefs.getString("expr_voice", "f") ?: "f", exprFollow = prefs.getBoolean("expr_follow", true), speechModels = com.taocrypt.micmask.speech.SpeechModels.list(ctx), speechCfg = speechPrefs(), sounds = SoundBoard.list(ctx), sfxTab = prefs.getInt("sfx_tab", 0), gridLayout = prefs.getBoolean("grid_layout", true),
             sfxGain = prefs.getFloat("sfx_gain", 0.8f), sfxLoop = prefs.getBoolean("sfx_loop", false),
             sfxMonFx = sfxMonInit(), sfxMonLocal = sfxMonInit(), fx = loadFx("fx"), fxPreset = prefs.getString("fx_preset", "原声") ?: "原声",
             presetLevel = prefs.getInt("preset_level", 1).coerceIn(0, 2),
@@ -3893,6 +3969,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
             } finally { mvxStage.value = null; if (mvxPreview.value == 1) mvxPreview.value = 0 }
         }
     }
+    private var mvxSaved = ""
     /** Saves it as a voiceprint voice <voice>_mv2.emb (same format as the test voiceprint), shown name = [name]; returns whether it worked */
     fun mvxSave(name: String): Boolean {
         val r = mvxResult.value ?: return false
@@ -3910,7 +3987,7 @@ class MainViewModel(app: Application) : AndroidViewModel(app) {
         ModelStore.setVoiceAlias(ctx, v, nm)
         L.i("voiceprint extraction: voiceprint voice $v saved (shown as $nm, ${r.voicedMs}ms of speech, source ${r.src})")
         refreshVoices()
-        mvxPreviewStop(); mvxResult.value = null
+        mvxPreviewStop(); mvxResult.value = null; mvxSaved = v
         mvxMsg.value = tr("已保存为音色「{0}」，在变声页的音色列表里选它即可用 MeanVC2 实时变声", nm)
         return true
     }

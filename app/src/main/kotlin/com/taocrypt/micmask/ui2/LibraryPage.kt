@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -22,6 +24,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.taocrypt.micmask.MainViewModel
@@ -31,6 +34,7 @@ import com.taocrypt.micmask.SoundBoard
 import com.taocrypt.micmask.UiState
 import com.taocrypt.micmask.speech.SpeechKind
 import com.taocrypt.micmask.tr
+import kotlinx.coroutines.delay
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Text
@@ -115,7 +119,7 @@ private fun SoundRow(vm: MainViewModel, st: UiState, s: SoundBoard.Sound, quick:
 @Composable
 private fun RecDetails(vm: MainViewModel, s: SoundBoard.Sound, i: RecInfo, close: () -> Unit) {
     var name by remember { mutableStateOf(s.name) }; var group by remember { mutableStateOf(groupName(s.pack)) }; var tags by remember { mutableStateOf(i.tags.joinToString(", ")) }
-    var fav by remember { mutableStateOf(i.fav) }; var cover by remember { mutableStateOf(i.cover) }; var talk by remember { mutableStateOf(i.talk) }; var sure by remember { mutableStateOf(false) }
+    var fav by remember { mutableStateOf(i.fav) }; var cover by remember { mutableStateOf(i.cover) }; var talk by remember { mutableStateOf(i.talk) }; var cue by remember { mutableStateOf(i.cue) }; var sure by remember { mutableStateOf(false) }
     WindowDialog(show = true, title = tr("录音详情"), onDismissRequest = close) {
         Column(Modifier.heightIn(max = 480.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             val facts = listOf(tr("来源") to sourceName(i.source), tr("声音") to i.voice, tr("语言") to i.lang, tr("时长") to length(s), tr("响度") to if (i.loud != 0f) "%.0f dB".format(i.loud) else "",
@@ -125,10 +129,12 @@ private fun RecDetails(vm: MainViewModel, s: SoundBoard.Sound, i: RecInfo, close
             TextField(value = name, onValueChange = { name = it.take(40) }, label = tr("名称"), singleLine = true)
             TextField(value = group, onValueChange = { group = it.take(36) }, label = tr("分组"), singleLine = true)
             TextField(value = tags, onValueChange = { tags = it.take(300) }, label = tr("标签，用逗号分开"), singleLine = true)
+            Row(verticalAlignment = Alignment.CenterVertically) { HelpIcon("打这些字就放它"); TextField(value = cue, onValueChange = { cue = it.take(200) }, label = tr("打这些字就放它"), singleLine = true, modifier = Modifier.weight(1f)) }
+            Row(verticalAlignment = Alignment.CenterVertically) { HelpIcon("朗读用这段声音"); TextButton(tr("朗读用这段声音"), onClick = { close(); vm.soundFrom(s) }, modifier = Modifier.weight(1f)) }
             SwitchPreference(checked = fav, onCheckedChange = { fav = it }, title = tr("收藏"), help = "收藏录音", summary = tr("显示在快捷录音库和悬浮窗最前面"))
             SwitchPreference(checked = cover, onCheckedChange = { cover = it }, title = tr("可用来掩护"), help = "可用来掩护")
             SwitchPreference(checked = talk, onCheckedChange = { talk = it }, title = tr("可用来填补停顿"), help = "可用来填补停顿")
-            TextButton(tr("保存"), enabled = name.isNotBlank() && group.isNotBlank(), onClick = { vm.editRecording(s, name, group, i.copy(tags = RecInfo.tags(tags), fav = fav, cover = cover, talk = talk)); close() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
+            TextButton(tr("保存"), enabled = name.isNotBlank() && group.isNotBlank(), onClick = { vm.editRecording(s, name, group, i.copy(tags = RecInfo.tags(tags), fav = fav, cover = cover, talk = talk, cue = cue.trim())); close() }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.textButtonColorsPrimary())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(if (sure) tr("确定删除？") else tr("删除"), onClick = { if (sure) { vm.deleteSound(s); close() } else sure = true }, modifier = Modifier.weight(1f))
                 TextButton(tr("取消"), onClick = close, modifier = Modifier.weight(1f))
@@ -181,27 +187,50 @@ internal fun QuickButtons(vm: MainViewModel, st: UiState) {
     if (speak) WindowDialog(show = true, title = tr("朗读"), onDismissRequest = { speak = false }) { Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState())) { SpeakPanel(vm, st, Modifier) } }
 }
 
-/** Typed text in a synthetic voice: into the call or into the library */
+/** Typed or dictated text in a synthetic voice: into the call or into the library */
 @Composable
 internal fun SpeakPanel(vm: MainViewModel, st: UiState, modifier: Modifier) {
     LaunchedEffect(Unit) { vm.speechRefresh() }
-    var text by rememberSaveable { mutableStateOf("") }
-    val voices = st.speechModels.filter { it.kind != SpeechKind.ASR }
+    var text by rememberSaveable { mutableStateOf("") }; val q = st.quick
+    val voices = st.speechModels.filter { it.kind != SpeechKind.ASR }; val chosen = voices.firstOrNull { it.rel == st.speakVoice }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { u -> if (u != null) vm.speechImport(u) }
+    val mic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) vm.dictate() }
+    fun say() { if (text.isNotBlank()) { vm.speak(text, live = true); text = "" } }
+    LaunchedEffect(text, q.lang, q.sound, st.speakVoice, st.speakSpeed) { delay(600); vm.speakTyped(text) }
+    LaunchedEffect(q.heard) { if (q.heard.isNotEmpty()) { text = (text.trimEnd() + " " + q.heard).trim(); vm.heardTaken() } }
     Column(modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (voices.isEmpty()) Text(tr("还没有语音。「模型下载链接」页有阿拉伯语、英语和法语的语音，每个约 20 MB：下载、解压，再导入文件夹。"), fontSize = 13.sp)
         else {
-            WindowDropdownPreference(items = voices.map { (if (it.lang.isNotEmpty()) "[${it.lang}] " else "") + it.name.removePrefix("vits-piper-") }, selectedIndex = voices.indexOfFirst { it.rel == st.speakVoice }.coerceAtLeast(0),
-                title = tr("朗读用的语音"), help = "朗读用的语音", onSelectedIndexChange = { vm.setSpeak(voice = voices[it].rel) })
-            TextField(value = text, onValueChange = { text = it.take(5000) }, label = tr("要朗读的文字"), maxLines = 6, modifier = Modifier.fillMaxWidth())
-            LabeledSlider("朗读语速", "%.2f×".format(st.speakSpeed), null, st.speakSpeed, 0.5f..2f) { vm.setSpeak(speed = snapTo(it, 0.05f)) }
-            if ((voices.firstOrNull { it.rel == st.speakVoice } ?: voices.first()).kind == SpeechKind.KOKORO)
-                TextField(value = st.speakSid.toString(), onValueChange = { v -> vm.setSpeak(sid = v.filter(Char::isDigit).take(4).toIntOrNull() ?: 0) }, label = tr("说话人编号（多说话人语音）"), singleLine = true)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(tr("存到录音库"), enabled = text.isNotBlank() && !st.speakBusy, onClick = { vm.speak(text, live = false) }, modifier = Modifier.weight(1f))
-                TextButton(if (st.speakBusy) tr("正在生成…") else tr("现在说"), enabled = text.isNotBlank(), onClick = { vm.speak(text, live = true); text = "" }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
+            TextField(value = text, onValueChange = { text = it.take(5000) }, label = tr("要朗读的文字"), maxLines = 6, modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send), keyboardActions = KeyboardActions(onSend = { say() }))
+            if (q.read.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically) { HelpIcon("读作"); Text(tr("读作：{0}", q.read), fontSize = 13.sp, color = MiuixTheme.colorScheme.onSurfaceVariantSummary) }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                HelpIcon("说话转文字")
+                TextButton(when (q.hear) { 1 -> tr("■ 说完了"); 2 -> tr("正在写…"); else -> tr("说话转文字") }, enabled = q.hear != 2, onClick = { if (st.liveOn || vm.hasMicPermission()) vm.dictate() else mic.launch(android.Manifest.permission.RECORD_AUDIO) },
+                    modifier = Modifier.weight(1f), colors = if (q.hear == 1) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors())
+                TextButton(if (st.speakBusy) tr("正在生成…") else tr("现在说"), enabled = text.isNotBlank(), onClick = { say() }, modifier = Modifier.weight(1f), colors = ButtonDefaults.textButtonColorsPrimary())
             }
             if (st.speakBusy || st.sfxPlaying?.startsWith(SoundBoard.REC + "/") == true) TextButton(tr("■ 停止"), onClick = { vm.stopSpeaking() }, modifier = Modifier.fillMaxWidth())
+            // recordings beside the text: one tap plays them
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                HelpIcon("朗读旁边的录音")
+                val recs = remember(st.sounds) { recordings(st).sortedWith(compareByDescending<SoundBoard.Sound> { it.info?.fav == true }.thenByDescending { it.info?.cue.orEmpty().isNotEmpty() }).take(20) }
+                if (recs.isEmpty()) Text(tr("还没有录音。在「音效」页的「录音」里添加。"), fontSize = 13.sp)
+                recs.forEach { r -> val on = st.sfxPlaying == r.id; TextButton((if (on) "■ " else "▶ ") + SoundBoard.label(r), onClick = { vm.playSound(r.id) }, colors = if (on) ButtonDefaults.textButtonColorsPrimary() else ButtonDefaults.textButtonColors()) }
+            }
+            if (st.liveOn) SwitchPreference(checked = st.micOff, onCheckedChange = { vm.setMicOff(it) }, title = tr("朗读时关掉我的声音"), help = "朗读时关掉我的声音")
+            SwitchPreference(checked = q.now, onCheckedChange = { vm.setQuick(q.copy(now = it)) }, title = tr("说完马上朗读"), help = "说完马上朗读")
+            Row(verticalAlignment = Alignment.CenterVertically) { HelpIcon("朗读的语言")
+                Chips(tr("语言"), listOf("", "ar", "en", "fr"), q.lang, { when (it) { "ar" -> tr("阿拉伯语"); "en" -> tr("英语"); "fr" -> tr("法语"); else -> tr("自动") } }) { vm.setQuick(q.copy(lang = it.orEmpty())) } }
+            WindowDropdownPreference(items = listOf(tr("自动：每种语言用自己的语音")) + voices.map { (if (it.lang.isNotEmpty()) "[${it.lang}] " else "") + it.name.removePrefix("vits-piper-") }, selectedIndex = voices.indexOf(chosen) + 1,
+                title = tr("朗读用的语音"), help = "朗读用的语音", onSelectedIndexChange = { vm.setSpeak(voice = voices.getOrNull(it - 1)?.rel.orEmpty()) })
+            val own = remember(st.liveVoices, q.sound) { vm.cloned() }
+            if (own.isNotEmpty()) WindowDropdownPreference(items = listOf(tr("语音自己的声音")) + own.map { it.second }, selectedIndex = own.indexOfFirst { it.first == q.sound } + 1,
+                title = tr("听起来像"), help = "听起来像", onSelectedIndexChange = { vm.setQuick(q.copy(sound = own.getOrNull(it - 1)?.first.orEmpty())) })
+            LabeledSlider("朗读语速", "%.2f×".format(st.speakSpeed), null, st.speakSpeed, 0.5f..2f) { vm.setSpeak(speed = snapTo(it, 0.05f)) }
+            if (chosen?.kind == SpeechKind.KOKORO)
+                TextField(value = st.speakSid.toString(), onValueChange = { v -> vm.setSpeak(sid = v.filter(Char::isDigit).take(4).toIntOrNull() ?: 0) }, label = tr("说话人编号（多说话人语音）"), singleLine = true)
+            TextButton(tr("存到录音库"), enabled = text.isNotBlank() && !st.speakBusy, onClick = { vm.speak(text, live = false) }, modifier = Modifier.fillMaxWidth())
         }
         TextButton(if (st.speechBusy) tr("正在导入…") else tr("导入语音文件夹"), enabled = !st.speechBusy, onClick = { pick.launch(null) }, modifier = Modifier.fillMaxWidth())
     }

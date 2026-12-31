@@ -84,11 +84,11 @@ class MeanVc2Speaker private constructor(private val env: OrtEnvironment, privat
          * [tick] gets the recorded milliseconds and the level of the last 100 ms in dBFS. The caller must already hold RECORD_AUDIO.
          */
         @SuppressLint("MissingPermission")
-        fun record(stop: () -> Boolean, tick: (Int, Float) -> Unit): FloatArray {
+        fun record(stop: () -> Boolean, maxS: Int = REC_MAX_S, tick: (Int, Float) -> Unit): FloatArray {
             val min = AudioRecord.getMinBufferSize(SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val rec = AudioRecord(MediaRecorder.AudioSource.MIC, SR, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, SR / 5 * 2))
             if (rec.state != AudioRecord.STATE_INITIALIZED) { rec.release(); throw IllegalStateException(tr("无法创建 AudioRecord（麦克风被占用？）")) }
-            val total = SR * REC_MAX_S
+            val total = SR * maxS
             val out = FloatArray(total); var n = 0
             val buf = ShortArray(SR / 10)
             try {

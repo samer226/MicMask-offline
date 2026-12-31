@@ -4,6 +4,15 @@ This file records the changes in each MicMask version. On release, CI uses the m
 Format: one `## [version] - YYYY-MM-DD` section per version; the version matches `versionName` in `app/build.gradle.kts`, and the tag is `v<version>`.
 Forced update: write a line on its own in the section, `min-version: x`; apps below that version must update (this line does not appear in the release notes).
 
+## [3.3.0] - 2026-12-31
+
+- Speak (Library → Speak) understands Lebanese in Latin letters, such as "kifak, shu 3am ta3mel", and shows how it will be read. English, French and Arabic can be mixed: every sentence gets a voice of its language by itself.
+- Speak is faster: the sound is made while you type and sentence by sentence, and the voices stay loaded for a minute.
+- Speak: "Talk instead of typing" writes what you say into the text field, on the phone. If you like, the synthetic voice says it at once. During a call the others hear nothing while you talk.
+- Recordings in Speak: tap one to play it, let it play when you type certain words, or give the synthetic voice its sound (needs the MeanVC2 model).
+- New recognition models can be imported: NeMo for English, French, German and Spanish, and Moonshine for Arabic. Addresses are on the "Model download links" page.
+- The manual calls "Different microphone" by the name it has in the app.
+
 ## [3.2.0] - 2026-12-30
 
 - "Never my real voice" (Settings → Voice changing settings): the apps you choose hear silence whenever they aren't getting your changed voice, also after a crash or when you stop the voice changer during a call. Needs Shizuku or root.

@@ -1,7 +1,7 @@
 # Manuel d'utilisation de MicMask
 <!-- manual-rev: 2026120195 -->
 
-> Ce manuel a été écrit pour MicMask 3.2.0.
+> Ce manuel a été écrit pour MicMask 3.3.0.
 >
 > **Ceci est la version hors ligne.** Elle n'a aucun accès au réseau (l'application n'a même pas l'autorisation Internet). Tout ce qui demande Internet a été retiré : le dépôt de modèles avec ses téléchargements et ses écoutes, les mises à jour dans l'application, le manuel en ligne, Link (envoi du son vers un PC ou un autre téléphone), la connexion à distance, les statistiques anonymes, les commentaires depuis l'application, les annonces et le mur des sponsors. Ajoutez des voix et des modèles complémentaires à partir de fichiers présents sur le téléphone avec **Importer un modèle** (voir [Importer des voix](#importer-des-voix)). Les sections ci-dessous qui décrivent des fonctions en ligne sont conservées à titre de référence et portent la mention *(absent de la version hors ligne)*.
 
@@ -780,9 +780,9 @@ Ce chapitre décrit des fonctions propres à cette version.
 
 Emplacement : **Réglages → Micro**. Tout ce qui se trouve ici agit avant que votre voix soit changée, dans tous les modes : gain du micro, porte de bruit, fréquence la plus basse et la plus haute, plages de fréquences retirées, ronflement du micro (50 / 60 Hz), gain automatique, compresseur et limiteur. Retirer des plages ajoute environ 80 ms au total. Plus la bande est étroite, moins les voix IA, la reconnaissance vocale et le retrait des voix proches sont précis.
 
-### Micro simulé (après le changement de voix)
+### Autre micro (après le changement de voix)
 
-Emplacement : **Réglages → Micro simulé**. Fait sonner le résultat comme s'il avait été enregistré avec un autre matériel : fréquence la plus basse et la plus haute, courbe de tonalité à 12 bandes, distance à la bouche, souffle de fond, compression intégrée, distorsion de saturation et fréquence d'échantillonnage.
+Emplacement : **Réglages → Autre micro**. Fait sonner le résultat comme s'il avait été enregistré avec un autre matériel : fréquence la plus basse et la plus haute, courbe de tonalité à 12 bandes, distance à la bouche, souffle de fond, compression intégrée, distorsion de saturation et fréquence d'échantillonnage.
 
 - **Micro de téléphone** propose des modèles tout prêts pour Samsung, Blackview, Huawei, Tecno, Oppo, Xiaomi et d'autres. Ceux marqués « estimation » ne sont pas mesurés : il n'existe pas de mesures publiques pour eux.
 - **Imiter un enregistrement** : choisissez de la parole enregistrée avec le téléphone que vous voulez imiter, 30 secondes ou plus, et MicMask copie sa tonalité.
@@ -813,7 +813,19 @@ Tout se passe sur le téléphone, sans internet.
 
 ### Dire : synthèse vocale en arabe, anglais et français
 
-Emplacement : **Sons → Enregistrements → Dire**, et dans les boutons rapides de chaque mode. Tapez un texte et touchez « Dire maintenant » pour le dire dans l'appel, ou « Enregistrer dans la bibliothèque ». La fonction utilise les voix Piper et Kokoro du mode Parole ; la page « Liens des modèles » liste des voix pour les trois langues. L'arabe s'écrit normalement sans les signes de voyelles, dont les voix ont besoin : MicMask les ajoute tout seul. Lors d'un test sur six phrases, cela a fait passer les mots mal lus de 52 % à 5 %.
+Emplacement : **Sons → Enregistrements → Dire**, et dans les boutons rapides de chaque mode. Tapez un texte et touchez « Dire maintenant » (ou la touche Envoyer du clavier) pour le dire dans l'appel, ou « Enregistrer dans la bibliothèque ». La fonction utilise les voix Piper et Kokoro du mode Parole ; la page « Liens des modèles » liste des voix pour les trois langues. L'arabe s'écrit normalement sans les signes de voyelles, dont les voix ont besoin : MicMask les ajoute tout seul. Lors d'un test sur six phrases, cela a fait passer les mots mal lus de 52 % à 5 %.
+
+**Le libanais en lettres latines** (cette version) : écrivez comme dans une discussion, par exemple « kifak, shu 3am ta3mel ». MicMask connaît environ 32 000 mots libanais et levantins par leur son ; les différentes façons d'écrire un mot mènent donc au même, et les autres mots sont lus lettre par lettre. « Lu ainsi » sous le texte montre ce que la voix arabe va dire. On peut mélanger les langues ; « Automatique » trouve la langue de chaque phrase. Lors d'un test avec 511 phrases libanaises, 400 anglaises et 400 françaises, plus de 99 % des mots ont reçu la bonne langue. Le naturel n'a été vérifié que par un auditeur informatique, qui connaît l'arabe littéral : écoutez une fois vous-même.
+
+**Rapide sur les téléphones lents** (cette version) : le son est préparé pendant que vous écrivez, et phrase par phrase, pour que la première s'entende le plus tôt possible. Seuls les téléphones avec très peu de mémoire gardent une voix chargée au lieu de trois ; changer de langue y prend plus de temps.
+
+**Parler au lieu d'écrire** (cette version) : touchez, parlez, puis touchez « J'ai fini de parler ». Vos paroles sont écrites dans le champ, sur le téléphone et sans internet. Pendant un appel, les autres n'entendent rien entre-temps. Avec « Dire tout de suite ce que j'ai dit », la voix de synthèse le dit sans vous attendre. Il faut un modèle de reconnaissance : pour l'arabe, choisissez la langue « Arabe » et importez le modèle arabe depuis « Liens des modèles ». Le libanais est reconnu avec plus d'erreurs que l'arabe littéral.
+
+**Vos enregistrements dans Dire** (cette version) :
+
+- Un toucher joue un enregistrement dans l'appel, à côté du champ de texte.
+- « Mots qui le lancent » dans les détails d'un enregistrement : quand vous écrivez ces mots, l'enregistrement est joué à leur place, et la voix lit le reste.
+- « Utiliser sa voix pour « Dire » » donne à la voix de synthèse le son de cet enregistrement. Il faut le modèle MeanVC2, et c'est plus lent. « Ressemble à » permet de l'arrêter. N'utilisez que la voix de personnes qui sont d'accord.
 
 ### Enregistrements de couverture
 

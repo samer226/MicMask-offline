@@ -245,6 +245,18 @@ Reconnaissance, anglais seulement, léger et rapide (102 Mo) :
 https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-tiny-en-int8.tar.bz2
 ```
 
+Reconnaissance, anglais, français, allemand et espagnol en un seul modèle, rapide (98 Mo). Bien pour **Parler au lieu d'écrire** :
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-nemo-fast-conformer-ctc-en-de-es-fr-14288-int8.tar.bz2
+```
+
+Reconnaissance, arabe seulement, rapide (114 Mo). Pour un usage privé uniquement : sa licence (Moonshine Community License) interdit l'usage commercial. Il connaît surtout l'arabe littéral, et moins bien le libanais :
+
+```
+https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-moonshine-base-ar-quantized-2026-02-27.tar.bz2
+```
+
 Reconnaissance, nombreuses langues : Whisper tiny (110 Mo) ou base (197 Mo, moins d'erreurs, plus lent) :
 
 ```
@@ -285,7 +297,7 @@ De nombreuses voix dans un seul paquet, plusieurs langues (126 Mo, plus lent) :
 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_0.tar.bz2
 ```
 
-Tous les autres modèles de reconnaissance et les autres voix, dans de nombreuses langues. L'application accepte Whisper, Moonshine, SenseVoice, Paraformer et Zipformer pour la reconnaissance, et les voix Piper, VITS et Kokoro :
+Tous les autres modèles de reconnaissance et les autres voix, dans de nombreuses langues. L'application accepte Whisper, Moonshine, SenseVoice, Paraformer, Zipformer et NeMo CTC pour la reconnaissance, et les voix Piper, VITS et Kokoro :
 
 ```
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/asr-models

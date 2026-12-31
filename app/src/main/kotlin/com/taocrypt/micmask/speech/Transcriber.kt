@@ -3,6 +3,7 @@ package com.taocrypt.micmask.speech
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
+import com.k2fsa.sherpa.onnx.OfflineNemoEncDecCtcModelConfig
 import com.k2fsa.sherpa.onnx.OfflineParaformerModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
@@ -61,6 +62,8 @@ class Transcriber(root: File, asr: SpeechModel, lang: String = "") : java.io.Clo
                     tokens = tok, numThreads = 2, provider = "cpu")
                 AsrType.MOONSHINE -> OfflineModelConfig(moonshine = OfflineMoonshineModelConfig(preprocessor = f(0), encoder = f(1), uncachedDecoder = f(2), cachedDecoder = f(3)),
                     tokens = tok, numThreads = 2, provider = "cpu")
+                AsrType.MOONSHINE2 -> OfflineModelConfig(moonshine = OfflineMoonshineModelConfig(encoder = f(0), mergedDecoder = f(1)), tokens = tok, numThreads = 2, provider = "cpu")
+                AsrType.NEMO_CTC -> OfflineModelConfig(nemo = OfflineNemoEncDecCtcModelConfig(model = f(0)), tokens = tok, numThreads = 2, provider = "cpu")
                 // SenseVoice knows these languages; anything else lets it detect
                 AsrType.SENSEVOICE -> OfflineModelConfig(senseVoice = OfflineSenseVoiceModelConfig(model = f(0),
                     language = lang.takeIf { it in setOf("zh", "en", "ja", "ko", "yue") } ?: "auto", useInverseTextNormalization = true),

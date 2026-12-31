@@ -22,7 +22,7 @@ data class SpeechLine(val seq: Int, val lang: String, val text: String, val out:
  * Moonshine (English) scales with the sentence length, SenseVoice and Paraformer write the whole sentence in one step, Zipformer
  * (transducer) is small: all much faster on a phone, so the synthetic voice starts sooner.
  */
-enum class AsrType { WHISPER, MOONSHINE, SENSEVOICE, PARAFORMER, TRANSDUCER }
+enum class AsrType { WHISPER, MOONSHINE, MOONSHINE2, SENSEVOICE, PARAFORMER, TRANSDUCER, NEMO_CTC }
 
 /** A recogniser folder: [files] in the order its config takes them, tokens last */
 data class AsrFiles(val type: AsrType, val files: List<String>)
@@ -70,6 +70,8 @@ object SpeechModels {
             val c = one { it.startsWith("cached_decode") } ?: return null
             return AsrFiles(AsrType.MOONSHINE, listOf(pre, e, u, c, tok))
         }
+        // Moonshine since 2026: two .ort files, one language per folder
+        if ("encoder_model.ort" in top && "decoder_model_merged.ort" in top) return AsrFiles(AsrType.MOONSHINE2, listOf("encoder_model.ort", "decoder_model_merged.ort", tok))
         val enc = one { "encoder" in it }; val dec = one { "decoder" in it }
         // Zipformer / transducer: also an encoder and a decoder, so it is checked before Whisper
         one { "joiner" in it }?.let { j -> return if (enc != null && dec != null) AsrFiles(AsrType.TRANSDUCER, listOf(enc, dec, j, tok)) else null }
@@ -79,6 +81,7 @@ object SpeechModels {
         return when {
             "sensevoice" in f -> AsrFiles(AsrType.SENSEVOICE, listOf(model, tok))
             "paraformer" in f -> AsrFiles(AsrType.PARAFORMER, listOf(model, tok))
+            "nemo" in f && "ctc" in f -> AsrFiles(AsrType.NEMO_CTC, listOf(model, tok))
             else -> null
         }
     }
@@ -88,7 +91,8 @@ object SpeechModels {
     /** Voice language from the folder name: `vits-piper-de_DE-thorsten-medium` → "de", `vits-coqui-fr-css10` → "fr";
      *  English-only Whisper (`…tiny.en`) → "en"; anything else "" (Kokoro speaks several, multilingual Whisper detects) */
     fun langOf(kind: SpeechKind, folder: String): String = when (kind) {
-        SpeechKind.ASR -> if (Regex("[.-]en(\\b|$)").containsMatchIn(folder) || "moonshine" in folder.lowercase()) "en" else ""
+        SpeechKind.ASR -> if ("moonshine" in folder.lowercase()) Regex("-(ar|es|ja|ko|uk|vi|zh)(-|$)").find(folder.lowercase())?.groupValues?.get(1) ?: "en"
+            else if ("nemo" !in folder.lowercase() && Regex("[.-]en(\\b|$)").containsMatchIn(folder)) "en" else ""
         SpeechKind.KOKORO -> ""
         SpeechKind.VITS -> Regex("(?:^|[-_])([a-z]{2,3})_[A-Z]{2}(?:[-_]|$)").find(folder)?.groupValues?.get(1)
             ?: Regex("^vits-coqui-([a-z]{2})-").find(folder)?.groupValues?.get(1) ?: ""
@@ -111,6 +115,13 @@ object SpeechModels {
     fun pickVoice(langs: List<String>, lang: String, default: Int): Int =
         if (lang.isNotEmpty() && langs.getOrNull(default) == lang) default   // or the chosen one of two English accents is never used
         else langs.indexOfFirst { it.isNotEmpty() && it == lang }.takeIf { it >= 0 } ?: default.coerceIn(0, maxOf(0, langs.size - 1))
+
+    /** The recogniser for something said in [lang] ("" = not known): one that knows only this language is the fastest and best, else the chosen one, else one for several. NeMo's don't know Arabic */
+    fun asrFor(models: List<SpeechModel>, lang: String, chosen: String): SpeechModel? {
+        val all = models.filter { it.kind == SpeechKind.ASR }; fun knows(m: SpeechModel) = m.lang == lang || m.lang.isEmpty() && !("nemo" in m.name.lowercase() && lang == "ar")
+        return if (lang.isEmpty()) all.firstOrNull { it.rel == chosen } ?: all.firstOrNull { it.lang.isEmpty() && "nemo" !in it.name.lowercase() } ?: all.firstOrNull { it.lang.isEmpty() } ?: all.firstOrNull()
+            else all.firstOrNull { it.lang == lang } ?: all.firstOrNull { it.rel == chosen && knows(it) } ?: all.firstOrNull { "nemo" in it.name.lowercase() && knows(it) } ?: all.firstOrNull(::knows)
+    }
 
     /** Whether the voice that [pickVoice] takes for [lang] speaks it; [voices] = kind to language. A folder of unknown language counts as able to, except that Kokoro reads everything as English here */
     fun speaks(voices: List<Pair<String, String>>, lang: String, default: Int): Boolean =

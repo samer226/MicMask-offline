@@ -138,10 +138,37 @@ internal val HELP: Map<String, Help> = mapOf(
         "Say things that fit many conversations, such as \"one moment\" or \"let me think\"."),
     "朗读" to Help(
         "Reads your typed text aloud in a synthetic voice.",
-        "\"Speak now\" sends it straight into the call, in any mode. Texts you send one after the other are spoken in that order. \"Save to library\" keeps it as a recording. Your own voice is never part of it."),
+        "Type in English, French or Arabic, also Lebanese in Latin letters such as \"kifak, shu 3am ta3mel\". Languages can be mixed. \"Speak now\" or the send key of the keyboard says it straight into the call, in any mode; texts sent one after the other are spoken in that order. \"Save to library\" keeps it as a recording. Your own voice is never part of it."),
     "朗读用的语音" to Help(
         "The synthetic voice that reads your text.",
-        "Voices are made for one language, shown in brackets. Arabic text switches to an Arabic voice by itself. Download voices with the links on the \"Model download links\" page."),
+        "With \"Automatic\" every language gets its own voice, as soon as you have imported one for it. If you choose a voice, it reads everything written in Latin letters; Arabic letters always go to an Arabic voice. Download voices with the links on the \"Model download links\" page."),
+    "朗读的语言" to Help(
+        "The language you type or speak in.",
+        "\"Automatic\" finds the language of every sentence by itself and also accepts mixed sentences. Choose one if short words are read in the wrong language. For \"Talk instead of typing\" choosing your language helps: a recogniser made for it is then used, if you have one."),
+    "读作" to Help(
+        "Shows how your Latin letters are read as Lebanese.",
+        "The Arabic voice says exactly this line. If a word is wrong, write it differently, for example with 3, 7 or 2, or in Arabic letters. A word the app doesn't know is read letter by letter."),
+    "说话转文字" to Help(
+        "Say it, and it is written into the text field.",
+        "Tap, talk, then tap \"Done talking\"; it ends by itself after a minute. During a call the others hear nothing of it. Needs a recognition model, see the \"Model download links\" page. What you said is written on this phone and stored nowhere. Lebanese dialect is recognised worse than formal Arabic: read the text before you send it."),
+    "说完马上朗读" to Help(
+        "The synthetic voice says what you said, without waiting for you.",
+        "After \"Done talking\" the text is spoken into the call at once. You can't correct mistakes of the recogniser then. Off: the text waits in the field until you tap \"Speak now\"."),
+    "朗读时关掉我的声音" to Help(
+        "The others hear only the synthetic voice and your recordings.",
+        "Your microphone stays off until you switch this off again. It is the same switch as \"Only phrases and sounds\" on the sounds page."),
+    "听起来像" to Help(
+        "Gives the synthetic voice the sound of a voice you cloned.",
+        "Any recording can be the pattern: open it in the library and tap \"Use its sound for Speak\". Needs the MeanVC2 model and takes longer before you hear something, above all on slow phones. If the sound can't be made, nothing is said. Use only voices of people who agreed to it."),
+    "朗读旁边的录音" to Help(
+        "Your recordings beside the text: one tap plays one into the call.",
+        "Favourites come first, then recordings with words that play them. Tap again to stop. Add recordings under Sounds → Recordings."),
+    "打这些字就放它" to Help(
+        "When you type these words in \"Speak\", this recording plays in their place.",
+        "Separate several with commas, for example \"bye, bye bye, yalla bye\". Only whole words count, capitals don't matter. The rest of the sentence is read by the synthetic voice. Empty: only by tapping."),
+    "朗读用这段声音" to Help(
+        "Makes the synthetic voice in \"Speak\" sound like this recording.",
+        "Five to ten seconds of one clear voice are enough. Needs the MeanVC2 model. The sound is also kept as an AI voice; under \"Sounds like\" you can go back to the voice's own sound. Use only voices of people who agreed to it."),
     "朗读语速" to Help(
         "How fast the text is read.",
         "1.00× is the normal speed of the voice."),

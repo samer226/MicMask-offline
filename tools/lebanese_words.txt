@@ -1,0 +1,882 @@
+# Everyday Lebanese, written by hand: pronunciation (as in Wiktionary), then the ways people type it. Read by tools/lebanese_words.py
+marḥaba marhaba mar7aba
+ʔahla ahla
+ʔahlan ahlan
+sahla sahla
+hala hala
+kīfak kifak
+kīfik kifik
+kīf kif keef
+kīfkun kifkun kifkon
+šu shu shou sho
+ši shi she
+ʔayy ay
+šlōnak shlonak
+šlōnik shlonik
+ʕam 3am
+ʕa 3a
+ʕal 3al
+ʕala 3ala
+ʕan 3an
+ʕan_jadd 3anjad 3njad
+min min mn men
+mīn meen
+mīnu mino
+la la laa
+laʔ la2 la2a
+ʔīh eh e ee
+ʔēwa aywa
+bas bas bass
+hallaʔ halla2 hala2 hal2 هلق هلأ هلئ
+lak lak
+wlak wlak
+w w wa
+ʔaw aw
+yalla yalla yala
+ya ya
+ta ta
+ṭab tab
+ṭayyib tayeb tayyeb tayib 6ayeb
+tēta tayta
+jiddu jiddo
+ʔana ana ane
+ʔinta enta إنت انت إنتا
+ʔinti ente inte enti
+ʔintu ento intu
+huwwi huwe howe هو هوي هوه
+hiyye hiye heyye هي هيي
+hinne hinne
+niḥna ne7na nehna e7na نحنا
+hāy hay
+hāyda hayda haida
+hāydi hayde haydi
+hēdūl haydol hadol
+hal hal
+hēk hek heik hayk
+hōn hon houn hawn
+hūnīk honik hunik hounik
+wēn wen wein wayn
+wēnu wayno weno
+wēnak wenak waynak weinak
+wēnik wenik waynik
+ʔīmta emta eimta imta
+ʔēmta aymta
+lēš lesh leish laysh
+lēh leh leih
+ʔaddēš 2addeh 2addesh addesh 2addaysh قديش أديش اديش
+ʔaddē 2adde 2ade
+ʔaddēh addeh
+kam kam kamm
+ʔayya ayya
+baddi badde badi bade baddi beddi bedde
+baddak baddak badak
+baddik baddik
+baddu baddo bado
+badda badda
+badna baddna badna
+badkun badkon baddkon
+baddun baddon
+fi fi fe fii
+ma_fi mafi mafe
+ma ma
+fīna fina
+fiyye fine fiyye fiyi
+fīk fik
+fīki fiki
+fīkun fikon
+miš mish mesh mich
+muš mush
+mannu manno
+manna manna
+manni manne
+mannak mannak
+ʕindi 3ende 3indi 3endi
+ʕandi 3andi
+ʕandak 3andak
+ʕindak 3endak 3indak
+ʕindik 3endik
+ʕindu 3endo
+ʕandu 3ando
+ʕinda 3enda
+ʕinna 3enna
+ʕanna 3anna
+maʕi ma3e ma3i
+maʕak ma3ak
+maʕik ma3ik
+maʕu ma3o
+maʕa ma3a
+maʕna ma3na
+maʕkun ma3kon
+maʕun ma3on
+ʔili ele ili
+ʔilak elak ilak
+ʔilik elik
+ʔilu elo
+ʔila ela
+ʔilna elna
+lʔannu la2ano la2enno
+ʔinnu enno inno eno إنو انو إنه انه
+ʔiza eza iza
+law law
+lamma lamma lama
+laḥad la7ad
+ḥatta 7atta
+kamān kamen kaman
+baʕd ba3d
+baʕdēn ba3den ba3dein
+ʔabil 2abel abel
+ʔabl 2abl قبل
+maʕ ma3
+bala bala
+mitil metel mitil
+mitl metl mitl
+ḡēr gheir ghayr
+kill kell kel kil كل
+kull kull kol
+killu kello kelo كلو كله
+killa kella
+kilna kelna
+baʕid ba3ed
+baʕdak ba3dak
+baʕdni ba3dne
+ktīr ktir kteer ktear kitir
+šway shway shwai chwayy
+šwayye shwaye shwayye
+mnīḥ mni7 mnih mnee7 mne7 منيح
+mnīḥa mni7a mniha
+ḥilu helo 7elo 7ilo
+ḥilwe 7elwe 7ilwe helwe
+bašiʕ bshe3
+kbīr kbir kbeer
+kbīre kbire
+zḡīr zghir
+zḡīre zghire
+ṣḡīr sghir
+jdīd jdid jadid
+jdīde jdide
+ʔadīm 2adim
+ṭawīl taweel tawil
+ʔaṣīr 2asir
+ṣaʕb sa3b
+ṣaʕib sa3eb
+sahil sahel
+ḡāli ghali ghale
+rḵīṣ rkhis rkhees
+bārid bared barid
+suḵn sokhn
+šōb shob shoub
+ʕāʔil 3a2il
+majnūn majnoun majnun
+taʕbān ta3ben ta3ban
+taʕbāne ta3bane
+mabsūṭ mabsout mabsut
+mabsūṭa mabsouta
+zaʕlān za3len za3lan
+zaʕlāne za3lane
+jūʕān jou3an ju3an je3an
+ʕaṭšān 3atshan
+mašḡūl mashghoul mashghul
+mašḡūle mashghoule
+jāhiz jehez jahez
+mʔakkad m2akkad
+ʔakīd akid akeed 2akid
+yimkin yimken yemken yomken
+mumkin mumkin momken
+lāzim lazem lezem lazim لازم
+ḍarūri darouri daroure
+ṣaḥḥ sah sa7 sahh
+ḡalaṭ ghalat
+kaza kaza
+ḵalaṣ khalas 5alas
+ḵallaṣt khalast
+bikaffe bikaffe
+ʕādi 3adi 3ade
+tamām tamem tamam
+zābiṭ zabet
+mazbūṭ mazbout mazbut
+ṣabāḥ sabah saba7
+ṣabāḥu sabaho saba7o
+masa masa
+ḵēr khair kheir 5er khayr 5eir kher
+nūr nour nur noor
+lēl leil layl
+lēle leile layle
+ʔalla allah alla
+nšalla inshalla inshallah nshalla nchalla enshalla nshallah
+lḥamdilla 7amdella hamdella hamdellah l7amdella el7amdella
+smalla smalla smallah
+mašalla mashalla mashallah
+walla walla wallah wlh
+bi bi b
+bil bel bil
+lal lal
+yislamu yislamo yeslamo yislamou
+tislam teslam tislam
+tislami teslame
++marsi merci mersi
+šukran shukran shokran choukran
+ʕafwan 3afwan afwan
+ʔahlēn ahlein
+tikram tikram tekram
+tikrami tekrame
++sūri sorry
++bāy bye
++bāy_bāy byebye
++ʔalō allo alo
+maʕlēš ma3leh ma3lesh
+maʕlēh ma3le
+maʕlīš ma3lish
+ṣaḥtēn sa7tein sahtein
+naʕīman na3iman
+mabrūk mabrouk mabruk
+salām salem salam
+ʕaʔbāl 3a2bel 3a2bal
+yaʕni ya3ni ya3ne yaane yaani yane yani
+mʕallim m3alem
+ḥabībi 7abibi habibi habibe 7abibe
+ḥabīb habib 7abib
+ḥabībti 7abibte habibte habibti 7abibti
+ḥayāti 7ayete hayete 7ayate 7ayati
+ʔalbi albe 2albe 2albi
+ʕumri 3omri 3omre 3umri
+rūḥi ro7i rou7e
+ʕyūni 3youne 3youni
+ḵayyi khaye 5aye khayye khayi
+ḵu kho
+ʔiḵti ekhte ikhte okhte
+māma mama
+bāba baba
+ʔimmi emme immi emmi
+bayyi bayye baye
+bēt beit bayt bet
+ʔahli ahle ahli
+ʔibni ebne ibne
+binti bente binte
+bint bint bent
+binit benet
+banāt banet
+walad walad
+wlād wled wlad
+rijjāl rijjal rejjel
+mara mara
+marti marte
+jōzi jozi jawze
+šaḵiṣ sha5es
+nās nes nas
+ṣāḥbi sa7be sa7bi
+ṣadīʔ sadi2
+ṣadīʔi sadi2e
+rfīʔ rfi2
+rfīʔi rfi2e
+šabāb shabeb shabab
+ʕēle 3ayle 3ayleh
+taʕa ta3a
+taʕi ta3e ta3i
+taʕu ta3o
+rūḥ ruh rou7 ro7
+rāyiḥ rayeh raye7 rayi7
+rāyḥa ray7a rayha
+rāyḥīn rayhin ray7in
+rūḥu rou7o
+raḥ ra7 rah
+riḥ re7
+ḥa ha
+jāyi jeye jeyi jaye jayi jey
+ʔijīt ejit ejet
+ʔija eja ija
+biji biji bije
+btiji btiji bteje
+ʔiji eje iji
+tiji tiji teje tije
+btrūḥ btruh btrou7
+brūḥ bro7 brou7
+nṭur ntor ntour
+nāṭir natir nater
+nāṭra natra
+wṣilt wasalt wsolt wslt
+wṣil wsil wesel
+wāṣil wasil
+ʔāʕid 2a3ed 2e3ed
+ʔāʕde 2a3de
+ʕāyiš 3ayesh
+ṣār sar
+ṣarli sarle
+ṣarlu sarlo
+biṣīr bisir bisser bseer bser
+ṣīr sir
+kān kan ken kein
+kānit kenet kanet
+kint kent kint
+kinna kenna kinna
+kānu keno kano
+kūn kun koun
+bikūn bikun bikoun
+bkūn bkoun
+tkūn tkun tkoun
+nkūn nkun
+ykūn ykun ykoun
+ʔaʕmil a3mel
+taʕmil ta3mel ta3mil
+taʕmli ta3mle
+yaʕmil ya3mel
+naʕmil na3mel
+ʕmilt 3melt
+ʕmil 3mil
+ʕimil 3emel
+baʕmil ba3mel
+btaʕmil bta3mel
+byaʕmil bya3mel
+ʕmūl 3mol
+ʔiḥki e7ke ehke a7ke
+tiḥki te7ke tehke
+yiḥki ye7ke
+niḥki ne7ke
+ḥakēt 7aket
+ḥkīt 7ket
+ḥki 7ke
+ḥaka 7aka
+ḥaki 7ake
+biḥki be7ke
+btiḥki bte7ke
+ḥkīk 7kik
+ʔiḥkīk e7kik
+ḥākīni 7akine hakine
+ḥkīni 7kini
+ʔilli 2elle 2ille elle 2illi
+ʔūl 2oul 2ul 2ol
+ʔillu 2ello
+ʔilla 2ella
+ʔillak 2ellak 2illak
+ʔillik 2ellik
+ʔilt 2elt 2ilt
+ʔāl 2al
+ʔalli 2alle
+ʔallu 2allo
+ʕam_ʔillak 3m2ellak
+ʔaʕrif a3ref
+baʕrif ba3ref baaref b3ref
+btaʕrif bta3ref
+btaʕrfi bta3rfe
+taʕrif ta3ref
+ʕrif 3ref
+ʕrift 3reft
+ʕirfit 3refet
+ʕārif 3aref
+ʕārfe 3arfe
+byaʕrif byaaref bya3ref
+fhimt fhemt fhemet
+fihim fehem
+fāhim fahem fehim
+fāhme fehme
+ʔifham efham
+btifham btefham
+bifham befham
+šūf shuf shouf chouf
+šūfi choufe shoufe
+šūfak shufak shoufak
+šūfik shoufik shufik
+šift shift sheft
+šiftak sheftak
+šiftik sheftik
+šīf sheef
+šāyif shayef sheyef
+šāyfe shayfe
+nšūf nshuf nshouf
+tšūf tshuf tshouf
+bšūf bshuf
+bšūfak bshufak bshoufak
+bšūfik bshoufik
+mnšūf mnshuf mnshouf
+smaʕ sma3
+ʔismaʕ esma3
+smiʕt smi3t sme3t
+sāmiʕ same3
+sāmʕak sem3ak sam3ak
+sāmʕik sem3ik
+btismaʕ btesma3
+btismaʕni bteszma3ne btesma3ne
+sāmʕni sem3ne sam3ne
+ʔākul akol
+ʔīkul ekol
+ʔakalt akalt
+ʔakil akel 2akel
+kūl kol
+bākul bakol
+tākul teekol takol tekol
+nākul neekol nekol
+ʔišrab eshrab
+šribt shrebt
+nišrab neshrab
+tišrab teshrab
+nām nem nam
+nimt namet nemt
+nāyim nayem neyem نايم
+nāyme nayme
+fīʔ fi2
+fiʔt fe2et fe2t
+fāyiʔ feye2
+fāyʔa fey2a
+ʔisʔal es2al
+saʔal se2al
+bisʔal bes2al
+jāb jeb
+jīb jib
+jibli jeble jible
+jibt jebet jebt
+ʕṭīni 3tine 3tini
+ʔaʕṭīni a3tine a3tini
+ʕaṭīni 3atine
+ʕaṭa 3ta
+ḵūd khod 5od
+ḵidi khede
+ḵidni khedne
+ʔaḵadt a5adt akhadt
+ʔīḵud ekhod
+bāḵud bekhod
+ḥiṭṭ hot 7ett
+ḥuṭṭ 7ot
+ḥaṭṭēt 7atet
+sakkir sakker sakkir
+ftaḥ fta7
+ʔiftaḥ efta7
+ʔistaʕmil sta3mel
+jarrib jarreb jarrib
+sāʕidni sa3edne se3edne sa3dne seedne
+trik trek
+trikni trekne
+ḵallīni kheline khalline 5aline
+ḵallīna khallina khalina 5alina
+ḵalli khalli khalle 5alle
+ḵallīk khallik khalik 5alik
+ʔuṣṣa 2ossa 2assa ossa
+ḥibb 7eb
+ḥubb 7ob
+bḥibb b7eb b7ib bheb
+bḥibbak b7ebbak b7ebak bhebbak bhebak
+bḥibbik b7ebbik b7ebik bhebik
+btḥibb bt7eb bt7ebb
+btḥibni bt7ebne bt7ebbne
+mištāʔ meshta2 mshta2 mishta2
+mištāʔlak mishta2lak meshta2lak
+mištāʔlik meshta2lik
+ʔištaʔtillak shta2tellak shta2telak eshta2telak
+ʔištaʔtillik shta2telik
+btballiš btballesh
+ballaš balash
+balliš ballesh
+wʔaf w2ef
+waʔʔif wa22ef wa2ef
+diʔʔ de2
+diʔʔili de2le di2le
+bdiʔʔillak bde2lak bde2ellak
+ridd rod red
+bʕat b3at
+bʕatli b3atle b3atli
+bʕatit b3atet
+bʕattillak b3atetlak
+bʕatlak b3atlak
+bibʕatlak be3atlak
+btibʕatli btb3atle
+yōm yom yawm youm
+lyōm lyom lyoum elyom elyoum
+bukra bukra bokra boukra
+mbāriḥ mbere7 mberih mbeirih mbare7 embere7 embeireh
+ṣubiḥ sobe7
+ṣubuḥ sobo7 subo7
+ṣubḥ sobh
+ʕašiyyi 3ashiye 3ashiyye
+ḍuhr dohr
+ḍuhur dohor
+ʕaṣir 3aser
+jimʕa jem3a jim3a
+jumʕa jom3a
+sabt sabt
+sabit sabet
+ʔaḥad a7ad ahad
+tanēn tanen tanein
+talāta talata taleta
+ʔarbaʕa arb3a orb3a arba3a
+ḵamīs khamis 5amis
+sine sene sine
+šahir shaher
+šahr shahr
+ʔusbūʕ esbou3 osbo3
+sāʕa sa3a se3a
+sāʕe sa3et
+dʔīʔa d2i2a d2ee2a
+daʔīʔa de2i2a da2i2a
+dʔāyiʔ d2aye2
+daʔāyiʔ da2aye2
+nuṣṣ nos noss
+niṣṣ ness
+ribiʕ rebe3
+rubʕ rob3
+tilt telt
+waʔit wa2et
+waʔt wa2t
+dāyman dayman deyman
+ʔabadan abadan
+marra marra
+marrāt marrat
+ʔawwal awwal awal
+ʔāḵir ekher ekhir akher a5er
+tāni tene tani
+tānye tenye
+wāḥad wa7ad wahad
+wāḥid we7ed wehed
+waḥde wa7de
+wiḥde wehde
+tnēn tnen tnein
+tlāte tlete tlate tleteh
+ʔarbaʕ arb3
+ḵamse khamse 5amse
+sitti sette sitte
+sabʕa sab3a
+tmāne tmene
+tmānye tmenye
+tisʕa tes3a tis3a
+ʕašra 3ashra
+ʕašir 3asher
+ʕišrīn 3eshrin 3ishrin
+miyyi miyye miye
+ʔalf alf
+ʔalif alef
+maṣāri mazari masare masari
+līra lira
+dūlār dolar dollar
+ḥaʔʔ 7a22 7a2
+ḥaʔʔu 7a2o
+ḥaʔʔa 7a2a
+ʔahwe 2ahwe ahwe 2ahweh
+šāy shay
+mayy mayy may mai
+ḵibiz khebez khobez 5ebez
+ʔakl 2akl akl
+ḡada ghada
+ʕaša 3asha
+tirwīʔa terwi2a
+tarwīʔa tarwi2a
+manʔūše man2oushe man2ouche
+manāʔīš mana2ish
+tabbūle tabbouleh tabboule
+ḥummuṣ 7ommos hommos
+kibbi kebbe kibbe
+falāfil falafel
+šāwarma shawarma
+baṭāṭa batata
+laban laban
+labne labne
+jibne jebne
+ʕaṣīr 3asir
+ʔarkīle argile arguile
+sayyāra siyara siyyara sayyara
+ṭarīʔ tari2 tar2
+ʕajʔa 3aj2a 3aja2
+šuḡl shughl shoghl
+šiḡil sheghel shegel
+šuḡul shoghol
+madrase madrase
+jāmʕa jem3a jam3a
+talifūn telefon telephon talifon
+ḵaṭṭ khatt 5att
+raʔim ra2em
+raʔm ra2m
+raʔmi ra2me
+ʔismi esme ismi
+ʔismak ismak esmak
+ʔismik esmik
+ʔism ism
+ʔisim esem
+ṣuwar sowar
+ṣūra soura sura
+kahraba kahraba kahrabe
+ʔusṭa 2osta
+ḥakīm 7akim
+mustašfa mustashfa mostashfa
+dōa dawa
+wajaʕ waja3
+marīḍ marid mareed
+ṣaḥḥa sa77a sa7a
+ṣaḥtak sa7tak
+lubnān lubnan lebanon
+libnān lebnen libnen
+bērūt beirut beyrout bayrut
+ṭrāblus trablos
+ṭarāblus tarablos
+ṣēda saida
+ṣūr sour
+zaḥle zahle
+jbēl jbeil
+jūnīh jounieh
+ḥarr 7ar
+šiti shate shete
+šams shams
+baḥir ba7er
+baḥr ba7r
+jabal jabal
+ḍēʕa day3a
+šaḡle shaghle shi8le shaghli
+maškal mashkal
+miškle meshkle mishkle moushkle mishkli
+miškil meshkel
+fikra fekra fikra
+kilme kelme kilme kelmet
+ʔasʔile 2es2ale
+suʔāl su2al so2al
+jāwib jaweb
+jōāb jawab
+mōḍūʕ mawdou3 mawdu3
+ḥaʔīʔa 7a2i2a
+kidib kezeb kizib
+kaddāb kazzeb kazab
+ḥrām 7ram
+ḥarām 7aram haram
+ʕēb 3eb 3eib
+taʔillak ta2ellak
+mʔassis m2asses
+ḥmār 7mar hmar
+ḡabi ghabe ghabi
+mahḍūm mahdoum mahdum
+mahḍūme mahdoume
+šāṭir shater shatir
+šāṭra shatra
+ʕālʔāne 3al2ane
+yi yiii yii
++wāw wow
+ʔuff uff ouf oof
+ʔāḵ akh
+hāha haha
+hāhāha hahaha
+laḥẓa lahza la7za la7ze
+sinʔak sen2ak
+tfaḍḍal tfaddal tfadal
+tfaḍḍali tfaddale
++blīz please pls plz
+maʕrūf ma3rouf
+samaḥit sama7et
+sāmiḥni sam7ne samehne
+tiʔburni te2borne to2borne to2burne
+tuʔburni to2borne to2burne
+tuʔbrīni to2brine to2borini
+maṭʕam mat3am
+ʔūki ok okay oke
+maktab maktab
+šīl shil shel
+baʔa ba2a baa
+ʔaḥsan a7san ahsan
+ʔaḥla a7la
+ʔaktar aktar 2aktar
+ʔaʔall a2all a2al
+ṭabʕan tab3an
+ʔaṣlan aslan 2aslan
+yaʔni ya2ne
+baʔdar ba2dar badar b2dar
+btiʔdar bte2dar bti2dar
+fakkir fakker fakkir
+bfakkir bfakker bfakkir
+taʔrīban ta2riban taqriban
+ḵabbirni khabberne khaberne 5abberni 5aberne khabrini
+ḵabbirīni khabberine 5abberine
+ʔinbasaṭt nbasatt mbasatt
+nṭurni ntorne ntrne nturne nturni
+rāḥ ra7
+rāḥit ra7et rahet
+riḥt re7et re7t rehet
+riḥna re7na rehna
+wṣilna wsolna wslna wselna
+sallim sallem sallim
+sallimli sallemle sallimle sallimli
+tiʔbrīni te2brine to2brine to2borini
+bakkīr bakir bekkir bakkir bakkeer
+maʕʔūl ma32oul ma32ul ma3qoul
+ḵāyif khayef 5ayef
+ḵāyfe khayfe 5ayfe
+mitʔassif met2asef mit2assif
+mitʔassfe met2asfe mit2assfe
+ṣāyir sayer
+šaḡḡāl shaghal shaghel
+byištiḡil byeshteghel byishtighil byshtghel
+bištiḡil beshteghel bishtighil bshtghel
+btištiḡil bteshteghel btishtighil
+tuṣbaḥ_ʕa_ḵēr tosba7ala5er
+ʕa_rāsi 3arase
+btaʕni bta3ne
+# English and French words in the middle of a Lebanese sentence (the + says that they are no sign of Lebanese)
++kofi coffee
++kafē cafe café
++wīkend weekend wkend
++pītza pizza
++film film
++films films
++egzām exam
++egzāmz exams
++trafik traffic
++plān plan
++mītin meeting meating
++mītinz meetings
++šopin shopping
++rēstorān restaurant resto
++nyū new
++mūvi movie
++projekt project
++song song
++mātš match
++pārk park
++pārkin parking
++lēter later
++gēm game
++gēmz games
++duktōr doctor
++bītš beach
++sansit sunset
++order order
++ōrdir ordered
++mōl mall
++konsert concert
++klās class
++klāsz classes
++sinema cinema
++bōs boss
++workawt workout
++wīk week
++wezer weather
++vidyo video vid
++vidyōz videos vids
++tīvi tv
++tūnāyt tonight
++tikits tickets
++tikit ticket
++tīm team
++stres stress
++stresid stressed
++sūn soon
++sērīz series
++skūl school
++skedyūl schedule
++rest rest
++foto photo pic
++fotōz photos pics
++pārti party
++ōfis office
++naw now
++myūzik music
++intirnet internet net
++hōmwork homework hw
++hāyk hike
++jim gym
++fīz fees
++dinner dinner
++lunš lunch
++dedlāyn deadline
++tšat chat
++kōl call
++kēk cake
++bat but
++bāṣ bus autobus
++būk book
++apōyntment appointment
++adres address adresse
++wayfāy wifi wi-fi
++wātsab whatsapp watsapp wats whats
++fēsbūk facebook fb
++insta insta
++instagrām instagram
++tiktok tiktok
++laptob laptop
++kombyūter computer
++mōbāyl mobile
++šārjer charger
++meseje message msg
++mesejez messages msgs
++imēl email mail
++līnk link
++grūb group
++ōnlāyn online
++oflāyn offline
++taksi taxi
++uber uber
++motō moto
++krēdit credit
++kāš cash
++kārt card
++jōb job
++intervyū interview
++test test
++tests tests
++yūni uni
++yunivērsiti university
++nays nice
++kūl cool
++sūper super
++šūr sure
++aktšwali actually
++enīwē anyway
++bēsikali basically
++olrēdi already
++maybi maybe
++sankyū thanks thx thankyou
++bonjūr bonjour
++bonswār bonsoir
++sa_va cava
++pārdon pardon
++deza deja
++yes yes yeah yep
++nō no nope
++hāpi happy
++bersdē birthday bday
++gift gift
++lōkēšin location
++lokēšin loc
++flāyt flight
++ērport airport
++vīza visa
++paspōr passport passeport
++šōfāj chauffage
++asansēr ascenseur
++gātō gateau
++krwāsān croissant
++burger burger
++sandwīš sandwich
++frī free
++bizi busy
++layt late
++sīryes serious
++seryesli seriously
++lōl lol
++hāy hi
+# more
+lāʔēt la2et la2eet la2ayt
+lāʔa la2a
+ʔaḵbār akhbar a5bar 2akhbar
+ʔaḵbārak akhbarak a5barak akhbark
+ʔaḵbārik akhbarik a5barik akhbarek
+ḵabar khabar 5abar
+ma_bʔa mab2a
+tilifūni telefone telefoni tilifoni
+sūʔ sou2 su2 souk so2
+fīni fini finne فيني
+yaʕṭīk ya3tik ya3tic ya3teek y3tik
+yaʕṭīki ya3tike ya3tiki
+ʕāfye 3afye 3afieh 3afyeh 3afiye
+yḵallīk ykhallik y5allik ykhalik ykhalleek
+yḵallīki ykhallike ykhalike y5allike
+tuṣbaḥ tosba7 tesba7 tisba7 tosbah
+tuṣbaḥi tosba7e tosba7i tesba7e
+ḥada 7ada hada حدا
+halla هلا
+killna kelna kilna كلنا
+killun kellon killon kellun كلن
+biddi bidde biddi beddi
+hāda هاد هاذا هادا
+hēda هيدا
+hayde هيدي
+hawdi hawde hawdi هودي
+mā_ʕandi ma3ande ma3ende
+btaʔrif bta2ref
+štaʔt eshta2t shta2t
+bitʔūl bit2oul bt2oul bet2oul bte2oul
+biʔūl by2oul bi2oul bye2oul
+raʔyak ra2yak ra2yek
+raʔyik ra2yik
+sākin seken saken sakin
+sākne sekne sakne

@@ -58,7 +58,7 @@ class SendCheck(private val ctx: Context) {
         SpeechModels.vadFile(ctx)
         return Transcriber(SpeechModels.root(ctx), asr, lang).use { it.text(to16k(x48), stop, at) }
     }
-    private fun to16k(x: ShortArray): FloatArray { val f = FloatArray(x.size / 3 + 2); return f.copyOf(Decim3().process(x, x.size, f)) }
+    internal fun to16k(x: ShortArray): FloatArray { val f = FloatArray(x.size / 3 + 2); return f.copyOf(Decim3().process(x, x.size, f)) }
 
     /** [words] = the names and words the user wants to hear bleeped, [asr] = null: no recogniser imported */
     fun start(f: Finished, words: List<String>, asr: SpeechModel?, lang: String) {
